@@ -55,7 +55,7 @@ sequenceDiagram
 ### 문서 및 요약
 
 1. 알림 생성 시 `filing_summary(queued)`를 만들고 `document.fetch` enqueue (`LLM_PROVIDER=none`이면 `disabled`).
-2. 응답이 ZIP 매직(`PK\x03\x04`)이면 메모리에서 해제(엔트리 ≤200, 총 크기 ≤`DOCUMENT_MAX_ZIP_MB`), 아니면 JSON/XML 상태로 파싱. `014`는 `DOCUMENT_NOT_FOUND_RETRY_MIN` 지연 재시도 후 `not_found` → "원문 없음".
+2. 응답이 ZIP 매직(`PK\x03\x04`)이면 메모리에서 해제(엔트리 ≤200, 총 크기 ≤`DOCUMENT_MAX_ZIP_MB`), 아니면 JSON/XML 상태로 파싱. ZIP이 아닌 응답은 XML(`<result><status>`)로 파싱. `014`는 접수 후 24시간 미만이면 백오프(10분, 30분, 2시간, 6시간, 24시간)로 재시도한 뒤 `not_found` → "원문 없음", 24시간 이상이면 즉시 `not_found`(ADR-015). 디코딩은 유효한 UTF-8 우선, 실패 시에만 EUC-KR(ADR-017).
 3. 인코딩 판별(BOM/XML 선언/UTF-8 유효성, `euc-kr` 폴백) 후 htmlparser2로 문단(`para_id`, 오프셋, `section_path`) 추출.
 4. `summary.generate`: 일일 상한 확인 → 원자적 claim → `llm_call` 삽입(`rcept_no` 부분 유니크) → 제공자 1회 요청 → 출력 검증 → 불릿/인용 저장 또는 `validation_failed`.
 5. 검증기: NFC/공백 정규화 후 불릿 1–5개, 불릿당 인용 1–3개, 텍스트 ≤300자, 인용 5–300자, 인용은 단일 문단의 정확한 부분 문자열이어야 하며 `para_id`와 문자 범위에 매핑.
