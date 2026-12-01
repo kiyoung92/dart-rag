@@ -1,0 +1,339 @@
+// 환경 변수 스키마 테스트: 프로세스별 분리, 비밀값 비노출, 제공자 조건부 필수
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  commonEnvSchema,
+  parseCommonEnv,
+  parseWebEnv,
+  parseWorkerEnv,
+  webEnvSchema,
+  workerEnvSchema,
+  type EnvSource,
+} from '@/core/config/env';
+import { ConfigError } from '@/core/shared/errors';
+import { MASK, clearRegisteredSecrets, maskString } from '@/core/shared/logger';
+import { SCRYPT_DEFAULTS, formatScryptHash, parseScryptHash } from '@/core/shared/scrypt-format';
+
+const DART_KEY = 'exampleDartApiKey00000000000000000000000'; // 40자 영숫자
+// 기본 파라미터(N=2^17, r=8, p=1) / 16바이트 salt / 64바이트 key 형식의 유효한 해시 (고정 바이트, 비밀 아님)
+const SCRYPT_HASH = formatScryptHash(SCRYPT_DEFAULTS, Buffer.alloc(16, 1), Buffer.alloc(64, 2));
+const SESSION_SECRET = 's'.repeat(40);
+const DB_URL = 'postgres://dart:pw-do-not-leak@localhost:54339/dart_api';
+
+const baseCommon: EnvSource = { DATABASE_URL: DB_URL };
+const baseWeb: EnvSource = {
+  ...baseCommon,
+  ADMIN_USERNAME: 'admin',
+  ADMIN_PASSWORD_HASH: SCRYPT_HASH,
+  SESSION_SECRET,
+};
+const baseWorker: EnvSource = { ...baseCommon, OPENDART_API_KEY: DART_KEY };
+
+afterEach(() => clearRegisteredSecrets());
+
+function configErrorMessage(fn: () => unknown): string {
+  try {
+    fn();
+  } catch (err) {
+    expect(err).toBeInstanceOf(ConfigError);
+    return (err as Error).message;
+  }
+  throw new Error('ConfigError 가 발생해야 합니다');
+}
+
+describe('공통 스키마', () => {
+  it('DATABASE_URL 만 있으면 기본값이 채워진다', () => {
+    const env = parseCommonEnv(baseCommon);
+    expect(env).toMatchObject({
+      NODE_ENV: 'development',
+      LOG_LEVEL: 'info',
+      DART_DAILY_SOFT_CAP: 10000,
+      POLL_PEAK_DAYS: [1, 2, 3, 4, 5],
+      POLL_PEAK_START: 7 * 60,
+      POLL_PEAK_END: 20 * 60,
+      POLL_PEAK_INTERVAL_MIN: 10,
+      POLL_OFFPEAK_INTERVAL_MIN: 60,
+      POLL_LOOKBACK_DAYS: 7,
+      BACKFILL_DAYS: 90,
+      LLM_PROVIDER: 'none',
+    });
+  });
+
+  it('DATABASE_URL 이 없거나 postgres:// 형식이 아니면 실패한다', () => {
+    expect(() => parseCommonEnv({})).toThrow(ConfigError);
+    expect(() => parseCommonEnv({ DATABASE_URL: 'mysql://x' })).toThrow(ConfigError);
+    expect(() => parseCommonEnv({ DATABASE_URL: '' })).toThrow(ConfigError);
+  });
+
+  it('빈 문자열은 미설정으로 취급해 기본값을 쓴다', () => {
+    const env = parseCommonEnv({ ...baseCommon, LOG_LEVEL: '', POLL_LOOKBACK_DAYS: '  ' });
+    expect(env.LOG_LEVEL).toBe('info');
+    expect(env.POLL_LOOKBACK_DAYS).toBe(7);
+  });
+
+  it('범위를 벗어난 값은 거부한다', () => {
+    expect(() => parseCommonEnv({ ...baseCommon, POLL_LOOKBACK_DAYS: '91' })).toThrow(ConfigError);
+    expect(() => parseCommonEnv({ ...baseCommon, DART_QUOTA_RESET_HOUR_KST: '24' })).toThrow(
+      ConfigError,
+    );
+    expect(() => parseCommonEnv({ ...baseCommon, POLL_PEAK_START: '7:00' })).toThrow(ConfigError);
+    expect(() => parseCommonEnv({ ...baseCommon, POLL_PEAK_DAYS: '5-1' })).toThrow(ConfigError);
+  });
+
+  it('요일 목록과 HH:MM 을 변환한다', () => {
+    const env = parseCommonEnv({
+      ...baseCommon,
+      POLL_PEAK_DAYS: '1,3,5-6',
+      POLL_PEAK_START: '08:30',
+      POLL_PEAK_END: '19:15',
+    });
+    expect(env.POLL_PEAK_DAYS).toEqual([1, 3, 5, 6]);
+    expect(env.POLL_PEAK_START).toBe(8 * 60 + 30);
+    expect(env.POLL_PEAK_END).toBe(19 * 60 + 15);
+  });
+
+  it('DART_VIEWER_URL_TEMPLATE 은 https 와 {rcept_no} 가 필요하다', () => {
+    expect(() =>
+      parseCommonEnv({ ...baseCommon, DART_VIEWER_URL_TEMPLATE: 'http://dart.example/{rcept_no}' }),
+    ).toThrow(ConfigError);
+    expect(() =>
+      parseCommonEnv({ ...baseCommon, DART_VIEWER_URL_TEMPLATE: 'https://dart.example/x' }),
+    ).toThrow(ConfigError);
+  });
+});
+
+describe('웹 스키마: 비밀 키 비포함 (AC27, AC30)', () => {
+  it('웹 스키마 키에는 외부 호출용 비밀이 없다', () => {
+    const keys = Object.keys(webEnvSchema.shape);
+    for (const forbidden of [
+      'OPENDART_API_KEY',
+      'ANTHROPIC_API_KEY',
+      'OPENAI_API_KEY',
+      'SLACK_WEBHOOK_URL',
+    ]) {
+      expect(keys).not.toContain(forbidden);
+    }
+    expect(Object.keys(commonEnvSchema.shape)).not.toContain('OPENDART_API_KEY');
+  });
+
+  it('워커 비밀이 process env 에 있어도 웹 env 결과에는 나타나지 않는다', () => {
+    const env = parseWebEnv({
+      ...baseWeb,
+      OPENDART_API_KEY: DART_KEY,
+      ANTHROPIC_API_KEY: 'sk-ant-example-key-should-not-appear',
+      SLACK_WEBHOOK_URL: 'https://hooks.slack.com/services/EXAMPLE/EXAMPLE/example-webhook',
+    });
+    const json = JSON.stringify(env);
+    expect(json).not.toContain(DART_KEY);
+    expect(json).not.toContain('sk-ant-example-key-should-not-appear');
+    expect(json).not.toContain('hooks.slack.com');
+    expect(env).not.toHaveProperty('OPENDART_API_KEY');
+  });
+
+  it('관리자 계정·해시·세션 비밀이 필수다', () => {
+    expect(() => parseWebEnv(baseCommon)).toThrow(ConfigError);
+    const msg = configErrorMessage(() => parseWebEnv(baseCommon));
+    expect(msg).toContain('ADMIN_USERNAME');
+    expect(msg).toContain('ADMIN_PASSWORD_HASH');
+    expect(msg).toContain('SESSION_SECRET');
+  });
+
+  it('SESSION_SECRET 이 32자 미만이면 거부, ADMIN_PASSWORD_HASH 형식이 아니면 거부', () => {
+    expect(() => parseWebEnv({ ...baseWeb, SESSION_SECRET: 'short' })).toThrow(ConfigError);
+    expect(() => parseWebEnv({ ...baseWeb, ADMIN_PASSWORD_HASH: 'plaintext-password' })).toThrow(
+      ConfigError,
+    );
+  });
+
+  it('테스트용 해시 고정값이 기본 파라미터의 유효한 형식이다', () => {
+    const parsed = parseScryptHash(SCRYPT_HASH);
+    expect(parsed).toMatchObject({ N: 2 ** 17, r: 8, p: 1 });
+    expect(parsed!.salt).toHaveLength(16);
+    expect(parsed!.hash).toHaveLength(64);
+  });
+
+  it('유효한 웹 env 를 파싱한다', () => {
+    const env = parseWebEnv(baseWeb);
+    expect(env.ADMIN_USERNAME).toBe('admin');
+    expect(env.SESSION_TTL_HOURS).toBe(12);
+  });
+});
+
+describe('워커 스키마: 필수 키', () => {
+  it('OPENDART_API_KEY 가 없으면 실패하고 키 이름을 알려준다', () => {
+    const msg = configErrorMessage(() => parseWorkerEnv(baseCommon));
+    expect(msg).toContain('OPENDART_API_KEY');
+  });
+
+  it('OPENDART_API_KEY 는 40자 영숫자여야 한다', () => {
+    for (const bad of ['short', 'x'.repeat(39), 'x'.repeat(41), `${'x'.repeat(39)}!`]) {
+      expect(() => parseWorkerEnv({ ...baseCommon, OPENDART_API_KEY: bad })).toThrow(ConfigError);
+    }
+  });
+
+  it('최소 설정으로 기본값과 함께 파싱한다 (슬랙·LLM 비활성)', () => {
+    const env = parseWorkerEnv(baseWorker);
+    expect(env.OPENDART_API_KEY).toBe(DART_KEY);
+    expect(env.SLACK_WEBHOOK_URL).toBeUndefined();
+    expect(env.LLM_PROVIDER).toBe('none');
+    expect(env.WORKER_TICK_SEC).toBe(30);
+    expect(env.DOCUMENT_NOT_FOUND_RETRY_MIN).toEqual([10, 60, 240]);
+    expect(env.OPENDART_BASE_URL).toBe('https://opendart.fss.or.kr/api');
+  });
+
+  it('작업 보존 기간 기본값은 성공 14일 / 실패 60일', () => {
+    const env = parseWorkerEnv(baseWorker);
+    expect(env.JOB_RETENTION_SUCCEEDED_DAYS).toBe(14);
+    expect(env.JOB_RETENTION_FAILED_DAYS).toBe(60);
+  });
+
+  it('작업 보존 기간은 1~3650 정수만 허용하고 문자열 숫자를 변환한다', () => {
+    const env = parseWorkerEnv({
+      ...baseWorker,
+      JOB_RETENTION_SUCCEEDED_DAYS: '1',
+      JOB_RETENTION_FAILED_DAYS: '3650',
+    });
+    expect(env).toMatchObject({ JOB_RETENTION_SUCCEEDED_DAYS: 1, JOB_RETENTION_FAILED_DAYS: 3650 });
+    for (const key of ['JOB_RETENTION_SUCCEEDED_DAYS', 'JOB_RETENTION_FAILED_DAYS']) {
+      for (const bad of ['0', '-5', '3651', '1.5', 'abc']) {
+        const msg = configErrorMessage(() => parseWorkerEnv({ ...baseWorker, [key]: bad }));
+        expect(msg).toContain(key);
+      }
+    }
+    // 빈 값은 기본값
+    expect(
+      parseWorkerEnv({ ...baseWorker, JOB_RETENTION_FAILED_DAYS: '' }).JOB_RETENTION_FAILED_DAYS,
+    ).toBe(60);
+  });
+
+  it('작업 보존 기간 키는 워커 스키마에만 있다', () => {
+    expect(Object.keys(workerEnvSchema.shape)).toContain('JOB_RETENTION_SUCCEEDED_DAYS');
+    expect(Object.keys(webEnvSchema.shape)).not.toContain('JOB_RETENTION_SUCCEEDED_DAYS');
+    expect(Object.keys(webEnvSchema.shape)).not.toContain('JOB_RETENTION_FAILED_DAYS');
+  });
+
+  it('워커 스키마에는 비밀 키가 존재한다', () => {
+    const keys = Object.keys(workerEnvSchema.shape);
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        'OPENDART_API_KEY',
+        'ANTHROPIC_API_KEY',
+        'OPENAI_API_KEY',
+        'SLACK_WEBHOOK_URL',
+      ]),
+    );
+  });
+
+  it('SLACK_WEBHOOK_URL 은 https 만 허용하고 빈 값은 비활성', () => {
+    expect(() =>
+      parseWorkerEnv({ ...baseWorker, SLACK_WEBHOOK_URL: 'http://hooks.slack.com/x' }),
+    ).toThrow(ConfigError);
+    expect(parseWorkerEnv({ ...baseWorker, SLACK_WEBHOOK_URL: '' }).SLACK_WEBHOOK_URL).toBe(
+      undefined,
+    );
+  });
+
+  it('워커 env 파싱 후 비밀값이 로거 마스킹 대상으로 등록된다', () => {
+    parseWorkerEnv(baseWorker);
+    expect(maskString(`임의 문맥 ${DART_KEY}`)).toBe(`임의 문맥 ${MASK}`);
+  });
+});
+
+describe('LLM 제공자 조건부 필수', () => {
+  it.each([
+    ['anthropic', {}, ['ANTHROPIC_API_KEY']],
+    ['openai', {}, ['OPENAI_API_KEY', 'OPENAI_MODEL']],
+    ['openai', { OPENAI_API_KEY: 'sk-example-openai-key-0000' }, ['OPENAI_MODEL']],
+    ['ollama', {}, ['OLLAMA_MODEL']],
+  ] as const)('LLM_PROVIDER=%s 일 때 누락 키: %j → %j', (provider, extra, missing) => {
+    const msg = configErrorMessage(() =>
+      parseWorkerEnv({ ...baseWorker, LLM_PROVIDER: provider, ...extra }),
+    );
+    for (const key of missing) expect(msg).toContain(key);
+  });
+
+  it('필수 키가 채워지면 각 제공자가 통과한다', () => {
+    expect(
+      parseWorkerEnv({ ...baseWorker, LLM_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'sk-ant-example-key' })
+        .LLM_PROVIDER,
+    ).toBe('anthropic');
+    expect(
+      parseWorkerEnv({
+        ...baseWorker,
+        LLM_PROVIDER: 'openai',
+        OPENAI_API_KEY: 'sk-example-openai-key-0000',
+        OPENAI_MODEL: 'some-model',
+      }).LLM_PROVIDER,
+    ).toBe('openai');
+    expect(
+      parseWorkerEnv({ ...baseWorker, LLM_PROVIDER: 'ollama', OLLAMA_MODEL: 'llama' }).LLM_PROVIDER,
+    ).toBe('ollama');
+  });
+
+  it('제공자가 none 이면 LLM 키가 없어도 통과한다', () => {
+    expect(parseWorkerEnv({ ...baseWorker, LLM_PROVIDER: 'none' }).LLM_PROVIDER).toBe('none');
+  });
+
+  it('알 수 없는 제공자 값은 거부한다', () => {
+    expect(() => parseWorkerEnv({ ...baseWorker, LLM_PROVIDER: 'gpt-x' })).toThrow(ConfigError);
+  });
+
+  it('mock 은 NODE_ENV=test 또는 ALLOW_MOCK_LLM 일 때만 허용한다', () => {
+    const msg = configErrorMessage(() => parseWorkerEnv({ ...baseWorker, LLM_PROVIDER: 'mock' }));
+    expect(msg).toContain('LLM_PROVIDER');
+    expect(
+      parseWorkerEnv({ ...baseWorker, LLM_PROVIDER: 'mock', NODE_ENV: 'test' }).LLM_PROVIDER,
+    ).toBe('mock');
+    expect(
+      parseWorkerEnv({ ...baseWorker, LLM_PROVIDER: 'mock', ALLOW_MOCK_LLM: '1' }).LLM_PROVIDER,
+    ).toBe('mock');
+    // production 에서는 ALLOW_MOCK_LLM 없이 거부
+    expect(() =>
+      parseWorkerEnv({ ...baseWorker, LLM_PROVIDER: 'mock', NODE_ENV: 'production' }),
+    ).toThrow(ConfigError);
+  });
+});
+
+describe('오류 메시지는 키 이름만 담고 값은 담지 않는다 (AC30)', () => {
+  it('잘못된 OPENDART_API_KEY 값이 메시지에 나타나지 않는다', () => {
+    const badKey = 'leaky-invalid-key-value-123';
+    const msg = configErrorMessage(() =>
+      parseWorkerEnv({ ...baseCommon, OPENDART_API_KEY: badKey }),
+    );
+    expect(msg).toContain('OPENDART_API_KEY');
+    expect(msg).not.toContain(badKey);
+  });
+
+  it('잘못된 DATABASE_URL 의 비밀번호가 메시지에 나타나지 않는다', () => {
+    const msg = configErrorMessage(() =>
+      parseWorkerEnv({
+        DATABASE_URL: 'mysql://dart:pw-do-not-leak@host/db',
+        OPENDART_API_KEY: DART_KEY,
+      }),
+    );
+    expect(msg).toContain('DATABASE_URL');
+    expect(msg).not.toContain('pw-do-not-leak');
+  });
+
+  it('잘못된 SESSION_SECRET / ADMIN_PASSWORD_HASH 값이 메시지에 나타나지 않는다', () => {
+    const msg = configErrorMessage(() =>
+      parseWebEnv({
+        ...baseWeb,
+        SESSION_SECRET: 'tiny-secret-value',
+        ADMIN_PASSWORD_HASH: 'plainpw-123',
+      }),
+    );
+    expect(msg).toContain('SESSION_SECRET');
+    expect(msg).toContain('ADMIN_PASSWORD_HASH');
+    expect(msg).not.toContain('tiny-secret-value');
+    expect(msg).not.toContain('plainpw-123');
+  });
+
+  it('잘못된 Slack 웹훅 URL 값이 메시지에 나타나지 않는다', () => {
+    const hook = 'http://hooks.slack.com/services/EXAMPLE/EXAMPLE/example-webhook-secret';
+    const msg = configErrorMessage(() =>
+      parseWorkerEnv({ ...baseWorker, SLACK_WEBHOOK_URL: hook }),
+    );
+    expect(msg).toContain('SLACK_WEBHOOK_URL');
+    expect(msg).not.toContain('example-webhook-secret');
+  });
+});

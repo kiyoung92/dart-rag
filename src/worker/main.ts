@@ -1,0 +1,97 @@
+// 워커 프로세스 진입점.
+// - 작업 실행기(runner)를 레인별로 기동한다 (dart: 동시성 1, side: WORKER_SIDE_CONCURRENCY).
+// - WORKER_TICK_SEC 마다 스케줄러 tick 을 실행한다 (현재: 만료 리스 회수·완료 작업 정리.
+//   M2 에서 폴링/마스터 동기화 등록 추가).
+// - SIGTERM/SIGINT 수신 시 새 작업 클레임을 멈추고 실행 중 작업을 기다린 뒤 DB 풀을 닫고 종료한다.
+
+import os from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { getWorkerEnv } from '../core/config/env';
+import { createRunner, type HandlerRegistry } from '../core/jobs/runner';
+import { systemClock } from '../core/shared/clock';
+import { createLogger } from '../core/shared/logger';
+import { realSleep } from '../core/shared/sleep';
+import { closeDb, getDb } from '../db/client';
+import { tick } from './scheduler';
+
+const SHUTDOWN_GRACE_MS = 25_000;
+
+/** M1~M4 에서 큐별 핸들러가 여기에 등록된다 (src/worker/handlers.ts) */
+const handlers: HandlerRegistry = {};
+
+async function main(): Promise<void> {
+  const env = getWorkerEnv();
+  const logger = createLogger({ level: env.LOG_LEVEL, bindings: { proc: 'worker' } });
+  const clock = systemClock;
+  const db = getDb({
+    // 유휴 커넥션 오류 (로거가 접속 문자열의 비밀번호를 마스킹한다)
+    onError: (err) => logger.warn('db.pool_error', { err }),
+  });
+  const workerId = `${os.hostname()}:${process.pid}:${randomBytes(3).toString('hex')}`;
+
+  const runner = createRunner({
+    db,
+    clock,
+    sleep: realSleep,
+    logger,
+    workerId,
+    handlers,
+    lanes: [
+      { name: 'dart', concurrency: 1 },
+      { name: 'side', concurrency: env.WORKER_SIDE_CONCURRENCY },
+    ],
+  });
+
+  const stopTicks = new AbortController();
+  const tickLoop = (async () => {
+    while (!stopTicks.signal.aborted) {
+      try {
+        await tick({
+          db,
+          clock,
+          logger,
+          jobRetention: {
+            succeededDays: env.JOB_RETENTION_SUCCEEDED_DAYS,
+            failedDays: env.JOB_RETENTION_FAILED_DAYS,
+          },
+        });
+      } catch (err) {
+        logger.error('scheduler.tick_failed', { err });
+      }
+      await realSleep(env.WORKER_TICK_SEC * 1000, stopTicks.signal);
+    }
+  })();
+
+  runner.start();
+  logger.info('worker.started', {
+    workerId,
+    tickSec: env.WORKER_TICK_SEC,
+    llmProvider: env.LLM_PROVIDER,
+  });
+
+  let shuttingDown = false;
+  const shutdown = async (signal: NodeJS.Signals) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info('worker.stopping', { signal });
+    stopTicks.abort();
+    try {
+      await runner.stop(SHUTDOWN_GRACE_MS);
+      await tickLoop;
+      await closeDb();
+      logger.info('worker.stopped');
+      process.exitCode = 0;
+    } catch (err) {
+      logger.error('worker.stop_failed', { err });
+      process.exitCode = 1;
+    }
+  };
+  process.once('SIGTERM', (s) => void shutdown(s));
+  process.once('SIGINT', (s) => void shutdown(s));
+}
+
+main().catch((err: unknown) => {
+  // 기동 실패(설정 오류 등). 메시지는 마스킹되어 출력된다
+  createLogger({ bindings: { proc: 'worker' } }).error('worker.start_failed', { err });
+  process.exit(1);
+});

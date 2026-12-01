@@ -1,0 +1,7 @@
+allowBuilds:
+  esbuild: true
+
+# drizzle-kit 의 전이 의존성(@esbuild-kit/core-utils → esbuild 0.18)이 GHSA-67mh-4wv8-2f99 에 해당하므로
+# 패치된 esbuild 로 고정한다 (개발 전용 의존성).
+overrides:
+  '@esbuild-kit/core-utils>esbuild': ^0.25.12

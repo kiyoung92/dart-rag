@@ -1,0 +1,324 @@
+// 프로세스별 환경 변수 스키마 (zod).
+// - commonEnv: 웹·워커 공통 (비밀값 없음, DATABASE_URL 제외)
+// - webEnv: 웹 프로세스 전용 (관리자 인증 관련)
+// - workerEnv: 워커 전용. OpenDART 인증키, LLM 키, Slack 웹훅은 오직 여기에만 존재한다.
+//   웹 프로세스는 외부 호출을 하지 않으므로 이 값들을 읽을 이유가 없다 (AC27, AC30).
+//
+// 참고: 이 모듈은 워커(Node)와 테스트(Vitest)에서도 로드되므로 'server-only' 를 import 하지 않는다
+// ('server-only' 는 react-server 조건이 없는 일반 Node 에서 import 시 예외를 던진다).
+// 대신 브라우저 번들에 포함되면 즉시 실패하도록 런타임 가드를 둔다.
+// 웹 전용 진입점(src/server/**)에서 'server-only' 를 함께 import 한다.
+
+import { z } from 'zod';
+import { ConfigError } from '../shared/errors';
+import { registerSecret } from '../shared/logger';
+
+if (typeof window !== 'undefined') {
+  throw new Error('env 모듈은 서버에서만 사용할 수 있습니다.');
+}
+
+export type EnvSource = Record<string, string | undefined>;
+
+// ---------------------------------------------------------------------------
+// 공용 파서 헬퍼
+// ---------------------------------------------------------------------------
+
+/** .env 의 빈 문자열을 "미설정"으로 취급 */
+const emptyToUndefined = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
+
+const optionalString = z.preprocess(emptyToUndefined, z.string().optional());
+
+const int = (def: number, min = 0, max = Number.MAX_SAFE_INTEGER) =>
+  z.preprocess(emptyToUndefined, z.coerce.number().int().min(min).max(max).default(def));
+
+const bool = (def: boolean) =>
+  z.preprocess(
+    emptyToUndefined,
+    z
+      .enum(['true', 'false', '1', '0', 'yes', 'no'])
+      .default(def ? 'true' : 'false')
+      .transform((v) => v === 'true' || v === '1' || v === 'yes'),
+  );
+
+const url = (def?: string) => {
+  const base = z.url({ protocol: /^https?$/ });
+  return z.preprocess(emptyToUndefined, def === undefined ? base : base.default(def));
+};
+
+const postgresUrl = z.preprocess(
+  emptyToUndefined,
+  z.string().regex(/^postgres(ql)?:\/\//, 'postgres:// 형식의 접속 문자열이어야 합니다.'),
+);
+
+/** 'HH:MM' → 자정 이후 분 */
+const hhmm = (def: string) =>
+  z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'HH:MM 형식이어야 합니다.')
+      .default(def)
+      .transform((v) => {
+        const [h, m] = v.split(':').map(Number) as [number, number];
+        return h * 60 + m;
+      }),
+  );
+
+/** ISO 요일 목록: '1-5' 또는 '1,3,5' (1=월 … 7=일) */
+const isoWeekdays = (def: string) =>
+  z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .default(def)
+      .transform((v, ctx) => {
+        const days = new Set<number>();
+        for (const part of v.split(',').map((s) => s.trim())) {
+          const range = /^([1-7])-([1-7])$/.exec(part);
+          const single = /^([1-7])$/.exec(part);
+          if (range) {
+            const a = Number(range[1]);
+            const b = Number(range[2]);
+            if (a > b) {
+              ctx.addIssue({ code: 'custom', message: `잘못된 요일 범위: ${part}` });
+              return z.NEVER;
+            }
+            for (let d = a; d <= b; d++) days.add(d);
+          } else if (single) {
+            days.add(Number(single[1]));
+          } else {
+            ctx.addIssue({ code: 'custom', message: `잘못된 요일 표기: ${part}` });
+            return z.NEVER;
+          }
+        }
+        return [...days].sort((x, y) => x - y);
+      }),
+  );
+
+/** '10,60,240' → [10, 60, 240] */
+const intList = (def: string) =>
+  z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .regex(/^\d+(\s*,\s*\d+)*$/, '쉼표로 구분된 정수 목록이어야 합니다.')
+      .default(def)
+      .transform((v) => v.split(',').map((s) => Number(s.trim()))),
+  );
+
+// ---------------------------------------------------------------------------
+// 스키마
+// ---------------------------------------------------------------------------
+
+export const LLM_PROVIDERS = ['none', 'ollama', 'anthropic', 'openai', 'mock'] as const;
+export type LlmProviderName = (typeof LLM_PROVIDERS)[number];
+
+/** 웹·워커 공통 (비밀값이 아닌 운영 파라미터 포함; 상태 화면 표시에 필요) */
+export const commonEnvSchema = z.object({
+  NODE_ENV: z.preprocess(
+    emptyToUndefined,
+    z.enum(['development', 'test', 'production']).default('development'),
+  ),
+  DATABASE_URL: postgresUrl,
+  APP_BASE_URL: url('http://localhost:3000'),
+  DART_VIEWER_URL_TEMPLATE: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .default('https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}')
+      .refine((v) => v.includes('{rcept_no}') && /^https:\/\//.test(v), {
+        message: 'https URL 이며 {rcept_no} 자리표시자를 포함해야 합니다.',
+      }),
+  ),
+  LOG_LEVEL: z.preprocess(
+    emptyToUndefined,
+    z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+  ),
+
+  // 상태 화면·배너 계산에 필요한 비밀이 아닌 운영 파라미터
+  DART_DAILY_SOFT_CAP: int(10000, 1),
+  DART_QUOTA_RESET_HOUR_KST: int(0, 0, 23),
+  POLL_PEAK_DAYS: isoWeekdays('1-5'),
+  POLL_PEAK_START: hhmm('07:00'),
+  POLL_PEAK_END: hhmm('20:00'),
+  POLL_PEAK_INTERVAL_MIN: int(10, 1, 24 * 60),
+  POLL_OFFPEAK_INTERVAL_MIN: int(60, 1, 24 * 60),
+  POLL_LOOKBACK_DAYS: int(7, 1, 90),
+  BACKFILL_DAYS: int(90, 1, 365),
+  MASTER_SYNC_INTERVAL_DAYS: int(7, 1, 365),
+  LLM_PROVIDER: z.preprocess(emptyToUndefined, z.enum(LLM_PROVIDERS).default('none')),
+  LLM_DAILY_CAP: int(50, 0),
+  ALLOW_MOCK_LLM: bool(false),
+});
+
+/** 웹 프로세스 전용 */
+export const webEnvSchema = commonEnvSchema.extend({
+  ADMIN_USERNAME: z.preprocess(emptyToUndefined, z.string().min(1).max(64)),
+  // scripts/hash-password.ts 출력 형식: scrypt:N:r:p:salt(base64url):hash(base64url)
+  ADMIN_PASSWORD_HASH: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .regex(
+        /^scrypt:\d+:\d+:\d+:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/,
+        '`pnpm hash-password` 로 생성한 값이어야 합니다.',
+      ),
+  ),
+  SESSION_SECRET: z.preprocess(emptyToUndefined, z.string().min(32, '32자 이상이어야 합니다.')),
+  SESSION_TTL_HOURS: int(12, 1, 24 * 30),
+});
+
+/** 워커 프로세스 전용 (외부 호출에 필요한 모든 비밀값) */
+export const workerEnvSchema = commonEnvSchema
+  .extend({
+    // OpenDART
+    OPENDART_API_KEY: z.preprocess(
+      emptyToUndefined,
+      z.string().regex(/^[A-Za-z0-9]{40}$/, 'OpenDART 인증키는 40자 영숫자여야 합니다.'),
+    ),
+    OPENDART_BASE_URL: url('https://opendart.fss.or.kr/api'),
+    DART_HTTP_TIMEOUT_MS: int(15000, 1000),
+    DART_MAX_RETRIES: int(3, 0, 10),
+    DART_RETRY_BASE_MS: int(1000, 0),
+    LIST_PAGE_COUNT: int(100, 1, 100),
+
+    // 원문
+    DOCUMENT_NOT_FOUND_RETRY_MIN: intList('10,60,240'),
+    DOCUMENT_MAX_ZIP_MB: int(50, 1, 500),
+
+    // Slack (비어 있으면 비활성)
+    SLACK_WEBHOOK_URL: z.preprocess(emptyToUndefined, z.url({ protocol: /^https$/ }).optional()),
+    SLACK_MAX_RETRIES: int(3, 0, 10),
+
+    // LLM 공통
+    LLM_MAX_INPUT_CHARS: int(30000, 1000),
+    LLM_MAX_OUTPUT_TOKENS: int(2000, 100),
+    LLM_TIMEOUT_MS: int(120000, 1000),
+
+    // Anthropic
+    ANTHROPIC_API_KEY: optionalString,
+    ANTHROPIC_MODEL: z.preprocess(emptyToUndefined, z.string().default('claude-opus-5-5')),
+    ANTHROPIC_EFFORT: z.preprocess(
+      emptyToUndefined,
+      z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('medium'),
+    ),
+    ANTHROPIC_SERVER_FALLBACKS: bool(true),
+
+    // OpenAI
+    OPENAI_API_KEY: optionalString,
+    OPENAI_MODEL: optionalString,
+
+    // Ollama
+    OLLAMA_BASE_URL: url('http://localhost:11434'),
+    OLLAMA_MODEL: optionalString,
+    OLLAMA_NUM_CTX: int(32768, 2048),
+
+    // 워커 런타임
+    WORKER_TICK_SEC: int(30, 1, 3600),
+    WORKER_SIDE_CONCURRENCY: int(2, 1, 16),
+    // 완료 작업(jobs) 보존 일수. 스케줄러 tick 이 기간이 지난 행을 배치 삭제한다
+    JOB_RETENTION_SUCCEEDED_DAYS: int(14, 1, 3650),
+    JOB_RETENTION_FAILED_DAYS: int(60, 1, 3650),
+  })
+  .superRefine((env, ctx) => {
+    const need = (key: string, message: string) =>
+      ctx.addIssue({ code: 'custom', path: [key], message });
+    switch (env.LLM_PROVIDER) {
+      case 'anthropic':
+        if (!env.ANTHROPIC_API_KEY)
+          need('ANTHROPIC_API_KEY', 'LLM_PROVIDER=anthropic 이면 필수입니다.');
+        break;
+      case 'openai':
+        if (!env.OPENAI_API_KEY) need('OPENAI_API_KEY', 'LLM_PROVIDER=openai 이면 필수입니다.');
+        if (!env.OPENAI_MODEL) need('OPENAI_MODEL', 'LLM_PROVIDER=openai 이면 필수입니다.');
+        break;
+      case 'ollama':
+        if (!env.OLLAMA_MODEL) need('OLLAMA_MODEL', 'LLM_PROVIDER=ollama 이면 필수입니다.');
+        break;
+      case 'mock':
+        if (env.NODE_ENV !== 'test' && !env.ALLOW_MOCK_LLM) {
+          need('LLM_PROVIDER', 'mock 은 NODE_ENV=test 또는 ALLOW_MOCK_LLM=1 일 때만 허용됩니다.');
+        }
+        break;
+      default:
+        break;
+    }
+  });
+
+export type CommonEnv = z.infer<typeof commonEnvSchema>;
+export type WebEnv = z.infer<typeof webEnvSchema>;
+export type WorkerEnv = z.infer<typeof workerEnvSchema>;
+
+// ---------------------------------------------------------------------------
+// 파싱 (지연 + 캐시)
+// ---------------------------------------------------------------------------
+
+/** 검증 오류를 키 이름과 사유만으로 요약한다 (값은 절대 포함하지 않음) */
+function formatIssues(error: z.ZodError): string {
+  return error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ');
+}
+
+function parseWith<T extends z.ZodType>(schema: T, source: EnvSource, label: string): z.infer<T> {
+  const result = schema.safeParse(source);
+  if (!result.success) {
+    throw new ConfigError(`${label} 환경 변수가 올바르지 않습니다 — ${formatIssues(result.error)}`);
+  }
+  return result.data;
+}
+
+/** 파싱된 env 에서 비밀값을 로거 마스킹 대상으로 등록 */
+function registerEnvSecrets(env: Record<string, unknown>): void {
+  for (const key of [
+    'OPENDART_API_KEY',
+    'ANTHROPIC_API_KEY',
+    'OPENAI_API_KEY',
+    'SLACK_WEBHOOK_URL',
+    'SESSION_SECRET',
+    'ADMIN_PASSWORD_HASH',
+  ]) {
+    const v = env[key];
+    if (typeof v === 'string') registerSecret(v);
+  }
+}
+
+export function parseCommonEnv(source: EnvSource = process.env): CommonEnv {
+  return parseWith(commonEnvSchema, source, '공통');
+}
+
+export function parseWebEnv(source: EnvSource = process.env): WebEnv {
+  const env = parseWith(webEnvSchema, source, '웹');
+  registerEnvSecrets(env);
+  return env;
+}
+
+export function parseWorkerEnv(source: EnvSource = process.env): WorkerEnv {
+  const env = parseWith(workerEnvSchema, source, '워커');
+  registerEnvSecrets(env);
+  return env;
+}
+
+let commonCache: CommonEnv | undefined;
+let webCache: WebEnv | undefined;
+let workerCache: WorkerEnv | undefined;
+
+/** process.env 기반 공통 env (최초 호출 시 1회 파싱) */
+export function getCommonEnv(): CommonEnv {
+  return (commonCache ??= parseCommonEnv());
+}
+
+/** process.env 기반 웹 env (최초 호출 시 1회 파싱) */
+export function getWebEnv(): WebEnv {
+  return (webCache ??= parseWebEnv());
+}
+
+/** process.env 기반 워커 env (최초 호출 시 1회 파싱) */
+export function getWorkerEnv(): WorkerEnv {
+  return (workerCache ??= parseWorkerEnv());
+}
+
+/** 테스트 전용: 캐시 초기화 */
+export function resetEnvCache(): void {
+  commonCache = undefined;
+  webCache = undefined;
+  workerCache = undefined;
+}
