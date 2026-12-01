@@ -190,3 +190,75 @@
 - 선택 이유: 호출량 절감, 폴백이 불필요함이 확인됨.
 - 영향: 기능 기록의 G5 위험 항목 폐기. 보고자는 `flr_nm`으로 표시.
 
+
+## ADR-019: M1 스키마 구현 편차 (계획 대비)
+
+- 날짜: 2026-12-02
+- 상태: 유효
+- 배경: M1에서 `drizzle/0002_phase1_schema.sql`(20개 테이블)을 구현하며 승인된 계획과 다르게 확정한 항목이 생겼다. 0002는 미커밋 상태에서 리뷰 수정 반영을 위해 제자리 재생성했다(0000/0001은 그대로).
+- 결정:
+  - `workspace_member` 체크는 `effective_to >= effective_from`(계획은 `>`). 같은 시각에 추가 후 제거되는 경우(동일 트랜잭션 시각)를 허용하기 위함.
+  - 우리 회사 부분 유니크는 `(role) WHERE role='our' AND effective_to IS NULL`(계획은 `((true))` 식). Drizzle이 식 인덱스를 표현하기 어렵고 동일한 효과를 낸다.
+  - `alert_unread_idx`는 `(created_at DESC) WHERE read_at IS NULL`(계획은 `(read_at) WHERE read_at IS NULL`). 미읽음 목록 정렬에 직접 쓰인다.
+  - `filing.corp_code`에는 FK를 두지 않는다. 마스터에서 사라진 회사의 공시도 보존하고 마스터 동기화 순서에 의존하지 않기 위함. 피드 쿼리는 `corp`에 LEFT JOIN하거나 `filing.corp_name`을 사용한다.
+  - `api_call_ledger.purpose`는 DB CHECK 없이 코드(TS 유니온)에서 검증한다. ADR-010에 따라 이후 Phase가 용도를 추가해도 마이그레이션이 필요 없게 한다. `llm_call.purpose`도 닫힌 enum CHECK를 두지 않는다.
+  - `filing.stock_code`는 `char(6)` nullable이며 `corp`와 동일한 CHECK(`^[0-9A-Z]{6}$`)를 가진다. `filing.corp_cls`는 `Y/K/N/E` CHECK. M2 수집은 빈 문자열/공백 `stock_code`를 NULL로 정규화해야 한다.
+  - `corp.last_seen_at`의 의미는 "마지막으로 변경된 시각"이다(마스터 동기화가 `IS DISTINCT FROM`으로 변경된 행만 갱신하므로 "마지막으로 본 시각"이 아니다).
+  - 추가 인덱스: `login_attempt_failed_time_idx`(`attempted_at` WHERE `success=false`), `filing_first_seen_poll_run_idx`(`first_seen_poll_run_id`).
+- 검토한 대안: 계획대로 구현(위 항목 각각의 구현 난이도/운영 부작용 때문에 기각), `purpose` 닫힌 CHECK(후속 Phase에서 contract 마이그레이션 필요).
+- 선택 이유: 구현 가능성, 후속 Phase 확장 비용 최소화(ADR-010), 리뷰(DB) 지적 반영.
+- 영향: [데이터 모델](DATA_MODEL.md)에 구현 기준으로 기록. M2는 `corp_cls` 업서트와 `stock_code` 정규화를 구현해야 한다. "t 시점에 활성" 쿼리는 반개구간(`effective_from <= t AND (effective_to IS NULL OR t < effective_to)`)을 사용한다.
+
+## ADR-020: llm_call 상태 집합과 M4 기록 규약
+
+- 날짜: 2026-12-02
+- 상태: 유효
+- 배경: `llm_call`에 CHECK를 추가해야 했다(DB 리뷰).
+- 결정: `status IN ('pending','succeeded','failed')`, 그리고 `purpose <> 'filing_summary' OR rcept_no IS NOT NULL`. M4 규약: 제공자 호출 전에 `pending` 행을 먼저 삽입(rcept_no 부분 유니크로 호출 ≤1 강제, AC22), 응답이 도착하면 출력 검증 실패와 무관하게 `succeeded`, 전송 오류(transport error)이면 `failed`로 갱신.
+- 검토한 대안: 호출 후 삽입(유니크 보장 불가), 검증 실패를 `failed`로 기록(비용 발생 호출과 실패 구분 불가).
+- 선택 이유: 호출 비용 계상과 일일 상한(AC22) 정확성.
+- 영향: M4 `summary.generate` 구현이 이 순서를 지켜야 한다. 재생성 시 `citation`은 FK가 없으므로(제네릭 `owner_type/owner_id`) 명시적으로 삭제해야 한다.
+
+## ADR-021: 세션 토큰 해시는 HMAC(SESSION_SECRET)
+
+- 날짜: 2026-12-02
+- 상태: 유효 (ADR-012 보완)
+- 배경: 이전 설계는 DB에 `sha256(token)`만 저장. DB만 유출돼도 해시 오라클/사전 공격 여지를 줄이고자 키 있는 해시를 채택.
+- 결정: `admin_session.token_hash = HMAC-SHA256(SESSION_SECRET, token)`(hex 64자). 토큰은 32바이트 랜덤. 로거는 세션 토큰 계열 키(복수형/접두 포함)를 마스킹한다.
+- 검토한 대안: 단순 sha256.
+- 선택 이유: 토큰이 고엔트로피라 실질 차이는 작지만 비용이 거의 없고 DB 단독 유출 시 검증 불가.
+- 영향: `SESSION_SECRET`을 교체하면 모든 세션이 무효화된다(로그인 필요). 로그인 시도의 IP 해시도 같은 비밀로 해시한다.
+
+## ADR-022: DART halt 기간
+
+- 날짜: 2026-12-02
+- 상태: 유효
+- 배경: 계획은 `800` 유지보수 halt를 "다음 폴링 슬롯까지"로 모호하게 두었다.
+- 결정: `020`(호출 한도 초과) halt는 다음 KST `DART_QUOTA_RESET_HOUR_KST`:00 + 5분까지(`now` 이후 처음 도래하는 시각). `800`(유지보수) halt는 10분. `010/011/012/901`은 `config_error`(만료 없음, 키 지문이 바뀌면 워커 시작 시 해제). `clearExpiredDartHalt`는 만료 시각이 있는 halt만 조건부 DELETE 한 문장으로 정리한다(`config_error`는 대상 아님).
+- 검토한 대안: 800을 폴링 슬롯 경계까지 유지(슬롯이 60분이면 과도하게 길다).
+- 선택 이유: 유지보수는 보통 짧고, 재시도해도 비용이 작다.
+- 영향: M2는 `clearExpiredDartHalt`를 스케줄러 tick에 연결해야 한다(M1에서는 함수만 구현).
+
+## ADR-023: 로그인 throttle과 TRUSTED_PROXY_HOPS
+
+- 날짜: 2026-12-02
+- 상태: 유효 (ADR-012 보완)
+- 배경: `X-Forwarded-For`의 첫 항목을 신뢰하면 공격자가 임의 값으로 IP별 제한을 우회/오염시킬 수 있다(보안 리뷰 MEDIUM).
+- 결정: 웹 env `TRUSTED_PROXY_HOPS`(정수 ≥0, 기본 0).
+  - 0: `X-Forwarded-For`/`X-Real-IP`를 무시하고 상수 키 `direct`를 사용. IP별 제한 없이 전역 15분 100회 실패 상한만 적용.
+  - N≥1: XFF를 `,`로 나눠 trim한 뒤 오른쪽에서 N번째 항목을 사용(`net.isIP` 검증, 실패 시 `unknown`). IP 해시당 15분 5회 실패 제한 + 전역 100회/15분.
+  - 응답 429 `too_many_attempts` + `Retry-After`. 로그 `auth.login_throttled`에 `scope: 'ip' | 'global'` 기록.
+  - 비상 해제: `pnpm auth:clear-throttle [--all]`(`scripts/clear-login-throttle.ts`). 워커 tick이 만료된 세션과 24시간 지난 로그인 시도를 삭제한다.
+- 검토한 대안: 항상 XFF 신뢰(우회 가능), 항상 소켓 IP 사용(Next에서 신뢰성 있게 얻기 어려움), CAPTCHA/MFA(범위 밖).
+- 선택 이유: 로컬 우선 환경에서는 프록시가 없으므로 안전한 기본값이 필요. `pnpm start`는 `127.0.0.1`에만 바인딩한다(`next start -H 127.0.0.1`).
+- 영향/트레이드오프: 로그인 엔드포인트에 접근 가능한 공격자가 전역 상한(100회/15분)을 소진시켜 정상 관리자를 잠글 수 있다(DoS). 로컬 우선에서는 허용하고 break-glass 스크립트로 완화한다. **공개 노출 전에 IP 허용 목록 또는 MFA를 추가해야 한다.**
+
+## ADR-024: 변경 요청 CSRF 헤더와 scrypt 검증 동시성 상한
+
+- 날짜: 2026-12-02
+- 상태: 유효 (ADR-012 보완)
+- 배경: `Origin`/`Sec-Fetch-Site` 검사만으로는 브라우저가 아닌 클라이언트/구형 브라우저 경로에 방어가 얇다(보안 리뷰 LOW). scrypt 검증은 1회당 약 128 MiB를 쓴다.
+- 결정: GET/HEAD가 아닌 모든 관리자 변경 라우트와 로그인/로그아웃은 `X-Requested-With: fetch` 헤더가 필수(없거나 교차 출처면 403 `forbidden`). 프론트 `api-client`가 모든 요청에 자동 첨부. scrypt 검증은 동시 2건으로 제한하고 초과 시 503 `server_busy`(`Retry-After: 5`).
+- 검토한 대안: CSRF 토큰(상태 관리 필요), 대기 큐(메모리 상승).
+- 선택 이유: 커스텀 헤더는 CORS 사전 요청이 필요하고 이 앱은 CORS를 허용하지 않는다. 단일 관리자 로컬 환경에서 동시성 상한은 충분하다.
+- 영향: curl 등은 `-H 'X-Requested-With: fetch'`를 붙여야 한다(README에 기록). 부팅 시 `src/instrumentation.ts`가 웹 env(`ADMIN_PASSWORD_HASH` 형식 포함)를 검증하고 실패하면 값을 출력하지 않고 `process.exit(1)`로 종료한다. `src/proxy.ts`는 요청별 nonce CSP를 적용하고 `APP_BASE_URL`이 https이면 `Strict-Transport-Security: max-age=31536000`을 추가한다.

@@ -1,0 +1,399 @@
+// OpenDART HTTP 클라이언트 (워커 전용).
+// - fetch·시계·sleep 을 주입받는다 (테스트는 가짜 fetch 사용, 실제 네트워크 호출 없음).
+// - HTTP 시도마다: 가드(halt + 소프트 상한) → 요청 → 원장 1행 기록 → status 해석.
+// - 020/800/010/011/012/901 은 system_state 에 halt 를 기록하고 즉시 중단한다 (재시도 없음).
+// - 네트워크 오류/타임아웃/HTTP 5xx/900 은 DART_MAX_RETRIES 까지 지수 백오프로 재시도한다.
+// - 인증키는 URL 쿼리(crtfc_key)에만 쓰이고, 로그·오류 메시지·원장에는 남지 않는다 (AC30).
+// - ZIP 이 아닌 응답은 JSON 또는 XML(<result><status>) 상태 응답으로 해석한다 (document.xml 오류는 XML).
+
+import { z } from 'zod';
+import type { DbOrTx } from '../../db/client';
+import type { Clock } from '../shared/clock';
+import { registerSecret, type Logger } from '../shared/logger';
+import type { Sleep } from '../shared/sleep';
+import { assertDartCallAllowed, rateLimitHaltUntil, setDartHalt } from './guard';
+import { recordDartCall } from './ledger';
+import { keyFingerprint, maskDartUrl, safeDartMessage } from './mask';
+import { withRetry } from './retry';
+import { classifyDartStatus } from './status-codes';
+import {
+  DartAbortedError,
+  DartApiStatusError,
+  DartError,
+  DartHttpError,
+  DartInvalidResponseError,
+  DartNetworkError,
+  DartNotFoundError,
+  type DartCallContext,
+  type DartEndpoint,
+  type DartListItem,
+  type DartListResponse,
+  type DartRawResult,
+  type ListFilingsParams,
+} from './types';
+
+export interface OpenDartClientOptions {
+  db: DbOrTx;
+  fetch: typeof fetch;
+  clock: Clock;
+  sleep: Sleep;
+  logger: Logger;
+  apiKey: string;
+  baseUrl: string;
+  timeoutMs: number;
+  maxRetries: number;
+  retryBaseMs: number;
+  softCap: number;
+  quotaResetHourKst: number;
+  /** 800(점검) halt 지속 시간. 기본 10분 (다음 폴링 슬롯 즈음 재확인) */
+  maintenanceHaltMs?: number;
+  /** 재시도 지터 난수 (테스트 고정용) */
+  random?: () => number;
+  /** 소요 시간 측정용 단조 시계 (ms). 기본 performance.now */
+  monotonicNow?: () => number;
+}
+
+export interface OpenDartClient {
+  /** 키 지문 (sha256 앞 8 hex) */
+  readonly keyFingerprint: string;
+  /** 공시 목록. 013(데이터 없음)은 빈 목록으로 반환 (AC13) */
+  listFilings(params: ListFilingsParams, ctx: DartCallContext): Promise<DartListResponse>;
+  /** 회사 고유번호 ZIP (corpCode.xml) */
+  downloadCorpCode(ctx?: Partial<DartCallContext>): Promise<Uint8Array>;
+  /** 공시 원문 ZIP. 014/013 은 DartNotFoundError */
+  downloadDocument(rceptNo: string, ctx: DartCallContext): Promise<Uint8Array>;
+  /** 저수준 요청 (재시도·가드·원장 포함). 000/013 상태와 ZIP 만 반환한다 */
+  request(
+    endpoint: DartEndpoint,
+    params: Record<string, string>,
+    ctx: DartCallContext,
+  ): Promise<DartRawResult>;
+}
+
+const DEFAULT_MAINTENANCE_HALT_MS = 10 * 60 * 1000;
+
+const CONFIG_ERROR_MESSAGE = 'OpenDART 인증키 설정 오류 — 관리자 확인 필요';
+
+/** ZIP 로컬 파일 헤더 매직 (PK\x03\x04) */
+export function isZipBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 4 &&
+    bytes[0] === 0x50 &&
+    bytes[1] === 0x4b &&
+    bytes[2] === 0x03 &&
+    bytes[3] === 0x04
+  );
+}
+
+const XML_STATUS_RE = /<status>\s*([0-9]{3})\s*<\/status>/i;
+const XML_MESSAGE_RE = /<message>([\s\S]*?)<\/message>/i;
+
+/** ZIP 이 아닌 응답 본문에서 status/message 를 읽는다 (JSON 우선, 실패 시 XML). 못 읽으면 null */
+export function parseDartStatusBody(
+  bytes: Uint8Array,
+): { status: string; message: string; json: unknown } | null {
+  const text = new TextDecoder('utf-8').decode(bytes).replace(/^﻿/, '').trim();
+  if (text.startsWith('{')) {
+    try {
+      const json = JSON.parse(text) as Record<string, unknown>;
+      const status = json.status;
+      if (typeof status === 'string' && /^[0-9]{3}$/.test(status)) {
+        return { status, message: safeDartMessage(json.message), json };
+      }
+    } catch {
+      // JSON 이 아니면 XML 로 시도
+    }
+  }
+  const sm = XML_STATUS_RE.exec(text);
+  if (sm) {
+    const mm = XML_MESSAGE_RE.exec(text);
+    return { status: sm[1]!, message: safeDartMessage(mm?.[1] ?? ''), json: null };
+  }
+  return null;
+}
+
+// list.json 응답 검증 (숫자 필드는 문자열/숫자 모두 허용)
+const numeric = z.union([z.number(), z.string().regex(/^\d+$/)]).transform((v) => Number(v));
+const listItemSchema = z
+  .object({
+    corp_code: z.string(),
+    corp_name: z.string(),
+    stock_code: z.string().default(''),
+    corp_cls: z.string().default(''),
+    report_nm: z.string(),
+    rcept_no: z.string(),
+    flr_nm: z.string().default(''),
+    rcept_dt: z.string(),
+    rm: z.string().default(''),
+  })
+  .passthrough();
+const listResponseSchema = z.object({
+  status: z.string(),
+  message: z.string().optional().default(''),
+  page_no: numeric.optional().default(1),
+  page_count: numeric.optional().default(0),
+  total_count: numeric.optional().default(0),
+  total_page: numeric.optional().default(0),
+  list: z.array(listItemSchema).optional().default([]),
+});
+
+function isTimeoutError(err: unknown): boolean {
+  return err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+}
+
+export function createOpenDartClient(options: OpenDartClientOptions): OpenDartClient {
+  const {
+    db,
+    clock,
+    sleep,
+    logger,
+    apiKey,
+    timeoutMs,
+    maxRetries,
+    retryBaseMs,
+    softCap,
+    quotaResetHourKst,
+  } = options;
+  const maintenanceHaltMs = options.maintenanceHaltMs ?? DEFAULT_MAINTENANCE_HALT_MS;
+  const monotonicNow = options.monotonicNow ?? (() => performance.now());
+  const baseUrl = options.baseUrl.replace(/\/+$/, '');
+  const fingerprint = keyFingerprint(apiKey);
+  // 어떤 경로로든 로그에 키가 섞이면 가려지도록 등록
+  registerSecret(apiKey);
+
+  const buildUrl = (endpoint: DartEndpoint, params: Record<string, string>): string => {
+    const url = new URL(`${baseUrl}/${endpoint}`);
+    url.searchParams.set('crtfc_key', apiKey);
+    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+    return url.toString();
+  };
+
+  /** HTTP 시도 1회 (가드 → 요청 → 원장 → 해석) */
+  const attemptOnce = async (
+    endpoint: DartEndpoint,
+    params: Record<string, string>,
+    ctx: DartCallContext,
+  ): Promise<DartRawResult> => {
+    if (ctx.signal?.aborted) throw new DartAbortedError();
+    await assertDartCallAllowed(db, { now: clock.now(), purpose: ctx.purpose, softCap });
+
+    const calledAt = clock.now();
+    const t0 = monotonicNow();
+    let httpStatus: number | null = null;
+    let dartStatus: string | null = null;
+    let errorClass: string | null = null;
+    let result: DartRawResult | undefined;
+    let failure: DartError | undefined;
+
+    try {
+      const timeoutSignal = AbortSignal.timeout(timeoutMs);
+      const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeoutSignal]) : timeoutSignal;
+      let res: Response;
+      try {
+        res = await options.fetch(buildUrl(endpoint, params), {
+          method: 'GET',
+          signal,
+          headers: { accept: 'application/json, application/xml, application/zip, */*' },
+        });
+      } catch (err) {
+        if (ctx.signal?.aborted) throw new DartAbortedError();
+        throw new DartNetworkError(isTimeoutError(err), { cause: err });
+      }
+      httpStatus = res.status;
+      let bytes: Uint8Array;
+      try {
+        bytes = new Uint8Array(await res.arrayBuffer());
+      } catch (err) {
+        if (ctx.signal?.aborted) throw new DartAbortedError();
+        throw new DartNetworkError(isTimeoutError(err), { cause: err });
+      }
+      if (res.status >= 400) throw new DartHttpError(res.status);
+
+      if (isZipBytes(bytes)) {
+        result = { kind: 'zip', bytes, httpStatus: res.status };
+      } else {
+        const parsed = parseDartStatusBody(bytes);
+        if (!parsed) throw new DartInvalidResponseError('OpenDART 응답 형식을 해석할 수 없습니다.');
+        dartStatus = parsed.status;
+        result = {
+          kind: 'status',
+          httpStatus: res.status,
+          dartStatus: parsed.status,
+          dartMessage: parsed.message,
+          json: parsed.json,
+        };
+      }
+    } catch (err) {
+      failure =
+        err instanceof DartError
+          ? err
+          : new DartInvalidResponseError('OpenDART 응답 처리 중 오류가 발생했습니다.');
+      errorClass = failure.errorClass;
+    }
+
+    // status 코드 해석 (원장 errorClass 에도 반영)
+    if (result?.kind === 'status') {
+      const kind = classifyDartStatus(result.dartStatus);
+      if (kind !== 'ok' && kind !== 'no_data') errorClass = `dart_${result.dartStatus}`;
+    }
+
+    await recordDartCall(db, {
+      calledAt,
+      endpoint,
+      purpose: ctx.purpose,
+      corpCode: ctx.corpCode ?? null,
+      rceptNo: ctx.rceptNo ?? null,
+      httpStatus,
+      dartStatus,
+      durationMs: monotonicNow() - t0,
+      errorClass,
+    });
+
+    if (failure) throw failure;
+    if (!result) throw new DartInvalidResponseError('OpenDART 응답이 비어 있습니다.');
+    if (result.kind === 'zip') return result;
+
+    const { dartStatus: code, dartMessage } = result;
+    const kind = classifyDartStatus(code);
+    const now = clock.now();
+    switch (kind) {
+      case 'ok':
+      case 'no_data':
+        return result;
+      case 'not_found':
+        throw new DartNotFoundError(code, dartMessage);
+      case 'rate_limited': {
+        const until = rateLimitHaltUntil(now, quotaResetHourKst);
+        await setDartHalt(db, {
+          reason: 'rate_limited',
+          until,
+          dartStatus: code,
+          dartMessage,
+          keyFingerprint: fingerprint,
+          now,
+        });
+        logger.warn('opendart.halt', { reason: 'rate_limited', dartStatus: code, until });
+        throw new DartApiStatusError(code, dartMessage, false);
+      }
+      case 'maintenance': {
+        const until = new Date(now.getTime() + maintenanceHaltMs);
+        await setDartHalt(db, {
+          reason: 'maintenance',
+          until,
+          dartStatus: code,
+          dartMessage,
+          keyFingerprint: fingerprint,
+          now,
+        });
+        logger.warn('opendart.halt', { reason: 'maintenance', dartStatus: code, until });
+        throw new DartApiStatusError(code, dartMessage, false);
+      }
+      case 'config_error': {
+        await setDartHalt(db, {
+          reason: 'config_error',
+          until: null,
+          dartStatus: code,
+          // 상태 화면에 표시되는 문구. OpenDART 메시지는 마스킹 후 별도로 보존한다
+          dartMessage: dartMessage || CONFIG_ERROR_MESSAGE,
+          keyFingerprint: fingerprint,
+          now,
+        });
+        logger.error('opendart.halt', { reason: 'config_error', dartStatus: code });
+        throw new DartApiStatusError(code, dartMessage, false);
+      }
+      case 'retryable':
+        throw new DartApiStatusError(code, dartMessage, true);
+      case 'request_error':
+      default:
+        throw new DartApiStatusError(code, dartMessage, false);
+    }
+  };
+
+  const request: OpenDartClient['request'] = (endpoint, params, ctx) =>
+    withRetry(
+      () => attemptOnce(endpoint, params, ctx),
+      (err) => err instanceof DartError && err.retryable,
+      {
+        maxRetries,
+        baseMs: retryBaseMs,
+        sleep,
+        random: options.random,
+        signal: ctx.signal,
+        onRetry: ({ attempt, delayMs, error }) =>
+          logger.warn('opendart.retry', {
+            endpoint,
+            purpose: ctx.purpose,
+            corpCode: ctx.corpCode ?? undefined,
+            attempt,
+            delayMs,
+            errorClass: error instanceof DartError ? error.errorClass : 'unknown',
+          }),
+      },
+    );
+
+  return {
+    keyFingerprint: fingerprint,
+    request,
+
+    async listFilings(params, ctx) {
+      const query: Record<string, string> = {
+        corp_code: params.corpCode,
+        bgn_de: params.bgnDe,
+        end_de: params.endDe,
+        page_no: String(params.pageNo),
+        page_count: String(params.pageCount),
+      };
+      if (params.pblntfTy) query.pblntf_ty = params.pblntfTy;
+      const raw = await request('list.json', query, { ...ctx, corpCode: params.corpCode });
+      if (raw.kind !== 'status') {
+        throw new DartInvalidResponseError('list.json 응답이 JSON 이 아닙니다.');
+      }
+      if (raw.dartStatus === '013') {
+        return {
+          status: '013',
+          message: raw.dartMessage,
+          pageNo: params.pageNo,
+          pageCount: params.pageCount,
+          totalCount: 0,
+          totalPage: 0,
+          list: [],
+        };
+      }
+      const parsed = listResponseSchema.safeParse(raw.json);
+      if (!parsed.success) {
+        throw new DartInvalidResponseError('list.json 응답 형식이 올바르지 않습니다.');
+      }
+      const d = parsed.data;
+      return {
+        status: d.status,
+        message: safeDartMessage(d.message),
+        pageNo: d.page_no,
+        pageCount: d.page_count,
+        totalCount: d.total_count,
+        totalPage: d.total_page,
+        list: d.list as DartListItem[],
+      };
+    },
+
+    async downloadCorpCode(ctx) {
+      const raw = await request('corpCode.xml', {}, { purpose: 'master', ...ctx });
+      if (raw.kind !== 'zip') {
+        throw new DartInvalidResponseError('corpCode.xml 응답이 ZIP 이 아닙니다.');
+      }
+      return raw.bytes;
+    },
+
+    async downloadDocument(rceptNo, ctx) {
+      const raw = await request('document.xml', { rcept_no: rceptNo }, { ...ctx, rceptNo });
+      if (raw.kind === 'zip') return raw.bytes;
+      // 문서 조회의 013 은 접수번호 오류 (스파이크 S3) → 원문 없음으로 취급
+      if (raw.dartStatus === '013') throw new DartNotFoundError(raw.dartStatus, raw.dartMessage);
+      throw new DartInvalidResponseError('document.xml 응답이 ZIP 이 아닙니다.');
+    },
+  };
+}
+
+/** 로그용: 요청 URL 을 마스킹해서 돌려준다 (테스트/디버그 보조) */
+export function describeDartRequest(url: string): string {
+  return maskDartUrl(url);
+}

@@ -4,7 +4,7 @@
 
 ## 개요
 
-상태: 진행 중 (M0 완료, M1 대기)
+상태: 진행 중 (M0, M1 완료. 다음 M2)
 
 OpenDART 공시를 우리 회사 1곳과 경쟁사 최대 10곳에 대해 주기적으로 폴링해 분류하고, 알림 카테고리 공시는 앱 내 알림과 (선택) Slack으로 알리며, 출처 인용이 검증된 LLM 요약을 비동기로 제공한다. 사용자는 한국 상장사 IR 팀 페르소나다. 사용자 승인일: 2026-12-01.
 
@@ -184,7 +184,23 @@ AC별 검증 방법(테스트 파일 매핑)은 [테스트 전략](../TESTING.md
 - API/데이터 변경: 공개 API 없음. 데이터는 `jobs` 테이블만 추가.
 - `docs/`는 `.prettierignore`에 등록(과거 prettier가 문서를 재포맷함).
 
-M1 이월 항목은 [프로젝트 현황](../PROJECT_STATUS.md)의 `M1 이월 항목`에 있다.
+### M1 (완료, 2026-12-02, 커밋 예정)
+
+- 스키마: `drizzle/0002_phase1_schema.sql`(20개 테이블, 체크/부분 유니크/trigram 인덱스). 리뷰 수정 때문에 미커밋 상태에서 제자리 재생성했고 0000/0001은 변경 없음. 계획 대비 편차는 [ADR-019](../DECISIONS.md), [ADR-020](../DECISIONS.md).
+- `src/server/contracts.ts`: Phase 1 전체 DTO와 `ApiErrorCode`(`conflict` 포함), `DartHaltDTO.dartMessage`.
+- OpenDART 클라이언트 코어(`src/core/opendart/*`): guard, ledger, halt(020: 다음 KST 리셋 시각 + 5분, 800: 10분, [ADR-022](../DECISIONS.md)), retry, 마스킹. 웹에서는 import 금지(ESLint 규칙).
+- 회사 마스터(`src/core/master/*`): corpCode 파싱, `master.sync` 작업 핸들러, 검색(trigram + 종목코드 정확 일치).
+- 워크스페이스(`src/core/workspace/*`): advisory lock 하의 규칙, 이력, 우리 회사 교체, 데모 시드. `backfill.company` 작업은 enqueue만 하고 **핸들러를 등록하지 않았다**(작업은 M2까지 `queued`).
+- 인증(`src/server/auth/*`, `src/server/http.ts`): scrypt(동시 2건 상한, 503 `server_busy`), HMAC 세션 해시([ADR-021](../DECISIONS.md)), `X-Requested-With: fetch` + Origin/Sec-Fetch-Site CSRF([ADR-024](../DECISIONS.md)), 로그인 throttle(`TRUSTED_PROXY_HOPS`, [ADR-023](../DECISIONS.md)), `pnpm auth:clear-throttle [--all]`.
+- 부팅 시 웹 env 검증(`src/instrumentation.ts`, `process.exit(1)`), `src/proxy.ts`(nonce CSP, https일 때 HSTS), `pnpm start`는 `127.0.0.1` 바인딩.
+- 워커 tick: 만료 세션과 24시간 지난 로그인 시도 삭제(기존 jobs 보존 삭제와 함께).
+- API 9개: 인증 3 + 회사 검색 + 우리 회사 PUT + 경쟁사 POST/DELETE + 데모 시드 + 마스터 동기화. [API 명세](../API.md) 참고.
+- UI: `/login`, `/settings`(검색 콤보박스, 워크스페이스 편집, 이력, 데모 시드, 마스터 동기화), 플레이스홀더 `/`(알림함), `/feed`, `/status`. Tailwind v4.
+- ESLint: `src/app/api`, `src/server`, `src/proxy.ts`가 `@/core/opendart`, `@/worker`를 import하지 못하게 금지.
+- env: `TRUSTED_PROXY_HOPS` 추가, `DOCUMENT_NOT_FOUND_RETRY_MIN` 기본값 `10,30,120,360,1440`(ADR-015).
+- 테스트: [테스트 전략](../TESTING.md)의 M1 표 참고.
+
+M1 이월(M2 이후로 넘긴) 항목은 [프로젝트 현황](../PROJECT_STATUS.md)의 `M2 이월 항목`에 있다.
 
 ## 검증 이력
 
@@ -197,11 +213,38 @@ M1 이월 항목은 [프로젝트 현황](../PROJECT_STATUS.md)의 `M1 이월 �
 - 리뷰(수정 1회전 후): code-reviewer `No blocking findings`, security-reviewer `No security blockers`, db-reviewer `No DB blockers`.
 - 스파이크 S1–S5: 미실행.
 
+### M1 검증 (2026-12-02)
+
+1회차 (구현 후 전체 검증):
+- 정적 검사: `typecheck`, `lint`, `format:check` 통과. `next build` 통과.
+- 테스트: 단위 306/306, 통합 524/524(여러 번 반복 실행 안정), E2E 38/38(데스크톱 1280 + 모바일 375).
+- 브라우저 QA: `PASS`(전체 QA). 이후 리뷰 수정 반영 뒤 표적 재QA도 `PASS`. QA 한계: Chrome을 500px 아래로 줄일 수 없어 375px은 에뮬레이션, CSP 때문에 axe 주입 불가하여 수동 접근성 감사 수행(axe E2E는 M5 예정), 확장 프로그램 오버레이로 콤보박스 옵션 마우스 클릭은 검증하지 못함(M2 E2E 이월).
+- 리뷰 1회전: code-reviewer `No blocking findings`, security-reviewer `No security blockers`, db-reviewer `No DB blockers`. 지적된 LOW/MEDIUM 18건을 한 번의 수정 회차에서 모두 반영(TRUSTED_PROXY_HOPS throttle, break-glass 스크립트, CSRF 헤더, 정리 작업, HSTS, 검색 쿼리 coalesce 제거, llm_call/ledger/filing CHECK 정리, `clearExpiredDartHalt` 단일 DELETE, 배너 `EXISTS`, 마스터 동기화 `abandoned`, backfill 스텁 제거, `dartMessage`, `conflict` 코드, 부팅 시 env 검증).
+
+2회차 (재리뷰, 수정 후):
+- code-reviewer, security-reviewer, db-reviewer 모두 다시 통과(`No blocking findings` / `No security blockers` / `No DB blockers`).
+- 남은 LOW 항목 수정: 주석 정리, `pnpm start -H 127.0.0.1`, README 비밀번호 안내, 테스트 격리.
+- 실패 사이클/debugger 호출: 없음.
+
 ## 커밋
 
-M0: 커밋 예정 (해시는 커밋 후 기록).
+M0: `a83254e` (문서 `1cc2718`).
+
+M1: 커밋 예정 (해시는 커밋 후 기록).
 
 ## 후속 작업
+
+M2 이월 항목(상세는 [프로젝트 현황](../PROJECT_STATUS.md)):
+
+- `backfill.company` 핸들러 구현(M1에서 enqueue된 작업이 처리됨. `running`/`paused_cap` 상태를 회귀시키지 않을 것)
+- `list.json` 항목으로 `corp.corp_cls` 업서트(비회원 회사의 시장 구분은 계속 unknown; 제품 결정 사용자 확인 대기)
+- 빈 `stock_code`를 NULL로 정규화, 피드 쿼리는 LEFT JOIN 또는 `filing.corp_name`
+- `clearExpiredDartHalt`를 스케줄러에 연결, "t 시점 활성" 쿼리는 반개구간
+- 콤보박스 옵션 마우스 클릭 E2E
+- M4: 요약 재생성 시 `citation` 명시 삭제, `llm_call`은 `pending` 먼저 삽입(ADR-020)
+- 공개 노출 전: 로그인 엔드포인트에 IP 허용 목록 또는 MFA(ADR-023)
+
+M0 시점 후속 작업:
 
 - 사용자: `OPENDART_API_KEY` 제공(스파이크 S1–S3), 선택적으로 LLM 키 또는 Ollama 선택(S5)
 - 사용자: 이용약관(G10) 확인, G3, G11 수동 확인
