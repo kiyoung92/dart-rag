@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { getSession } from '@/server/auth/session';
 import { getStatus } from '@/server/queries/status';
 import { getWorkspace } from '@/server/queries/workspace';
+import { MarketSyncInfo } from '@/components/MarketSyncInfo';
 import { MasterInfo } from '@/components/MasterInfo';
 import { MembershipHistory } from '@/components/MembershipHistory';
 import { PageHeader } from '@/components/PageHeader';
@@ -33,6 +34,9 @@ export default async function SettingsPage() {
           workspace={workspace}
           masterRowCount={status.masterRowCount}
           masterLastSyncAt={status.masterLastSyncAt}
+          marketLastSyncAt={status.marketLastSyncAt}
+          marketUnknownListedCount={status.marketUnknownListedCount}
+          marketSync={status.marketSync}
         />
       ) : (
         <div className="space-y-6">
@@ -55,6 +59,12 @@ export default async function SettingsPage() {
               회사 마스터
             </h2>
             <MasterInfo rowCount={status.masterRowCount} lastSyncAt={status.masterLastSyncAt} />
+            <h3 className="mt-4 mb-2 text-sm font-semibold">시장 구분</h3>
+            <MarketSyncInfo
+              lastSyncAt={status.marketLastSyncAt}
+              unknownListedCount={status.marketUnknownListedCount}
+              lastRun={status.marketSync}
+            />
           </section>
         </div>
       )}

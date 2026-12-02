@@ -84,6 +84,25 @@ M0 결과(2026-12-02): 단위 133/133, 통합 111/111(연속 3회 통과). E2E �
 
 M1 결과(2026-12-02): 단위 306/306, 통합 524/524(여러 번 반복 실행 안정), E2E 38/38(데스크톱 1280 + 모바일 375). `typecheck`, `lint`, `format:check`, `next build` 통과.
 
+## 현재 테스트 파일 (M2 추가)
+
+| 위치 | 내용 |
+| ---- | ---- |
+| `tests/unit/classification/{classify,normalize,eligibility}.test.ts`, `tests/fixtures/classification/` | 분류(AC10, 실제 `report_nm` 픽스처), 정규화(접두 제거 후 패딩 분리, 가운뎃점 변형), 알림 자격(AC11) |
+| `tests/integration/classification/amendments.test.ts` | 정정 → 원본 연결(AC12) |
+| `tests/unit/ingestion/{schedule,persist-helpers}.test.ts` | 폴링 슬롯/간격, 영속화 보조 로직 |
+| `tests/integration/ingestion/{poll-paging,poll-slot,poll-status-and-halts,dedupe,alert-latency,backfill,backfill-failure-status,membership-lifecycle}.test.ts` | AC4–AC8, AC13–AC16 (페이징, 슬롯, 013/020/800/설정 오류, 멱등/중복, 알림 지연, 백필, 이전 경쟁사 재추가) |
+| `tests/integration/opendart/retry-isolation.test.ts` | AC17 (회사 간 재시도 격리) |
+| `tests/integration/workspace/backfill-handler.test.ts` | 백필 핸들러(`backfill-queued.test.ts`를 대체: M1의 "queued로 남음" 테스트는 핸들러 등록으로 삭제됨) |
+| `tests/integration/master/{market-sync,market-sync-resume,market-sync-route}.test.ts` | MK1–MK3 (Phase A/B, 커서/재개, 소프트 상한, 라우트 202/409/401/403) |
+| `tests/integration/queries/{feed,status-market}.test.ts` | AC25 피드 쿼리(정렬, 필터, 반개구간 멤버십, former), 상태의 시장 구분 필드(MK4) |
+| `tests/unit/lib/{feed-query,market-sync-errors}.test.ts` | 피드 URL 파싱/직렬화, 오류 코드 라벨 |
+| `tests/integration/worker/{scheduler,shutdown}.test.ts` | 스케줄러(halt 정리, 시장 배치 enqueue, 백필 재개 백오프), 러너 `loop_error`, 워커 SIGTERM |
+| `tests/e2e/{feed,combobox,market-sync,result-dialog}.spec.ts`(+ `tests/e2e/support/{feed-data,ui}.ts`) | 피드 UI/필터/페이지네이션, 콤보박스 마우스 클릭(M1 이월 해결), 시장 구분 갱신 버튼, ResultDialog 동작 |
+| `tests/support/ingestion.ts` | 수집 테스트 지원 코드 |
+
+M2 결과(2026-12-02): 단위 489, 통합 737(2회 실행), E2E 142(2회 실행, 데스크톱 1280 + 모바일 375). `typecheck`, `lint`, `format:check`, `next build` 통과. 위 M1 표의 `backfill-queued.test.ts`는 `backfill-handler.test.ts`로 대체되었다.
+
 ### 실행 방법
 
 1. `docker compose up -d` (Postgres `127.0.0.1:54339`)
@@ -105,6 +124,12 @@ M1 결과(2026-12-02): 단위 306/306, 통합 524/524(여러 번 반복 실행 �
 5. 배너: halt, 키 설정 오류, 점검, 소프트 상한, 폴링 지연, 마스터 없음, 워크스페이스 미구성, Slack 비활성.
 6. 375px 및 1280px에서 가로 스크롤 없음, 키보드만으로 주요 흐름 수행.
 
+### M2 QA 시나리오 추가
+
+7. `/feed`: 역할/카테고리/정정/기간/알림만/이전 경쟁사 필터가 URL에 반영되고 새로고침·뒤로 가기에서 유지, 50건 페이지네이션, 정규 URL 리다이렉트, 필터 초기화 후 입력값 갱신.
+8. 피드 항목: 역할 배지(자사/경쟁사/이전 경쟁사), 정정 배지와 "추정 원본" 링크, "과거" 라벨, DART 원문 링크(새 탭, `rel="noopener noreferrer"`), 빈 상태 "최근 N일간 공시 없음"과 마지막 성공 시각.
+9. 설정: "시장 구분 갱신" 버튼 → 모달 결과(포커스 복원, Esc 닫기, 375px). 상태 페이지의 시장 구분 섹션(마지막 갱신, 미확인 수, 오류 라벨).
+
 ## 테스트 계정
 
 - 관리자 계정은 `.env`의 `ADMIN_USERNAME`과 `ADMIN_PASSWORD_HASH`로 구성한다. 해시는 `pnpm hash-password`로 생성(대화형 프롬프트 권장). 비밀번호는 문서화하지 않는다.
@@ -112,7 +137,7 @@ M1 결과(2026-12-02): 단위 306/306, 통합 524/524(여러 번 반복 실행 �
 
 ## 불안정 테스트
 
-알려진 불안정 테스트 없음(M1 통합 테스트 여러 번 반복 실행 안정). M1 리뷰 2회전에서 테스트 격리 문제를 수정했다.
+알려진 불안정 테스트 없음(M1·M2 통합/E2E 2회 이상 반복 실행 안정). M1 리뷰 2회전에서 테스트 격리 문제를 수정했다.
 
 ## 브라우저 QA 이력과 한계
 
@@ -120,6 +145,8 @@ M1 결과(2026-12-02): 단위 306/306, 통합 524/524(여러 번 반복 실행 �
 - 한계 1: Chrome 창을 500px 아래로 줄일 수 없어 375px은 에뮬레이션으로 확인했다(실기기 아님).
 - 한계 2: CSP 때문에 axe를 주입할 수 없어 수동 접근성 감사를 수행했다. axe E2E(`@axe-core/playwright`)는 M5에 추가 예정.
 - 한계 3: 브라우저 확장 프로그램 오버레이 때문에 콤보박스 옵션을 마우스로 클릭하는 동작은 QA에서 검증하지 못했다. 이 동작의 E2E가 M2 이월 항목이다.
+
+- M2: 전체 QA 2회 모두 `PASS`(Chrome 확장). 375px은 에뮬레이션, axe는 CSP로 주입 불가하여 수동 접근성 감사(axe E2E는 M6). 콤보박스 마우스 클릭은 이제 E2E(`combobox.spec.ts`)로 검증한다. 시장 구분 갱신 버튼 결과가 화면 아래에 가려지고 포커스를 잃던 문제는 ResultDialog로 해결(ADR-029).
 
 ## 미해결 질문
 

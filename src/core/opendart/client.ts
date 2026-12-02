@@ -25,6 +25,7 @@ import {
   DartNetworkError,
   DartNotFoundError,
   type DartCallContext,
+  type DartCompanyInfo,
   type DartEndpoint,
   type DartListItem,
   type DartListResponse,
@@ -58,6 +59,8 @@ export interface OpenDartClient {
   readonly keyFingerprint: string;
   /** 공시 목록. 013(데이터 없음)은 빈 목록으로 반환 (AC13) */
   listFilings(params: ListFilingsParams, ctx: DartCallContext): Promise<DartListResponse>;
+  /** 기업개황 (company.json). 013(데이터 없음)은 null */
+  getCompany(corpCode: string, ctx: DartCallContext): Promise<DartCompanyInfo | null>;
   /** 회사 고유번호 ZIP (corpCode.xml) */
   downloadCorpCode(ctx?: Partial<DartCallContext>): Promise<Uint8Array>;
   /** 공시 원문 ZIP. 014/013 은 DartNotFoundError */
@@ -136,6 +139,16 @@ const listResponseSchema = z.object({
   total_page: numeric.optional().default(0),
   list: z.array(listItemSchema).optional().default([]),
 });
+
+const companyResponseSchema = z
+  .object({
+    status: z.string(),
+    corp_code: z.string().default(''),
+    corp_name: z.string().default(''),
+    corp_cls: z.string().default(''),
+    stock_code: z.string().default(''),
+  })
+  .passthrough();
 
 function isTimeoutError(err: unknown): boolean {
   return err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
@@ -336,15 +349,18 @@ export function createOpenDartClient(options: OpenDartClientOptions): OpenDartCl
     request,
 
     async listFilings(params, ctx) {
-      const query: Record<string, string> = {
-        corp_code: params.corpCode,
-        bgn_de: params.bgnDe,
-        end_de: params.endDe,
-        page_no: String(params.pageNo),
-        page_count: String(params.pageCount),
-      };
+      const query: Record<string, string> = {};
+      // corp_code 를 생략하면 시장 전체 조회 (시장 구분 일괄 갱신)
+      if (params.corpCode) query.corp_code = params.corpCode;
+      query.bgn_de = params.bgnDe;
+      query.end_de = params.endDe;
+      query.page_no = String(params.pageNo);
+      query.page_count = String(params.pageCount);
       if (params.pblntfTy) query.pblntf_ty = params.pblntfTy;
-      const raw = await request('list.json', query, { ...ctx, corpCode: params.corpCode });
+      const raw = await request('list.json', query, {
+        ...ctx,
+        corpCode: params.corpCode ?? ctx.corpCode ?? null,
+      });
       if (raw.kind !== 'status') {
         throw new DartInvalidResponseError('list.json 응답이 JSON 이 아닙니다.');
       }
@@ -372,6 +388,25 @@ export function createOpenDartClient(options: OpenDartClientOptions): OpenDartCl
         totalCount: d.total_count,
         totalPage: d.total_page,
         list: d.list as DartListItem[],
+      };
+    },
+
+    async getCompany(corpCode, ctx) {
+      const raw = await request('company.json', { corp_code: corpCode }, { ...ctx, corpCode });
+      if (raw.kind !== 'status') {
+        throw new DartInvalidResponseError('company.json 응답이 JSON 이 아닙니다.');
+      }
+      if (raw.dartStatus === '013') return null;
+      const parsed = companyResponseSchema.safeParse(raw.json);
+      if (!parsed.success) {
+        throw new DartInvalidResponseError('company.json 응답 형식이 올바르지 않습니다.');
+      }
+      const d = parsed.data;
+      return {
+        corpCode: d.corp_code || corpCode,
+        corpName: d.corp_name,
+        corpCls: d.corp_cls,
+        stockCode: d.stock_code,
       };
     },
 

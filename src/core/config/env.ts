@@ -147,6 +147,8 @@ export const commonEnvSchema = z.object({
   POLL_LOOKBACK_DAYS: int(7, 1, 90),
   BACKFILL_DAYS: int(90, 1, 365),
   MASTER_SYNC_INTERVAL_DAYS: int(7, 1, 365),
+  // 시장 구분(corp_cls) 일괄 갱신 주기 — 마지막 성공이 이보다 오래되면 스케줄러가 다시 실행한다
+  MARKET_SYNC_INTERVAL_DAYS: int(7, 1, 365),
   LLM_PROVIDER: z.preprocess(emptyToUndefined, z.enum(LLM_PROVIDERS).default('none')),
   LLM_DAILY_CAP: int(50, 0),
   ALLOW_MOCK_LLM: bool(false),
@@ -190,6 +192,8 @@ export const workerEnvSchema = commonEnvSchema
     DART_MAX_RETRIES: int(3, 0, 10),
     DART_RETRY_BASE_MS: int(1000, 0),
     LIST_PAGE_COUNT: int(100, 1, 100),
+    // 시장 구분 갱신 B 단계(company.json)의 실행당 최대 호출 수 (0 이면 B 단계 생략)
+    MARKET_SYNC_MAX_COMPANY_CALLS: int(1000, 0, 10000),
 
     // 원문: 접수 24시간 미만 공시의 014 재시도 간격(분) — 10분, 30분, 2시간, 6시간, 24시간 (ADR-015)
     DOCUMENT_NOT_FOUND_RETRY_MIN: intList('10,30,120,360,1440'),

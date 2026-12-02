@@ -262,3 +262,84 @@
 - 검토한 대안: CSRF 토큰(상태 관리 필요), 대기 큐(메모리 상승).
 - 선택 이유: 커스텀 헤더는 CORS 사전 요청이 필요하고 이 앱은 CORS를 허용하지 않는다. 단일 관리자 로컬 환경에서 동시성 상한은 충분하다.
 - 영향: curl 등은 `-H 'X-Requested-With: fetch'`를 붙여야 한다(README에 기록). 부팅 시 `src/instrumentation.ts`가 웹 env(`ADMIN_PASSWORD_HASH` 형식 포함)를 검증하고 실패하면 값을 출력하지 않고 `process.exit(1)`로 종료한다. `src/proxy.ts`는 요청별 nonce CSP를 적용하고 `APP_BASE_URL`이 https이면 `Strict-Transport-Security: max-age=31536000`을 추가한다.
+
+## ADR-025: 전체 상장사 시장(corp_cls) 일괄 갱신 배치 (`master.market_sync`)
+
+- 날짜: 2026-12-02
+- 상태: 유효 (ADR-013 보완)
+- 배경: `corpCode.xml`에는 시장(`corp_cls`)이 없고(ADR-013), 회원이 아닌 상장사는 `list.json` 폴링 대상이 아니라 시장이 비어 있다. 사용자가 모든 상장사의 시장을 채우기로 결정했다(2026-12-02).
+- 결정: 작업 `master.market_sync`를 추가한다.
+  - Phase A: `corp_code` 없이 `list.json`을 `pblntf_ty=A`(정기공시)로 시장 전체 조회. 창은 89일 → 59일 → 29일 순으로 줄여 가며 재시도(corp_code 없는 조회의 최대 3개월 제한 대응). 항목에서 `corp_code`별 최신 `corp_cls`를 모아 `corp`에 `IS DISTINCT FROM` 배치 UPDATE(`corp`에 있는 회사만).
+  - Phase B: Phase A 후에도 `corp_cls`가 NULL인 상장사(`stock_code IS NOT NULL`)를 `company.json`으로 한 건씩 조회. 실행당 `MARKET_SYNC_MAX_COMPANY_CALLS`(기본 1000)건까지, 커서 `phaseBCursor`(마지막 시도 `corp_code`)부터 이어서 처리.
+  - 재시도 시 Phase A 생략: `phaseACompletedAt`이 `MARKET_SYNC_INTERVAL_DAYS` 이내이면 건너뜀.
+  - 커서 목록을 모두 소진하면 해소 불가능한 회사가 남아 있어도 `success`로 종료한다(30분 재시도 루프 방지). 호출 한도에 도달해 `remainingUnknown > 0`이면 `partial`.
+  - 스케줄: `master.sync` 성공 후 enqueue + 마지막 성공이 `MARKET_SYNC_INTERVAL_DAYS`(기본 7)보다 오래되면 스케줄러가 enqueue. 비성공 후 재시도 간격 30분. dedupe로 동시에 하나만 실행.
+  - 관리자 라우트 `POST /api/admin/master/market-sync`(enqueue만, 202 `{jobId}`, 409 `already_running`).
+  - 원장 `purpose`에 `market_sync` 추가(TS 유니온, DB CHECK 없음). 소프트 상한은 `market_sync`를 백필/문서처럼 차단하고 폴링은 우선한다. halt를 존중한다. `jobs.priority`는 −10(폴링 10)으로 폴링에 양보.
+  - 실행 기록은 `system_state` 키 `market_sync`. 오류는 고정 코드 집합(`src/lib/market-sync-errors.ts`)과 한국어 라벨로 노출.
+- 검토한 대안: (1) 회원 회사만 채우고 나머지는 "시장 미확인" 유지, (2) 전용 테이블, (3) Phase B 없이 Phase A만.
+- 선택 이유: 마이그레이션 없이 기존 `corp`/`system_state`/원장으로 구현 가능하고, Phase A(약 수십 페이지)가 대부분을 채우며 Phase B가 잔여만 보충한다. 커서로 영구 해소 불가 회사가 나머지를 굶기지 않는다.
+- 영향: 일일 호출 소비 증가(Phase B 최대 1,000건/실행). 이월: 커서는 halt(800/020) 및 5회 연속 실패 중단 시에도 전진(해당 회사는 다음 사이클 재시도), Phase A 직후/양보 체크포인트에서 상태 저장, 미해소 상장사용 부분 인덱스.
+
+## ADR-026: 마일스톤 재번호와 M3(LLM 설정 UI) 신설
+
+- 날짜: 2026-12-02
+- 상태: 유효
+- 배경: 사용자가 LLM 제공자/키/모델을 `.env`가 아니라 UI에서 설정하길 원한다(ADR-027).
+- 결정: M2 = 수집 + 피드 + 시장 배치(기존 M2 확장), M3 = LLM 설정 UI(신규), M4 = 알림 + Slack(구 M3), M5 = 문서 + 요약(구 M4), M6 = 상태 페이지/하드닝/접근성(구 M5).
+- 검토한 대안: LLM 설정을 구 M4(문서/요약)에 포함.
+- 선택 이유: 요약 파이프라인 전에 제공자/키/모델 선택과 연결 테스트를 독립적으로 검증할 수 있다.
+- 영향: 이전 문서의 "M3 알림", "M4 요약", "M5 상태" 표기는 새 번호로 바뀐다. ADR-020(요약 파이프라인 규약)은 M5에 적용한다.
+
+## ADR-027: LLM 설정 UI와 API 키 암호화 저장 (M3 계획)
+
+- 날짜: 2026-12-02
+- 상태: 유효 (계획, M3에서 구현)
+- 배경: 제공자 전환(Ollama/Claude/OpenAI)과 모델 선택을 UI에서 하려면 키를 앱이 저장해야 한다.
+- 결정:
+  - Ollama 텍스트 모델 선택 상자: 워커가 `/api/tags`(및 모델 상세의 capabilities)를 조회해 `completion` 지원 모델만 목록에 넣고 임베딩 전용 모델은 제외한 뒤 저장한다. 웹은 외부 호출을 하지 않고 저장된 목록만 읽는다. Claude/OpenAI는 선택 가능하게 하고 세부 모델은 이후에 추가.
+  - API 키는 관리자 전용 UI에서 등록, 쓰기 전용(조회 시 마지막 4자만 표시), DB에 AES-256-GCM으로 암호화 저장하고 암호화 키 `APP_ENCRYPTION_KEY`는 `.env`에 둔다. 복호화는 워커에서만 수행. 연결 테스트도 워커가 수행.
+  - OpenDART 키는 계속 `.env`(`OPENDART_API_KEY`).
+- 검토한 대안: 모든 키를 `.env`에만 보관(UI 설정 불가), 평문 DB 저장.
+- 선택 이유: 사용자 요구(UI 등록)를 충족하면서 DB 단독 유출 시 키를 보호하고 웹의 외부 호출 금지 원칙을 유지한다.
+- 영향: 신규 env `APP_ENCRYPTION_KEY`와 설정 테이블(마이그레이션 `0003` 이후, M3에서 설계). 로거/응답에서 키 마스킹 확대. 구체 설계는 M3 계획 승인 시 확정한다.
+
+## ADR-028: Phase 3 경쟁사 재무 비교 계획 (대량 로드 + 필요 시 전체)
+
+- 날짜: 2026-12-02
+- 상태: 유효 (계획, Phase 3에서 구현)
+- 배경: 사용자가 경쟁사 재무 비교 방식을 정했다.
+- 결정: 전체 상장사의 주요계정을 `fnlttMultiAcnt`(호출당 `corp_code` 최대 100개, 기간당 약 41회 호출)로 일괄 적재하고, 전체 재무제표는 필요할 때만 조회한다. UI는 두 회사를 클릭해 비교하는 방식.
+- 검토한 대안: 회원 회사만 조회, 전체 재무제표 일괄 적재.
+- 선택 이유: 호출 수가 적고 임의의 두 회사 비교가 가능하다.
+- 영향: Phase 3 설계 시 재확인(호출량, 계정 정규화).
+
+## ADR-029: 작업 결과 알림은 모달 ResultDialog, window.alert 금지
+
+- 날짜: 2026-12-02
+- 상태: 유효
+- 배경: 사용자 요청. 동기화 버튼 결과가 화면 아래쪽 인라인 알림으로 표시되어 보이지 않고 포커스가 `BODY`로 이동했다(QA 발견).
+- 결정: 사용자 동작의 결과(마스터/시장 동기화, 데모 시드, 우리 회사 지정, 경쟁사 추가/제거, 로그아웃 실패)는 `src/components/ui/ResultDialog.tsx`(네이티브 `<dialog>` + `showModal()`)로 표시한다. 제목/메시지, 자동 포커스되는 "확인" 버튼, Esc 닫기, 닫으면 트리거 버튼으로 포커스 복원, success/error/info는 텍스트로 구분. `window.alert/confirm/prompt` 금지. 인라인 유지: 로그인 필드/자격 오류, 배너, 빈 상태, `error.tsx`, 페이지 알림.
+- 검토한 대안: 인라인 알림을 버튼 옆으로 이동, 토스트.
+- 선택 이유: 위치/포커스 문제가 구조적으로 해소되고 접근성이 좋다.
+- 영향: 신규 UI 동작은 같은 컴포넌트를 재사용한다.
+
+## ADR-030: 피드 역할 필터와 이전 경쟁사
+
+- 날짜: 2026-12-02
+- 상태: 유효
+- 배경: `role=peer`에 `former=1`을 더하면 이전 경쟁사를 포함할지 정의가 필요했다.
+- 결정: `role=peer&former=1`은 종료된 경쟁사 공시도 포함한다(수용). 기본(`former` 없음)은 활성 회원만. 멤버십은 반개구간(`effective_from <= t AND (effective_to IS NULL OR t < effective_to)`)으로 판정한다.
+- 검토한 대안: `role=peer`는 항상 활성만.
+- 선택 이유: "이전 경쟁사 포함" 필터(AC5)의 직관과 일치.
+- 영향: 피드 URL 계약(`role`, `former`) 유지.
+
+## ADR-031: 자기주식은 결정 공시만 알림 카테고리
+
+- 날짜: 2026-12-02
+- 상태: 유효 (ADR-014 보완)
+- 배경: M2 코드 리뷰에서 `treasury_stock`이 결과보고서까지 매칭해 노이즈가 된다는 지적. 제품 결정을 메인 세션이 내렸다.
+- 결정: `treasury_stock` 알림 카테고리는 `자기주식취득결정`, `자기주식처분결정`, `자기주식취득신탁계약체결결정`, `자기주식취득신탁계약해지결정`(및 규칙에 있는 `자기주식소각결정`)만 해당. `자기주식취득결과보고서`/`자기주식처분결과보고서` 등 후속 공시는 `기타`(알림 없음). `CLASSIFIER_VERSION`은 1 유지(M2 미커밋 상태).
+- 검토한 대안: 결과보고서도 포함.
+- 선택 이유: 알림 노이즈 감소(IR 팀은 결정 공시가 중요).
+- 영향: 분류 규칙 표(`src/core/classify/rules.ts`)와 AC10 픽스처에 반영. 또한 정규화는 대괄호 접두를 먼저 떼고 그 뒤 패딩을 분리한다(`[기재정정]  주요사항보고서(...)`가 기본명 빈 값이 되어 알림이 누락되던 문제 수정).

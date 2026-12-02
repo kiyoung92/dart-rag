@@ -167,7 +167,8 @@ describe('소프트 상한 (AC18)', () => {
 
   it('상한 판정은 guard 단위에서도 용도별로 일관된다', async () => {
     const now = new Date('2026-03-02T00:00:00.000Z');
-    expect([...SOFT_CAP_PURPOSES].sort()).toEqual(['backfill', 'document']);
+    // M2: 시장 구분 갱신(market_sync)도 소프트 상한에서 막히는 용도
+    expect([...SOFT_CAP_PURPOSES].sort()).toEqual(['backfill', 'document', 'market_sync']);
     const h = createDartHarness({ db, routes: routes() });
     await h.client.listFilings(params, { purpose: 'poll' });
     await h.client.listFilings(params, { purpose: 'poll' });
