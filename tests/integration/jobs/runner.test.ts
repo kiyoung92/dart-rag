@@ -835,7 +835,10 @@ describe('createRunner: 클레임 실패 (runner.loop_error)', () => {
   it('오류 로그에서 접속 문자열의 비밀번호는 마스킹된다', async () => {
     const runner = createRunner({
       ...deps({ 'master.sync': async () => {} }, 'flaky-worker'),
-      db: flakyDb(1, 'connection failed: postgres://dart:example-password@db.internal:5432/dart_api'),
+      db: flakyDb(
+        1,
+        'connection failed: postgres://dart:example-password@db.internal:5432/dart_api',
+      ),
       sleep: realSleep,
       idlePollMs: 10,
       lanes: [{ name: 'dart', concurrency: 1 }],
