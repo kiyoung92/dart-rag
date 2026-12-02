@@ -1,9 +1,9 @@
-// AC5: 경쟁사를 제거하면 그 corp_code 로의 list.json 호출이 없고, 기존 공시는 기본 피드에서 빠지며
-// "이전 경쟁사 포함" 필터에서 보인다. 다시 추가해도 이미 저장된 rcept_no 에 대한 알림은 0건이다.
-// AC32: 우리 회사 교체는 다음 폴링부터 적용되고 이전 알림의 역할 라벨은 유지된다.
+// AC5: 관심 회사를 제외하면 그 corp_code 로의 list.json 호출이 없고, 기존 공시는 기본 피드에서 빠지며
+// "이전 관심 회사 포함" 필터에서 보인다. 다시 추가해도 이미 저장된 rcept_no 에 대한 알림은 0건이다.
+// AC32/WL9: 대량보유 알림 설정 변경은 다음 폴링부터 적용되고 이미 만들어진 알림은 그대로다.
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runPoll } from '@/core/ingestion/poll';
-import { addPeer, removePeer, setOurCompany } from '@/core/workspace/service';
+import { addCompany, removeCompany, setLargeHoldingAlert } from '@/core/workspace/service';
 import { alert } from '@/db/schema/alerts';
 import { filing } from '@/db/schema/filings';
 import { apiCallLedger } from '@/db/schema/ops';
@@ -32,7 +32,7 @@ afterAll(async () => close());
 
 const MERGER = '주요사항보고서(회사합병결정)';
 
-describe('AC5: 경쟁사 제거와 재추가', () => {
+describe('AC5: 관심 회사 제외와 재추가', () => {
   it('제거 후에는 해당 corp_code 호출이 없고, 피드에서 빠졌다가 former=1 에서 보인다. 재추가는 재알림 없음', async () => {
     const h = createIngestHarness({ db });
     await installWebDeps({ db, clock: h.clock });
@@ -40,8 +40,8 @@ describe('AC5: 경쟁사 제거와 재추가', () => {
     const deps = { db, client: h.client, clock: h.clock, logger: h.captured.logger };
     const drain = createDrain(h, db);
 
-    await setOurCompany(db, code(1), ctx());
-    await addPeer(db, code(2), ctx());
+    await addCompany(db, code(1), ctx());
+    await addCompany(db, code(2), ctx());
     h.onList((q) => {
       const n = Number(q.corpCode);
       return paged([
@@ -55,7 +55,7 @@ describe('AC5: 경쟁사 제거와 재추가', () => {
     await runPoll(deps, POLL, { kind: 'manual' });
     expect(await db.select().from(alert)).toHaveLength(0);
 
-    // 새 공시 하나를 경쟁사에서 받아 알림이 생긴 상태를 만든다
+    // 새 공시 하나를 두 회사에서 받아 알림이 생긴 상태를 만든다
     h.onList((q) => {
       const n = Number(q.corpCode);
       return paged([
@@ -71,9 +71,9 @@ describe('AC5: 경쟁사 제거와 재추가', () => {
       '20260303000002',
     ]);
 
-    // 경쟁사 제거
+    // 관심 회사 제외
     h.clock.advance(60_000);
-    await removePeer(db, code(2), ctx());
+    await removeCompany(db, code(2), ctx());
     const removedAt = h.clock.now();
     await drain(); // 제거된 구성원의 백필 작업(있다면)은 no-op
     const fetchBefore = h.fetch.calls.length;
@@ -87,26 +87,30 @@ describe('AC5: 경쟁사 제거와 재추가', () => {
     expect(ledger2.length).toBeGreaterThan(0); // 제거 전 호출 이력은 보존
     expect(ledger2.every((l) => l.calledAt.getTime() <= removedAt.getTime())).toBe(true);
 
-    // 기본 피드에서는 제외, former=1 이면 이전 경쟁사로 표시
+    // 기본 피드에서는 제외, former=1 이면 이전 관심 회사(isFormer)로 표시
     const defaultFeed = await getFeed(parseFeedQuery(new URLSearchParams('')));
     expect(defaultFeed.items.every((i) => i.corpCode === code(1))).toBe(true);
     const withFormer = await getFeed(parseFeedQuery(new URLSearchParams('former=1')));
     const former = withFormer.items.filter((i) => i.corpCode === code(2));
     expect(former.length).toBe(2);
-    expect(former.every((i) => i.role === 'former')).toBe(true);
+    expect(former.every((i) => i.isFormer)).toBe(true);
+    // 활성 회사의 공시는 이전 관심 회사 표시가 없다
+    expect(withFormer.items.filter((i) => i.corpCode === code(1)).every((i) => !i.isFormer)).toBe(
+      true,
+    );
 
     // 재추가: 새 구성원 행 + 백필. 이미 저장된 rcept_no 는 재알림 없음
     h.clock.advance(60_000);
     const alertsBefore = await db.select().from(alert);
     const filingsBefore = await db.select().from(filing);
-    await addPeer(db, code(2), ctx());
+    await addCompany(db, code(2), ctx());
     await drain();
     expect(await db.select().from(alert)).toEqual(alertsBefore);
     expect(await db.select().from(filing)).toEqual(filingsBefore);
     // 재추가 후 정기 폴링에서도 같은 공시는 재알림 없음
     await runPoll(deps, POLL, { kind: 'manual' });
     expect(await db.select().from(alert)).toEqual(alertsBefore);
-    // 이제 경쟁사로 보이고(role=peer), 새 공시는 알림이 생긴다
+    // 다시 활성 관심 회사가 되었고(isFormer=false), 새 공시는 알림이 생긴다
     h.onList((q) =>
       paged([
         [
@@ -123,13 +127,15 @@ describe('AC5: 경쟁사 제거와 재추가', () => {
   });
 });
 
-describe('AC32: 우리 회사 교체', () => {
-  it('교체 후 다음 폴링부터 새 우리 회사가 우리 회사로 알림, 이전 알림의 역할 라벨은 유지', async () => {
+describe('AC32/WL9: 대량보유 알림 설정 이동', () => {
+  it('설정을 한 회사에서 다른 회사로 옮기면 다음 폴링부터 적용되고 이전 알림은 그대로 유지된다', async () => {
     const h = createIngestHarness({ db });
     const ctx = () => ({ now: h.clock.now(), actor: 'admin' });
     const deps = { db, client: h.client, clock: h.clock, logger: h.captured.logger };
     const drain = createDrain(h, db);
-    await setOurCompany(db, code(1), ctx());
+    await addCompany(db, code(1), ctx());
+    await addCompany(db, code(3), ctx());
+    await setLargeHoldingAlert(db, code(1), true, ctx());
     await drain();
     h.onList((q) =>
       paged([
@@ -144,11 +150,11 @@ describe('AC32: 우리 회사 교체', () => {
     );
     await runPoll(deps, POLL, { kind: 'manual' });
     const first = await db.select().from(alert);
-    expect(first.map((a) => [a.corpCode, a.roleAtDetection])).toEqual([[code(1), 'our']]);
+    expect(first.map((a) => a.corpCode)).toEqual([code(1)]);
 
     h.clock.advance(60_000);
-    await setOurCompany(db, code(3), ctx()); // 우리 회사 교체: 1 종료, 3 시작
-    await drain();
+    await setLargeHoldingAlert(db, code(1), false, ctx());
+    await setLargeHoldingAlert(db, code(3), true, ctx());
     h.clock.advance(60_000);
     h.onList((q) =>
       paged([
@@ -162,11 +168,10 @@ describe('AC32: 우리 회사 교체', () => {
       ])(q),
     );
     const res = await runPoll(deps, POLL, { kind: 'manual' });
-    expect(res.companies).toBe(1); // 이전 우리 회사는 더 이상 폴링하지 않음
+    expect(res.companies).toBe(2); // 설정과 무관하게 두 관심 회사 모두 폴링
     const all = await db.select().from(alert);
-    expect(all.map((a) => [a.corpCode, a.roleAtDetection]).sort()).toEqual([
-      [code(1), 'our'],
-      [code(3), 'our'],
-    ]);
+    expect(all.map((a) => a.corpCode).sort()).toEqual([code(1), code(3)]);
+    // 설정이 꺼진 뒤에도 이전 알림 행은 변경되지 않는다
+    expect(all.find((a) => a.rceptNo === first[0]!.rceptNo)).toEqual(first[0]);
   });
 });

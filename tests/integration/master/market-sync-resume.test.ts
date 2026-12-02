@@ -152,7 +152,7 @@ describe('B 단계 커서 (phaseBCursor)', () => {
   });
 
   it('활성 구성원은 커서와 무관하게 매번 먼저 처리하고 커서를 옮기지 않는다', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
     const h = createIngestHarness({ db });
     h.onCompany(() => statusJson('013'));
     await writeMarketSyncState(
@@ -177,7 +177,7 @@ describe('B 단계 커서 (phaseBCursor)', () => {
   });
 
   it('구성원 처리는 커서를 옮기지 않고, 한도에 걸리면 비구성원 마지막 시도 코드가 커서가 된다', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
     const h = createIngestHarness({ db });
     h.onCompany(() => statusJson('013'));
     const res = await run(h, { maxCompanyCalls: 2 });
@@ -230,8 +230,8 @@ describe('listPhaseBTargets', () => {
   });
 
   it('구성원이 한도를 모두 쓰면 rest 는 비고 moreRemaining=true', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
-    await seedMember(db, { n: 2, role: 'peer' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
+    await seedMember(db, { n: 2 });
     const t = await listPhaseBTargets(db, 2, null);
     expect(t).toEqual({ members: [code(1), code(2)], rest: [], moreRemaining: true });
   });

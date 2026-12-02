@@ -2,7 +2,6 @@
 import type { Member } from '@/server/contracts';
 import { formatKstDateTime, toIsoAttribute } from '@/lib/kst-format';
 import { CompanyCodes } from './CompanyMeta';
-import { RoleBadge } from './RoleBadge';
 
 export function MembershipHistory({ history }: { history: Member[] }) {
   return (
@@ -14,7 +13,7 @@ export function MembershipHistory({ history }: { history: Member[] }) {
         구성 변경 이력
       </h2>
       <p className="mt-1 text-sm text-slate-600">
-        제외되거나 교체된 회사입니다. 당시 역할과 기간(KST)을 표시합니다.
+        관심 회사에서 제외된 회사와 등록 기간(KST)입니다.
       </p>
       {history.length === 0 ? (
         <p className="mt-3 text-sm text-slate-600">종료된 구성원 이력이 없습니다.</p>
@@ -28,7 +27,6 @@ export function MembershipHistory({ history }: { history: Member[] }) {
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-medium">{m.corpName}</span>
-                  <RoleBadge role={m.role} />
                 </div>
                 <CompanyCodes stockCode={m.stockCode} corpCode={m.corpCode} />
               </div>

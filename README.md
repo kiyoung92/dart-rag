@@ -1,7 +1,7 @@
 # dart-api
 
-Disclosure monitoring for a listed Korean company and its peers, built on [OpenDART](https://opendart.fss.or.kr).
-Phase 1: poll OpenDART filings for "our company" and up to 10 peers, classify them, raise in-app and Slack alerts for
+Disclosure monitoring for a watchlist of listed Korean companies, built on [OpenDART](https://opendart.fss.or.kr).
+Phase 1: poll OpenDART filings for up to 11 watched companies (관심 회사), classify them, raise in-app and Slack alerts for
 major events, and generate LLM summaries whose every bullet is backed by a verified quote from the original filing.
 
 > Status: **M2 — ingestion, classification, feed and market (corp_cls) batch**. Next: M3 LLM settings UI,
@@ -100,9 +100,11 @@ Then, in the browser (or with the API routes below):
 2. **Sync the company master** from the settings page (`POST /api/admin/master/sync`). The web process only
    enqueues a `master.sync` job; the running worker downloads `corpCode.xml` (~120k companies) and upserts it.
    Running it again with an unchanged file is a no-op (sha256 skip); companies are never deleted.
-3. **Seed the demo workspace** (`POST /api/admin/workspace/seed-demo`): 엘앤에프 as our company and 에코프로비엠,
-   포스코퓨처엠, 코스모신소재, 에코프로, LG화학 as peers. It only works on an empty workspace. Alternatively search
-   companies (`GET /api/admin/companies/search?q=`) by name or 6-character stock code and set them one by one.
+3. **Seed the demo workspace** (`POST /api/admin/workspace/seed-demo`): adds 엘앤에프, 에코프로비엠, 포스코퓨처엠,
+   코스모신소재, 에코프로 and LG화학 as watched companies (all with 5% large-holding alerts off). It only works on an
+   empty workspace. Alternatively search companies (`GET /api/admin/companies/search?q=`) by name or 6-character
+   stock code and add them one by one (`POST /api/admin/workspace/companies`). All watched companies are equal; at
+   most 11 can be active at a time (checked when adding).
 
 Adding a company enqueues a `backfill.company` job: the worker loads the last `BACKFILL_DAYS` (90) days of filings
 for that company with `is_backfill=true` and never raises alerts for them. Only after its backfill is `done` is a
@@ -115,7 +117,8 @@ The scheduler tick (`WORKER_TICK_SEC`) enqueues, unless a DART halt is active:
 - `poll.run` once per polling slot (KST peak `POLL_PEAK_*` every `POLL_PEAK_INTERVAL_MIN`, otherwise
   `POLL_OFFPEAK_INTERVAL_MIN`). Each poll reads `list.json` per active, backfilled company for the last
   `POLL_LOOKBACK_DAYS` days (all pages), stores new filings idempotently, and creates an in-app alert row for
-  alert categories (5% large-holding reports only for our company). Slack delivery and LLM summaries come later.
+  alert categories (5% large-holding reports only for watched companies whose "대량보유 알림" toggle is on; new
+  companies start with it off). Slack delivery and LLM summaries come later.
 - `master.sync` when the last successful company-master sync is older than `MASTER_SYNC_INTERVAL_DAYS`.
 - `master.market_sync` (market `corp_cls` batch) when its last success is older than `MARKET_SYNC_INTERVAL_DAYS`
   (and right after a `master.sync` that changed data). Phase A reads market-wide `list.json` (`pblntf_ty=A`, last
@@ -154,27 +157,46 @@ cross-origin `Origin` / `Sec-Fetch-Site`). Every non-GET/HEAD request to the adm
 web UI does this automatically; with curl add `-H 'X-Requested-With: fetch'`. Errors are
 `{"error":{"code","message"}}` with Korean messages.
 
-| Method & path                                  | Success                                 | Errors                                                                               |
-| ---------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------ |
-| `POST /api/auth/login`                         | 204 + cookie                            | 400 `invalid_input`, 401 `invalid_credentials`, 429 `too_many_attempts`, 503         |
-| `POST /api/auth/logout`                        | 204                                     | –                                                                                    |
-| `GET /api/auth/session`                        | 200 `{authenticated}`                   | –                                                                                    |
-| `GET /api/admin/companies/search?q=&limit=`    | 200 `{items}`                           | 400, 401, 403                                                                        |
-| `PUT /api/admin/workspace/our-company`         | 200 workspace                           | 404 `corp_not_found`, 409 `is_current_peer`, 409 `already_our_company`               |
-| `POST /api/admin/workspace/peers`              | 201 workspace                           | 404 `corp_not_found`, 409 `duplicate_peer` / `is_our_company` / `peer_limit_reached` |
-| `DELETE /api/admin/workspace/peers/{corpCode}` | 200 workspace                           | 404 `not_a_peer`                                                                     |
-| `POST /api/admin/workspace/seed-demo`          | 200 `{workspace, resolved, unresolved}` | 409 `workspace_not_empty`, 412 `master_empty`                                        |
-| `POST /api/admin/master/sync`                  | 202 `{jobId}`                           | 409 `already_running`                                                                |
-| `POST /api/admin/master/market-sync`           | 202 `{jobId}`                           | 409 `already_running`                                                                |
-| `GET /api/admin/llm/settings`                  | 200 LLM settings                        | 401, 403                                                                             |
-| `PUT /api/admin/llm/settings`                  | 200 LLM settings                        | 400 `invalid_input` (incl. `mock`)                                                   |
-| `PUT /api/admin/llm/providers/{provider}`      | 200 LLM settings                        | 400, 404 `not_found`, 409 `model_not_available`                                      |
-| `PUT /api/admin/llm/providers/{p}/api-key`     | 200 LLM settings (last 4 chars only)    | 400 (incl. `ollama`), 404, 412 `encryption_not_configured`                           |
-| `DELETE /api/admin/llm/providers/{p}/api-key`  | 200 LLM settings                        | 400 (`ollama`), 404                                                                  |
-| `POST /api/admin/llm/providers/{p}/test`       | 202 `{jobId}`                           | 404, 409 `already_running`                                                           |
-| `POST /api/admin/llm/models/refresh`           | 202 `{jobId}`                           | 409 `already_running`                                                                |
+| Method & path                                                           | Success                                 | Errors                                                                               |
+| ----------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------ |
+| `POST /api/auth/login`                                                  | 204 + cookie                            | 400 `invalid_input`, 401 `invalid_credentials`, 429 `too_many_attempts`, 503         |
+| `POST /api/auth/logout`                                                 | 204                                     | –                                                                                    |
+| `GET /api/auth/session`                                                 | 200 `{authenticated}`                   | –                                                                                    |
+| `GET /api/admin/companies/search?q=&limit=`                             | 200 `{items}`                           | 400, 401, 403                                                                        |
+| `POST /api/admin/workspace/companies`                                   | 201 workspace                           | 404 `corp_not_found`, 409 `already_watched` / `watchlist_limit_reached` / `conflict` |
+| `DELETE /api/admin/workspace/companies/{corpCode}`                      | 200 workspace                           | 400, 404 `not_watched`                                                               |
+| `PATCH /api/admin/workspace/companies/{corpCode}` `{largeHoldingAlert}` | 200 workspace (idempotent)              | 400, 404 `not_watched`                                                               |
+| `POST /api/admin/workspace/seed-demo`                                   | 200 `{workspace, resolved, unresolved}` | 409 `workspace_not_empty`, 412 `master_empty`                                        |
+| `POST /api/admin/master/sync`                                           | 202 `{jobId}`                           | 409 `already_running`                                                                |
+| `POST /api/admin/master/market-sync`                                    | 202 `{jobId}`                           | 409 `already_running`                                                                |
+| `GET /api/admin/llm/settings`                                           | 200 LLM settings                        | 401, 403                                                                             |
+| `PUT /api/admin/llm/settings`                                           | 200 LLM settings                        | 400 `invalid_input` (incl. `mock`)                                                   |
+| `PUT /api/admin/llm/providers/{provider}`                               | 200 LLM settings                        | 400, 404 `not_found`, 409 `model_not_available`                                      |
+| `PUT /api/admin/llm/providers/{p}/api-key`                              | 200 LLM settings (last 4 chars only)    | 400 (incl. `ollama`), 404, 412 `encryption_not_configured`                           |
+| `DELETE /api/admin/llm/providers/{p}/api-key`                           | 200 LLM settings                        | 400 (`ollama`), 404                                                                  |
+| `POST /api/admin/llm/providers/{p}/test`                                | 202 `{jobId}`                           | 404, 409 `already_running`                                                           |
+| `POST /api/admin/llm/models/refresh`                                    | 202 `{jobId}`                           | 409 `already_running`                                                                |
 
 DTO types live in `src/server/contracts.ts`.
+
+The former routes `PUT /api/admin/workspace/our-company`, `POST /api/admin/workspace/peers` and
+`DELETE /api/admin/workspace/peers/{corpCode}` were removed with the watchlist model (they now return 404), and the
+feed no longer accepts a `role` query parameter (old `?role=` links redirect to the canonical feed URL).
+
+### Upgrading to the watchlist model (migration `0004_watchlist`)
+
+Migration `0004` replaces "our company + peers" with a single watchlist: it adds
+`workspace_member.large_holding_alert` (former "our company" rows → on, peers → off), then drops the old role
+columns from `workspace_member` and `alert`. All member history and alerts are kept. Old and new code do
+not work against each other's schema, so upgrade in this order:
+
+1. Stop the web app and the worker.
+2. Back up the database:
+   `docker compose exec -T db pg_dump -U dart -d dart_api > backup-before-0004.sql`
+3. `pnpm db:migrate`
+4. Start the new build (web and worker).
+
+The migration is forward-only; to roll back, restore the backup and check out the previous commit.
 
 ## Scripts
 

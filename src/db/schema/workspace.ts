@@ -1,9 +1,10 @@
-// 워크스페이스 구성원(우리 회사 1 + 경쟁사 ≤10). 이력은 삭제하지 않고 effective_to 로 종료한다.
+// 워크스페이스 구성원 = 관심 회사(활성 최대 11곳, 추가 시점에만 검사). 이력은 삭제하지 않고 effective_to 로 종료한다.
 // 주의: drizzle-kit 이 이 파일을 직접 로드하므로 '@/...' 별칭 대신 상대 경로만 사용한다.
 
 import { sql } from 'drizzle-orm';
 import {
   bigserial,
+  boolean,
   char,
   check,
   index,
@@ -16,9 +17,6 @@ import { corp } from './master';
 
 const tz = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 
-export const MEMBER_ROLES = ['our', 'peer'] as const;
-export type MemberRole = (typeof MEMBER_ROLES)[number];
-
 export const BACKFILL_STATUSES = ['pending', 'running', 'done', 'paused_cap'] as const;
 export type BackfillStatus = (typeof BACKFILL_STATUSES)[number];
 
@@ -29,7 +27,8 @@ export const workspaceMember = pgTable(
     corpCode: char('corp_code', { length: 8 })
       .notNull()
       .references(() => corp.corpCode),
-    role: text('role').$type<MemberRole>().notNull(),
+    /** 이 회사의 5% 대량보유 공시를 알림으로 만들지 여부 (관심 회사별 설정, 재등록 시 기본값으로 시작) */
+    largeHoldingAlert: boolean('large_holding_alert').notNull().default(false),
     effectiveFrom: tz('effective_from').notNull(),
     /** null 이면 현재 활성 구성원 */
     effectiveTo: tz('effective_to'),
@@ -39,7 +38,6 @@ export const workspaceMember = pgTable(
     createdAt: tz('created_at').notNull().defaultNow(),
   },
   (t) => [
-    check('workspace_member_role_chk', sql`${t.role} in ('our', 'peer')`),
     check(
       'workspace_member_backfill_status_chk',
       sql`${t.backfillStatus} in ('pending', 'running', 'done', 'paused_cap')`,
@@ -49,14 +47,10 @@ export const workspaceMember = pgTable(
       'workspace_member_effective_range_chk',
       sql`${t.effectiveTo} is null or ${t.effectiveTo} >= ${t.effectiveFrom}`,
     ),
-    // 활성 구성원 중 같은 회사는 1건 (중복 경쟁사 금지, 우리 회사가 경쟁사를 겸할 수 없음)
+    // 활성 구성원 중 같은 회사는 1건 (중복 관심 회사 금지)
     uniqueIndex('workspace_member_active_corp_uq')
       .on(t.corpCode)
       .where(sql`${t.effectiveTo} is null`),
-    // 활성 우리 회사는 최대 1건
-    uniqueIndex('workspace_member_active_our_uq')
-      .on(t.role)
-      .where(sql`${t.role} = 'our' and ${t.effectiveTo} is null`),
     index('workspace_member_corp_idx').on(t.corpCode, t.effectiveFrom),
   ],
 );

@@ -28,11 +28,19 @@ describe('computeBanners', () => {
     expect(computeBanners(base)).toEqual([]);
   });
 
-  it('마스터가 비어 있으면 master_missing, 우리 회사가 없으면 workspace_unconfigured', () => {
+  it('마스터가 비어 있으면 master_missing, 관심 회사가 없으면 workspace_unconfigured', () => {
     const ids = computeBanners({ ...base, masterRowCount: 0, isConfigured: false }).map(
       (b) => b.id,
     );
     expect(ids).toEqual(['master_missing', 'workspace_unconfigured']);
+  });
+
+  it('WL14: workspace_unconfigured 문구는 관심 회사 기준이고 예전 역할 용어를 쓰지 않는다', () => {
+    const b = computeBanners({ ...base, isConfigured: false }).find(
+      (x) => x.id === 'workspace_unconfigured',
+    );
+    expect(b?.message).toBe('관심 회사가 아직 없습니다. 설정 화면에서 관심 회사를 추가하세요.');
+    expect(b?.message).not.toMatch(/우리 회사|경쟁사|자사/);
   });
 
   it('config_error halt 는 정해진 한국어 문구의 error 배너이며 키를 포함하지 않는다', () => {

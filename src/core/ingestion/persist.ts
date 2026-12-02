@@ -1,8 +1,8 @@
 // 공시 저장 (항목 1건 = 트랜잭션 1개, AC7).
 //   1) 분류 (report_nm 정규화 → 카테고리, 정정 여부, 추정 원본 연결)
 //   2) INSERT filing ... ON CONFLICT (rcept_no) DO NOTHING RETURNING
-//      → 이미 있던 공시는 아무것도 바꾸지 않는다 (재추가된 경쟁사도 재알림 없음, AC5)
-//   3) 새 공시이고 백필이 아니며 알림 대상이면(카테고리·역할·활성 구성원) INSERT alert ... ON CONFLICT DO NOTHING
+//      → 이미 있던 공시는 아무것도 바꾸지 않는다 (재추가된 관심 회사도 재알림 없음, AC5)
+//   3) 새 공시이고 백필이 아니며 알림 대상이면(카테고리·대량보유 알림 설정·활성 구성원) INSERT alert ... ON CONFLICT DO NOTHING
 //   4) 새 알림이면 onAlertCreated 훅을 같은 트랜잭션에서 호출한다 (아웃박스 연결 지점).
 //      M2 에서는 훅이 없다. M4(Slack 전송 notify.slack, 요약 summary.generate/document.fetch 등록)가 여기에 연결된다.
 // - rcept_dt 는 API 값 그대로 사용하고 rcept_no 에서 유도하지 않는다 (ADR-016)
@@ -13,7 +13,7 @@ import type { Db, Tx } from '../../db/client';
 import { alert } from '../../db/schema/alerts';
 import { filing } from '../../db/schema/filings';
 import type { CorpCls } from '../../db/schema/master';
-import { workspaceMember, type MemberRole } from '../../db/schema/workspace';
+import { workspaceMember } from '../../db/schema/workspace';
 import { findOriginalRceptNo } from '../classify/amendments';
 import { classifyReportName, isAlertEligible } from '../classify/classify';
 import { normalizeCorpCls } from '../master/corp-cls';
@@ -94,7 +94,6 @@ export interface CreatedAlert {
   alertId: number;
   rceptNo: string;
   corpCode: string;
-  role: MemberRole;
   category: string;
 }
 
@@ -118,14 +117,17 @@ export interface PersistResult {
   alertId: number | null;
 }
 
-/** now 시점 활성 구성원의 역할 (반개구간: effective_from <= now < effective_to) */
-export async function activeRoleAt(
+/** now 시점 활성 구성원 (반개구간: effective_from <= now < effective_to). 없으면 null */
+export async function activeMemberAt(
   db: Db | Tx,
   corpCode: string,
   now: Date,
-): Promise<MemberRole | null> {
+): Promise<{ memberId: number; largeHoldingAlert: boolean } | null> {
   const [row] = await db
-    .select({ role: workspaceMember.role })
+    .select({
+      memberId: workspaceMember.id,
+      largeHoldingAlert: workspaceMember.largeHoldingAlert,
+    })
     .from(workspaceMember)
     .where(
       and(
@@ -135,7 +137,7 @@ export async function activeRoleAt(
       ),
     )
     .limit(1);
-  return row?.role ?? null;
+  return row ?? null;
 }
 
 /** 공시 1건 저장 (트랜잭션 1개) */
@@ -183,9 +185,10 @@ export async function persistFiling(
     if (inserted.length === 0) return { inserted: false, alertId: null };
     if (ctx.isBackfill) return { inserted: true, alertId: null };
 
-    // 처리 시점의 활성 역할로 판단한다 (폴링 도중 구성 변경·우리 회사 교체 반영, AC32)
-    const activeRole = await activeRoleAt(tx, record.corpCode, ctx.now);
-    if (!isAlertEligible({ category: c.category, activeRole, isBackfill: false })) {
+    // 처리 시점의 활성 구성원과 그 대량보유 알림 설정으로 판단한다
+    // (폴링 도중 구성·설정 변경 반영, 이미 만든 알림은 바꾸지 않음 — AC32)
+    const member = await activeMemberAt(tx, record.corpCode, ctx.now);
+    if (!isAlertEligible({ category: c.category, member, isBackfill: false })) {
       return { inserted: true, alertId: null };
     }
     const [created] = await tx
@@ -193,7 +196,6 @@ export async function persistFiling(
       .values({
         rceptNo: record.rceptNo,
         corpCode: record.corpCode,
-        roleAtDetection: activeRole!,
         category: c.category,
         createdAt: ctx.now,
       })
@@ -205,7 +207,6 @@ export async function persistFiling(
         alertId: created.id,
         rceptNo: record.rceptNo,
         corpCode: record.corpCode,
-        role: activeRole!,
         category: c.category,
       });
     }

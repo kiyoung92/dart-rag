@@ -112,7 +112,7 @@ describe('tick: 만료된 DART halt 정리 (ADR-022)', () => {
 
   it('halt 가 해제된 같은 tick 에서 작업 등록이 재개된다', async () => {
     await seedCorps(db, 1);
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
     await markMasterAndMarketFresh(db, NOW());
     await halt({});
     await tick(deps());
@@ -121,7 +121,7 @@ describe('tick: 만료된 DART halt 정리 (ADR-022)', () => {
 
   it('halt 가 유효하면 아무 작업도 등록하지 않는다', async () => {
     await seedCorps(db, 1);
-    await seedMember(db, { n: 1, role: 'our', backfill: 'pending' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true, backfill: 'pending' });
     await halt({ until: new Date(NOW().getTime() + 3600_000) });
     await tick(deps());
     expect(await queuedJobs(db)).toHaveLength(0);
@@ -221,8 +221,8 @@ describe('MK3: 시장 구분 갱신 등록 주기', () => {
   });
 
   it('tick: 소프트 상한에 도달하면 시장 갱신·백필 등록은 보류하고 정기 폴링은 등록한다', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
-    await seedMember(db, { n: 2, role: 'peer', backfill: 'pending' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
+    await seedMember(db, { n: 2, backfill: 'pending' });
     await sync(NOW());
     await recordDartCall(db, {
       calledAt: NOW(),
@@ -285,7 +285,7 @@ describe('마스터 동기화 등록 주기와 백필 재개', () => {
 
   it('백필 재개: 정상 종료한 작업은 15분 쿨다운, 진행 중인 작업이 있거나 done 이면 등록하지 않는다', async () => {
     await seedCorps(db, 3);
-    const running = await seedMember(db, { n: 1, role: 'our', backfill: 'running' });
+    const running = await seedMember(db, { n: 1, largeHoldingAlert: true, backfill: 'running' });
     await seedMember(db, { n: 2, backfill: 'done' });
     await seedMember(db, { n: 3, backfill: 'paused_cap' });
     // 구성원 1: 5분 전에 끝난 정상(succeeded) 작업 → 쿨다운
@@ -310,7 +310,7 @@ describe('백필 재개 백오프 (B3)', () => {
   async function resumes(history: Array<['succeeded' | 'failed' | 'dead', number]>) {
     await truncateAll(db);
     await seedCorps(db, 1);
-    const id = await seedMember(db, { n: 1, role: 'our', backfill: 'running' });
+    const id = await seedMember(db, { n: 1, largeHoldingAlert: true, backfill: 'running' });
     for (const [status, agoMs] of history) await insertBackfillJob(id, code(1), status, agoMs);
     return (await resumeStalledBackfills(deps(), NOW())) === 1;
   }
@@ -416,7 +416,7 @@ describe('백필 재개 백오프 (B3)', () => {
 
   it('tick 에서도 같은 백오프가 적용된다 (실패 직후에는 backfill.company 를 등록하지 않는다)', async () => {
     await seedCorps(db, 1);
-    const id = await seedMember(db, { n: 1, role: 'our', backfill: 'running' });
+    const id = await seedMember(db, { n: 1, largeHoldingAlert: true, backfill: 'running' });
     await sync(NOW());
     await insertBackfillJob(id, code(1), 'dead', 20 * MIN);
     await tick(deps());

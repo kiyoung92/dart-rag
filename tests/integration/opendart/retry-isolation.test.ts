@@ -22,7 +22,7 @@ const POLL = { lookbackDays: 7, pageCount: 100 };
 beforeEach(async () => {
   await truncateAll(db);
   await seedCorps(db, 3);
-  await seedMember(db, { n: 1, role: 'our' });
+  await seedMember(db, { n: 1, largeHoldingAlert: true });
   await seedMember(db, { n: 2 });
   await seedMember(db, { n: 3 });
 });

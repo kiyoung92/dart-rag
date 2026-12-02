@@ -246,8 +246,8 @@ describe('MK2: B 단계 (company.json, 미확인 상장사만)', () => {
   });
 
   it('현재 워크스페이스 구성원을 먼저 처리한다', async () => {
-    await seedMember(db, { n: 4, role: 'our' });
-    await seedMember(db, { n: 3, role: 'peer' });
+    await seedMember(db, { n: 4, largeHoldingAlert: true });
+    await seedMember(db, { n: 3 });
     const order = await listUnknownListedCorps(db, 10);
     expect(order).toEqual([code(3), code(4), code(1), code(2)]);
   });
@@ -373,7 +373,7 @@ describe('MK2: B 단계 (company.json, 미확인 상장사만)', () => {
 describe('MK2: 소프트 상한', () => {
   beforeEach(async () => {
     await seedCorps(db, 3);
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
   });
 
   it('상한에 도달하면 market_sync 는 멈추고(partial, soft_cap) 정기 폴링은 계속된다', async () => {

@@ -1,6 +1,6 @@
 # 프로젝트 컨텍스트
 
-최종 수정: 2026-12-02
+최종 수정: 2026-12-03
 
 ## 새 세션 시작 가이드
 
@@ -10,19 +10,20 @@
 2. `docs/PROJECT_STATUS.md` — 현재 마일스톤과 미해결 항목
 3. `docs/DECISIONS.md` — 확정된 의사결정(ADR)
 4. 활성 기능 기록: [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
-5. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
+5. 2026-12-03 모델 변경(우리 회사/경쟁사 → 관심 회사)은 [ADR-033](DECISIONS.md)와 기능 기록의 "관심 회사 전환" 절 참고
+6. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
 
-주의: M0, M1은 완료(`9d828f0`, `d39520a`). M2(분류, 폴링, 백필, 영속화, `/feed`, 시장 구분 일괄 갱신, ResultDialog)는 2026-12-02 구현·검증 완료이며 bb10205이다. M3(LLM 설정 UI: 제공자 선택, Ollama 모델 목록, API 키 암호화 저장, 워커 연결 테스트)는 2026-12-02 구현·검증 완료(`8cd77c5`)이고 다음은 M4다. LLM 설정은 DB가 env보다 우선한다([ADR-032](DECISIONS.md)). 마일스톤은 M3 LLM 설정 UI, M4 알림+Slack, M5 문서+요약, M6 상태/하드닝으로 재번호되었다(ADR-026). 알림함과 상태 페이지는 여전히 플레이스홀더(상태 페이지는 시장 구분 섹션만 있음)다.
+주의: 2026-12-03에 "우리 회사 + 경쟁사" 모델이 단일 "관심 회사" 목록(최대 11곳, 회사별 대량보유 알림 설정)으로 전환되었고 마이그레이션 `0004_watchlist`가 추가되었다(ADR-033). 이전 문서의 `our`/`peer` 표기는 대체된 이력이다. 공개 저장소이며 누구나 자기 키로 로컬 실행한다(README "Bring your own keys"). M0, M1은 완료(`9d828f0`, `d39520a`). M2(분류, 폴링, 백필, 영속화, `/feed`, 시장 구분 일괄 갱신, ResultDialog)는 2026-12-02 구현·검증 완료이며 bb10205이다. M3(LLM 설정 UI: 제공자 선택, Ollama 모델 목록, API 키 암호화 저장, 워커 연결 테스트)는 2026-12-02 구현·검증 완료(`8cd77c5`)이고 다음은 M4다. LLM 설정은 DB가 env보다 우선한다([ADR-032](DECISIONS.md)). 마일스톤은 M3 LLM 설정 UI, M4 알림+Slack, M5 문서+요약, M6 상태/하드닝으로 재번호되었다(ADR-026). 알림함과 상태 페이지는 여전히 플레이스홀더(상태 페이지는 시장 구분 섹션만 있음)다.
 
 ## 프로젝트 개요
 
 - 목적: OpenDART(금융감독원 전자공시) 오픈API 기반 웹 앱. FDE(Forward Deployed Engineer) 포트폴리오 프로젝트.
-- 대상 사용자(페르소나): 한국 상장사 IR 팀. 분석 대상은 "우리 회사 1곳 + 경쟁사(peer) 0~10곳".
+- 대상 사용자(페르소나): 상장사 회사 집합을 추적하려는 누구나(공개 저장소, 각자 자기 키로 로컬 실행). 분석 대상은 동등한 "관심 회사" 0~11곳(2026-12-03, ADR-033). 이전: 한국 상장사 IR 팀, 우리 회사 1 + 경쟁사 0~10(대체됨).
 - 제외 범위: Innoforest 류의 스타트업 데이터(국민연금 고용, 투자 라운드, 특허 등).
 - 단계별 로드맵:
   1. Phase 1 — 공시 모니터링 및 알림 (출처 인용이 있는 LLM 요약 포함)
   2. Phase 2 — 사업보고서 Q&A (인용 포함)
-  3. Phase 3 — 경쟁사 재무 비교 (계정과목 정규화)
+  3. Phase 3 — 회사 간 재무 비교 (계정과목 정규화)
   4. Phase 4 — 지분/주주 변동 추적
 - 핵심 설계 원칙: 로컬 우선(Docker Compose Postgres), 웹과 워커는 별도 프로세스, 외부 호출은 워커만 수행(신뢰 경계), LLM은 제공자 중립 인터페이스 + 우리 코드에서 인용문 검증.
 
@@ -57,7 +58,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 
 ## 명령어
 
-M2 완료(2026-12-02, bb10205) 기준. "검증됨"은 M0 검증에서 실제 실행되어 통과한 항목이다.
+2026-12-03 관심 회사 전환 검증 기준(`typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과). 업그레이드 시 `pnpm db:migrate` 전에 `pg_dump` 백업(README "Upgrading to the watchlist model"). "검증됨"은 M0 검증에서 실제 실행되어 통과한 항목이다.
 
 | 용도                                 | 명령어                                                                            | 검증 여부                                                              |
 | ------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -65,20 +66,20 @@ M2 완료(2026-12-02, bb10205) 기준. "검증됨"은 M0 검증에서 실제 실
 | 로컬 DB 기동                         | `docker compose up -d` (Postgres `127.0.0.1:54339`, 환경 변수 `DART_DB_PORT`)     | 검증됨 (통합 테스트가 이 DB를 사용)                                    |
 | DB 마이그레이션                      | `pnpm db:migrate`                                                                 | 검증됨                                                                 |
 | 테스트 DB 마이그레이션               | `pnpm db:migrate:test`                                                            | 검증됨                                                                 |
-| 마이그레이션 생성                    | `pnpm db:generate`                                                                | 미검증                                                                 |
+| 마이그레이션 생성                    | `pnpm db:generate` (0004 생성에 사용. 관심 회사 전환 후 실행 시 변경 없음 확인. 컬럼 추가+삭제를 한 번에 생성하면 대화형 rename 프롬프트가 뜨므로 2단계 생성 절차 사용) | 검증됨 (2026-12-03, 변경 없음) |
 | 관리자 비밀번호 해시 생성            | `pnpm hash-password` (대화형 프롬프트 권장)                                       | 검증됨                                                                 |
 | 웹 개발 서버                         | `pnpm dev` (http://localhost:3000)                                                | 별도 검증 기록 없음 (E2E는 `next build` + `next start`)                |
 | 워커 개발 실행                       | `pnpm dev:worker`                                                                 | 미검증                                                                 |
-| 웹 빌드                              | `pnpm build`                                                                      | 검증됨 (M2 통과)                                                       |
+| 웹 빌드                              | `pnpm build`                                                                      | 검증됨 (2026-12-03 통과)                                               |
 | 워커 빌드                            | `pnpm build:worker`                                                               | 검증됨                                                                 |
 | 프로덕션 실행                        | `pnpm start`(= `next start -H 127.0.0.1`, loopback만 바인딩), `pnpm start:worker` | `pnpm start` 검증됨(E2E), `start:worker` 미검증                        |
 | 로그인 throttle 비상 해제            | `pnpm auth:clear-throttle [--all]` (`scripts/clear-login-throttle.ts`)            | 구현됨 (`auth-maintenance.test.ts` 가 테스트 DB 로 직접 실행 검증)      |
 | 린트                                 | `pnpm lint`                                                                       | 검증됨                                                                 |
 | 포맷                                 | `pnpm format` / `pnpm format:check`                                               | `format:check` 검증됨                                                  |
 | 타입체크                             | `pnpm typecheck`                                                                  | 검증됨                                                                 |
-| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (489, M2)                                                       |
-| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (737, 2회 실행, M2)                                       |
-| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (142, 2회 실행, 데스크톱 1280 + 모바일 375, M2)                             |
+| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (747, 관심 회사 전환 2026-12-03)                                |
+| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (1053, 관심 회사 전환 2026-12-03)                               |
+| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (252, 데스크톱 1280 + 모바일 375, 관심 회사 전환 2026-12-03)    |
 | 스파이크(실제 API 사용, `.env` 필요) | `pnpm spike:corpcode`, `pnpm spike:list`, `pnpm spike:document`, `pnpm spike:llm` | 미실행 (`OPENDART_API_KEY`가 `.env`에 필요)                            |
 
 참고: `docs/`는 `.prettierignore`에 등록되었다(과거 prettier가 문서를 재포맷한 적이 있음).
@@ -177,11 +178,12 @@ M2 완료(2026-12-02, bb10205) 기준. "검증됨"은 M0 검증에서 실제 실
 | `rcept_no`        | 접수번호(14자리), 공시 고유 키                                         |
 | `report_nm`       | 공시 보고서명                                                          |
 | IR                | Investor Relations                                                     |
-| 우리 회사 (`our`) | 워크스페이스의 기준 회사(최대 1곳)                                     |
-| 경쟁사 (`peer`)   | 비교 대상 회사(최대 10곳)                                              |
+| 관심 회사         | 워크스페이스에서 모니터링하는 동등한 회사(활성 최대 11곳, 한도는 추가 시에만 검사). 이전의 우리 회사(`our`)/경쟁사(`peer`) 개념을 대체(2026-12-03, ADR-033) |
+| 이전 관심 회사    | 제외되어 멤버십이 종료된 회사. 공시는 피드의 "이전 관심 회사 포함"(`former=1`)으로 본다 |
+| 대량보유 알림 설정 | 회사별 `workspace_member.large_holding_alert`(기본 꺼짐). 켠 회사의 5% 보고만 알림, 다른 카테고리는 모든 관심 회사 알림. 재추가 시 기본값으로 초기화 |
 | 백필(backfill)    | 회사 추가 시 과거 90일 공시를 알림 없이 적재                           |
 | 알림 카테고리     | 알림 대상으로 분류된 공시 종류(예: 유상증자, 감자, 대량보유 등)        |
-| 대량보유          | 주식등의대량보유상황보고서(5% 보고). 우리 회사 대상일 때만 알림        |
+| 대량보유          | 주식등의대량보유상황보고서(5% 보고). 회사의 대량보유 알림 설정이 켜져 있을 때만 알림 |
 | halt              | OpenDART 호출 중단 상태(`rate_limited`, `config_error`, `maintenance`) |
 | soft cap          | 일일 호출 소프트 상한(`DART_DAILY_SOFT_CAP`). 백필/문서/`market_sync` 호출만 차단 |
 | `corp_cls`        | 시장 구분 Y(유가) K(코스닥) N(코넥스) E(기타). 일괄 갱신 배치로 채움   |

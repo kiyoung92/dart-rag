@@ -2,7 +2,7 @@
 // 아직 한 번도 수집에 성공하지 않은 회사는 "공시 없음" 으로 단정하지 않고 수집 전으로 표시한다.
 import { BACKFILL_STATUS_LABELS, type FeedCompanyDTO } from '@/server/contracts';
 import { formatKstDateTime, toIsoAttribute } from '@/lib/kst-format';
-import { RoleBadge } from './RoleBadge';
+import { FormerBadge } from './FormerBadge';
 import { Badge } from './ui/Badge';
 
 export function FeedCompanyCoverage({
@@ -32,7 +32,7 @@ export function FeedCompanyCoverage({
             data-corp-code={c.corpCode}
           >
             <span className="font-medium">{c.corpName}</span>
-            <RoleBadge role={c.role} />
+            {c.isFormer ? <FormerBadge /> : null}
             {c.lastSuccessAt ? (
               <>
                 <span>최근 {coverageDays}일간 공시 없음</span>

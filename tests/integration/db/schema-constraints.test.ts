@@ -454,3 +454,97 @@ describe('llm_provider_config (0003)', () => {
     ).toEqual({ n: 0 });
   });
 });
+
+// 0004 (watchlist): workspace_member 는 역할 없이 대량보유 알림 설정만 가진다. 서비스 코드를 우회한 쓰기에도 DB 가 막는다
+describe('workspace_member / alert (0004)', () => {
+  const t0 = new Date('2026-03-02T00:00:00.000Z');
+  const seedCorp = async (...codes: string[]) => {
+    for (const c of codes) {
+      await db.execute(sql`INSERT INTO corp (corp_code, corp_name) VALUES (${c}, ${'회사' + c})`);
+    }
+  };
+  const columnsOf = async (table: string) =>
+    (
+      await db.execute(
+        sql`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ${table}`,
+      )
+    ).rows as Array<{
+      column_name: string;
+      data_type: string;
+      is_nullable: string;
+      column_default: string | null;
+    }>;
+  const objectNames = async (table: string, kind: 'index' | 'constraint') =>
+    (
+      await db.execute(
+        kind === 'index'
+          ? sql`SELECT indexname AS n FROM pg_indexes WHERE tablename = ${table}`
+          : sql`SELECT conname AS n FROM pg_constraint WHERE conrelid = ${table}::regclass`,
+      )
+    ).rows.map((r) => (r as { n: string }).n);
+
+  it('large_holding_alert 는 boolean NOT NULL DEFAULT false 이고 role / role_at_detection 은 없다', async () => {
+    const wm = await columnsOf('workspace_member');
+    expect(wm.find((c) => c.column_name === 'large_holding_alert')).toMatchObject({
+      data_type: 'boolean',
+      is_nullable: 'NO',
+      column_default: 'false',
+    });
+    expect(wm.map((c) => c.column_name)).not.toContain('role');
+    expect((await columnsOf('alert')).map((c) => c.column_name)).not.toContain('role_at_detection');
+  });
+
+  it('role/our 관련 CHECK·인덱스는 없고 active_corp_uq 와 나머지 제약은 남아 있다', async () => {
+    const constraints = await objectNames('workspace_member', 'constraint');
+    expect(constraints).not.toContain('workspace_member_role_chk');
+    expect(constraints).toEqual(
+      expect.arrayContaining([
+        'workspace_member_backfill_status_chk',
+        'workspace_member_effective_range_chk',
+      ]),
+    );
+    expect(await objectNames('alert', 'constraint')).not.toContain('alert_role_chk');
+    const indexes = await objectNames('workspace_member', 'index');
+    expect(indexes).not.toContain('workspace_member_active_our_uq');
+    expect(indexes).toEqual(
+      expect.arrayContaining(['workspace_member_active_corp_uq', 'workspace_member_corp_idx']),
+    );
+  });
+
+  it('NULL 대량보유 알림 값은 거부되고 생략하면 false 로 저장된다', async () => {
+    await seedCorp('00000001');
+    await expectPg(
+      db.execute(
+        sql`INSERT INTO workspace_member (corp_code, large_holding_alert, effective_from, created_by) VALUES ('00000001', NULL, ${t0.toISOString()}, 't')`,
+      ),
+      '23502',
+    );
+    await db.execute(
+      sql`INSERT INTO workspace_member (corp_code, effective_from, created_by) VALUES ('00000001', ${t0.toISOString()}, 't')`,
+    );
+    expect(
+      (await db.execute(sql`SELECT large_holding_alert FROM workspace_member`)).rows[0],
+    ).toEqual({ large_holding_alert: false });
+  });
+
+  it('같은 회사의 활성 행 2건은 active_corp_uq 로 거부되고, 활성 + 켜짐 행은 여러 회사에 공존한다', async () => {
+    await seedCorp('00000001', '00000002', '00000003');
+    const ins = (corp: string, on: boolean, to: string | null = null) =>
+      db.execute(
+        sql`INSERT INTO workspace_member (corp_code, large_holding_alert, effective_from, effective_to, created_by) VALUES (${corp}, ${on}, ${t0.toISOString()}, ${to}, 't')`,
+      );
+    await ins('00000001', true);
+    await expectPg(ins('00000001', false), '23505', 'workspace_member_active_corp_uq');
+    await ins('00000002', true);
+    await ins('00000003', true);
+    // 종료된 행과는 공존
+    await ins('00000001', true, new Date(t0.getTime() + 1000).toISOString());
+    expect(
+      (
+        await db.execute(
+          sql`SELECT count(*)::int AS n FROM workspace_member WHERE large_holding_alert AND effective_to IS NULL`,
+        )
+      ).rows[0],
+    ).toEqual({ n: 3 });
+  });
+});

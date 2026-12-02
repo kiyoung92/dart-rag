@@ -19,20 +19,17 @@ import type { MarketSyncErrorCode } from '@/lib/market-sync-errors';
 // 공통
 // ---------------------------------------------------------------------------
 
-/** 워크스페이스 역할 */
-export type Role = 'our' | 'peer';
-/** 피드 표시용 역할 (former = 현재는 구성원이 아님) */
-export type FeedRole = Role | 'former';
 /** 시장 구분: Y=유가증권, K=코스닥, N=코넥스, E=기타. list.json 수집 전에는 null */
 export type CorpCls = 'Y' | 'K' | 'N' | 'E';
 export type BackfillStatus = 'pending' | 'running' | 'done' | 'paused_cap';
 
-export const ROLE_LABELS: Record<Role, string> = { our: '자사', peer: '경쟁사' };
-export const FEED_ROLE_LABELS: Record<FeedRole, string> = {
-  our: '자사',
-  peer: '경쟁사',
-  former: '이전 경쟁사',
-};
+/** 현재는 관심 회사가 아닌(등록이 종료된) 회사 표시 문구 */
+export const FORMER_WATCH_LABEL = '이전 관심 회사';
+/** 관심 회사별 5% 대량보유 알림 설정 표시 문구 */
+export const LARGE_HOLDING_ALERT_LABELS = {
+  on: '대량보유 알림 켜짐',
+  off: '대량보유 알림 꺼짐',
+} as const;
 export const CORP_CLS_LABELS: Record<CorpCls, string> = {
   Y: '유가증권',
   K: '코스닥',
@@ -46,8 +43,11 @@ export const BACKFILL_STATUS_LABELS: Record<BackfillStatus, string> = {
   paused_cap: '백필 대기(호출 한도)',
 };
 
-/** 경쟁사 최대 수 */
-export const PEER_LIMIT = 10;
+/**
+ * 활성 관심 회사 최대 수 (추가할 때만 검사).
+ * core 의 MAX_WATCHED_COMPANIES 와 같아야 한다 (core 는 server 를 import 할 수 없어 값을 따로 둔다).
+ */
+export const WATCHLIST_LIMIT = 11;
 /** 회사 검색 최대 결과 수 */
 export const COMPANY_SEARCH_MAX_LIMIT = 20;
 /** 회사 검색어 길이 */
@@ -71,12 +71,9 @@ export type ApiErrorCode =
   | 'not_found'
   | 'conflict'
   | 'corp_not_found'
-  | 'is_current_peer'
-  | 'already_our_company'
-  | 'duplicate_peer'
-  | 'is_our_company'
-  | 'peer_limit_reached'
-  | 'not_a_peer'
+  | 'already_watched'
+  | 'watchlist_limit_reached'
+  | 'not_watched'
   | 'workspace_not_empty'
   | 'master_empty'
   | 'already_running'
@@ -125,8 +122,8 @@ export interface CompanySearchItem {
   /** 시장 구분 (아직 모르면 null) */
   corpCls: CorpCls | null;
   isListed: boolean;
-  /** 현재 워크스페이스 역할 */
-  membership: Role | null;
+  /** 현재 관심 회사로 등록되어 있으면 true */
+  isWatched: boolean;
 }
 
 export interface CompanySearchResponse {
@@ -140,7 +137,8 @@ export interface Member {
   corpName: string;
   stockCode: string | null;
   corpCls: CorpCls | null;
-  role: Role;
+  /** 이 회사의 5% 대량보유 공시를 알림으로 만들지 여부 */
+  largeHoldingAlert: boolean;
   /** ISO 시각 */
   effectiveFrom: string;
   /** ISO 시각. null 이면 현재 활성 */
@@ -151,18 +149,24 @@ export interface Member {
 
 /** getWorkspace() 및 워크스페이스 변경 API 응답 */
 export interface WorkspaceDTO {
-  our: Member | null;
-  peers: Member[];
+  /** 현재 관심 회사 (등록 시각, memberId 오름차순) */
+  companies: Member[];
   /** 종료된 구성원 이력 (effectiveTo 내림차순) */
   history: Member[];
-  /** 우리 회사가 설정되어 있으면 true */
+  /** 관심 회사가 1곳 이상이면 true */
   isConfigured: boolean;
-  peerLimit: number;
+  /** 활성 관심 회사 최대 수 (WATCHLIST_LIMIT) */
+  companyLimit: number;
 }
 
-/** PUT /api/admin/workspace/our-company, POST /api/admin/workspace/peers 요청 */
+/** POST /api/admin/workspace/companies 요청 */
 export interface CorpCodeRequest {
   corpCode: string;
+}
+
+/** PATCH /api/admin/workspace/companies/{corpCode} 요청 */
+export interface LargeHoldingAlertRequest {
+  largeHoldingAlert: boolean;
 }
 
 export interface SeedCandidate {
@@ -174,7 +178,7 @@ export interface SeedCandidate {
 /** POST /api/admin/workspace/seed-demo 응답 */
 export interface SeedDemoResponse {
   workspace: WorkspaceDTO;
-  resolved: Array<{ name: string; corpCode: string; role: Role }>;
+  resolved: Array<{ name: string; corpCode: string }>;
   unresolved: Array<{
     name: string;
     reason: 'not_found' | 'ambiguous';
@@ -208,7 +212,8 @@ export interface FeedItemDTO {
   rceptNo: string;
   corpCode: string;
   corpName: string;
-  role: FeedRole;
+  /** 현재는 관심 회사가 아니면 true ("이전 관심 회사" 배지) */
+  isFormer: boolean;
   category: CategoryKey;
   categoryLabel: string;
   isAlertCategory: boolean;
@@ -238,7 +243,6 @@ export interface FeedItemDTO {
 /** 피드 URL 쿼리 (src/lib/feed-query.ts 가 파싱/직렬화) */
 export interface FeedQuery {
   companies: string[];
-  role: Role | null;
   categories: CategoryKey[];
   amend: boolean;
   /** KST 'YYYY-MM-DD' */
@@ -252,12 +256,13 @@ export interface FeedQuery {
 
 /**
  * 피드 회사 목록 항목 (필터 선택지 + 빈 피드 안내용, AC13).
- * 기본은 현재 활성 구성원, former=true 이면 이전 구성원도 포함한다.
+ * 기본은 현재 관심 회사, former=true 이면 이전 관심 회사도 포함한다.
  */
 export interface FeedCompanyDTO {
   corpCode: string;
   corpName: string;
-  role: FeedRole;
+  /** 현재는 관심 회사가 아니면 true */
+  isFormer: boolean;
   corpCls: CorpCls | null;
   /** 마지막 성공 수집 시각 (ISO). 아직 없으면 null */
   lastSuccessAt: string | null;
@@ -314,9 +319,7 @@ export interface AlertDTO {
   rceptNo: string;
   corpCode: string;
   corpName: string;
-  /** 감지 당시 역할 (AC32: 교체 후에도 유지) */
-  roleAtDetection: Role;
-  /** 현재 해당 회사가 구성원이 아니면 true */
+  /** 현재 해당 회사가 관심 회사가 아니면 true */
   isFormer: boolean;
   category: CategoryKey;
   categoryLabel: string;
@@ -373,7 +376,7 @@ export interface SummaryDTO {
 
 export interface FilingDetailDTO {
   filing: FeedItemDTO;
-  alert: { id: number; createdAt: string; readAt: string | null; roleAtDetection: Role } | null;
+  alert: { id: number; createdAt: string; readAt: string | null } | null;
   summary: SummaryDTO | null;
   original: { rceptNo: string; reportNm: string; rceptDt: string } | null;
 }
@@ -414,7 +417,6 @@ export interface DartHaltDTO {
 export interface CompanyStatusDTO {
   corpCode: string;
   corpName: string;
-  role: Role;
   lastSuccessAt: string | null;
   lastAttemptAt: string | null;
   lastErrorClass: string | null;

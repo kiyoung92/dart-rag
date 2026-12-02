@@ -7,7 +7,6 @@
 import { sql } from 'drizzle-orm';
 import type { DbOrTx } from '../../db/client';
 import type { CorpCls } from '../../db/schema/master';
-import type { MemberRole } from '../../db/schema/workspace';
 
 export const SEARCH_MAX_LIMIT = 20;
 export const SEARCH_QUERY_MAX_LENGTH = 50;
@@ -18,7 +17,8 @@ export interface CompanySearchHit {
   stockCode: string | null;
   corpCls: CorpCls | null;
   isListed: boolean;
-  membership: MemberRole | null;
+  /** 현재 관심 회사로 등록되어 있으면 true */
+  isWatched: boolean;
 }
 
 /** 검색어 정규화: NFC, 공백 정리. 빈 문자열이면 null */
@@ -61,7 +61,7 @@ export async function searchCompanies(
   const res = await db.execute(sql`
     SELECT c.corp_code, c.corp_name, c.stock_code, c.corp_cls,
            (c.stock_code IS NOT NULL) AS is_listed,
-           m.role AS membership
+           (m.id IS NOT NULL) AS is_watched
     FROM corp c
     LEFT JOIN workspace_member m ON m.corp_code = c.corp_code AND m.effective_to IS NULL
     WHERE ${where}
@@ -85,6 +85,6 @@ export async function searchCompanies(
     stockCode: (r.stock_code as string | null) ?? null,
     corpCls: (r.corp_cls as CorpCls | null) ?? null,
     isListed: Boolean(r.is_listed),
-    membership: (r.membership as MemberRole | null) ?? null,
+    isWatched: Boolean(r.is_watched),
   }));
 }

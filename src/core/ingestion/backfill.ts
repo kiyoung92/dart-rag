@@ -1,6 +1,6 @@
 // 구성원 추가/재추가 시 과거 공시 백필 (backfill.company 작업 본체, purpose 'backfill', AC4/AC5).
 // - 기간: 오늘(KST) − BACKFILL_DAYS ~ 오늘. 저장 시 is_backfill=true, 알림은 절대 만들지 않는다.
-// - 이미 저장된 rcept_no 는 건드리지 않는다 → 재추가된 경쟁사도 재알림 없음 (AC5)
+// - 이미 저장된 rcept_no 는 건드리지 않는다 → 재추가된 관심 회사도 재알림 없음 (AC5)
 // - 구성원이 더 이상 활성이 아니거나 이미 done 이면 아무것도 하지 않는다 (no-op)
 // - 상태 전이: pending|paused_cap|running → running → done
 //   · 소프트 상한 도달: paused_cap (받은 항목은 저장). 스케줄러가 상한이 풀리면(다음 KST 날) 다시 등록한다

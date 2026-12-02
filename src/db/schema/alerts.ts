@@ -15,7 +15,6 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { filing } from './filings';
-import type { MemberRole } from './workspace';
 
 const tz = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 
@@ -28,15 +27,12 @@ export const alert = pgTable(
       .notNull()
       .references(() => filing.rceptNo),
     corpCode: char('corp_code', { length: 8 }).notNull(),
-    /** 감지 시점의 역할 (우리 회사 교체 후에도 유지, AC32) */
-    roleAtDetection: text('role_at_detection').$type<MemberRole>().notNull(),
     category: text('category').notNull(),
     createdAt: tz('created_at').notNull(),
     /** 워크스페이스 단위 읽음 시각 */
     readAt: tz('read_at'),
   },
   (t) => [
-    check('alert_role_chk', sql`${t.roleAtDetection} in ('our', 'peer')`),
     uniqueIndex('alert_rcept_no_uq').on(t.rceptNo),
     index('alert_created_idx').on(t.createdAt.desc()),
     // 읽지 않은 알림 목록·개수용 부분 인덱스

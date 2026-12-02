@@ -2,15 +2,14 @@
 //
 // URL 파라미터
 //   company   반복 가능, 8자리 corp_code
-//   role      'our' | 'peer'
 //   category  반복 가능, src/lib/categories.ts 의 키
 //   amend=1   정정 공시만
 //   from, to  KST 'YYYY-MM-DD' (rcept_dt 기준, 양 끝 포함)
 //   alertOnly=1  알림이 생성된 공시만
-//   former=1  이전 구성원(종료된 경쟁사·우리 회사)의 공시 포함
+//   former=1  이전 관심 회사(등록이 종료된 회사)의 공시 포함
 //   page      1부터
 //
-// 파싱은 관대하다: 형식이 틀린 값은 버리고 기본값을 쓴다 (오류를 던지지 않음).
+// 파싱은 관대하다: 형식이 틀린 값·알 수 없는 파라미터(예: 예전 role)는 버리고 기본값을 쓴다 (오류를 던지지 않음).
 // 서버 모듈을 import 하지 않는다.
 
 import { isCategoryKey, type CategoryKey } from './categories';
@@ -18,7 +17,6 @@ import { isCategoryKey, type CategoryKey } from './categories';
 /** src/server/contracts.ts 의 FeedQuery 와 같은 형태 (lib 는 server 를 import 하지 않으므로 구조적으로 정의) */
 export interface FeedQueryShape {
   companies: string[];
-  role: 'our' | 'peer' | null;
   categories: CategoryKey[];
   amend: boolean;
   from: string | null;
@@ -28,14 +26,13 @@ export interface FeedQueryShape {
   page: number;
 }
 
-/** 회사 필터 최대 개수 (우리 회사 1 + 경쟁사 10 + 이전 구성원 여유) */
+/** 회사 필터 최대 개수 (활성 관심 회사 11 + 이전 관심 회사 여유) */
 export const FEED_MAX_COMPANIES = 30;
 /** 페이지 번호 상한 (과도한 OFFSET 방지) */
 export const FEED_MAX_PAGE = 10_000;
 
 export const DEFAULT_FEED_QUERY: Readonly<FeedQueryShape> = Object.freeze({
   companies: [],
-  role: null,
   categories: [],
   amend: false,
   from: null,
@@ -92,9 +89,6 @@ export function parseFeedQuery(input: SearchParamsInput): FeedQueryShape {
     .sort()
     .slice(0, FEED_MAX_COMPANIES);
 
-  const roleRaw = getFirst(input, 'role');
-  const role = roleRaw === 'our' || roleRaw === 'peer' ? roleRaw : null;
-
   const categories = [...new Set(getList(input, 'category').filter(isCategoryKey))].sort();
 
   let from = getFirst(input, 'from');
@@ -112,7 +106,6 @@ export function parseFeedQuery(input: SearchParamsInput): FeedQueryShape {
 
   return {
     companies,
-    role,
     categories,
     amend: isOn(getFirst(input, 'amend')),
     from,
@@ -132,7 +125,6 @@ export function serializeFeedQuery(q: Partial<FeedQueryShape>): string {
   for (const c of [...new Set(q.companies ?? [])].sort()) {
     if (CORP_CODE_RE.test(c)) params.append('company', c);
   }
-  if (q.role === 'our' || q.role === 'peer') params.set('role', q.role);
   for (const c of [...new Set(q.categories ?? [])].sort()) {
     if (isCategoryKey(c)) params.append('category', c);
   }
@@ -147,7 +139,7 @@ export function serializeFeedQuery(q: Partial<FeedQueryShape>): string {
   return params.toString();
 }
 
-/** 피드 경로 + 쿼리 (예: '/feed?role=peer'). 쿼리가 없으면 '/feed' */
+/** 피드 경로 + 쿼리 (예: '/feed?former=1'). 쿼리가 없으면 '/feed' */
 export function feedHref(q: Partial<FeedQueryShape>, basePath = '/feed'): string {
   const qs = serializeFeedQuery(q);
   return qs ? `${basePath}?${qs}` : basePath;
