@@ -4,6 +4,7 @@
 
 ## 현재 목표
 
+- **2026-12-03: M4 이전 하드닝 배치 구현·검증·리뷰 완료, 커밋 예정([ADR-034](DECISIONS.md) ~ [ADR-039](DECISIONS.md)).** 마이그레이션 `0005_audit_rate_limit`(`admin_audit_log`, `rate_limit_bucket`), DB 기반 요청 제한(429 `rate_limited`), 재추가 catch-up 백필 창, OpenDART https/응답·ZIP 상한, `pnpm dev` loopback 바인딩, 선택형 pre-commit 훅. 업그레이드는 새 코드 시작 **전에** `pnpm db:migrate`. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "하드닝 배치" 절.
 - **2026-12-03: 관심 회사 단일 목록 전환 구현·검증 완료(`e80468a`, [ADR-033](DECISIONS.md)).** "우리 회사/경쟁사" 모델 제거, 마이그레이션 `0004_watchlist`. 업그레이드는 반드시 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작 순서.
 - **M0, M1, M2 완료. M3(LLM 설정 UI) 구현·검증 완료(`8cd77c5`).** 다음은 M4(알림 자격/알림함, Slack). 스파이크 결과: [스파이크 결과](research/2026-12-02-opendart-spikes.md).
 - 활성 기능 기록: [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
@@ -31,6 +32,7 @@
 
 ## 최근 완료
 
+- 2026-12-03: 하드닝 배치 구현·검증·리뷰 완료(커밋 예정). 감사 로그 `admin_audit_log`, DB 기반 요청 제한(관리자 변경 60/분, 연결 테스트 10/시간 제공자별, 429 `rate_limited`, fail closed), 재추가 catch-up 백필, `OPENDART_BASE_URL` https/loopback과 응답·ZIP 상한, `pnpm dev` loopback 바인딩, 선택형 pre-commit 훅, 0004/0005 수동 롤백 SQL 테스트 검증, `APP_ENCRYPTION_KEY` 없는 서버 E2E(포트 3101). 이전 이월 항목 다수 해소(아래 "하드닝 배치에서 이월").
 - 2026-12-01: Phase 1 요구사항 및 기술 계획 사용자 승인(ADR-010 포함 모두 승인 확인). 문서 세트 초기 작성.
 - 2026-12-02: M0 완료 및 검증. 리뷰 결과(수정 1회전 후): code-reviewer `No blocking findings`, security-reviewer `No security blockers`, db-reviewer `No DB blockers`. 커밋 해시: `9d828f0`.
 - 2026-12-02: 스파이크 S1–S3 실행 및 기록(G1, G2, G4, G5, G14 해결). ADR-013 ~ ADR-018 추가, AC1/AC24 문구 갱신.
@@ -44,41 +46,50 @@
 
 ## 다음 할 일
 
-0. 관심 회사 전환 커밋 후 이 문서와 기능 기록의 "`e80468a`"을 해시로 교체.
+0. 하드닝 배치 커밋 후 이 문서, 기능 기록, `REQUIREMENTS.md`의 "커밋 예정"을 해시로 교체. 개발 DB(`dart_api`)는 `pg_dump`($HOME 경로) 후 `pnpm db:migrate`로 `0005`를 적용한 다음 새 코드를 시작한다.
 1. M4 계획 수립: 알림 자격/알림함, Slack, 공시 상세, 읽음 처리. 알림 역할 라벨은 더 이상 없다(ADR-033, AC9 수정).
 2. S5(G16) 실행: 로컬 Ollama에 `qwen3:8b`, `llama3.1:8b`, `exaone3.5:7.8b`, `qwen2.5:7b`(+ 임베딩 `bge-m3`)가 있어 이제 실행 가능. 사용자 수동 확인: G3, 상업적 사용 FAQ(G10 잔여).
 3. M5 구현 시 요약 파이프라인은 ADR-020 규약을 따르고, LLM 설정은 M3의 `resolveProviderConfig`(DB > env 우선순위)를 재사용한다.
 
 ## 이월 항목
 
-### 관심 회사 전환에서 이월 (수용)
+### 하드닝 배치에서 이월 (수용/관찰)
 
-- 관리자 변경 라우트(추가/제외/설정)에 요청 제한이 없고, 추가/제외를 반복하면 백필이 반복 enqueue될 수 있다(dedupe 키는 `memberId`별이라 재추가마다 새 작업).
-- 대량보유 알림 설정 변경의 감사 이력이 없다(로그 `workspace.large_holding_alert_set`만).
-- 수동 롤백 SQL(DATA_MODEL)은 테스트되지 않았다. 1차 롤백은 `pg_dump` 복원.
-- `alert.role_at_detection` 원본 값은 삭제되어 복구할 수 없다.
+- **LS1 E2E 불안정(관찰)**: `tests/e2e/llm-settings.spec.ts:171`이 E2E 첫 전체 실행에서 1회 실패했고(단언 메시지 미캡처) 이후 전체 3회와 단독 25회가 통과해 재현되지 않았다. 재발 시 첫 단언 메시지와 trace를 확보한다([테스트 전략](TESTING.md) "불안정 테스트").
+- **QA 관찰 O1(낮음)**: `APP_BASE_URL=http://localhost:3000`에서 `http://127.0.0.1:3000`으로 열면 변경 요청이 403이다(기존 Origin 검사, 문서화된 설정과 일치). loopback IP 접속을 지원할지는 미결.
+- **훅의 gitleaks 분기 미검증**: gitleaks 미설치. 내장 패턴은 연결 문자열 비밀번호를 탐지하지 않고, `example`이 들어간 줄은 통과하며, `set -f`가 없다. `gitleaks protect`는 신규 버전에서 폐기될 수 있다(fail closed).
+- **고정 창 2배 버스트**: 창 경계에서 한도의 최대 2배가 통과할 수 있다. 전역 버킷이라 유효한 관리자 세션이 최대 60초간 소진시킬 수 있다(비상 해제 `DELETE FROM rate_limit_bucket;`).
+- 웹/워커가 서로 다른 호스트로 분리되면 시계 차이로 만료 버킷이 조금 일찍 삭제될 수 있다(현재 같은 호스트).
+- `llm.active_provider_changed` 감사 이전은 보류(현재 로그만).
+- 선택 테스트 권고: purge와 consume 동시성, `backfill_completed_at > last_success_at` 전체 창 고정, 429 다이얼로그 E2E, `llm-settings.spec.ts`의 로컬 `expectDialog`를 공유 헬퍼로 교체.
+- 해소됨(이 배치): 관리자 변경 라우트 요청 제한, 설정 변경 감사 이력, 연결 테스트 요청 제한, 수동 롤백 SQL 미검증, 재추가 시 전체 백필 반복, 피드 폼 `autoComplete="off"`, `APP_ENCRYPTION_KEY` 없음 UI 자동 E2E 부재.
+
+### 관심 회사 전환에서 이월
+
+- (해소됨, 2026-12-03 하드닝 배치) 관리자 변경 라우트 요청 제한 없음 → ADR-035, 재추가 시 전체 백필 반복 → ADR-036(재추가마다 새 작업이 큐잉되는 점 자체는 그대로, 창만 줄어든다), 설정 변경 감사 이력 없음 → ADR-034, 수동 롤백 SQL 미검증 → 통합 테스트로 검증.
+- 수용: `alert.role_at_detection` 원본 값은 삭제되어 복구할 수 없다.
 
 ### M3에서 이월 (수용된 LOW 항목)
 
 - 감사 로그 `llm.active_provider_changed`의 `from` 값 경쟁(관리자 1명이라 수용).
-- 연결 테스트는 dedupe 외에 별도 요청 제한이 없다.
+- (해소됨, 2026-12-03) 연결 테스트 요청 제한 → ADR-035.
 - AES-GCM과 `keyId` HMAC이 같은 `APP_ENCRYPTION_KEY`를 쓴다(이후 HKDF로 분리).
 - side 레인 claim의 `maxLease` 10분 창(`llm.models_refresh` 리스 10분).
 - 문자열 연결로 만든 동적 import 경로는 ESLint가 잡지 못한다(`core/llm`은 런타임 가드가 보완).
 - 웹에 의도적으로 복호화 코드를 넣으면 공유 키 때문에 항상 복호화할 수 있다(ADR-032, 공개 배포 전 X25519 + 프로세스별 env/DB 역할 재검토).
 - `tests/e2e/support/ui.ts`의 `expectResultDialog` 포커스 안정화 경쟁 헬퍼 공유 부분.
 - S5 LLM 스파이크(LS13) 미실행.
-- `APP_ENCRYPTION_KEY`가 없을 때의 UI는 QA로만 검증했다(자동 E2E 없음).
+- (해소됨, 2026-12-03) `APP_ENCRYPTION_KEY`가 없을 때의 UI 자동 E2E → `no-encryption-key` 프로젝트(포트 3101).
 
 ### M2에서 이월 (M3 이후 또는 필요 시)
 
 - 시장 배치 커서는 halt(800/020) 및 5회 연속 실패 중단 시에도 전진한다(해당 회사는 다음 사이클에 재시도).
 - `market_sync` 상태는 Phase A 완료 직후와 양보(yield) 체크포인트에서도 저장하도록 개선.
-- 피드 폼 `autoComplete="off"`(뒤로 가기 시 입력값 복원 문제).
+- (해소됨, 2026-12-03) 피드 폼 `autoComplete="off"`.
 - 미해소 상장사 조회용 부분 인덱스(`corp`).
 - `jobs`가 커지면 `(dedupe_key, id)` 종료 상태 부분 인덱스(M5 무렵).
 - 피드 건수 LATERAL 쿼리의 대량 데이터 `EXPLAIN` 확인.
-- 공개 페이지(피드 등) 요청 제한 없음 — 외부 노출 전 추가.
+- 공개 페이지(피드 등) 요청 제한 없음 — 외부 노출 전 추가(관리자 변경 요청 제한은 ADR-035로 추가됨).
 - axe E2E(`@axe-core/playwright`): M6.
 - Slack 전송/요약 enqueue 이음새 `onAlertCreated`는 M2에서 호출되지 않는다(M4/M5에서 연결).
 
@@ -109,6 +120,11 @@
 
 | 날짜       | 명령                                                 | 결과                                                                                 |
 | ---------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 2026-12-03 | 하드닝 배치: `pnpm test`, `pnpm test:integration` | 단위 827, 통합 1141(스킵 0) 통과 |
+| 2026-12-03 | 하드닝 배치: `pnpm test:e2e` | 4회 중 3회 262/262 통과, 첫 회 1건 실패(LS1, 재현 불가) |
+| 2026-12-03 | 하드닝 배치: `typecheck`, `lint`, `format:check`, `build`, `build:worker`, `db:generate` | 통과, `db:generate` 변경 없음 |
+| 2026-12-03 | 하드닝 배치: 브라우저 QA | `PASS`(첫 시도 `BLOCKED` 후 재실행, 관찰 O1) |
+| 2026-12-03 | 하드닝 배치: 리뷰 | code `No blocking findings`, security `No security blockers`, db `No DB blockers`(LOW 문서 지적은 이번 갱신에서 반영) |
 | 2026-12-03 | 관심 회사 전환: 단위 747, 통합 1053, E2E 252 | 통과 |
 | 2026-12-03 | 관심 회사 전환: `typecheck`, `lint`, `format:check`, `build`, `build:worker` | 통과 |
 | 2026-12-03 | 관심 회사 전환: `pnpm db:generate` | 변경 없음 |

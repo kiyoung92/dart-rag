@@ -11,7 +11,8 @@
 3. `docs/DECISIONS.md` — 확정된 의사결정(ADR)
 4. 활성 기능 기록: [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 5. 2026-12-03 모델 변경(우리 회사/경쟁사 → 관심 회사)은 [ADR-033](DECISIONS.md)와 기능 기록의 "관심 회사 전환" 절 참고
-6. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
+6. 2026-12-03 하드닝 배치(감사 로그, DB 요청 제한, catch-up 백필 등)는 [ADR-034~039](DECISIONS.md)와 기능 기록의 "하드닝 배치" 절 참고
+7. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
 
 주의: 2026-12-03에 "우리 회사 + 경쟁사" 모델이 단일 "관심 회사" 목록(최대 11곳, 회사별 대량보유 알림 설정)으로 전환되었고 마이그레이션 `0004_watchlist`가 추가되었다(ADR-033). 이전 문서의 `our`/`peer` 표기는 대체된 이력이다. 공개 저장소이며 누구나 자기 키로 로컬 실행한다(README "Bring your own keys"). M0, M1은 완료(`9d828f0`, `d39520a`). M2(분류, 폴링, 백필, 영속화, `/feed`, 시장 구분 일괄 갱신, ResultDialog)는 2026-12-02 구현·검증 완료이며 bb10205이다. M3(LLM 설정 UI: 제공자 선택, Ollama 모델 목록, API 키 암호화 저장, 워커 연결 테스트)는 2026-12-02 구현·검증 완료(`8cd77c5`)이고 다음은 M4다. LLM 설정은 DB가 env보다 우선한다([ADR-032](DECISIONS.md)). 마일스톤은 M3 LLM 설정 UI, M4 알림+Slack, M5 문서+요약, M6 상태/하드닝으로 재번호되었다(ADR-026). 알림함과 상태 페이지는 여전히 플레이스홀더(상태 페이지는 시장 구분 섹션만 있음)다.
 
@@ -58,7 +59,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 
 ## 명령어
 
-2026-12-03 관심 회사 전환 검증 기준(`typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과). 업그레이드 시 `pnpm db:migrate` 전에 `pg_dump` 백업(README "Upgrading to the watchlist model"). "검증됨"은 M0 검증에서 실제 실행되어 통과한 항목이다.
+2026-12-03 관심 회사 전환 검증 기준(`typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과). 업그레이드 시 `pnpm db:migrate` 전에 `pg_dump` 백업(README "Upgrading to the watchlist model"). 2026-12-03 하드닝 배치: 마이그레이션 `0005_audit_rate_limit`은 새 코드를 시작하기 **전에** 적용해야 한다(README "Upgrading to migration `0005_audit_rate_limit`", 없으면 관리자 변경 요청이 500). "검증됨"은 M0 검증에서 실제 실행되어 통과한 항목이다.
 
 | 용도                                 | 명령어                                                                            | 검증 여부                                                              |
 | ------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -68,18 +69,19 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | 테스트 DB 마이그레이션               | `pnpm db:migrate:test`                                                            | 검증됨                                                                 |
 | 마이그레이션 생성                    | `pnpm db:generate` (0004 생성에 사용. 관심 회사 전환 후 실행 시 변경 없음 확인. 컬럼 추가+삭제를 한 번에 생성하면 대화형 rename 프롬프트가 뜨므로 2단계 생성 절차 사용) | 검증됨 (2026-12-03, 변경 없음) |
 | 관리자 비밀번호 해시 생성            | `pnpm hash-password` (대화형 프롬프트 권장)                                       | 검증됨                                                                 |
-| 웹 개발 서버                         | `pnpm dev` (http://localhost:3000)                                                | 별도 검증 기록 없음 (E2E는 `next build` + `next start`)                |
+| 웹 개발 서버                         | `pnpm dev` (= `next dev -H 127.0.0.1`, http://localhost:3000, loopback만 바인딩. LAN 노출은 README의 옵트인 참고. `APP_BASE_URL`과 같은 호스트명으로 접속해야 변경 요청이 통과한다) | 검증됨 (2026-12-03 QA: `127.0.0.1:3000`만 리스닝, 로그인 200, 변경 요청 200)   |
 | 워커 개발 실행                       | `pnpm dev:worker`                                                                 | 미검증                                                                 |
 | 웹 빌드                              | `pnpm build`                                                                      | 검증됨 (2026-12-03 통과)                                               |
 | 워커 빌드                            | `pnpm build:worker`                                                               | 검증됨                                                                 |
 | 프로덕션 실행                        | `pnpm start`(= `next start -H 127.0.0.1`, loopback만 바인딩), `pnpm start:worker` | `pnpm start` 검증됨(E2E), `start:worker` 미검증                        |
 | 로그인 throttle 비상 해제            | `pnpm auth:clear-throttle [--all]` (`scripts/clear-login-throttle.ts`)            | 구현됨 (`auth-maintenance.test.ts` 가 테스트 DB 로 직접 실행 검증)      |
+| pre-commit 비밀 스캔 훅 활성화(선택) | `git config core.hooksPath .githooks` (gitleaks가 있으면 사용, 없으면 내장 패턴. ADR-039) | 검증됨 (`tests/unit/tooling/pre-commit-hook.test.ts`, gitleaks 분기는 미검증) |
 | 린트                                 | `pnpm lint`                                                                       | 검증됨                                                                 |
 | 포맷                                 | `pnpm format` / `pnpm format:check`                                               | `format:check` 검증됨                                                  |
 | 타입체크                             | `pnpm typecheck`                                                                  | 검증됨                                                                 |
-| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (747, 관심 회사 전환 2026-12-03)                                |
-| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (1053, 관심 회사 전환 2026-12-03)                               |
-| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (252, 데스크톱 1280 + 모바일 375, 관심 회사 전환 2026-12-03)    |
+| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (827, 하드닝 배치 2026-12-03)                                   |
+| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (1141, 하드닝 배치 2026-12-03)                                  |
+| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (262, 데스크톱 1280 + 모바일 375 + `no-encryption-key` 프로젝트(포트 3101), 하드닝 배치 2026-12-03, 첫 실행 1건 비재현 실패는 TESTING 참고) |
 | 스파이크(실제 API 사용, `.env` 필요) | `pnpm spike:corpcode`, `pnpm spike:list`, `pnpm spike:document`, `pnpm spike:llm` | 미실행 (`OPENDART_API_KEY`가 `.env`에 필요)                            |
 
 참고: `docs/`는 `.prettierignore`에 등록되었다(과거 prettier가 문서를 재포맷한 적이 있음).
@@ -88,7 +90,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 
 ## 디렉터리 구조
 
-(단일 패키지. M2까지 `core/{config,shared,jobs,opendart,master,workspace,auth,classify,ingestion}`, `server/{auth,queries(feed,status,workspace)}`, `app/{api,login,settings,status,feed}`, `components`(+`ui/ResultDialog.tsx`), `lib`(`feed-query.ts`, `categories.ts`, `market-sync-errors.ts`, `kst-format.ts`), `worker/{scheduler,handlers}`, `proxy.ts`, `instrumentation*.ts` 구현됨. 분류는 `src/core/classify`, 수집은 `src/core/ingestion`(poll/backfill/persist/schedule), 시장 배치는 `src/core/master/{market-sync,market-state,corp-cls}.ts`)
+(단일 패키지. M2까지 `core/{config,shared,jobs,opendart,master,workspace,auth,classify,ingestion,audit,rate-limit}`, `server/{auth,queries(feed,status,workspace)}`, `app/{api,login,settings,status,feed}`, `components`(+`ui/ResultDialog.tsx`), `lib`(`feed-query.ts`, `categories.ts`, `market-sync-errors.ts`, `kst-format.ts`), `worker/{scheduler,handlers}`, `proxy.ts`, `instrumentation*.ts` 구현됨. 분류는 `src/core/classify`, 수집은 `src/core/ingestion`(poll/backfill/persist/schedule), 시장 배치는 `src/core/master/{market-sync,market-state,corp-cls}.ts`)
 
 | 경로                                         | 역할                                                                                                                                                                                    |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -102,6 +104,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | `src/app/**` (api 제외), `src/components/**` | 프론트엔드 UI (한국어)                                                                                                                                                                  |
 | `scripts/`                                   | `migrate.ts`, `hash-password.ts`, `spikes/*`                                                                                                                                            |
 | `tests/`                                     | `unit/`, `integration/`, `e2e/`, `support/`, `fixtures/`                                                                                                                                |
+| `.githooks/`                                 | 선택형 pre-commit 훅(`pre-commit`, 비밀 스캔, ADR-039)                                                                                                                                  |
 | `docker/initdb/`                             | 테스트 DB 생성 SQL                                                                                                                                                                      |
 | `spikes-output/`                             | 스파이크 결과물(git 제외, 키 마스킹)                                                                                                                                                    |
 
@@ -112,8 +115,8 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 이름과 용도만 기록한다(값 금지). 전체 목록은 `.env.example`(계획)에 둔다.
 
 - 공통: `DART_DB_PORT`(compose 호스트 포트, 기본 54339), `DATABASE_URL`, `TEST_DATABASE_URL`, `APP_BASE_URL`, `DART_VIEWER_URL_TEMPLATE`(G11 템플릿), `LOG_LEVEL`
-- 웹 전용: `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`(`pnpm hash-password` 출력, 부팅 시 형식 검증), `SESSION_SECRET`(32바이트 이상, 세션 토큰/IP 해시용 HMAC 키), `SESSION_TTL_HOURS`, `TRUSTED_PROXY_HOPS`(정수 ≥0, 기본 0. 0이면 XFF 무시·전역 상한만, ≥1이면 XFF 오른쪽 N번째 항목 기준 IP별 제한. ADR-023)
-- 워커 / OpenDART: `OPENDART_API_KEY`(워커 전용, 웹 env 스키마에는 없음), `OPENDART_BASE_URL`, `DART_DAILY_SOFT_CAP`, `DART_QUOTA_RESET_HOUR_KST`, `DART_HTTP_TIMEOUT_MS`, `DART_MAX_RETRIES`, `DART_RETRY_BASE_MS`
+- 웹 전용: `ADMIN_MUTATION_RATE_LIMIT_PER_MIN`(관리자 변경 요청 전역 분당 한도, 정수 1–100000, 기본 60), `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR`(제공자별 연결 테스트 시간당 한도, 정수 1–100000, 기본 10), `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`(`pnpm hash-password` 출력, 부팅 시 형식 검증), `SESSION_SECRET`(32바이트 이상, 세션 토큰/IP 해시용 HMAC 키), `SESSION_TTL_HOURS`, `TRUSTED_PROXY_HOPS`(정수 ≥0, 기본 0. 0이면 XFF 무시·전역 상한만, ≥1이면 XFF 오른쪽 N번째 항목 기준 IP별 제한. ADR-023)
+- 워커 / OpenDART: `OPENDART_API_KEY`(워커 전용, 웹 env 스키마에는 없음), `OPENDART_BASE_URL`(https 또는 loopback http만 허용, ADR-037), `DART_DAILY_SOFT_CAP`, `DART_QUOTA_RESET_HOUR_KST`, `DART_HTTP_TIMEOUT_MS`, `DART_MAX_RETRIES`, `DART_RETRY_BASE_MS`
 - 폴링: `POLL_PEAK_DAYS`, `POLL_PEAK_START`, `POLL_PEAK_END`, `POLL_PEAK_INTERVAL_MIN`, `POLL_OFFPEAK_INTERVAL_MIN`, `POLL_LOOKBACK_DAYS`, `BACKFILL_DAYS`, `LIST_PAGE_COUNT`, `MASTER_SYNC_INTERVAL_DAYS`, `MARKET_SYNC_INTERVAL_DAYS`(시장 구분 일괄 갱신 주기, 기본 7일), `MARKET_SYNC_MAX_COMPANY_CALLS`(실행당 `company.json` 호출 상한, 기본 1000)
 - 문서: `DOCUMENT_NOT_FOUND_RETRY_MIN`, `DOCUMENT_MAX_ZIP_MB`
 - Slack: `SLACK_WEBHOOK_URL`(비어 있으면 비활성), `SLACK_MAX_RETRIES`

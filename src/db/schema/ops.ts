@@ -1,4 +1,5 @@
-// 운영 테이블: 작업 큐(jobs), OpenDART 호출 원장(api_call_ledger), 시스템 상태(system_state).
+// 운영 테이블: 작업 큐(jobs), OpenDART 호출 원장(api_call_ledger), 시스템 상태(system_state),
+// 관리자 감사 기록(admin_audit_log), 요청 상한 버킷(rate_limit_bucket).
 // 클레임 프로토콜은 src/core/jobs/queue.ts 상단 주석에 SQL 수준으로 문서화되어 있다.
 // 주의: drizzle-kit 이 이 파일을 직접 로드하므로 '@/...' 별칭 대신 상대 경로만 사용한다.
 
@@ -255,3 +256,64 @@ export function parseMarketSyncValue(value: unknown): MarketSyncStateValue | nul
         : null,
   };
 }
+
+// ---------------------------------------------------------------------------
+// admin_audit_log — 관리자 설정 변경 감사 기록 (ADR-034)
+// ---------------------------------------------------------------------------
+
+// action 은 DB CHECK 로 닫지 않는다 (api_call_ledger.purpose 와 같은 방식, ADR-019).
+// 새 감사 대상이 생겨도 마이그레이션이 필요 없도록 TS 유니언으로만 강제한다.
+export const ADMIN_AUDIT_ACTIONS = ['workspace.large_holding_alert_set'] as const;
+export type AdminAuditAction = (typeof ADMIN_AUDIT_ACTIONS)[number];
+
+/**
+ * 관리자 감사 기록. 실제로 값이 바뀐 변경 1건당 1행 (같은 값 재요청은 기록하지 않는다).
+ * 다른 테이블을 참조하지 않는다 (이력 정리 후에도 남도록 FK 없음). 보존 기한 없음.
+ */
+export const adminAuditLog = pgTable(
+  'admin_audit_log',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    occurredAt: tz('occurred_at').notNull(),
+    /** 변경 주체 (현재는 단일 관리자 'admin') */
+    actor: text('actor').notNull(),
+    action: text('action').$type<AdminAuditAction>().notNull(),
+    /** 대상 식별자 (예: corp_code). 없으면 null */
+    target: text('target'),
+    /** 변경 상세 (예: { memberId, from, to }). 비밀값·개인정보는 넣지 않는다 */
+    detail: jsonb('detail')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+  },
+  (t) => [index('admin_audit_log_occurred_idx').on(t.occurredAt.desc())],
+);
+
+export type AdminAuditLogRow = typeof adminAuditLog.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// rate_limit_bucket — DB 기반 고정 윈도우 요청 상한 (ADR-034)
+// ---------------------------------------------------------------------------
+
+/**
+ * 버킷당 1행 (최대 4행: admin.mutation + 제공자별 연결 테스트 3개).
+ * 갱신은 src/core/rate-limit/bucket.ts 의 단일 upsert 문으로만 한다.
+ * IP·세션 등 개인정보는 저장하지 않는다. 만료 행은 스케줄러 tick 이 정리한다 (정리하지 않아도 다음 소비 때 제자리에서 초기화된다).
+ */
+export const rateLimitBucket = pgTable(
+  'rate_limit_bucket',
+  {
+    /** 고정 키 (예: 'admin.mutation', 'llm.connection_test:anthropic') */
+    bucket: text('bucket').primaryKey(),
+    windowStart: tz('window_start').notNull(),
+    windowEnd: tz('window_end').notNull(),
+    /** 현재 윈도우의 소비 횟수 (거부 요청 포함, limit+1 에서 멈춘다) */
+    count: integer('count').notNull(),
+  },
+  (t) => [
+    check('rate_limit_bucket_count_chk', sql`${t.count} >= 1`),
+    check('rate_limit_bucket_window_chk', sql`${t.windowEnd} > ${t.windowStart}`),
+  ],
+);
+
+export type RateLimitBucketRow = typeof rateLimitBucket.$inferSelect;

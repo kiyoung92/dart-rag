@@ -9,11 +9,16 @@
 //   브라우저는 다른 출처에서 이 사용자 정의 헤더를 붙이려면 CORS 사전 요청을 거쳐야 하므로
 //   (이 앱은 CORS 를 허용하지 않는다) 폼 제출·단순 요청 기반 CSRF 를 한 겹 더 막는다.
 //   앱의 api-client 는 모든 요청에 이 헤더를 보낸다. curl 등으로 호출할 때도 붙여야 한다.
+// - 인증·출처 검사를 통과한 GET/HEAD 가 아닌 요청은 전역 버킷 'admin.mutation' 에서 1회를 소비한다
+//   (60초당 ADMIN_MUTATION_RATE_LIMIT_PER_MIN, 넘으면 429 rate_limited + Retry-After, ADR-034).
+//   401/403 요청과 GET 은 세지 않는다. 허용된 뒤 실패한 요청(400/404 등)은 센다.
+//   DB 오류 시 500 (fail closed). 순서: 401 → 403 → 429.
 
 import 'server-only';
 import type { NextRequest } from 'next/server';
 import { HttpError, ERROR_MESSAGES } from '../http';
 import { getServerDeps } from '../deps';
+import { ADMIN_MUTATION_WINDOW_MS, assertRateLimit } from '../rate-limit';
 import { isAdminRequest } from './session';
 
 /** 요청 출처가 허용되는지 판정 */
@@ -63,10 +68,22 @@ export function assertSameOrigin(req: NextRequest): void {
   }
 }
 
-/** 관리자 세션 + 동일 출처(+ 변경 요청의 CSRF 헤더)를 요구한다. 실패 시 HttpError(401/403) */
+/**
+ * 관리자 세션 + 동일 출처(+ 변경 요청의 CSRF 헤더)를 요구하고, 변경 요청이면 전역 요청 상한을 소비한다.
+ * 실패 시 HttpError(401/403/429)
+ */
 export async function requireAdmin(req: NextRequest): Promise<void> {
   if (!(await isAdminRequest(req))) {
     throw new HttpError(401, 'unauthorized', ERROR_MESSAGES.unauthorized);
   }
   assertSameOrigin(req);
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD') return;
+  const deps = getServerDeps();
+  await assertRateLimit(
+    deps,
+    'admin.mutation',
+    deps.webEnv().ADMIN_MUTATION_RATE_LIMIT_PER_MIN,
+    ADMIN_MUTATION_WINDOW_MS,
+  );
 }

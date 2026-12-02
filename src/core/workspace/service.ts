@@ -5,12 +5,15 @@
 // - 이력은 삭제하지 않는다. 제외는 effective_to 를 채워 종료한다.
 // - 구성원 추가(재추가 포함)는 같은 트랜잭션에서 backfill.company 작업을 등록한다
 //   (dedupe 키 backfill:<memberId>; 재추가는 새 memberId 이므로 새 작업, 대량보유 알림 설정도 기본값으로 시작).
+// - 대량보유 알림 설정이 실제로 바뀌면 같은 트랜잭션에서 admin_audit_log 에 1행을 남긴다
+//   (같은 값 재요청·404·롤백은 기록 없음, ADR-034).
 // - 규칙 위반 시 AppError(코드, 한국어 메시지)를 던지며 저장된 구성은 바뀌지 않는다 (롤백).
 
 import { and, count, eq, isNull, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../../db/client';
 import { corp } from '../../db/schema/master';
 import { workspaceMember } from '../../db/schema/workspace';
+import { recordAdminAudit } from '../audit/admin-audit';
 import { enqueueJob } from '../jobs/queues';
 import { AppError, ConflictError, NotFoundError } from '../shared/errors';
 
@@ -185,8 +188,6 @@ export async function setLargeHoldingAlert(
   enabled: boolean,
   ctx: WorkspaceActionContext,
 ): Promise<{ memberId: number; changed: boolean }> {
-  // ctx 는 다른 변경 API 와 서명을 맞추기 위해 받는다 (설정 변경 이력은 별도로 저장하지 않음)
-  void ctx;
   return inWorkspaceTx(db, async (tx) => {
     const active = await findActiveByCorp(tx, corpCode);
     if (!active) throw new NotFoundError('not_watched', WORKSPACE_ERROR_MESSAGES.not_watched);
@@ -195,6 +196,14 @@ export async function setLargeHoldingAlert(
       .update(workspaceMember)
       .set({ largeHoldingAlert: enabled })
       .where(eq(workspaceMember.id, active.id));
+    // 워크스페이스 잠금 안에서 기록하므로 from 은 정확하고, 실패하면 갱신과 함께 롤백된다
+    await recordAdminAudit(tx, {
+      occurredAt: ctx.now,
+      actor: ctx.actor,
+      action: 'workspace.large_holding_alert_set',
+      target: corpCode,
+      detail: { memberId: active.id, from: active.largeHoldingAlert, to: enabled },
+    });
     return { memberId: active.id, changed: true };
   });
 }

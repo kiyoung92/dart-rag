@@ -4,6 +4,7 @@
 // - 정규화: corp_code 8자리 숫자만 허용, stock_code 는 trim·대문자화 후 /^[0-9A-Z]{6}$/ 이면 유지
 //   (공백 1칸 등 그 외는 null), modify_date YYYYMMDD → YYYY-MM-DD, 회사명은 NFC + trim.
 // - 같은 corp_code 가 여러 번 나오면 마지막 행을 사용한다.
+// - 엔트리 수(64개)와 .xml 엔트리 선언 크기 합계(200 MiB)에 상한을 둔다.
 
 import { unzipSync } from 'fflate';
 import { Parser } from 'htmlparser2';
@@ -27,6 +28,9 @@ export interface ParseCorpCodeResult {
 
 /** ZIP 엔트리 해제 후 최대 크기 (실제 약 30MB, 여유 포함) */
 export const MAX_CORP_CODE_XML_BYTES = 200 * 1024 * 1024;
+
+/** ZIP 엔트리 수 상한 (실제는 1개). 넘으면 압축 폭탄 등 비정상 파일로 보고 거부한다 */
+export const MAX_CORP_CODE_ZIP_ENTRIES = 64;
 
 export class CorpCodeParseError extends Error {
   constructor(message: string) {
@@ -129,19 +133,34 @@ export function parseCorpCodeXml(xml: string): { records: CorpRecord[]; skipped:
 export function parseCorpCodeZip(zipBytes: Uint8Array): ParseCorpCodeResult {
   let entries: Record<string, Uint8Array>;
   let oversized = false;
+  let tooManyEntries = false;
+  let entryCount = 0;
+  // 받아들인 .xml 엔트리들의 선언 크기 합계 (여러 엔트리로 나눠 상한을 우회하는 것을 막는다)
+  let acceptedXmlBytes = 0;
   try {
     entries = unzipSync(zipBytes, {
       filter: (file) => {
+        // 모든 엔트리를 센다. 한 번 거부 사유가 생기면 이후 엔트리는 해제하지 않는다
+        entryCount++;
+        if (entryCount > MAX_CORP_CODE_ZIP_ENTRIES) tooManyEntries = true;
+        if (tooManyEntries || oversized) return false;
         if (!file.name.toLowerCase().endsWith('.xml')) return false;
-        if (file.originalSize > MAX_CORP_CODE_XML_BYTES) {
+        if (
+          file.originalSize > MAX_CORP_CODE_XML_BYTES ||
+          acceptedXmlBytes + file.originalSize > MAX_CORP_CODE_XML_BYTES
+        ) {
           oversized = true;
           return false;
         }
+        acceptedXmlBytes += file.originalSize;
         return true;
       },
     });
   } catch {
     throw new CorpCodeParseError('corpCode ZIP 을 해제할 수 없습니다.');
+  }
+  if (tooManyEntries) {
+    throw new CorpCodeParseError('corpCode ZIP 의 엔트리 수가 허용 범위를 초과합니다.');
   }
   if (oversized) throw new CorpCodeParseError('corpCode XML 엔트리가 허용 크기를 초과합니다.');
   const names = Object.keys(entries);

@@ -8,7 +8,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -H 127.0.0.1",
     "dev:worker": "tsx watch --env-file-if-exists=.env src/worker/main.ts",
     "build": "next build",
     "build:worker": "tsup",

@@ -365,10 +365,13 @@ describe('APP_ENCRYPTION_KEY (M3, LS6)', () => {
       expect(keys).not.toContain(forbidden);
     }
     const extra = keys.filter((k) => !Object.keys(commonEnvSchema.shape).includes(k)).sort();
+    // ADR-034: 요청 상한 env 두 개가 웹 전용 키로 추가되었다 (정수 설정값이며 비밀이 아님)
     expect(extra).toEqual([
+      'ADMIN_MUTATION_RATE_LIMIT_PER_MIN',
       'ADMIN_PASSWORD_HASH',
       'ADMIN_USERNAME',
       'APP_ENCRYPTION_KEY',
+      'LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR',
       'SESSION_SECRET',
       'SESSION_TTL_HOURS',
       'TRUSTED_PROXY_HOPS',
@@ -463,5 +466,94 @@ describe('오류 메시지는 키 이름만 담고 값은 담지 않는다 (AC30
     );
     expect(msg).toContain('SLACK_WEBHOOK_URL');
     expect(msg).not.toContain('example-webhook-secret');
+  });
+});
+
+describe('OPENDART_BASE_URL: https 또는 loopback http 만 허용 (H14, ADR-034)', () => {
+  const parse = (url: string) => parseWorkerEnv({ ...baseWorker, OPENDART_BASE_URL: url });
+
+  it.each([
+    'https://opendart.fss.or.kr/api',
+    'https://opendart.test/api',
+    'http://127.0.0.1:9/api',
+    'http://127.0.0.1/api',
+    'http://localhost:1/api',
+    'http://[::1]:1/api',
+  ])('%s → 허용', (url) => {
+    expect(parse(url).OPENDART_BASE_URL).toBe(url);
+  });
+
+  it.each([
+    'http://opendart.fss.or.kr/api',
+    'http://opendart.test/api',
+    'http://10.0.0.5/api',
+    'http://192.168.0.10:8080/api',
+    'http://localhost.evil.example/api', // 호스트 이름에 localhost 가 들어가도 loopback 이 아님
+    'http://127.0.0.1.evil.example/api',
+    'http://0.0.0.0/api',
+    'ftp://opendart.fss.or.kr/api',
+    'not-a-url',
+    'opendart.fss.or.kr/api', // 스킴 없음
+    'http://', // 호스트 없음
+  ])('%s → 거부 (키 이름만 담은 ConfigError)', (url) => {
+    const msg = configErrorMessage(() => parse(url));
+    expect(msg).toContain('OPENDART_BASE_URL');
+  });
+
+  it('http 거부 메시지는 https 와 loopback 예외를 안내하고 값은 담지 않는다', () => {
+    const msg = configErrorMessage(() => parse('http://opendart.fss.or.kr/api'));
+    expect(msg).toContain('https URL 이어야 합니다');
+    expect(msg).toContain('localhost/127.0.0.1/[::1]');
+    expect(msg).not.toContain('opendart.fss.or.kr');
+  });
+
+  it('빈 값은 기본값(https)을 쓴다', () => {
+    expect(parse('').OPENDART_BASE_URL).toBe('https://opendart.fss.or.kr/api');
+  });
+});
+
+describe('요청 상한 env (H5/H6, ADR-034): 웹 스키마', () => {
+  it('기본값은 관리자 변경 분당 60, 연결 테스트 제공자별 시간당 10', () => {
+    const env = parseWebEnv(baseWeb);
+    expect(env.ADMIN_MUTATION_RATE_LIMIT_PER_MIN).toBe(60);
+    expect(env.LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR).toBe(10);
+  });
+
+  it('1~100000 정수만 허용하고 문자열 숫자를 변환한다. 빈 값은 기본값', () => {
+    const env = parseWebEnv({
+      ...baseWeb,
+      ADMIN_MUTATION_RATE_LIMIT_PER_MIN: '1',
+      LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR: '100000',
+    });
+    expect(env).toMatchObject({
+      ADMIN_MUTATION_RATE_LIMIT_PER_MIN: 1,
+      LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR: 100000,
+    });
+    expect(
+      parseWebEnv({ ...baseWeb, ADMIN_MUTATION_RATE_LIMIT_PER_MIN: '' })
+        .ADMIN_MUTATION_RATE_LIMIT_PER_MIN,
+    ).toBe(60);
+    for (const key of [
+      'ADMIN_MUTATION_RATE_LIMIT_PER_MIN',
+      'LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR',
+    ]) {
+      for (const bad of ['0', '-1', '100001', '1.5', 'abc']) {
+        const msg = configErrorMessage(() => parseWebEnv({ ...baseWeb, [key]: bad }));
+        expect(msg, `${key}=${bad}`).toContain(key);
+      }
+    }
+  });
+
+  it('요청 상한 키는 웹 스키마에만 있다', () => {
+    expect(Object.keys(webEnvSchema.shape)).toEqual(
+      expect.arrayContaining([
+        'ADMIN_MUTATION_RATE_LIMIT_PER_MIN',
+        'LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR',
+      ]),
+    );
+    expect(Object.keys(workerEnvSchema.shape)).not.toContain('ADMIN_MUTATION_RATE_LIMIT_PER_MIN');
+    expect(Object.keys(commonEnvSchema.shape)).not.toContain(
+      'LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR',
+    );
   });
 });

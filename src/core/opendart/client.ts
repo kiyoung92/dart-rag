@@ -5,6 +5,7 @@
 // - 네트워크 오류/타임아웃/HTTP 5xx/900 은 DART_MAX_RETRIES 까지 지수 백오프로 재시도한다.
 // - 인증키는 URL 쿼리(crtfc_key)에만 쓰이고, 로그·오류 메시지·원장에는 남지 않는다 (AC30).
 // - ZIP 이 아닌 응답은 JSON 또는 XML(<result><status>) 상태 응답으로 해석한다 (document.xml 오류는 XML).
+// - 응답 본문은 엔드포인트별 상한(DART_RESPONSE_MAX_BYTES)까지만 읽는다. 넘으면 재시도 없는 invalid_response.
 
 import { z } from 'zod';
 import type { DbOrTx } from '../../db/client';
@@ -13,6 +14,7 @@ import { registerSecret, type Logger } from '../shared/logger';
 import type { Sleep } from '../shared/sleep';
 import { assertDartCallAllowed, rateLimitHaltUntil, setDartHalt } from './guard';
 import { recordDartCall } from './ledger';
+import { readCappedBytes, ResponseTooLargeError } from './read-body';
 import { keyFingerprint, maskDartUrl, safeDartMessage } from './mask';
 import { withRetry } from './retry';
 import { classifyDartStatus } from './status-codes';
@@ -74,6 +76,19 @@ export interface OpenDartClient {
 }
 
 const DEFAULT_MAINTENANCE_HALT_MS = 10 * 60 * 1000;
+
+const MIB = 1024 * 1024;
+
+/**
+ * 엔드포인트별 응답 본문 상한 (바이트).
+ * JSON 은 10 MiB, ZIP(회사 고유번호·원문)은 100 MiB. 원문의 더 엄격한 상한(DOCUMENT_MAX_ZIP_MB)은 M5 에서 적용한다.
+ */
+export const DART_RESPONSE_MAX_BYTES: Readonly<Record<DartEndpoint, number>> = {
+  'list.json': 10 * MIB,
+  'company.json': 10 * MIB,
+  'corpCode.xml': 100 * MIB,
+  'document.xml': 100 * MIB,
+};
 
 const CONFIG_ERROR_MESSAGE = 'OpenDART 인증키 설정 오류 — 관리자 확인 필요';
 
@@ -215,9 +230,13 @@ export function createOpenDartClient(options: OpenDartClientOptions): OpenDartCl
       httpStatus = res.status;
       let bytes: Uint8Array;
       try {
-        bytes = new Uint8Array(await res.arrayBuffer());
+        bytes = await readCappedBytes(res, DART_RESPONSE_MAX_BYTES[endpoint]);
       } catch (err) {
         if (ctx.signal?.aborted) throw new DartAbortedError();
+        // 상한 초과는 재시도해도 같으므로 재시도 없는 invalid_response 로 기록한다
+        if (err instanceof ResponseTooLargeError) {
+          throw new DartInvalidResponseError('OpenDART 응답이 너무 큽니다.');
+        }
         throw new DartNetworkError(isTimeoutError(err), { cause: err });
       }
       if (res.status >= 400) throw new DartHttpError(res.status);

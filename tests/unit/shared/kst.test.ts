@@ -5,6 +5,7 @@ import {
   fromCompactDate,
   isKstDate,
   kstDateTimeToUtc,
+  kstDaysBetween,
   kstParts,
   kstStartOfDay,
   toCompactDate,
@@ -119,5 +120,31 @@ describe('kstDateTimeToUtc / kstStartOfDay', () => {
       expect(toKstDate(kstDateTimeToUtc(d))).toBe(d);
       expect(toKstDate(kstDateTimeToUtc(d, 23, 59))).toBe(d);
     }
+  });
+});
+
+describe('kstDaysBetween', () => {
+  it('같은 날은 0, 이후 날짜는 양수, 이전 날짜는 음수', () => {
+    expect(kstDaysBetween('2026-03-02', '2026-03-02')).toBe(0);
+    expect(kstDaysBetween('2026-03-02', '2026-03-09')).toBe(7);
+    expect(kstDaysBetween('2026-03-09', '2026-03-02')).toBe(-7);
+  });
+
+  it('월말·연말·윤일 경계를 넘겨도 달력 일수를 센다', () => {
+    expect(kstDaysBetween('2026-02-28', '2026-03-01')).toBe(1);
+    expect(kstDaysBetween('2028-02-28', '2028-03-01')).toBe(2); // 윤년
+    expect(kstDaysBetween('2025-12-31', '2026-01-01')).toBe(1);
+    expect(kstDaysBetween('2025-12-03', '2026-03-03')).toBe(90);
+  });
+
+  it('addKstDays 와 서로 역연산이다', () => {
+    for (const n of [0, 1, 7, 83, 365]) {
+      expect(kstDaysBetween('2026-03-03', addKstDays('2026-03-03', n))).toBe(n);
+    }
+  });
+
+  it('형식이 잘못된 날짜는 RangeError', () => {
+    expect(() => kstDaysBetween('2026-3-2', '2026-03-02')).toThrow(RangeError);
+    expect(() => kstDaysBetween('2026-03-02', '2026-02-30')).toThrow(RangeError);
   });
 });

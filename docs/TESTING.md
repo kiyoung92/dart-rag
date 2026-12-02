@@ -136,6 +136,30 @@ M2 결과(2026-12-02): 단위 489, 통합 737(2회 실행), E2E 142(2회 실행,
 
 관심 회사 전환 결과(2026-12-03): 단위 747, 통합 1053, E2E 252. `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `db:generate` 변경 없음.
 
+## 현재 테스트 파일 (하드닝 배치, 2026-12-03)
+
+| 위치 | 내용 |
+| ---- | ---- |
+| `tests/integration/rate-limit/bucket.test.ts` | `consumeRateLimit`: 10개 연결 풀에서 동시 소비(정확히 limit개 허용, 카운트 상한 L+1), 첫 삽입 경쟁, 창 경계(`window_end`에서 새 창), `Retry-After` 계산, `purgeExpiredRateLimits` 경계 |
+| `tests/integration/auth/admin-rate-limit.test.ts` | 모든 관리자 변경 라우트의 429, 401/403은 횟수에 포함되지 않고 429보다 우선, GET 무제한, 두 세션이 전역 버킷 공유, 창 이월, fail closed(테이블 없음 → 500, 핸들러 미실행), 로그에 세션/IP 없음 |
+| `tests/integration/llm/job-routes.test.ts`(수정) | 연결 테스트 제공자별 버킷: 429이면 작업 미생성, 다른 제공자 무영향, 409도 횟수 포함, 판정 순서 |
+| `tests/integration/db/migration-rollback.test.ts` | 이 문서(`DATA_MODEL.md`)의 마커(`test:rollback-0004`, `test:rollback-0005`) SQL 블록을 추출해 일회용 DB(`dart_api_mrb_test`)에서 그대로 실행(11개 테스트): 플레이스홀더 부재, `created_at`이 저널 `when`과 일치, 제목, 테이블/제약 복원, 마이그레이션 기록 행 삭제, `runMigrations`로 재적용, 활성 `our` 2곳이면 23505 후 문서의 수동 조치 뒤 성공 |
+| `tests/integration/db/{migration-0004,schema-constraints}.test.ts`(수정) | 0004 테스트는 0000–0004 폴더로 고정(단언 집합 동일), 새 테이블/CHECK |
+| `tests/integration/ingestion/backfill.test.ts`, `membership-lifecycle.test.ts`, `workspace/backfill-handler.test.ts`(수정) | catch-up 창(경계 82+7=89 포함)과 전체 창 대체 7가지(첫 추가, 이전 멤버십 미완료, `last_success_at` null, 다른 회사 격리, 큐잉/재개), 재추가 단언 보강 |
+| `tests/integration/workspace/workspace-rules.test.ts`(수정) | 감사 행: 변경 시 1행, 같은 값/404/롤백이면 0행, 재추가 후 새 `memberId` |
+| `tests/integration/worker/scheduler.test.ts`(수정) | 요청 제한 purge 실패가 폴링을 막지 않음 |
+| `tests/integration/opendart/client-basics.test.ts`(수정), `tests/unit/opendart/read-body.test.ts` | 응답 본문 상한(Content-Length, 스트림), 초과 시 비재시도 `invalid_response`와 원장 행 기록 |
+| `tests/unit/master/parse-corp-code.test.ts`(수정), `tests/unit/shared/kst.test.ts`(수정) | ZIP 항목 수/누적 크기 상한, `kstDaysBetween` |
+| `tests/unit/config/env.test.ts`(수정) | `OPENDART_BASE_URL`: https 또는 loopback http만 허용(18개 케이스), 새 env 키 범위 |
+| `tests/unit/server/rate-limit.test.ts` | `assertRateLimit` 단위: 허용 시 무로그, 거부 시 429 `rate_limited`와 최소 1초 `Retry-After`, 앱 시계 사용, DB 오류는 변환 없이 전파(fail closed), 행 없음은 오류 |
+| `tests/unit/tooling/pre-commit-hook.test.ts` | `.githooks/pre-commit`: 차단 파일, 내장 패턴, `example` 줄 허용(gitleaks 분기는 미검증) |
+| `tests/e2e/llm-no-encryption-key.spec.ts` | **`no-encryption-key` Playwright 프로젝트**(`APP_ENCRYPTION_KEY` 없이 뜬 두 번째 `next start` 서버, 포트 **3101**; 기본 서버는 3100): 경고 안내, Claude/OpenAI 키 입력 비활성, 같은 출처 API로 저장해도 412 `encryption_not_configured`와 DB에 아무것도 저장되지 않음, 세션 없으면 401(인증 우선), 제공자 선택·적용, 키 없는 연결 테스트 결과 안내 |
+| `tests/e2e/feed.spec.ts`(수정), `tests/e2e/support/{env,ui}.ts`(수정) | 피드 폼 `autocomplete="off"`와 뒤로 가기 복원, 두 서버용 env(제한 키 100000), `expectFocusSettled` 기본 적용(`'none'`/Locator로 해제 가능) |
+
+실행 메모: `playwright.config.ts`의 `webServer`는 배열이며 `[0]`이 빌드 + 3100(키 있음), `[1]`이 3101(키 없음)이다. E2E 서버는 요청 제한 env(`ADMIN_MUTATION_RATE_LIMIT_PER_MIN`, `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR`)를 100000으로 설정한다. 통합 테스트는 `truncateAll`로 버킷을 매번 비운다. 429 시나리오를 수동으로 시험한 뒤에는 `DELETE FROM rate_limit_bucket;`로 정리한다. E2E는 워커 1개(`workers: 1`)로 공유 DB를 쓰므로 `--workers`를 올리면 서로 경쟁한다.
+
+하드닝 배치 결과(2026-12-03): 단위 827, 통합 1141(스킵 0), E2E 262(4회 중 3회 전체 통과 + 첫 회 1건 실패, 아래 "불안정 테스트"). `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `db:generate` 변경 없음.
+
 ### 실행 방법
 
 1. `docker compose up -d` (Postgres `127.0.0.1:54339`)
@@ -171,6 +195,13 @@ M2 결과(2026-12-02): 단위 489, 통합 737(2회 실행), E2E 142(2회 실행,
 - 방문자: 목록과 알림 상태 텍스트는 보이고 버튼은 없다.
 - 홈/상태/피드/검색/`<meta name=description>`에 "우리 회사/경쟁사/자사" 문구 없음. 상태 배너 "관심 회사가 아직 없습니다. 설정 화면에서 관심 회사를 추가하세요."
 
+### 하드닝 배치 QA 시나리오 추가 (2026-12-03)
+
+- 요청 제한 429: 서버를 `ADMIN_MUTATION_RATE_LIMIT_PER_MIN=2`, `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR=1`로 띄우고 설정 화면에서 대량보유 알림 토글을 창 안에서 3번 변경 → 3번째가 ResultDialog "요청이 너무 많습니다. 잠시 후 다시 시도하세요."(제목 "대량보유 알림 설정", 태그 "오류"), 포커스가 "확인" 버튼으로 이동, Enter로 닫으면 포커스가 토글로 복귀, 토글 상태 불변, 창이 지난 뒤 다시 성공.
+- `X-Requested-With` 없는 변경 요청은 403이고 횟수에 포함되지 않는다. 연결 테스트(Ollama)는 첫 클릭 202와 작업 1건, 두 번째 클릭은 429이고 새 작업 없음(전역 창 리셋 후에야 제공자 버킷이 판정됨에 유의).
+- 감사 로그: 실제 변경마다 `admin_audit_log` 1행, 같은 값 PATCH는 0행. 시험 뒤 `DELETE FROM rate_limit_bucket;`.
+- 개발 서버: `pnpm dev`가 `127.0.0.1:3000`에서만 리스닝(LAN IP 요청 거부), `localhost:3000`과 `127.0.0.1:3000` 로그인 페이지 200, `APP_BASE_URL=http://localhost:3000`일 때 `localhost:3000`에서 변경 요청 성공, 저장소 루트에 `AGENTS.md`가 생기지 않음.
+
 ### M2 QA 시나리오 추가
 
 7. `/feed`: 카테고리/정정/기간/알림만/이전 관심 회사 필터가 URL에 반영되고 새로고침·뒤로 가기에서 유지, 50건 페이지네이션, 정규 URL 리다이렉트(과거 `?role=` 링크는 제거됨), 필터 초기화 후 입력값 갱신.
@@ -184,9 +215,12 @@ M2 결과(2026-12-02): 단위 489, 통합 737(2회 실행), E2E 142(2회 실행,
 
 ## 불안정 테스트
 
-알려진 불안정 테스트 없음(M1·M2 통합/E2E 2회 이상 반복 실행 안정). M1 리뷰 2회전에서 테스트 격리 문제를 수정했다. M3: `llm-settings.spec.ts`의 하이드레이션 전 입력 경쟁은 `fillHydrated` 헬퍼로 해소했다. 잔여(수용): `tests/e2e/support/ui.ts`의 공유 `expectResultDialog`가 포커스 안정화 경쟁(focus-settle) 헬퍼를 공유한다.
+- **`tests/e2e/llm-settings.spec.ts:171` LS1 (desktop)**: 하드닝 배치 E2E 첫 전체 실행에서 1회 실패했으나 이후 전체 3회(262/262)와 단독 25회 반복(`--workers=1`)에서 재현되지 않았다. 실패 단언 메시지를 캡처하지 못해 원인 불명(무거운 통합/빌드 직후의 느린 첫 서버 기동이 의심되나 미확인). 상태: **관찰 중**. 재발하면 `pnpm test:e2e 2>&1 | tee <file>`로 첫 단언 메시지와 trace를 확보한다. 참고: `--workers`를 올린 반복 실행은 공유 DB 경쟁으로 무효이므로 쓰지 않는다.
+- 그 외 알려진 불안정 테스트 없음(M1·M2 통합/E2E 2회 이상 반복 실행 안정). M1 리뷰 2회전에서 테스트 격리 문제를 수정했다. M3: `llm-settings.spec.ts`의 하이드레이션 전 입력 경쟁은 `fillHydrated` 헬퍼로 해소했다. 잔여(수용): `tests/e2e/support/ui.ts`의 공유 `expectResultDialog`가 포커스 안정화 경쟁(focus-settle) 헬퍼를 공유한다.
 
 ## 브라우저 QA 이력과 한계
+
+- 하드닝 배치(2026-12-03): QA `PASS`(한 번 `BLOCKED` 후 재실행). 시나리오 S1–S7: 429 다이얼로그와 키보드 동작, 창 이후 복구, CSRF 헤더 순서, 연결 테스트 제공자 버킷, 감사 행, 피드 필터 `autocomplete`, 개발 서버 loopback 바인딩, 회귀 스모크. 한계: Chrome 최소 창 너비 500px라 375px 미확인(500px에서 가로 스크롤 없음, 375px은 E2E), 피드 필터 편집은 `form_input`이라 Chrome 자체 폼 복원은 진짜로 검증하지 못했다. 관찰 O1(낮음): `APP_BASE_URL=http://localhost:3000`에서 `127.0.0.1:3000` 페이지로 변경 요청 시 403(기존 Origin 검사, 문서화된 설정과 일치).
 
 - 관심 회사 전환(2026-12-03): QA `PASS`(D1 포커스 수정과 토글 눌림 스타일 수정 후 재QA 포함). 한계: Chrome 창 최소 너비 500px로 실제 375px 브라우저 너비는 확인하지 못했고 375px은 E2E(모바일 프로젝트)가 검증한다.
 

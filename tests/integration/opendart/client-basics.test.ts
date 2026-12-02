@@ -357,3 +357,207 @@ describe('원장 불변식', () => {
     expect(await db.select().from(systemState)).toHaveLength(0);
   });
 });
+
+// H15 (ADR-034): 응답 본문 상한 — 엔드포인트별 list/company 10 MiB, corpCode/document 100 MiB.
+// 초과는 재시도 없는 invalid_response 이고 원장에는 평소처럼 1행이 남는다. 상한을 넘는 본문은 메모리에 쌓지 않는다.
+describe('H15: 응답 본문 상한 (Content-Length 선언 / 스트리밍)', () => {
+  const MIB = 1024 * 1024;
+  const KEY_PATTERN = /crtfc_key|exampleDartApiKey/;
+
+  /**
+   * 청크를 만들 때마다 세는 스트리밍 본문. Content-Length 선언은 선택.
+   * 주의: fake fetch 는 Response 객체를 clone(tee) 하므로 스트림 응답은 반드시 함수 응답자로 돌려준다
+   * (tee 된 분기의 cancel 은 다른 분기까지 취소되어야 끝나므로 상한 중단 검증이 멈춘다).
+   */
+  function countingResponse(opts: {
+    chunkBytes: number;
+    chunks: number;
+    declared?: number;
+    headers?: Record<string, string>;
+  }) {
+    const state = { pulled: 0, cancelled: false };
+    let i = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (i >= opts.chunks) {
+          controller.close();
+          return;
+        }
+        i++;
+        state.pulled++;
+        controller.enqueue(new Uint8Array(opts.chunkBytes));
+      },
+      cancel() {
+        state.cancelled = true;
+      },
+    });
+    const headers: Record<string, string> = { ...opts.headers };
+    if (opts.declared !== undefined) headers['content-length'] = String(opts.declared);
+    return { response: new Response(body, { status: 200, headers }), state };
+  }
+
+  async function expectTooLarge(
+    h: ReturnType<typeof createDartHarness>,
+    call: () => Promise<unknown>,
+  ) {
+    const err = await call().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DartInvalidResponseError);
+    expect(err).toMatchObject({ retryable: false, errorClass: 'invalid_response' });
+    expect((err as Error).message).toBe('OpenDART 응답이 너무 큽니다.');
+    expect((err as Error).message).not.toMatch(KEY_PATTERN);
+    expect(h.fetch.calls).toHaveLength(1); // 재시도 없음
+    expect(h.sleep.calls).toHaveLength(0); // 백오프 대기도 없음
+    const ledger = await ledgerRows(db);
+    expect(ledger).toHaveLength(1);
+    expect(ledger[0]).toMatchObject({ httpStatus: 200, errorClass: 'invalid_response' });
+    expect(await currentHalt(db)).toBeNull(); // halt 를 걸지 않는다
+  }
+
+  it('list.json: Content-Length 선언이 10 MiB 를 넘으면 본문을 읽지 않고 거부한다', async () => {
+    const { response, state } = countingResponse({
+      chunkBytes: 1024,
+      chunks: 5,
+      declared: 10 * MIB + 1,
+      headers: { 'content-type': 'application/json' },
+    });
+    const h = createDartHarness({ db, routes: [{ match: '/list.json', respond: () => response }] });
+    await expectTooLarge(h, () => h.client.listFilings(listParams, ctxPoll));
+    expect(state.pulled).toBeLessThanOrEqual(1); // 청크를 사실상 읽지 않음
+    expect(state.cancelled).toBe(true);
+  });
+
+  it('list.json: 선언이 없어도(스트리밍) 10 MiB 를 넘는 순간 중단하고 그 뒤로는 읽지 않는다', async () => {
+    const { response, state } = countingResponse({
+      chunkBytes: MIB,
+      chunks: 1000, // 무한 스트림에 가깝다
+      headers: { 'content-type': 'application/json' },
+    });
+    const h = createDartHarness({ db, routes: [{ match: '/list.json', respond: () => response }] });
+    await expectTooLarge(h, () => h.client.listFilings(listParams, ctxPoll));
+    expect(state.cancelled).toBe(true);
+    // 상한(10 청크) + 대기 중 청크 여유. 1000 청크를 다 읽지 않았다
+    expect(state.pulled).toBeLessThanOrEqual(13);
+  });
+
+  it('list.json: 선언이 거짓(작게 선언)이어도 실제 스트림 바이트로 상한을 적용한다', async () => {
+    const { response, state } = countingResponse({
+      chunkBytes: MIB,
+      chunks: 1000,
+      declared: 100, // 거짓 선언
+      headers: { 'content-type': 'application/json' },
+    });
+    const h = createDartHarness({ db, routes: [{ match: '/list.json', respond: () => response }] });
+    await expectTooLarge(h, () => h.client.listFilings(listParams, ctxPoll));
+    expect(state.pulled).toBeLessThanOrEqual(13);
+  });
+
+  it('company.json 도 10 MiB 상한 (선언 초과)', async () => {
+    const { response } = countingResponse({
+      chunkBytes: 10,
+      chunks: 1,
+      declared: 10 * MIB + 1,
+      headers: { 'content-type': 'application/json' },
+    });
+    const h = createDartHarness({
+      db,
+      routes: [{ match: '/company.json', respond: () => response }],
+    });
+    await expectTooLarge(h, () => h.client.getCompany('00126380', ctxPoll));
+  });
+
+  it('corpCode.xml / document.xml 은 100 MiB 상한: 선언이 100 MiB 를 넘으면 거부', async () => {
+    for (const [match, call] of [
+      ['/corpCode.xml', (h: ReturnType<typeof createDartHarness>) => h.client.downloadCorpCode()],
+      [
+        '/document.xml',
+        (h: ReturnType<typeof createDartHarness>) =>
+          h.client.downloadDocument('20260302000001', { purpose: 'document' as never }),
+      ],
+    ] as const) {
+      await truncateAll(db);
+      const { response } = countingResponse({
+        chunkBytes: 10,
+        chunks: 1,
+        declared: 100 * MIB + 1,
+        headers: { 'content-type': 'application/zip' },
+      });
+      const h = createDartHarness({ db, routes: [{ match, respond: () => response }] });
+      await expectTooLarge(h, () => call(h));
+    }
+  });
+
+  it('엔드포인트별 상한이 다르다: 같은 11 MiB 본문이 list.json 은 거부, corpCode.xml 은 통과', async () => {
+    // ZIP 매직(PK\x03\x04)으로 시작하는 11 MiB 본문 (corpCode.xml 은 ZIP 이어야 통과)
+    const big = new Uint8Array(11 * MIB);
+    big.set([0x50, 0x4b, 0x03, 0x04]);
+    const h = createDartHarness({
+      db,
+      routes: [
+        { match: '/corpCode.xml', respond: () => new Response(big, { status: 200 }) },
+        { match: '/list.json', respond: () => new Response(big, { status: 200 }) },
+      ],
+    });
+    const zipBytes = await h.client.downloadCorpCode();
+    expect(zipBytes.byteLength).toBe(11 * MIB);
+    await expect(h.client.listFilings(listParams, ctxPoll)).rejects.toMatchObject({
+      errorClass: 'invalid_response',
+      message: 'OpenDART 응답이 너무 큽니다.',
+    });
+  });
+
+  it('상한 이하의 정상 응답은 영향이 없다 (스트리밍 본문 포함)', async () => {
+    const payload = JSON.stringify({
+      status: '000',
+      message: '정상',
+      page_no: 1,
+      page_count: 100,
+      total_count: 1,
+      total_page: 1,
+      list: [sampleItem()],
+    });
+    const bytes = new TextEncoder().encode(payload);
+    const half = Math.floor(bytes.length / 2);
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, half));
+        controller.enqueue(bytes.slice(half));
+        controller.close();
+      },
+    });
+    const h = createDartHarness({
+      db,
+      routes: [
+        {
+          match: '/list.json',
+          respond: () =>
+            new Response(body, {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            }),
+        },
+      ],
+    });
+    const res = await h.client.listFilings(listParams, ctxPoll);
+    expect(res.list).toHaveLength(1);
+    expect((await ledgerRows(db))[0]).toMatchObject({ httpStatus: 200, errorClass: null });
+  });
+
+  it('본문 읽기 중 네트워크 오류는 여전히 재시도 대상 network 오류다 (상한 오류와 구분)', async () => {
+    const failing = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.error(new TypeError('terminated'));
+          },
+        }),
+        { status: 200 },
+      );
+    const h = createDartHarness({
+      db,
+      routes: [{ match: '/list.json', respond: [failing, failing, failing, failing] }],
+    });
+    const err = await h.client.listFilings(listParams, ctxPoll).catch((e: unknown) => e);
+    expect(err).toMatchObject({ errorClass: 'network', retryable: true });
+    expect(h.fetch.calls.length).toBeGreaterThan(1); // 재시도됨
+  });
+});

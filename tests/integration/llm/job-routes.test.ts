@@ -281,3 +281,125 @@ describe('두 작업 모두: 인증 실패 시 작업이 생기지 않는다 (LS
     expect((await db.execute(sql`SELECT 1 FROM llm_provider_config`)).rows).toHaveLength(0);
   });
 });
+
+// H6 (ADR-034): 연결 테스트는 제공자별 1시간 상한 (LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR)
+describe('H6: 연결 테스트 제공자별 상한', () => {
+  async function installWithLimit(perHour: number, adminPerMin?: number) {
+    uninstallWebDeps();
+    ctx = await installWebDeps({
+      db,
+      clock,
+      appEncryptionKey: TEST_ENCRYPTION_KEY,
+      llmConnectionTestRateLimitPerHour: perHour,
+      ...(adminPerMin !== undefined ? { adminMutationRateLimitPerMin: adminPerMin } : {}),
+    });
+  }
+  async function finishPendingJobs() {
+    for (;;) {
+      const [c] = await claim(db, {
+        queues: ['llm.connection_test'],
+        workerId: 'w1',
+        now: clock.now(),
+        leaseMs: 120_000,
+      });
+      if (!c) return;
+      await complete(db, c.id, { workerId: 'w1', attempt: c.attempts, now: clock.now() });
+    }
+  }
+  const bucketRows = () =>
+    db.execute(sql`SELECT bucket, count FROM rate_limit_bucket ORDER BY bucket`);
+
+  it('상한 1: 첫 요청 후 작업이 끝나도 같은 제공자의 두 번째는 429 이고 작업이 늘지 않는다. 다른 제공자는 202', async () => {
+    await installWithLimit(1);
+    expect((await testPost('anthropic')).status).toBe(202);
+    await finishPendingJobs(); // 409(already_running) 가 아니라 상한 때문에 거부됨을 보이기 위해 작업을 끝낸다
+    const jobsBefore = (await allJobs()).length;
+    const res = await testPost('anthropic');
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('3600');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const err = ((await res.json()) as { error: { code: string; message: string } }).error;
+    expect(err).toEqual({
+      code: 'rate_limited',
+      message: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.',
+    });
+    expect(await allJobs()).toHaveLength(jobsBefore);
+    // 다른 제공자는 영향 없음
+    expect((await testPost('openai')).status).toBe(202);
+    expect((await testPost('ollama')).status).toBe(202);
+    expect(ctx.captured.records.find((r) => r.msg === 'http.rate_limited')).toMatchObject({
+      bucket: 'llm.connection_test:anthropic',
+      retryAfterSec: 3600,
+    });
+  });
+
+  it('1시간 윈도우가 끝나면(window_end 정확히) 다시 허용된다. 직전(1ms 전)까지는 거부', async () => {
+    await installWithLimit(1);
+    await testPost('openai');
+    await finishPendingJobs();
+    clock.advance(3_600_000 - 1);
+    const early = await testPost('openai');
+    expect(early.status).toBe(429);
+    expect(early.headers.get('retry-after')).toBe('1');
+    clock.advance(1);
+    expect((await testPost('openai')).status).toBe(202);
+  });
+
+  it('409 already_running 요청도 제공자 상한을 1회 소비한다 (상한 2: 202, 409, 그다음 429)', async () => {
+    await installWithLimit(2);
+    expect((await testPost('openai')).status).toBe(202);
+    expect((await testPost('openai')).status).toBe(409);
+    await finishPendingJobs();
+    const res = await testPost('openai');
+    expect(res.status).toBe(429);
+    expect(await allJobs()).toHaveLength(1);
+  });
+
+  it('알 수 없는 제공자는 404 이고 새 버킷 행을 만들지 않는다 (관리자 버킷 1행만)', async () => {
+    await installWithLimit(1);
+    for (const p of ['mock', 'none', 'gemini', 'OPENAI', '../x']) {
+      expect((await testPost(p)).status, p).toBe(404);
+    }
+    expect((await bucketRows()).rows).toEqual([{ bucket: 'admin.mutation', count: 5 }]);
+  });
+
+  it('순서: 관리자 전역 상한(429)이 제공자 상한보다 먼저이고, 그때는 제공자 버킷을 소비하지 않는다', async () => {
+    await installWithLimit(10, 1);
+    expect((await testPost('anthropic')).status).toBe(202); // admin 1/1 소비
+    const res = await testPost('openai');
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('60'); // 관리자 윈도우(60초), 제공자 윈도우(3600초)가 아님
+    expect((await bucketRows()).rows).toEqual([
+      { bucket: 'admin.mutation', count: 2 },
+      { bucket: 'llm.connection_test:anthropic', count: 1 },
+    ]);
+  });
+
+  it('401/403 요청은 제공자 버킷을 소비하지 않는다', async () => {
+    await installWithLimit(1);
+    expect((await testPost('anthropic', {})).status).toBe(401);
+    expect((await testPost('anthropic', { cookie, origin: 'https://evil.example' })).status).toBe(
+      403,
+    );
+    expect((await bucketRows()).rows).toEqual([]);
+    expect((await testPost('anthropic')).status).toBe(202);
+  });
+
+  it('models/refresh 는 제공자 연결 테스트 버킷을 쓰지 않는다 (관리자 전역 상한만)', async () => {
+    await installWithLimit(1);
+    expect((await testPost('anthropic')).status).toBe(202);
+    expect((await refreshPost()).status).toBe(202);
+    expect((await bucketRows()).rows.map((r) => r.bucket)).toEqual([
+      'admin.mutation',
+      'llm.connection_test:anthropic',
+    ]);
+  });
+
+  it('상한이 DB 에 있어 deps 재설치(재시작 흉내) 후에도 유지된다', async () => {
+    await installWithLimit(1);
+    await testPost('ollama');
+    await finishPendingJobs();
+    await installWithLimit(1);
+    expect((await testPost('ollama')).status).toBe(429);
+  });
+});

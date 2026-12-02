@@ -8,7 +8,7 @@
 import { eq, isNull, sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { corp } from '@/db/schema/master';
-import { jobs } from '@/db/schema/ops';
+import { adminAuditLog, jobs } from '@/db/schema/ops';
 import { workspaceMember } from '@/db/schema/workspace';
 import {
   DEFAULT_LARGE_HOLDING_ALERT,
@@ -593,5 +593,94 @@ describe('읽기 모델 getWorkspace', () => {
     const ws = await getWorkspace(db);
     expect(ws.companies).toEqual([]);
     expect(ws.history.map((h) => h.corpCode)).toEqual([code(2), code(1)]);
+  });
+});
+
+// H3 (ADR-034): 대량보유 알림 설정 변경 감사 기록 (admin_audit_log)
+describe('H3: 대량보유 알림 설정 변경 감사 기록', () => {
+  const audits = () => db.select().from(adminAuditLog).orderBy(adminAuditLog.id);
+
+  it('실제로 값이 바뀌면 정확히 1행: action·actor·target·detail{memberId,from,to}·occurred_at=ctx.now', async () => {
+    const added = await addCompany(db, code(1), ctx());
+    clock.advance(5_000);
+    const at = clock.now();
+    const res = await setLargeHoldingAlert(db, code(1), true, { now: at, actor: 'admin' });
+    expect(res).toEqual({ memberId: added.memberId, changed: true });
+    const rows = await audits();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      action: 'workspace.large_holding_alert_set',
+      actor: 'admin',
+      target: code(1),
+      detail: { memberId: added.memberId, from: false, to: true },
+    });
+    expect(rows[0]!.occurredAt.getTime()).toBe(at.getTime());
+  });
+
+  it('끄기도 기록한다 (from=true → to=false), 변경마다 1행씩 쌓인다', async () => {
+    const added = await addCompany(db, code(1), ctx());
+    await setLargeHoldingAlert(db, code(1), true, ctx());
+    clock.advance(1_000);
+    await setLargeHoldingAlert(db, code(1), false, ctx());
+    const rows = await audits();
+    expect(rows.map((r) => r.detail)).toEqual([
+      { memberId: added.memberId, from: false, to: true },
+      { memberId: added.memberId, from: true, to: false },
+    ]);
+  });
+
+  it('같은 값 재요청(멱등)은 기록하지 않는다', async () => {
+    await addCompany(db, code(1), ctx());
+    await setLargeHoldingAlert(db, code(1), false, ctx()); // 기본값과 같음
+    expect(await audits()).toHaveLength(0);
+    await setLargeHoldingAlert(db, code(1), true, ctx());
+    await setLargeHoldingAlert(db, code(1), true, ctx());
+    expect(await audits()).toHaveLength(1);
+  });
+
+  it('관심 회사가 아니면 404(not_watched) 이고 기록이 없다', async () => {
+    await expect(setLargeHoldingAlert(db, code(9), true, ctx())).rejects.toMatchObject({
+      code: 'not_watched',
+    });
+    await addCompany(db, code(1), ctx());
+    clock.advance(1_000);
+    await removeCompany(db, code(1), ctx());
+    await expect(setLargeHoldingAlert(db, code(1), true, ctx())).rejects.toMatchObject({
+      code: 'not_watched',
+    });
+    expect(await audits()).toHaveLength(0);
+  });
+
+  it('감사 행 기록이 실패하면 설정 변경도 함께 롤백된다 (같은 트랜잭션)', async () => {
+    await addCompany(db, code(1), ctx());
+    const before = await state();
+    await db.execute(sql`
+      CREATE FUNCTION test_audit_fail() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RAISE EXCEPTION 'audit insert failed (test)'; END $$`);
+    await db.execute(sql`
+      CREATE TRIGGER test_audit_fail_trg BEFORE INSERT ON admin_audit_log
+      FOR EACH ROW EXECUTE FUNCTION test_audit_fail()`);
+    try {
+      await expect(setLargeHoldingAlert(db, code(1), true, ctx())).rejects.toThrow();
+    } finally {
+      await db.execute(sql`DROP TRIGGER IF EXISTS test_audit_fail_trg ON admin_audit_log`);
+      await db.execute(sql`DROP FUNCTION IF EXISTS test_audit_fail()`);
+    }
+    expect(await audits()).toHaveLength(0);
+    expect(await state()).toEqual(before);
+    expect((await state()).members[0]!.largeHoldingAlert).toBe(false);
+  });
+
+  it('재추가한 새 구성원은 새 memberId 로 기록된다', async () => {
+    await addCompany(db, code(1), ctx());
+    await setLargeHoldingAlert(db, code(1), true, ctx());
+    clock.advance(1_000);
+    await removeCompany(db, code(1), ctx());
+    clock.advance(1_000);
+    const again = await addCompany(db, code(1), ctx());
+    await setLargeHoldingAlert(db, code(1), true, ctx());
+    const rows = await audits();
+    expect(rows).toHaveLength(2);
+    expect(rows[1]!.detail).toEqual({ memberId: again.memberId, from: false, to: true });
   });
 });

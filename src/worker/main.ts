@@ -98,7 +98,12 @@ async function main(): Promise<void> {
     llm,
     config: {
       poll: { lookbackDays: env.POLL_LOOKBACK_DAYS, pageCount: env.LIST_PAGE_COUNT },
-      backfill: { backfillDays: env.BACKFILL_DAYS, pageCount: env.LIST_PAGE_COUNT },
+      backfill: {
+        backfillDays: env.BACKFILL_DAYS,
+        pageCount: env.LIST_PAGE_COUNT,
+        // 재추가 따라잡기 기간의 겹침은 정기 폴링과 같은 값을 쓴다
+        catchUpOverlapDays: env.POLL_LOOKBACK_DAYS,
+      },
       marketSync: {
         maxCompanyCalls: env.MARKET_SYNC_MAX_COMPANY_CALLS,
         pageCount: env.LIST_PAGE_COUNT,

@@ -46,6 +46,10 @@ export interface InstallOptions {
   appEncryptionKey?: string;
   /** env LLM_PROVIDER (기본: 미설정 = none) */
   llmProvider?: string;
+  /** ADMIN_MUTATION_RATE_LIMIT_PER_MIN (기본: 스키마 기본값 60) */
+  adminMutationRateLimitPerMin?: number;
+  /** LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR (기본: 스키마 기본값 10, 제공자별) */
+  llmConnectionTestRateLimitPerHour?: number;
 }
 
 /** 서버 의존성을 테스트용으로 교체한다. afterEach 에서 uninstallWebDeps() 호출 */
@@ -60,6 +64,12 @@ export async function installWebDeps(opts: InstallOptions): Promise<WebTestConte
     TRUSTED_PROXY_HOPS: String(opts.trustedProxyHops ?? 0),
     ...(opts.appEncryptionKey !== undefined ? { APP_ENCRYPTION_KEY: opts.appEncryptionKey } : {}),
     ...(opts.llmProvider !== undefined ? { LLM_PROVIDER: opts.llmProvider } : {}),
+    ...(opts.adminMutationRateLimitPerMin !== undefined
+      ? { ADMIN_MUTATION_RATE_LIMIT_PER_MIN: String(opts.adminMutationRateLimitPerMin) }
+      : {}),
+    ...(opts.llmConnectionTestRateLimitPerHour !== undefined
+      ? { LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR: String(opts.llmConnectionTestRateLimitPerHour) }
+      : {}),
   };
   const webEnv = parseWebEnv(source);
   const commonEnv = parseCommonEnv(source);

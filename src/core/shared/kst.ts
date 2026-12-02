@@ -81,6 +81,15 @@ export function addKstDays(kstDate: string, days: number): string {
   return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
 }
 
+/** 두 KST 날짜 사이의 일수 (to − from, 음수 가능) */
+export function kstDaysBetween(fromKstDate: string, toKstDate: string): number {
+  assertKstDate(fromKstDate);
+  assertKstDate(toKstDate);
+  const [fy, fm, fd] = fromKstDate.split('-').map(Number) as [number, number, number];
+  const [ty, tm, td] = toKstDate.split('-').map(Number) as [number, number, number];
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / DAY_MS);
+}
+
 /** KST 날짜의 특정 시:분(KST)에 해당하는 UTC 시각 */
 export function kstDateTimeToUtc(kstDate: string, hour = 0, minute = 0): Date {
   assertKstDate(kstDate);

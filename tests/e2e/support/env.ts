@@ -4,6 +4,9 @@ import { formatScryptHash } from '../../../src/core/shared/scrypt-format';
 
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 3100);
 export const E2E_BASE_URL = `http://127.0.0.1:${E2E_PORT}`;
+/** APP_ENCRYPTION_KEY 없이 띄우는 두 번째 서버 (llm-no-encryption-key.spec.ts 전용) */
+export const E2E_NO_KEY_PORT = Number(process.env.E2E_NO_KEY_PORT ?? 3101);
+export const E2E_NO_KEY_BASE_URL = `http://127.0.0.1:${E2E_NO_KEY_PORT}`;
 export const E2E_ADMIN_USERNAME = 'e2e-admin';
 /** 테스트 전용 비밀번호 (실제 계정과 무관) */
 export const E2E_ADMIN_PASSWORD = 'example-password-e2e-0123456789';
@@ -24,11 +27,22 @@ export function e2eAdminPasswordHash(): string {
   return formatScryptHash(params, salt, hash);
 }
 
+export interface E2eWebServerEnvOptions {
+  /** 웹 서버 포트 (APP_BASE_URL 이 따라간다). 기본 E2E_PORT */
+  port?: number;
+  /**
+   * APP_ENCRYPTION_KEY 값. 기본은 합성 키, 빈 문자열이면 "미설정" 으로 서버를 띄운다
+   * (키 없음 UI·412 검증용 두 번째 서버)
+   */
+  encryptionKey?: string;
+}
+
 /** 웹 서버(next build/start)에 전달할 환경 변수. 외부 서비스 키는 일절 넣지 않는다 */
-export function e2eWebServerEnv(): Record<string, string> {
+export function e2eWebServerEnv(opts: E2eWebServerEnvOptions = {}): Record<string, string> {
+  const port = opts.port ?? E2E_PORT;
   return {
     DATABASE_URL: E2E_TEST_DATABASE_URL,
-    APP_BASE_URL: E2E_BASE_URL,
+    APP_BASE_URL: `http://127.0.0.1:${port}`,
     ADMIN_USERNAME: E2E_ADMIN_USERNAME,
     ADMIN_PASSWORD_HASH: e2eAdminPasswordHash(),
     SESSION_SECRET: E2E_SESSION_SECRET,
@@ -40,7 +54,11 @@ export function e2eWebServerEnv(): Record<string, string> {
     OPENAI_API_KEY: '',
     SLACK_WEBHOOK_URL: '',
     LLM_PROVIDER: 'none',
-    // M3: 화면에서 저장하는 LLM API 키의 암호화 키 (테스트 전용 합성 값)
-    APP_ENCRYPTION_KEY: E2E_ENCRYPTION_KEY,
+    // M3: 화면에서 저장하는 LLM API 키의 암호화 키 (테스트 전용 합성 값, 빈 문자열이면 미설정)
+    APP_ENCRYPTION_KEY: opts.encryptionKey ?? E2E_ENCRYPTION_KEY,
+    // 요청 상한(ADR-034)은 DB 의 rate_limit_bucket 에 쌓여 두 웹 서버가 같은 버킷을 공유한다.
+    // E2E 가 변경 요청을 많이 보내도 429 가 나지 않도록 사실상 무제한으로 둔다
+    ADMIN_MUTATION_RATE_LIMIT_PER_MIN: '100000',
+    LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR: '100000',
   };
 }
