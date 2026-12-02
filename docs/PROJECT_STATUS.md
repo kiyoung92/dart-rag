@@ -4,7 +4,7 @@
 
 ## 현재 목표
 
-- **2026-12-03: 관심 회사 단일 목록 전환 구현·검증 완료(커밋 예정, [ADR-033](DECISIONS.md)).** "우리 회사/경쟁사" 모델 제거, 마이그레이션 `0004_watchlist`. 업그레이드는 반드시 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작 순서.
+- **2026-12-03: 관심 회사 단일 목록 전환 구현·검증 완료(`e80468a`, [ADR-033](DECISIONS.md)).** "우리 회사/경쟁사" 모델 제거, 마이그레이션 `0004_watchlist`. 업그레이드는 반드시 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작 순서.
 - **M0, M1, M2 완료. M3(LLM 설정 UI) 구현·검증 완료(`8cd77c5`).** 다음은 M4(알림 자격/알림함, Slack). 스파이크 결과: [스파이크 결과](research/2026-12-02-opendart-spikes.md).
 - 활성 기능 기록: [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 - 마일스톤 번호는 2026-12-02에 재배정되었다([ADR-026](DECISIONS.md)).
@@ -40,11 +40,11 @@
 - 2026-12-02: M3 구현 및 검증 완료(`8cd77c5`). LLM 설정 UI(제공자 선택, Ollama 텍스트 모델 목록 갱신, Claude/OpenAI API 키 암호화 저장, 워커 연결 테스트), 마이그레이션 `0003_llm_settings`, 신규 env `APP_ENCRYPTION_KEY`. ADR-027 구현 완료 처리, ADR-032 추가. 상세는 [M3 기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md).
 
 - 2026-12-03: 공개 저장소 준비. 예시 테스트 값 정리, README "Bring your own keys", 커밋 이력 재작성(noreply 작성자 이메일, `Claude-Session` 트레일러 제거, 모든 커밋의 가짜 키 교체). 이에 따라 문서의 커밋 해시를 갱신했다.
-- 2026-12-03: 관심 회사 전환 구현 및 검증 완료(커밋 예정). 단일 동등 목록(활성 최대 11곳, 추가 시에만 검사), 회사별 대량보유 알림 설정(`workspace_member.large_holding_alert`, 기본 꺼짐, 마이그레이션이 `our`→켜짐 / `peer`→꺼짐), 새 라우트 `POST /api/admin/workspace/companies`, `DELETE`/`PATCH /companies/{corpCode}`, 이전 라우트 삭제, 검색 `isWatched`, 피드 `isFormer`와 역할 필터 삭제, 데모 시드 6개 동등. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "관심 회사 전환" 절.
+- 2026-12-03: 관심 회사 전환 구현 및 검증 완료(`e80468a`). 단일 동등 목록(활성 최대 11곳, 추가 시에만 검사), 회사별 대량보유 알림 설정(`workspace_member.large_holding_alert`, 기본 꺼짐, 마이그레이션이 `our`→켜짐 / `peer`→꺼짐), 새 라우트 `POST /api/admin/workspace/companies`, `DELETE`/`PATCH /companies/{corpCode}`, 이전 라우트 삭제, 검색 `isWatched`, 피드 `isFormer`와 역할 필터 삭제, 데모 시드 6개 동등. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "관심 회사 전환" 절.
 
 ## 다음 할 일
 
-0. 관심 회사 전환 커밋 후 이 문서와 기능 기록의 "커밋 예정"을 해시로 교체.
+0. 관심 회사 전환 커밋 후 이 문서와 기능 기록의 "`e80468a`"을 해시로 교체.
 1. M4 계획 수립: 알림 자격/알림함, Slack, 공시 상세, 읽음 처리. 알림 역할 라벨은 더 이상 없다(ADR-033, AC9 수정).
 2. S5(G16) 실행: 로컬 Ollama에 `qwen3:8b`, `llama3.1:8b`, `exaone3.5:7.8b`, `qwen2.5:7b`(+ 임베딩 `bge-m3`)가 있어 이제 실행 가능. 사용자 수동 확인: G3, 상업적 사용 FAQ(G10 잔여).
 3. M5 구현 시 요약 파이프라인은 ADR-020 규약을 따르고, LLM 설정은 M3의 `resolveProviderConfig`(DB > env 우선순위)를 재사용한다.
