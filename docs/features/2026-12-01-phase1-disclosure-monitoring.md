@@ -4,7 +4,7 @@
 
 ## 개요
 
-상태: 진행 중 (M0, M1, M2 완료. M3 구현·검증 완료, `0a97abd`. 다음 M4)
+상태: 진행 중 (M0, M1, M2 완료. M3 구현·검증 완료, `a7937d0`. 다음 M4)
 
 OpenDART 공시를 우리 회사 1곳과 경쟁사 최대 10곳에 대해 주기적으로 폴링해 분류하고, 알림 카테고리 공시는 앱 내 알림과 (선택) Slack으로 알리며, 출처 인용이 검증된 LLM 요약을 비동기로 제공한다. 사용자는 한국 상장사 IR 팀 페르소나다. 사용자 승인일: 2026-12-01.
 
@@ -186,7 +186,7 @@ AC별 검증 방법(테스트 파일 매핑)은 [테스트 전략](../TESTING.md
 - API/데이터 변경: 공개 API 없음. 데이터는 `jobs` 테이블만 추가.
 - `docs/`는 `.prettierignore`에 등록(과거 prettier가 문서를 재포맷함).
 
-### M1 (완료, 2026-12-02, `05cd709`)
+### M1 (완료, 2026-12-02, `497f43c`)
 
 - 스키마: `drizzle/0002_phase1_schema.sql`(20개 테이블, 체크/부분 유니크/trigram 인덱스). 리뷰 수정 때문에 미커밋 상태에서 제자리 재생성했고 0000/0001은 변경 없음. 계획 대비 편차는 [ADR-019](../DECISIONS.md), [ADR-020](../DECISIONS.md).
 - `src/server/contracts.ts`: Phase 1 전체 DTO와 `ApiErrorCode`(`conflict` 포함), `DartHaltDTO.dartMessage`.
@@ -204,7 +204,7 @@ AC별 검증 방법(테스트 파일 매핑)은 [테스트 전략](../TESTING.md
 
 M1 이월(M2 이후로 넘긴) 항목은 [프로젝트 현황](../PROJECT_STATUS.md)의 `M2 이월 항목`에 있다.
 
-### M2 (완료·검증, 2026-12-02, 98ec7e9)
+### M2 (완료·검증, 2026-12-02, e436ad9)
 
 사용자 결정(2026-12-02): (1) 모든 상장사의 시장(`corp_cls`)을 일괄 갱신으로 채움([ADR-025](../DECISIONS.md)), (2) 마일스톤 재번호와 M3 LLM 설정 UI([ADR-026](../DECISIONS.md), [ADR-027](../DECISIONS.md)), Phase 3 방식([ADR-028](../DECISIONS.md)), (3) 작업 결과는 모달 ResultDialog([ADR-029](../DECISIONS.md)), (4) 피드 `role=peer&former=1`은 이전 경쟁사 포함([ADR-030](../DECISIONS.md)). 자기주식 알림은 결정 공시만([ADR-031](../DECISIONS.md)). 마이그레이션 없음(0000–0002 유지).
 
@@ -215,7 +215,7 @@ M1 이월(M2 이후로 넘긴) 항목은 [프로젝트 현황](../PROJECT_STATUS
 - 피드: `src/server/queries/feed.ts`(LEFT JOIN, 반개구간 멤버십, 50건 오프셋), `src/lib/feed-query.ts`, `src/lib/categories.ts`, `/feed` 페이지(URL 필터, 정규 URL 리다이렉트), 컴포넌트 `FeedFilters`, `FeedList`, `FeedCompanyCoverage`, `Pagination`, `MarketSyncInfo`, `ui/ResultDialog`. 설정 화면에 "시장 구분 갱신" 버튼, 상태 페이지에 시장 구분 섹션, 출처 문구 "출처: 금융감독원 DART".
 - 테스트: [테스트 전략](../TESTING.md)의 M2 표 참고.
 
-### M3 (완료·검증, 2026-12-02, `0a97abd`)
+### M3 (완료·검증, 2026-12-02, `a7937d0`)
 
 LLM 설정 UI([ADR-027](../DECISIONS.md), 최종 설계와 후속 결정은 [ADR-032](../DECISIONS.md)). 계획 플래그: `Security review: required`, `DB review: required`, `QA: required`(사용자 상시 규칙에 따라 보안 리뷰는 매 사이클 실행).
 
@@ -305,11 +305,11 @@ LLM 설정 UI([ADR-027](../DECISIONS.md), 최종 설계와 후속 결정은 [ADR
 
 M0: `a83254e` (문서 `1cc2718`).
 
-M1: `05cd709`.
+M1: `497f43c`.
 
-M2: 98ec7e9.
+M2: e436ad9.
 
-M3: `0a97abd`.
+M3: `a7937d0`.
 
 ## 후속 작업
 
