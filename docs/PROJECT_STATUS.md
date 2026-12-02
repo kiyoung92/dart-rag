@@ -46,7 +46,7 @@
 
 ## 다음 할 일
 
-0. 하드닝 배치 커밋 후 이 문서, 기능 기록, `REQUIREMENTS.md`의 "`38bdae0`"을 해시로 교체. 개발 DB(`dart_api`)는 `pg_dump`($HOME 경로) 후 `pnpm db:migrate`로 `0005`를 적용한 다음 새 코드를 시작한다.
+0. 개발 DB(`dart_api`)는 `pg_dump`($HOME 경로) 후 `pnpm db:migrate`로 `0005`를 적용한 다음 새 코드를 시작한다.
 1. M4 계획 수립: 알림 자격/알림함, Slack, 공시 상세, 읽음 처리. 알림 역할 라벨은 더 이상 없다(ADR-033, AC9 수정).
 2. S5(G16) 실행: 로컬 Ollama에 `qwen3:8b`, `llama3.1:8b`, `exaone3.5:7.8b`, `qwen2.5:7b`(+ 임베딩 `bge-m3`)가 있어 이제 실행 가능. 사용자 수동 확인: G3, 상업적 사용 FAQ(G10 잔여).
 3. M5 구현 시 요약 파이프라인은 ADR-020 규약을 따르고, LLM 설정은 M3의 `resolveProviderConfig`(DB > env 우선순위)를 재사용한다.
