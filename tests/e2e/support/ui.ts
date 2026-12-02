@@ -1,5 +1,5 @@
 // E2E 공용 UI 헬퍼
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { E2E_ADMIN_PASSWORD, E2E_ADMIN_USERNAME } from './env';
 
 /** 로그인 화면으로 관리자 로그인 (설정 화면으로 이동) */
@@ -35,4 +35,26 @@ export async function expectResultDialog(
     await dialog.getByRole('button', { name: '확인' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
   }
+}
+
+/**
+ * 요소가 하이드레이션되어 React 이벤트 핸들러가 붙을 때까지 기다린다.
+ * 서버 렌더링된 제어 입력(controlled input)은 하이드레이션 전에 fill 하면 입력값이
+ * 하이드레이션 시점에 상태 값으로 되돌려져 사라지므로(저장 버튼이 계속 비활성 등), 첫 입력 전에 호출한다.
+ * React 는 하이드레이션할 때 DOM 노드에 `__reactProps$…` 키를 붙인다.
+ */
+export async function waitForHydrated(locator: Locator): Promise<void> {
+  await expect
+    .poll(
+      () => locator.evaluate((el) => Object.keys(el).some((k) => k.startsWith('__reactProps$'))),
+      { message: '요소가 하이드레이션되지 않았습니다', timeout: 15_000 },
+    )
+    .toBe(true);
+}
+
+/** 하이드레이션을 기다린 뒤 입력한다 (서버 렌더링 직후 fill 이 유실되는 경합 방지) */
+export async function fillHydrated(locator: Locator, value: string): Promise<void> {
+  await waitForHydrated(locator);
+  await locator.fill(value);
+  await expect(locator).toHaveValue(value);
 }

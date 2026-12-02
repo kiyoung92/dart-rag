@@ -291,10 +291,10 @@
 - 선택 이유: 요약 파이프라인 전에 제공자/키/모델 선택과 연결 테스트를 독립적으로 검증할 수 있다.
 - 영향: 이전 문서의 "M3 알림", "M4 요약", "M5 상태" 표기는 새 번호로 바뀐다. ADR-020(요약 파이프라인 규약)은 M5에 적용한다.
 
-## ADR-027: LLM 설정 UI와 API 키 암호화 저장 (M3 계획)
+## ADR-027: LLM 설정 UI와 API 키 암호화 저장 (M3 구현 완료)
 
 - 날짜: 2026-12-02
-- 상태: 유효 (계획, M3에서 구현)
+- 상태: 유효 (M3에서 구현 완료, 구체 설계와 후속 결정은 [ADR-032](#adr-032-m3-llm-설정-구현-결정))
 - 배경: 제공자 전환(Ollama/Claude/OpenAI)과 모델 선택을 UI에서 하려면 키를 앱이 저장해야 한다.
 - 결정:
   - Ollama 텍스트 모델 선택 상자: 워커가 `/api/tags`(및 모델 상세의 capabilities)를 조회해 `completion` 지원 모델만 목록에 넣고 임베딩 전용 모델은 제외한 뒤 저장한다. 웹은 외부 호출을 하지 않고 저장된 목록만 읽는다. Claude/OpenAI는 선택 가능하게 하고 세부 모델은 이후에 추가.
@@ -302,7 +302,14 @@
   - OpenDART 키는 계속 `.env`(`OPENDART_API_KEY`).
 - 검토한 대안: 모든 키를 `.env`에만 보관(UI 설정 불가), 평문 DB 저장.
 - 선택 이유: 사용자 요구(UI 등록)를 충족하면서 DB 단독 유출 시 키를 보호하고 웹의 외부 호출 금지 원칙을 유지한다.
-- 영향: 신규 env `APP_ENCRYPTION_KEY`와 설정 테이블(마이그레이션 `0003` 이후, M3에서 설계). 로거/응답에서 키 마스킹 확대. 구체 설계는 M3 계획 승인 시 확정한다.
+- 영향: 신규 env `APP_ENCRYPTION_KEY`와 설정 테이블(마이그레이션 `0003`). 로거/응답에서 키 마스킹 확대.
+- 구현 결과(M3, 최종 설계):
+  - 암호화: AES-256-GCM(`node:crypto`), IV 12바이트 랜덤, 태그 16바이트, AAD `dart-api:llm-api-key:v1:<provider>`(행 간 암호문 바꿔치기 방지), 봉인 버전 1, `keyId`(= HMAC-SHA256(key, `dart-api:llm-key-id:v1`)의 앞 16 hex). `APP_ENCRYPTION_KEY`는 base64(32바이트) 또는 hex 64자이며 웹/워커 env 스키마 모두에 선택 항목으로 존재한다(형식이 틀리면 값 없이 변수명만 밝히는 부팅 오류).
+  - 모듈 분리: `src/core/llm-settings/secret-box.ts`(암호화 전용, 웹 사용 가능), `src/core/llm/decrypt.ts`(`openApiKey`, 워커 전용). 설정 저장은 `src/core/llm-settings/repository.ts`.
+  - 저장: `llm_settings`(활성 제공자 싱글턴), `llm_provider_config`(제공자별 모델/암호화 키/마지막 테스트 결과), `system_state` 키 `llm_ollama_models`. 자세한 내용은 [데이터 모델](DATA_MODEL.md).
+  - 작업: side 레인의 `llm.models_refresh`, `llm.connection_test`(둘 다 `maxAttempts` 1). 평문 키는 `jobs` 페이로드에 들어가지 않는다(페이로드는 `{provider}` 또는 `{reason}`).
+  - API: `/api/admin/llm/*` 7개 연산([API 명세](API.md)). Ollama 기본 URL은 env(`OLLAMA_BASE_URL`)로만 설정하며 UI/API로 바꿀 수 없다(SSRF 표면 제거, 워커의 Ollama 호출은 `redirect: 'error'`).
+  - 방문자는 제공자와 모델만 읽기 전용으로 본다(키 상태/테스트 결과/콤보박스 없음). `mock`은 UI/API/DB에서 선택할 수 없다.
 
 ## ADR-028: Phase 3 경쟁사 재무 비교 계획 (대량 로드 + 필요 시 전체)
 
@@ -343,3 +350,19 @@
 - 검토한 대안: 결과보고서도 포함.
 - 선택 이유: 알림 노이즈 감소(IR 팀은 결정 공시가 중요).
 - 영향: 분류 규칙 표(`src/core/classify/rules.ts`)와 AC10 픽스처에 반영. 또한 정규화는 대괄호 접두를 먼저 떼고 그 뒤 패딩을 분리한다(`[기재정정]  주요사항보고서(...)`가 기본명 빈 값이 되어 알림이 누락되던 문제 수정).
+
+## ADR-032: M3 LLM 설정 구현 결정
+
+- 날짜: 2026-12-02
+- 상태: 유효 (ADR-027 보완)
+- 배경: M3 구현 중 설정 우선순위, 부팅 검증, 한도 집계, 암호화 키 배치에 대한 결정이 필요했다. 보안 리뷰가 웹이 복호화 키를 가진다는 점을 반복해서 지적했다.
+- 결정:
+  - 우선순위: 활성 제공자, 모델, API 키 모두 DB 값이 env보다 우선하고 DB에 없을 때만 env(`LLM_PROVIDER`, `*_MODEL`, `*_API_KEY`)로 폴백한다. 활성 제공자 행의 `none`은 "명시적 비활성"이다.
+  - 워커 부팅 검증 완화: 선택된 제공자의 키/모델 env가 없어도 워커는 부팅한다(`superRefine`에서 anthropic/openai/ollama 검사 제거, `mock` 게이트는 유지). 누락은 사용 시점에 `missing_key`/`missing_model`로 드러나고, 부팅 시 `llm.env_incomplete`(키 이름만)를 한 번 경고한다.
+  - 연결 테스트와 모델 목록 갱신은 `llm_call` 행을 쓰지 않으므로 `LLM_DAILY_CAP`과 "오늘 LLM 호출" 수에 집계되지 않는다(`llm_call`은 요약 파이프라인 원장, ADR-020). 관리자 전용, 제공자별 dedupe, 출력 ≤16 토큰, `maxRetries: 0`, `maxAttempts: 1`로 비용을 제한한다.
+  - 공유 대칭 키 수용: 웹과 워커가 같은 `APP_ENCRYPTION_KEY`를 가진다. 로컬 우선 단일 관리자 환경에서는 수용한다. 웹이 복호화하지 않는다는 보장은 암호학적이 아니라 규약 경계다: ESLint `no-restricted-imports`(`@/core/llm` 및 `/./`, `/../`, `//` 우회 경로, `createDecipheriv` 금지)와 정적 테스트(`tests/unit/server/no-outbound-static.test.ts`, `tests/unit/server/decrypt-boundary-lint.test.ts`)가 강제한다. 추가로 런타임 가드 `markWorkerProcess()`(`src/core/llm/runtime.ts`)를 `src/worker/main.ts`가 기동 직후 호출해야만 `openApiKey`가 동작하고, 아니면 고정 오류 `decrypt_not_allowed_outside_worker`를 던진다(env로 켤 수 없는 모듈 수준 플래그). 암호화는 DB 덤프/백업 유출로부터 키를 보호할 뿐 호스트나 `.env` 유출은 막지 못한다.
+  - 공개 배포 전 재검토: X25519 ECDH + HKDF + AES-GCM(웹은 공개 키만, 워커가 개인 키 보유)과 프로세스별 env/DB 역할 분리를 도입한다. 같은 키를 AES와 `keyId` HMAC에 같이 쓰는 문제도 이때 HKDF로 분리한다.
+  - 쓰기 정합성: 제공자 행 변경(모델/키)은 `revision`을 올리고 `last_test_*`를 비운다. 테스트 결과 기록은 `revision` 일치와 `last_test_job_id`의 job id 단조 증가 조건으로만 쓰며, 중단(abort)된 작업은 결과를 쓰지 않고 고정 오류 문구로 실패한다. `llm_ollama_models`도 job id 단조 가드를 둔다.
+- 검토한 대안: 비대칭 하이브리드 봉인(X25519, 위 "재검토" 항목으로 보류), `llm_call`에 테스트 호출 기록, 부팅 시 키 필수 유지(UI 등록 키가 있어도 env 키를 강제하게 되므로 기각), `models.retrieve` 같은 무과금 연결 테스트(생성 가능 여부를 증명하지 못해 기각).
+- 선택 이유: 단일 관리자 로컬 환경에서 구현 단순성을 유지하면서 경계를 다층(린트 + 정적 테스트 + 런타임 가드)으로 강제한다. 설정 우선순위가 단순하고 M2까지의 env 동작과 호환된다.
+- 영향: M5 요약 생성은 `resolveProviderConfig`(DB > env)를 재사용한다. 웹 env는 `APP_ENCRYPTION_KEY`를 가지므로 ARCHITECTURE의 신뢰 경계 문구가 "웹은 복호화하지 않는다(규약)"로 바뀌었다. 위 대안 중 보류한 X25519 분리는 공개 노출 전 필수 검토 항목이다.

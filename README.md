@@ -46,6 +46,14 @@ guesses per day from anyone who can reach the login endpoint, so a weak password
 `pnpm exec next start -H <interface>` and set `TRUSTED_PROXY_HOPS` accordingly.
 
 Fill in at least `ADMIN_PASSWORD_HASH`, `SESSION_SECRET` (≥32 chars) and `OPENDART_API_KEY` in `.env`.
+To save LLM API keys from the settings page, also set `APP_ENCRYPTION_KEY` (same value for web and worker):
+
+```bash
+openssl rand -base64 32         # paste the output into APP_ENCRYPTION_KEY
+```
+
+Back this key up. If it is lost or changed, API keys saved in the UI cannot be decrypted any more and the settings
+page asks you to re-enter them (env keys keep working).
 Postgres listens on host port **54339** by default (bound to `127.0.0.1`). If that port is taken, set
 `DART_DB_PORT` in `.env` and update the port in both `DATABASE_URL` and `TEST_DATABASE_URL`.
 
@@ -101,7 +109,26 @@ The scheduler tick (`WORKER_TICK_SEC`) enqueues, unless a DART halt is active:
 Expired `rate_limited` / `maintenance` halts are cleared by the tick; a `config_error` halt stays until the key is
 fixed.
 
-### Admin API (M1–M2)
+### LLM settings (M3)
+
+The settings page has an **LLM 설정** section (admin only; visitors see only the active provider and model):
+
+- **Active provider**: 사용 안 함 / Ollama / Claude / OpenAI. Once saved, the DB value overrides `LLM_PROVIDER`;
+  without a saved value the env value is used (shown as ".env"). `mock` cannot be selected.
+- **Model per provider**: saved in the DB, empty = env value (`OLLAMA_MODEL`, `ANTHROPIC_MODEL` default
+  `claude-opus-5-5`, `OPENAI_MODEL`). The Ollama model must be picked from the list refreshed by the worker
+  ("모델 목록 새로고침"); only models whose Ollama capabilities include `completion` are listed (embedding-only
+  models such as `bge-m3` are excluded). The Ollama address is `OLLAMA_BASE_URL` in `.env` only.
+- **API keys (Claude / OpenAI)**: encrypted with `APP_ENCRYPTION_KEY` (AES-256-GCM) by the web process and stored
+  as ciphertext plus the last 4 characters; only the worker decrypts. A saved key wins over the env key.
+- **연결 테스트**: the worker makes one minimal generation call (Ollama 60 s timeout, cloud 30 s) and stores the
+  result (ok / fixed error code, latency, model, key source). Tests and refreshes are not counted in
+  `LLM_DAILY_CAP` or "오늘 LLM 호출". Changing a model or key clears the previous test result.
+
+Refresh and test run as `llm.models_refresh` / `llm.connection_test` jobs on the worker's side lane, so the
+worker must be running.
+
+### Admin API (M1–M3)
 
 All admin routes require the admin session cookie (401 otherwise) and a same-origin request (403 for
 cross-origin `Origin` / `Sec-Fetch-Site`). Every non-GET/HEAD request to the admin routes and to
@@ -121,6 +148,13 @@ web UI does this automatically; with curl add `-H 'X-Requested-With: fetch'`. Er
 | `POST /api/admin/workspace/seed-demo`          | 200 `{workspace, resolved, unresolved}` | 409 `workspace_not_empty`, 412 `master_empty`                                        |
 | `POST /api/admin/master/sync`                  | 202 `{jobId}`                           | 409 `already_running`                                                                |
 | `POST /api/admin/master/market-sync`           | 202 `{jobId}`                           | 409 `already_running`                                                                |
+| `GET /api/admin/llm/settings`                  | 200 LLM settings                        | 401, 403                                                                             |
+| `PUT /api/admin/llm/settings`                  | 200 LLM settings                        | 400 `invalid_input` (incl. `mock`)                                                   |
+| `PUT /api/admin/llm/providers/{provider}`      | 200 LLM settings                        | 400, 404 `not_found`, 409 `model_not_available`                                      |
+| `PUT /api/admin/llm/providers/{p}/api-key`     | 200 LLM settings (last 4 chars only)    | 400 (incl. `ollama`), 404, 412 `encryption_not_configured`                           |
+| `DELETE /api/admin/llm/providers/{p}/api-key`  | 200 LLM settings                        | 400 (`ollama`), 404                                                                  |
+| `POST /api/admin/llm/providers/{p}/test`       | 202 `{jobId}`                           | 404, 409 `already_running`                                                           |
+| `POST /api/admin/llm/models/refresh`           | 202 `{jobId}`                           | 409 `already_running`                                                                |
 
 DTO types live in `src/server/contracts.ts`.
 
@@ -194,6 +228,12 @@ also purges expired admin sessions and login attempts older than one day.
 
 - Secrets live only in `.env` (git-ignored). `OPENDART_API_KEY`, LLM keys and the Slack webhook are read only by
   the worker's env schema.
+- LLM API keys saved in the UI are stored only as AES-256-GCM ciphertext (bound to the provider row) plus the last
+  4 characters. The web process holds the same symmetric `APP_ENCRYPTION_KEY` as the worker, so it could decrypt
+  in principle: decryption is kept out of web code by convention only — it lives in `src/core/llm/decrypt.ts`,
+  which web code may not import (ESLint rule + static test) — not by cryptography. The encryption protects keys in
+  DB dumps and backups; it does not protect them if the host or `.env` is compromised. Job payloads never contain
+  keys, and stored test errors are fixed codes (vendor response bodies are never stored).
 - The logger masks registered secrets, `crtfc_key=` query values, Slack webhook URLs, API-key-shaped strings,
   bearer tokens, session cookie values and connection-string passwords.
 - `ADMIN_PASSWORD_HASH` is validated (format and scrypt parameter bounds) when the web server starts; an invalid

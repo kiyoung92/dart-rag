@@ -4,6 +4,7 @@ import { setDartHalt } from '@/core/opendart/guard';
 import { recordDartCall } from '@/core/opendart/ledger';
 import { corp } from '@/db/schema/master';
 import { addPeer, setOurCompany } from '@/core/workspace/service';
+import { upsertActiveProvider } from '@/core/llm-settings/repository';
 import { getBanners, getStatus } from '@/server/queries/status';
 import { createFakeClock } from '../../support/clock';
 import { createTestDb, truncateAll } from '../../support/db';
@@ -108,6 +109,7 @@ describe('getStatus 기본 값', () => {
       masterLastSyncAt: null,
       isConfigured: false,
       llmProvider: 'none',
+      llmProviderSource: 'env',
     });
     expect(s.banners.map((b) => b.id)).toEqual(['master_missing', 'workspace_unconfigured']);
   });
@@ -162,5 +164,44 @@ describe('getBanners (EXISTS 기반)', () => {
     expect(banners).toHaveLength(1);
     expect(banners[0]).toMatchObject({ id: 'dart_config_error', level: 'error' });
     expect(JSON.stringify(banners)).not.toContain('abcd1234');
+  });
+});
+
+// M3 (LS1, LS9): 상태 화면의 제공자는 설정 화면에서 저장한 값(DB)이 있으면 그 값, 없으면 env LLM_PROVIDER
+describe('getStatus 의 LLM 제공자 (M3)', () => {
+  it('저장된 설정이 없으면 env LLM_PROVIDER 와 source=env (M2 와 동일 동작)', async () => {
+    uninstallWebDeps();
+    await installWebDeps({ db, clock, llmProvider: 'anthropic' });
+    expect(await getStatus(db)).toMatchObject({
+      llmProvider: 'anthropic',
+      llmProviderSource: 'env',
+    });
+  });
+
+  it('DB 에 저장된 제공자가 env 보다 우선하고 source=db 다', async () => {
+    uninstallWebDeps();
+    await installWebDeps({ db, clock, llmProvider: 'anthropic' });
+    await upsertActiveProvider(db, 'ollama', NOW);
+    expect(await getStatus(db)).toMatchObject({ llmProvider: 'ollama', llmProviderSource: 'db' });
+  });
+
+  it("DB 에 'none'(명시적 비활성)이 저장되면 env 가 openai 여도 none 이다", async () => {
+    uninstallWebDeps();
+    await installWebDeps({ db, clock, llmProvider: 'openai' });
+    await upsertActiveProvider(db, 'none', NOW);
+    expect(await getStatus(db)).toMatchObject({ llmProvider: 'none', llmProviderSource: 'db' });
+  });
+
+  it('env mock 은 저장된 설정이 없을 때만 그대로 보인다', async () => {
+    uninstallWebDeps();
+    await installWebDeps({ db, clock, llmProvider: 'mock' });
+    expect(await getStatus(db)).toMatchObject({ llmProvider: 'mock', llmProviderSource: 'env' });
+    await upsertActiveProvider(db, 'openai', NOW);
+    expect(await getStatus(db)).toMatchObject({ llmProvider: 'openai', llmProviderSource: 'db' });
+  });
+
+  it('제공자를 바꿔도 오늘 LLM 호출 수(원장)에는 영향이 없다', async () => {
+    await upsertActiveProvider(db, 'openai', NOW);
+    expect((await getStatus(db)).llmCallsToday).toBe(0);
   });
 });

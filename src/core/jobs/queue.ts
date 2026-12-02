@@ -17,7 +17,8 @@
 //     따라서 모든 소비자(TS/Python 워커, 리퍼를 실행하는 프로세스)는 NTP 로 동기화된 시계를 써야 하며,
 //     프로세스 간 시계 오차는 가장 짧은 리스(현재 2분)보다 훨씬 작아야 한다 (수 초 이내 권장).
 //   - 워커는 자신이 담당하는 큐 이름 목록만 명시적으로 클레임한다. 다른 큐의 작업을 가져가지 않는다.
-//     (TS 워커: master.sync, master.market_sync, poll.run, backfill.company, document.fetch, notify.slack, summary.generate
+//     (TS 워커: master.sync, master.market_sync, poll.run, backfill.company, document.fetch, notify.slack, summary.generate,
+//      llm.models_refresh, llm.connection_test
 //      Python 워커(예정): 'fin.' 으로 시작하는 큐만)
 //   - attempts 는 클레임 시점에 1 증가한다 (= 현재 시도 번호). 이 값은 "클레임 1회"를 식별하는
 //     펜싱 토큰($attempt)으로도 쓰인다. 같은 프로세스의 여러 슬롯은 worker_id 를 공유하므로

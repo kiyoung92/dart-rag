@@ -2,7 +2,7 @@
 
 최종 수정: 2026-12-02
 
-상태: M2는 마이그레이션 없음(0000–0002 유지, 신규 컬럼/테이블 없음; `system_state` 키와 원장 purpose 값만 추가). M1에서 전체 Phase 1 스키마(`drizzle/0002_phase1_schema.sql`, 20개 테이블 + M0의 `jobs`) 구현 완료. 아래 제약/인덱스는 구현 기준이며 계획과의 차이는 [ADR-019](DECISIONS.md)에 기록했다. 모든 테이블은 M1에서 일괄 생성한다(ADR-010). 모든 타임스탬프는 UTC `timestamptz`, 영업일 날짜는 KST 기준 `date`.
+상태: M3에서 마이그레이션 `0003_llm_settings` 추가(`llm_settings`, `llm_provider_config` 2개 테이블 + `system_state` 키 `llm_ollama_models`). M2는 마이그레이션 없음. M1에서 전체 Phase 1 스키마(`drizzle/0002_phase1_schema.sql`, 20개 테이블 + M0의 `jobs`) 구현 완료. 아래 제약/인덱스는 구현 기준이며 계획과의 차이는 [ADR-019](DECISIONS.md)에 기록했다. 모든 테이블은 M1에서 일괄 생성한다(ADR-010; M3의 LLM 설정 테이블 2개 제외). 모든 타임스탬프는 UTC `timestamptz`, 영업일 날짜는 KST 기준 `date`. LLM 설정 테이블은 ER 다이어그램에 관계가 없다(독립 테이블).
 
 ## ER 다이어그램
 
@@ -70,6 +70,18 @@ erDiagram
 - `admin_session`: `token_hash char(64) PK`(= HMAC-SHA256(`SESSION_SECRET`, 토큰), ADR-021), `created_at`, `expires_at`, `last_seen_at`. 인덱스 `admin_session_expires_idx`. 만료 세션은 워커 tick이 삭제.
 - `login_attempt`: `id`, `ip_hash`(HMAC 해시; `TRUSTED_PROXY_HOPS=0`이면 상수 `direct` 키의 해시), `attempted_at`, `success`. 인덱스 `login_attempt_ip_time_idx` `(ip_hash, attempted_at)`, `login_attempt_failed_time_idx` `(attempted_at) WHERE success = false`(전역 상한/정리용). 24시간 지난 행은 워커 tick이 삭제.
 
+### LLM 설정 (M3, 마이그레이션 `0003`)
+
+- `llm_settings`: 활성 제공자 싱글턴. `id smallint PK DEFAULT 1`, `active_provider text NOT NULL`, `updated_at timestamptz`. 체크 `llm_settings_singleton_chk`(`id = 1`), `llm_settings_active_provider_chk`(`none/ollama/anthropic/openai`, `mock`은 저장 불가). 행이 없으면 env `LLM_PROVIDER`가 유효 값이다(M2 동작과 동일).
+- `llm_provider_config`: 제공자별 설정(최대 3행). `provider text PK`(`ollama/anthropic/openai`), `model text null`(null이면 env/기본값), `revision integer NOT NULL DEFAULT 0`, 암호화 키 컬럼 `api_key_ciphertext`, `api_key_iv`, `api_key_tag`(bytea), `api_key_version smallint`, `api_key_key_id text`, `api_key_last4 text`, `api_key_updated_at`, 마지막 테스트 컬럼 `last_test_job_id bigint`(FK 없음: `jobs` 행은 보존 정책으로 삭제됨), `last_test_ok`, `last_test_error_code`, `last_test_http_status`, `last_test_latency_ms`, `last_test_model`, `last_test_key_source`, `last_test_at`, `updated_at`.
+  - 체크: `llm_provider_config_provider_chk`, `llm_provider_config_model_len_chk`(1~200자), `llm_provider_config_revision_chk`(≥0), `llm_provider_config_api_key_all_or_none_chk`(키 컬럼 7개 `num_nulls` ∈ {0,7}), `llm_provider_config_api_key_shape_chk`(IV 12바이트, 태그 16바이트, 암호문 20~512바이트, 버전 1, `key_id ~ '^[0-9a-f]{16}$'`, last4 4자), `llm_provider_config_ollama_no_key_chk`, `llm_provider_config_test_all_or_none_chk`(`last_test_job_id`, `last_test_ok`, `last_test_at` ∈ {0,3}), `llm_provider_config_test_key_source_chk`(`db/env`), `llm_provider_config_test_latency_chk`(≥0).
+  - 인덱스는 PK만(테이블이 최대 1~3행). `last_test_error_code`는 DB CHECK 없이 TS 집합 `LLM_ERROR_CODES`로 검증한다(`market_sync`와 같은 규약, ADR-025).
+  - `revision`(낙관적 가드): 관리자의 모델 변경, 키 저장/삭제는 한 UPDATE에서 `revision = revision + 1`로 올리고 `last_test_*`를 모두 비운다. 워커는 행을 읽은 revision R로 네트워크 호출(트랜잭션 없음)을 한 뒤 `WHERE provider = P AND revision = R`로만 결과를 기록한다. 0행이면 폐기(stale)한다.
+  - 테스트 결과 쓰기 가드: `revision` 일치에 더해 `last_test_job_id IS NULL OR last_test_job_id <= :jobId`(job id 단조 증가)일 때만 기록되어 오래된 작업이 새 결과를 덮지 못한다.
+  - `updated_at`의 의미: 관리자가 설정(활성 제공자, 모델, 키)을 마지막으로 바꾼 시각이다. 워커의 테스트 결과 기록은 `updated_at`을 갱신하지 않는다(테스트 시각은 `last_test_at`).
+  - 봉인 형식과 암호화는 [ADR-027](DECISIONS.md), [ADR-032](DECISIONS.md) 참고. 평문 키는 어떤 컬럼에도 저장되지 않는다.
+- `system_state` 키 `llm_ollama_models`(`SYSTEM_STATE_KEYS.llmOllamaModels`): `{status: success|failed, jobId, refreshedAt(ISO), lastSuccessAt(ISO|null), error(LlmErrorCode|null), models:[{name, parameterSize|null, family|null, sizeBytes|null}], excluded:[{name, reason: no_completion|unknown_capabilities}]}`. 방어적 파서 `parseLlmOllamaModelsValue`(`src/db/schema/llm.ts`), 배열 최대 200개, 이름은 Ollama 이름 정규식. 실패 시 이전 `models`/`lastSuccessAt`을 유지한다. 쓰기는 job id 단조 가드(저장된 `jobId`가 NULL이거나 새 `jobId` 이하일 때만 갱신)로 오래된 갱신 작업이 새 목록을 덮지 못한다.
+
 ### 이후 단계 (계획, Phase 1 범위 밖)
 
 Phase 2: `document_chunk`(+ `embedding vector`), `qa_question`, `qa_answer`. Phase 3: `fin_raw_statement`, `account_mapping`, `fin_normalized_metric`. Phase 4: `ownership_report`.
@@ -84,6 +96,7 @@ Phase 2: `document_chunk`(+ `embedding vector`), `qa_question`, `qa_answer`. Pha
 | 2026-12-01 | `drizzle/0001_jobs_queue.sql` | `jobs` 테이블과 인덱스(아래 참고)                               | 전진 전용 (로컬은 `docker compose down -v`로 재생성)       |
 | 2026-12-02 | (M2) 없음 | M2는 스키마 변경 없음. `api_call_ledger.purpose`에 `market_sync` 값과 `system_state` 키 `market_sync` 추가는 코드 수준 | 해당 없음 |
 | 2026-12-02 | `drizzle/0002_phase1_schema.sql` | 나머지 전체 Phase 1 스키마(20개 테이블, 체크/부분 유니크/trigram 인덱스) | 전진 전용 (로컬은 `docker compose down -v`로 재생성) |
+| 2026-12-02 | `drizzle/0003_llm_settings.sql` (+ `drizzle/meta/0003_snapshot.json`, 저널 항목 1개) | 신규 테이블 `llm_settings`, `llm_provider_config`(CHECK 포함). 기존 테이블 잠금/백필 없음, 빈 테이블이면 M2 동작(env 폴백) | 전진 전용. 수동 롤백: `DROP TABLE llm_provider_config, llm_settings; DELETE FROM system_state WHERE key='llm_ollama_models';` + 코드 되돌리기. UI로 저장한 API 키는 사라지며 다시 입력해야 한다(env 키는 폴백으로 유지). 로컬은 `docker compose down -v`도 가능 |
 
 ### jobs 인덱스와 보존 (M0 구현)
 

@@ -12,7 +12,7 @@
 4. 활성 기능 기록: [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 5. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
 
-주의: M0, M1은 완료(`a83254e`, `05cd709`). M2(분류, 폴링, 백필, 영속화, `/feed`, 시장 구분 일괄 갱신, ResultDialog)는 2026-12-02 구현·검증 완료이며 98ec7e9이다. 마일스톤은 M3 LLM 설정 UI, M4 알림+Slack, M5 문서+요약, M6 상태/하드닝으로 재번호되었다(ADR-026). 알림함과 상태 페이지는 여전히 플레이스홀더(상태 페이지는 시장 구분 섹션만 있음)다.
+주의: M0, M1은 완료(`a83254e`, `05cd709`). M2(분류, 폴링, 백필, 영속화, `/feed`, 시장 구분 일괄 갱신, ResultDialog)는 2026-12-02 구현·검증 완료이며 98ec7e9이다. M3(LLM 설정 UI: 제공자 선택, Ollama 모델 목록, API 키 암호화 저장, 워커 연결 테스트)는 2026-12-02 구현·검증 완료(커밋 예정)이고 다음은 M4다. LLM 설정은 DB가 env보다 우선한다([ADR-032](DECISIONS.md)). 마일스톤은 M3 LLM 설정 UI, M4 알림+Slack, M5 문서+요약, M6 상태/하드닝으로 재번호되었다(ADR-026). 알림함과 상태 페이지는 여전히 플레이스홀더(상태 페이지는 시장 구분 섹션만 있음)다.
 
 ## 프로젝트 개요
 
@@ -122,7 +122,7 @@ M2 완료(2026-12-02, 98ec7e9) 기준. "검증됨"은 M0 검증에서 실제 실
 - Ollama: `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_NUM_CTX`
 - 워커 런타임: `JOB_RETENTION_SUCCEEDED_DAYS`, `JOB_RETENTION_FAILED_DAYS`, `WORKER_TICK_SEC`, `WORKER_SIDE_CONCURRENCY`
 - 테스트 전용: `ALLOW_MOCK_LLM`
-- 계획(M3, 미구현): `APP_ENCRYPTION_KEY`(DB에 저장되는 LLM API 키의 AES-256-GCM 암호화 키, ADR-027). 위 LLM/Anthropic/OpenAI/Ollama env는 M3에서 UI 설정으로 대체/보완될 수 있다.
+- M3 구현: `APP_ENCRYPTION_KEY`(웹/워커 공통, 선택 항목. DB에 저장되는 LLM API 키의 AES-256-GCM 암호화 키, base64 32바이트 또는 hex 64자, 생성: `openssl rand -base64 32`; 분실하면 저장된 키를 다시 입력해야 한다; 없으면 앱은 기동하지만 키 저장은 412 `encryption_not_configured`). 위 LLM/Anthropic/OpenAI/Ollama env는 UI(DB) 설정이 없을 때의 폴백이며 DB 값이 우선한다. 워커는 제공자 키/모델 env가 없어도 부팅한다. `OLLAMA_BASE_URL`은 env로만 설정한다(UI/API 변경 불가).
 
 ## 외부 연동 서비스
 

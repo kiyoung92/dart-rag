@@ -4,7 +4,7 @@
 
 ## 개요
 
-상태: 진행 중 (M0, M1 완료. M2 구현·검증 완료, 98ec7e9. 다음 M3)
+상태: 진행 중 (M0, M1, M2 완료. M3 구현·검증 완료, 커밋 예정. 다음 M4)
 
 OpenDART 공시를 우리 회사 1곳과 경쟁사 최대 10곳에 대해 주기적으로 폴링해 분류하고, 알림 카테고리 공시는 앱 내 알림과 (선택) Slack으로 알리며, 출처 인용이 검증된 LLM 요약을 비동기로 제공한다. 사용자는 한국 상장사 IR 팀 페르소나다. 사용자 승인일: 2026-12-01.
 
@@ -215,6 +215,39 @@ M1 이월(M2 이후로 넘긴) 항목은 [프로젝트 현황](../PROJECT_STATUS
 - 피드: `src/server/queries/feed.ts`(LEFT JOIN, 반개구간 멤버십, 50건 오프셋), `src/lib/feed-query.ts`, `src/lib/categories.ts`, `/feed` 페이지(URL 필터, 정규 URL 리다이렉트), 컴포넌트 `FeedFilters`, `FeedList`, `FeedCompanyCoverage`, `Pagination`, `MarketSyncInfo`, `ui/ResultDialog`. 설정 화면에 "시장 구분 갱신" 버튼, 상태 페이지에 시장 구분 섹션, 출처 문구 "출처: 금융감독원 DART".
 - 테스트: [테스트 전략](../TESTING.md)의 M2 표 참고.
 
+### M3 (완료·검증, 2026-12-02, 커밋 예정)
+
+LLM 설정 UI([ADR-027](../DECISIONS.md), 최종 설계와 후속 결정은 [ADR-032](../DECISIONS.md)). 계획 플래그: `Security review: required`, `DB review: required`, `QA: required`(사용자 상시 규칙에 따라 보안 리뷰는 매 사이클 실행).
+
+인수 기준(M3 계획 승인본, 요약):
+
+| ID | 내용 |
+| -- | ---- |
+| LS1 | 관리자가 활성 제공자(사용 안 함/Ollama/Claude/OpenAI)를 적용하고 새로고침 후에도 유지. 상태 페이지는 유효 제공자와 출처를 표시. DB 행이 없으면 env `LLM_PROVIDER`(M2와 동일) |
+| LS2 | Ollama 선택 상자는 저장된 capabilities에 `completion`이 있는 모델만 표시(임베딩 전용 제외). 목록에 없는 모델 저장은 409 `model_not_available` |
+| LS3 | "모델 목록 새로고침"은 `llm.models_refresh`를 enqueue(202, 진행 중이면 409), 웹은 외부 호출 0, 워커가 `/api/tags`(+`/api/show` 폴백, 리다이렉트 거부)로 갱신, 실패 시 이전 목록 유지 + 고정 오류 코드, UI는 폴링 후 ResultDialog |
+| LS4 | API 키 저장/삭제. DB에는 AES-256-GCM 암호문과 last4만 저장, 응답/페이지에는 설정 여부/`…last4`/갱신 시각만. 20~512자 인쇄 가능 ASCII |
+| LS5 | 웹은 복호화하지 않고 키를 작업 페이로드로 보내지 않는다(ESLint + 정적 테스트) |
+| LS6 | `APP_ENCRYPTION_KEY` 없으면 부팅은 되고 키 저장은 412, UI는 입력 비활성 + 안내. 형식 오류면 값 없이 변수명만 밝히는 부팅 오류. 키 ID 불일치는 "다시 등록 필요", 테스트는 `key_decrypt_failed` |
+| LS7 | "연결 테스트"는 `llm.connection_test`를 제공자별로 enqueue(202/409), 워커가 최소 호출 1회(Ollama 60초/클라우드 30초), 결과 저장, `llm_call` 미기록(`LLM_DAILY_CAP` 불변) |
+| LS8 | 저장되는 오류는 고정 코드 + 한국어 라벨. 로그와 `jobs.last_error`에 평문 키 없음(벤더 401 본문이 키를 되울려도) |
+| LS9 | 우선순위 DB > env. 키 없이 `LLM_PROVIDER=anthropic`이어도 워커 부팅. 누락은 `missing_key`/`missing_model`(네트워크 호출 없음). `mock`은 UI/API 선택 불가(400) |
+| LS10 | 모든 `/api/admin/llm/*`는 관리자 세션(401), 동일 출처(403), 변경은 `X-Requested-With: fetch`(403). 방문자는 제공자/모델만 읽기 전용 |
+| LS11 | 모델/키 변경은 저장된 테스트 결과를 지우고, 그 뒤 끝나는 늦은 테스트는 결과를 덮지 못한다(revision 가드) |
+| LS12 | 접근성: 라벨, 키보드, ResultDialog 포커스 복원, 색에만 의존하지 않음, 375/1280px 가로 스크롤 없음 |
+| LS13 | (선택, 비차단) S5 스파이크 실행 및 `docs/research` 기록 — **미실행** |
+
+구현 내역:
+
+- 공유 상수/계약: `src/lib/llm-settings.ts`(제공자 목록, 라벨, 모델/키 정규식, `LLM_ERROR_CODES`와 한국어 라벨), `src/server/contracts.ts`(LLM DTO, `ApiErrorCode` `model_not_available`/`encryption_not_configured`, `StatusDTO.llmProviderSource`).
+- 스키마: `src/db/schema/llm.ts`, `src/db/schema/ops.ts`(`SYSTEM_STATE_KEYS.llmOllamaModels`), 마이그레이션 `drizzle/0003_llm_settings.sql`(+ 스냅샷/저널). 상세는 [데이터 모델](../DATA_MODEL.md).
+- 설정/암호화: `src/core/config/env.ts`(`APP_ENCRYPTION_KEY` 선택 항목, 워커 부팅 `superRefine`에서 제공자 키/모델 검사 제거, `mock` 게이트 유지), `src/core/shared/logger.ts`(`encryption[_-]?key` 마스킹), `src/core/llm-settings/{secret-box,repository}.ts`.
+- 워커 전용: `src/core/llm/{decrypt,resolve,errors,ollama,connection-test,jobs,runtime,types}.ts`, 큐 `llm.models_refresh`(side, `maxAttempts` 1, 리스 10분), `llm.connection_test`(side, `maxAttempts` 1, 리스 2분)를 `src/core/jobs/queues.ts`에 추가, `src/worker/handlers.ts`(`HandlerDeps.llm` 선택, 있을 때만 핸들러 등록), `src/worker/main.ts`(`markWorkerProcess()`, `llm.env_incomplete` 경고).
+- API/읽기 모델: `src/app/api/admin/llm/{settings,providers/[provider],providers/[provider]/api-key,providers/[provider]/test,models/refresh}/route.ts`, `src/server/queries/llm-settings.ts`, `src/server/queries/status.ts`. 상세는 [API 명세](../API.md).
+- UI: `src/components/llm/{LlmSettingsEditor,LlmProviderCard,LlmSettingsView,use-llm-job-poll}.ts(x)`, `src/app/settings/page.tsx`, `src/app/status/page.tsx`.
+- 경계 강제: `eslint.config.mjs`(복호화 경계), 정적 테스트(위 TESTING 참고). 문서/설정: `.env.example`, `README.md`(웹도 같은 대칭 키를 가지며 복호화 제외는 규약이고 암호화는 DB 덤프/백업 보호용임을 명시).
+- 테스트: [테스트 전략](../TESTING.md)의 M3 표 참고.
+
 ## 검증 이력
 
 ### M0 1회차 및 수정 후 재검증 (2026-12-02)
@@ -252,19 +285,39 @@ M1 이월(M2 이후로 넘긴) 항목은 [프로젝트 현황](../PROJECT_STATUS
 - 위 테스트/정적 검사 재통과, QA `PASS` 재실행, code/security/db 리뷰 모두 다시 통과(`No blocking findings` / `No security blockers` / `No DB blockers`).
 - 실패 사이클/debugger 호출: 없음(테스트 중 결함 1건은 같은 사이클에서 수정).
 
+### M3 검증 (2026-12-02)
+
+3회전 검증(QA `PASS` 3회, code `No blocking findings` 3회, db `No DB blockers` 3회, security `No security blockers` 4회). 매 사이클 보안 리뷰를 실행한다는 사용자 상시 규칙에 따라 security-reviewer를 한 번 더 실행했다.
+
+1회차 (구현 후 전체 검증):
+- 테스트 통과, 브라우저 QA `PASS`(실제 워커 + 로컬 Ollama 포함), 리뷰 3종 모두 차단 없음. 리뷰어가 LOW 항목을 지적해 수정 라운드 1을 진행했다.
+- 수정 라운드 1(백엔드): 중단(abort)된 작업이 결과/상태를 쓰지 않도록 하고 `writeTestResult`에 job id 단조 가드 추가, `buildLlmSettingsDTO`가 활성 작업을 먼저 읽고 그 뒤 설정/목록을 읽도록 순서 변경, ESLint `/./`·`/../` 경로 우회 금지, README/`.env.example` 문구(웹도 대칭 키 보유, 복호화 제외는 규약), `lastTestModel` 길이/정규식 검증, `llm.models_refresh` 리스 10분. 프런트엔드: "제공자 적용" 후 포커스를 체크된 라디오로 이동.
+
+2회차 (수정 라운드 1 후 재검증):
+- QA `PASS`, 리뷰 모두 차단 없음, LOW 항목 추가 지적 → 수정 라운드 2.
+- 수정 라운드 2: 런타임 가드 `markWorkerProcess()`/`isWorkerProcess()`(`src/core/llm/runtime.ts`)와 `openApiKey`의 고정 오류 `decrypt_not_allowed_outside_worker`, ESLint 확장(`//`, 단독 `.` 세그먼트, `src/lib` 포함, `core/llm` 동적 import 금지), 중단 경로의 고정 오류 문구(`jobs.last_error`에 벤더 메시지 없음), `writeOllamaModelsState` job id 단조 가드. 테스트: 정적 테스트의 백틱 `import()`/우회 경로 케이스, 런타임 가드, 중단 오류 문구, 단조 가드, 불안정 E2E(`llm-settings.spec.ts`)를 하이드레이션 대기 헬퍼(`waitForHydrated`/`fillHydrated`)로 수정.
+
+3회차 (수정 라운드 2 후 최종):
+- 단위 744, 통합 1011, E2E 222 통과. QA `PASS`(실제 워커 + 로컬 Ollama, SIGTERM 중단 포함). code `No blocking findings`, db `No DB blockers`, security `No security blockers` 4회 모두(마지막은 웹·lib 의 `src/worker` 동적 import 차단 확인).
+- 실패 사이클/debugger 호출: 없음(차단 판정 없이 LOW 수정 2라운드).
+
 ## 커밋
 
 M0: `a83254e` (문서 `1cc2718`).
 
 M1: `05cd709`.
 
-M2: 98ec7e9(해시는 커밋 후 기록).
+M2: 98ec7e9.
+
+M3: 커밋 예정(해시는 커밋 후 기록).
 
 ## 후속 작업
 
 M2 이월(상세는 [프로젝트 현황](../PROJECT_STATUS.md)): 시장 배치 커서가 halt/5회 연속 실패 중단 시에도 전진, `market_sync` 상태를 Phase A 직후와 양보 체크포인트에 저장, 피드 폼 `autoComplete="off"`, 미해소 상장사 부분 인덱스, `jobs (dedupe_key,id)` 종료 상태 부분 인덱스(M5 무렵), 피드 건수 LATERAL `EXPLAIN`, 공개 페이지 요청 제한(노출 전), axe E2E(M6).
 
-다음: M3 LLM 설정 UI(ADR-027, 마이그레이션 `0003`과 `APP_ENCRYPTION_KEY` 필요 → 계획 승인 필요), S5 실행(로컬 Ollama `qwen3:8b`, `llama3.1:8b`, `exaone3.5:7.8b`, `qwen2.5:7b`, 임베딩 `bge-m3` 사용 가능).
+M3 이월(수용된 LOW, 상세는 [프로젝트 현황](../PROJECT_STATUS.md)): 감사 로그 `from` 경쟁(단일 관리자), 연결 테스트 요청 제한은 dedupe뿐, AES와 `keyId` HMAC이 같은 키(이후 HKDF), side 레인 claim `maxLease` 10분 창, 문자열 연결 동적 import는 린트가 못 잡음(`core/llm`은 런타임 가드가 보완), 웹에 의도적으로 넣은 복호화 코드는 공유 키라 항상 동작(공개 배포 전 X25519 + 프로세스별 env/DB 역할 재검토, ADR-032), E2E 공유 `expectResultDialog` 포커스 안정화 경쟁 헬퍼, S5 스파이크(LS13) 미실행, `APP_ENCRYPTION_KEY` 없음 UI는 QA로만 검증.
+
+다음: M4 알림 자격/알림함/Slack. S5 실행(로컬 Ollama `qwen3:8b`, `llama3.1:8b`, `exaone3.5:7.8b`, `qwen2.5:7b`, 임베딩 `bge-m3` 사용 가능).
 
 M1 이월이던 항목 중 M2에서 해결된 것: 백필 핸들러, `corp_cls` 업서트, 빈 `stock_code` NULL, 피드 LEFT JOIN, `clearExpiredDartHalt` 연결, 반개구간 쿼리, 콤보박스 마우스 클릭 E2E, 러너 `loop_error`/워커 SIGTERM 테스트.
 

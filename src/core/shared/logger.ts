@@ -34,7 +34,7 @@ export function clearRegisteredSecrets(): void {
 
 /** 키 이름만으로 값 전체를 가리는 필드명 패턴 (부분 일치) */
 const SENSITIVE_KEY_RE =
-  /(api[_-]?key|apikey|crtfc[_-]?key|secret|password|passwd|authorization|cookie|webhook|credential|private[_-]?key)/i;
+  /(api[_-]?key|apikey|crtfc[_-]?key|encryption[_-]?key|secret|password|passwd|authorization|cookie|webhook|credential|private[_-]?key)/i;
 
 /**
  * 토큰류 필드명 패턴. 'token' 을 부분 일치로 잡으면 input_tokens/maxOutputTokens 같은
