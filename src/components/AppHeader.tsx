@@ -1,4 +1,4 @@
-// 앱 헤더: 앱 이름, 주 메뉴, 로그인 상태(관리자/방문자)
+// 앱 헤더: 앱 이름, 주 메뉴(관리자는 읽지 않은 알림 배지 포함), 로그인 상태(관리자/방문자)
 import Link from 'next/link';
 import { LogoutButton } from './LogoutButton';
 import { NavLinks } from './NavLinks';
@@ -7,7 +7,14 @@ import { buttonClassName } from './ui/Button';
 
 export const APP_NAME = 'IR 공시 모니터';
 
-export function AppHeader({ isAdmin }: { isAdmin: boolean }) {
+export function AppHeader({
+  isAdmin,
+  unreadCount = null,
+}: {
+  isAdmin: boolean;
+  /** 관리자의 읽지 않은 알림 수 (방문자이거나 조회 실패면 null) */
+  unreadCount?: number | null;
+}) {
   return (
     <header className="border-b border-slate-200 bg-white">
       <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-3 sm:px-6 md:flex-row md:items-center md:gap-6">
@@ -21,7 +28,7 @@ export function AppHeader({ isAdmin }: { isAdmin: boolean }) {
           </div>
         </div>
         <nav aria-label="주 메뉴" className="md:flex-1">
-          <NavLinks />
+          <NavLinks isAdmin={isAdmin} unreadCount={isAdmin ? unreadCount : null} />
         </nav>
         <div className="hidden md:block">
           <AccountArea isAdmin={isAdmin} />

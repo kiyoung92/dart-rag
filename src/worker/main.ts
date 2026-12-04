@@ -2,6 +2,8 @@
 // - 작업 실행기(runner)를 레인별로 기동한다 (dart: 동시성 1, side: WORKER_SIDE_CONCURRENCY).
 // - 기동 시 OpenDART 키 지문이 config_error halt 의 지문과 다르면(키 교체) halt 를 해제한다.
 // - LLM 설정 작업(모델 목록 새로고침·연결 테스트)을 side 레인에서 처리한다 (M3).
+// - Slack 전송(notify.slack)을 side 레인에서 처리한다 (M4). 기동 시 Slack 사용 여부를
+//   system_state['slack_notify'] 에 보고한다 (URL 은 저장·로그하지 않고 사용 여부만).
 //   env 의 LLM 키·모델이 비어 있어도 기동은 막지 않고 경고만 남긴다 (설정 화면에서 지정 가능).
 // - WORKER_TICK_SEC 마다 스케줄러 tick 을 실행한다 (만료 리스 회수·완료 작업 정리·만료 halt 정리,
 //   정기 폴링·마스터 동기화·시장 구분 갱신 등록, 멈춘 백필 재개).
@@ -13,6 +15,9 @@ import { randomBytes } from 'node:crypto';
 import { getWorkerEnv } from '../core/config/env';
 import { createRunner } from '../core/jobs/runner';
 import { markWorkerProcess } from '../core/llm/runtime';
+import { createSlackPacer } from '../core/notifications/pacer';
+import { reportSlackNotifyState } from '../core/notifications/state';
+import { DEFAULT_SLACK_TIMEOUT_MS, type SlackWorkerDeps } from '../core/notifications/types';
 import type { LlmWorkerDeps } from '../core/llm/types';
 import { createOpenDartClient } from '../core/opendart/client';
 import { clearConfigErrorIfKeyChanged } from '../core/opendart/guard';
@@ -92,10 +97,34 @@ async function main(): Promise<void> {
     logger.warn('llm.env_incomplete', { provider: env.LLM_PROVIDER, missing: missingEnv });
   }
 
+  // Slack 전송 의존성. 웹훅 URL 은 env 파싱 시 마스킹 대상으로 등록되어 있다
+  const slackEnabled = Boolean(env.SLACK_WEBHOOK_URL);
+  const slack: SlackWorkerDeps = {
+    fetch: globalThis.fetch,
+    webhookUrl: env.SLACK_WEBHOOK_URL,
+    maxRetries: env.SLACK_MAX_RETRIES,
+    appBaseUrl: env.APP_BASE_URL,
+    dartViewerTemplate: env.DART_VIEWER_URL_TEMPLATE,
+    timeoutMs: DEFAULT_SLACK_TIMEOUT_MS,
+    // 프로세스당 1개 (side 레인의 모든 슬롯이 공유)
+    pacer: createSlackPacer({ clock, sleep: realSleep }),
+  };
+  try {
+    await reportSlackNotifyState(db, {
+      enabled: slackEnabled,
+      maxRetries: env.SLACK_MAX_RETRIES,
+      now: clock.now(),
+    });
+  } catch (err) {
+    // 상태 화면 표시용이므로 기동은 막지 않는다
+    logger.warn('worker.slack_state_report_failed', { err });
+  }
+
   const handlers = createHandlers({
     db,
     client: dartClient,
     llm,
+    slack,
     config: {
       poll: { lookbackDays: env.POLL_LOOKBACK_DAYS, pageCount: env.LIST_PAGE_COUNT },
       backfill: {
@@ -163,6 +192,7 @@ async function main(): Promise<void> {
     workerId,
     tickSec: env.WORKER_TICK_SEC,
     llmEnvProvider: env.LLM_PROVIDER,
+    slackEnabled,
   });
 
   let shuttingDown = false;

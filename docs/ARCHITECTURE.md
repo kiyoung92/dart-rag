@@ -1,6 +1,6 @@
 # 아키텍처
 
-최종 수정: 2026-12-03
+최종 수정: 2026-12-05
 
 상태: Phase 1 승인된 설계(2026-12-01). 2026-12-03 "우리 회사/경쟁사" 모델을 단일 "관심 회사" 목록으로 전환([ADR-033](DECISIONS.md)). M0–M3 구현 완료(2026-12-02; M3은 LLM 설정/연결 테스트와 워커 side 레인 LLM 작업): 작업 큐, OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, 보안 헤더, 설정 UI. 폴링/분류/알림/문서/요약(M2 이후)은 아직 "계획"이다.
 
@@ -24,7 +24,7 @@ flowchart LR
 | 웹 (`src/app`, `src/server`) | 한국어 UI, 읽기 모델 쿼리, 인증/세션, 변경용 Route Handler, 보안 헤더(`src/proxy.ts`)  |
 | 워커 (`src/worker`)          | 스케줄러 tick, job 실행, 모든 외부 호출                                                |
 | 워커 레인 `dart` (동시성 1)  | `master.sync`, `poll.run`, `backfill.company`, `document.fetch` — OpenDART 호출 직렬화 |
-| 워커 레인 `side` (동시성 2)  | `llm.models_refresh`, `llm.connection_test`(M3 활성), `notify.slack`, `summary.generate` — 요약이 알림을 막지 못하게 분리(AC19) |
+| 워커 레인 `side` (동시성 2)  | `llm.models_refresh`, `llm.connection_test`(M3 활성), `notify.slack`(M4 활성, 항상 등록), `summary.generate` — 요약이 알림을 막지 못하게 분리(AC19) |
 | PostgreSQL                   | 도메인 데이터, `jobs` 큐, 호출 원장, 시스템 상태, 세션                                 |
 
 스케줄러 tick(30초마다, `WORKER_TICK_SEC`): `isPollDue(now, lastSlot, cfg)`가 참이면 `poll.run` enqueue(dedupe key `poll`), 마스터가 비었거나 `MASTER_SYNC_INTERVAL_DAYS`보다 오래되면 `master.sync` enqueue, 만료된 lease 회수, 만료된 halt 해제. 폴링 단일 실행은 `jobs` dedupe 키와 `pg_try_advisory_lock(hashtext('dart-poll'))`로 보장한다.
@@ -44,7 +44,7 @@ sequenceDiagram
     P->>D: list.json (bgn_de=오늘-7일, page_count=100, 전 페이지)
     D-->>P: 목록
     P->>DB: 트랜잭션: 분류 → filing INSERT ON CONFLICT DO NOTHING
-    Note over P,DB: 신규 + 비백필 + 자격 충족 시 alert INSERT, notify.slack / document.fetch enqueue
+    Note over P,DB: 신규 + 비백필 + 자격 충족 시 같은 트랜잭션에서 alert INSERT + (M4) notification_delivery(pending) INSERT + notify.slack enqueue. document.fetch enqueue는 M5
   end
 ```
 
@@ -61,9 +61,37 @@ sequenceDiagram
 5. 검증기: NFC/공백 정규화 후 불릿 1–5개, 불릿당 인용 1–3개, 텍스트 ≤300자, 인용 5–300자, 인용은 단일 문단의 정확한 부분 문자열이어야 하며 `para_id`와 문자 범위에 매핑.
 6. 프롬프트 인젝션 대비: 시스템 프롬프트는 "구분자 사이는 신뢰할 수 없는 데이터", 도구 없음, 강제 JSON 스키마, 엄격한 인용 검증, 모든 출력은 텍스트로 렌더링.
 
-### Slack 전송 (최대 1회)
+### Slack 전송 (최대 1회, M4 구현, [ADR-040](DECISIONS.md))
 
-`sending`을 커밋하고 시도 횟수 증가 → 2xx면 `sent` → 확정 실패(비 2xx, 요청 전 연결 실패)는 `failed`(≤3회 재시도) → 모호한 실패(요청 후 타임아웃/소켓 오류)와 `sending` 상태 lease 만료는 `unknown`(재전송 안 함). 메시지는 mrkdwn 이스케이프(`&`,`<`,`>`)하며 LLM 요약은 Slack에 보내지 않는다.
+```mermaid
+sequenceDiagram
+  participant P as poll.run (dart 레인)
+  participant DB as PostgreSQL
+  participant S as 스케줄러 tick
+  participant N as notify.slack (side 레인)
+  participant SL as Slack Webhook
+  P->>DB: 한 트랜잭션: alert INSERT, notification_delivery(pending) INSERT, notify.slack enqueue
+  N->>N: 페이서 대기 (프로세스당 1.1초 간격)
+  N->>DB: SELECT ... FOR UPDATE, pending → sending, attempts+1 커밋
+  N->>SL: POST (redirect 'manual', 10초 타임아웃)
+  SL-->>N: 응답 또는 오류
+  N->>DB: 펜싱된 UPDATE (status='sending' AND attempts=n) → sent / pending / failed / unknown
+  S->>DB: 15분 넘게 멈춘 pending/sending 정리 (활성 job 없을 때만)
+```
+
+- **아웃박스**: `createAlertOutboxHook`(`src/core/notifications/outbox.ts`)이 `onAlertCreated` 이음새에 연결되어 알림 INSERT와 같은 트랜잭션에서 `notification_delivery(slack, pending)` 행과 `notify.slack` 작업(dedupe 키 `notify.slack:{alertId}`, `max_attempts = SLACK_MAX_RETRIES + 2`)을 만든다. 웹훅이 없으면 `skipped`/`webhook_unset` 행만 만들고 작업은 만들지 않는다. 훅 오류는 해당 공시와 알림을 롤백하고 다음 폴링이 다시 처리한다. 훅은 `poll.run`에만 연결되며 백필은 알림을 만들지 않으므로 호출되지 않는다. **M4 이전에 만들어진 알림에는 행이 없으므로 Slack으로 보내지 않는다**(사용자 결정 D8).
+- **개별 전송**: 인박스에 들어가는 모든 알림을 묶음/요약 없이 한 건씩 보낸다(D2). 다운타임 뒤 폭주는 워커 프로세스 전체에서 공유하는 페이서(`createSlackPacer`, 최소 1100ms 간격)와 429 `Retry-After`로 처리한다.
+- **상태 기계**(`deliverSlackAlert`, `src/core/notifications/slack-delivery.ts`): `pending`만 보낼 수 있다. 행 잠금 아래에서 `sending`으로 바꾸고 `attempts`를 올려 **POST 전에** 커밋한다. 이후 모든 전이는 `WHERE id AND status='sending' AND attempts=n`으로 펜싱하며 0행이면 `slack.delivery_fence_lost` 경고만 남긴다.
+  - 2xx → `sent`(`sent_at`, `last_error` null).
+  - 재시도 가능한 확정 실패(408, 429, 5xx, 3xx, 요청 전 연결/DNS/TLS 오류 허용 목록): 예산(`1 + SLACK_MAX_RETRIES`)이 남으면 `pending`으로 되돌리고 `RetryJobError`(지연 = max(Retry-After ≤10분, 30초·2^(시도−1)) ≤10분), 소진되면 `failed`/`retries_exhausted`.
+  - 영구 4xx(400, 403, 404, 410 등) → `failed`, 재시도 없음.
+  - 모호한 실패(요청 후 타임아웃/중단, `ECONNRESET`, 소켓 오류, 허용 목록에 없는 모든 오류) → `unknown`, **다시 보내지 않는다**. `sending` 상태에서 재진입(충돌, lease 상실)해도 `unknown`/`lease_expired`로 바꾸고 보내지 않는다.
+  - `failed`는 종결 상태다(기존 문서의 "`failed`(≤3회 재시도)"는 이 의미로 대체됨: 재시도 가능한 실패는 `pending`으로 돌아간다).
+- **정리 스윕**(`sweepStaleSlackDeliveries`): 스케줄러 `tick`에서 자체 try/catch로 실행한다. `scheduleJobs`가 DART halt 중 일찍 반환하므로 스윕은 그 앞에 둬서 halt 중에도 돈다. 15분 넘게 갱신되지 않았고 `notify.slack:{id}` 활성 작업(`queued`/`running`)이 없는 `sending` → `unknown`/`lease_expired`, `pending` → `failed`/`job_exhausted`.
+- **비밀 보호**: `last_error`는 고정 코드 어휘만 쓴다([데이터 모델](DATA_MODEL.md)). 웹훅 URL, 원시 오류 메시지, 응답 본문은 DB/로그/`jobs.last_error`에 남지 않는다. 로그는 `{alertId, outcome, code, attempts}`만 담고 fetch의 `err` 객체는 기록하지 않는다. `SLACK_WEBHOOK_URL`은 마스킹되는 비밀로 등록되어 있다.
+- **메시지**(`src/core/notifications/slack-format.ts`): 회사명, 카테고리 라벨, 정정 표시, 보고서명, 접수일, DART 원문 링크, `{APP_BASE_URL}/filings/{rceptNo}` 상세 링크(D1). `&`, `<`, `>` 이스케이프와 제어문자 정리를 모든 텍스트 필드에 적용하고 `unfurl_links`/`unfurl_media`는 false다. 역할, 제출인, LLM 요약은 보내지 않는다. `APP_BASE_URL` 기본값이 `http://localhost:3000`이라 Slack 상세 링크는 로컬에서만 열린다.
+- **상태 보고**: 워커가 부팅 때 `system_state['slack_notify'] = {enabled, maxRetries, reportedAt}`을 기록하고(URL은 저장하지 않음, 실패해도 부팅은 계속) 상태 페이지가 읽는다. 전역 `slack_disabled` 배너는 만들지 않았다.
+- **웹/워커 경계**: ESLint가 `src/app/api`, `src/server`, `src/proxy.ts`의 `core/notifications` import(`@/`, `../`, `proxy.ts`의 `./`, 동적 import 포함)를 금지한다. `src/proxy.ts`는 `src/` 바로 아래라 `./core/...`와 `./worker`를 막는 전용 규칙 블록이 따로 있다. 정적 테스트가 웹 코드의 `SLACK_WEBHOOK_URL`/`hooks.slack.com` 참조도 막는다.
 
 ### LLM 설정 흐름 (M3 구현)
 
@@ -102,13 +130,13 @@ sequenceDiagram
   - 워커 tick이 만료된 `admin_session`과 24시간 지난 `login_attempt`를 삭제한다.
 - 부팅 시 웹 env 검증: `src/instrumentation.ts`의 `register()`가 Node 런타임에서 `getWebEnv()`를 호출한다. 잘못된 env(예: 형식이 잘못된 `ADMIN_PASSWORD_HASH`, 짧은 `SESSION_SECRET`)이면 값을 출력하지 않고 오류를 로깅한 뒤 `process.exit(1)`. `next build`는 런타임 env를 요구하지 않는다(서버 시작 시에만 검증).
 - 보안 헤더(`src/proxy.ts`, Next 16 proxy 규약): 요청별 nonce CSP, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy`, `APP_BASE_URL`이 https이면 `Strict-Transport-Security: max-age=31536000`. `pnpm start`는 `next start -H 127.0.0.1`로 loopback에만 바인딩한다.
-- 모듈 경계(ESLint `no-restricted-imports`, M1 구현): `src/app/api`, `src/server`, `src/proxy.ts`는 `@/core/opendart`와 `@/worker`를 import할 수 없다(웹은 외부 호출 금지, AC27). 정적 테스트 `tests/unit/server/no-outbound-static.test.ts`가 추가로 확인한다.
+- 모듈 경계(ESLint `no-restricted-imports`, M1 구현): `src/app/api`, `src/server`, `src/proxy.ts`는 `@/core/opendart`, `@/core/llm`, `@/core/notifications`, `@/worker`를 import할 수 없다(웹은 외부 호출 금지, AC27, M4에서 `core/notifications` 추가). 정적 테스트 `tests/unit/server/no-outbound-static.test.ts`가 추가로 확인한다.
 
 ### 수집 구현 (M2)
 
 - 분류(`src/core/classify`): `report_nm` 정규화(trim, 공백 정리, NFC, 가운뎃점 변형) → 대괄호 접두를 먼저 제거한 뒤 패딩 분리(접미는 `report_nm_detail`, ADR-014) → 순서 있는 규칙 표(첫 일치 우선, 불일치는 `기타`, `CLASSIFIER_VERSION` 1). 정정 접두 `[기재정정]/[첨부정정]/[첨부추가]/[정정명령부과]`, 종속회사 변형 플래그. `treasury_stock`은 결정 공시만(ADR-031). 정정 원본 = 같은 `corp_code`+기본 보고서명의 직전 비정정 공시.
-- 수집(`src/core/ingestion`): `poll.run`(스케줄러 슬롯, 백필 완료 회원만), `backfill.company`(90일, `is_backfill=true`, 알림 없음, 소프트 상한 시 `paused_cap` 후 재개), 항목별 한 트랜잭션 영속화(`filing` `ON CONFLICT DO NOTHING`, 알림 자격이면 `alert` 행). Slack 전송/요약 enqueue 이음새 `onAlertCreated`는 있으나 M2에서는 연결되지 않음. `rcept_dt`는 API 값을 신뢰하고 정렬은 자체 수행(ADR-016). `total_count`가 페이징 중 바뀌면 1페이지 재조회. 회사별 재시도 ≤3회, 다른 회사 계속.
-- 스케줄러 tick(`src/worker/scheduler.ts`): `clearExpiredDartHalt`(ADR-022), 슬롯 도래 시 `poll.run`, `master.sync` 자동, 시장 구분 일괄 갱신, 멈춘 백필 재개(최근 dead/failed가 있으면 15분 → 1시간 → 6시간 → 24시간 백오프).
+- 수집(`src/core/ingestion`): `poll.run`(스케줄러 슬롯, 백필 완료 회원만), `backfill.company`(90일, `is_backfill=true`, 알림 없음, 소프트 상한 시 `paused_cap` 후 재개), 항목별 한 트랜잭션 영속화(`filing` `ON CONFLICT DO NOTHING`, 알림 자격이면 `alert` 행). `onAlertCreated` 이음새는 M2에서는 연결되지 않았고 M4에서 Slack 아웃박스 훅이 `poll.run`에 연결되었다(요약 enqueue는 M5에서 `composeAlertHooks`로 추가). `rcept_dt`는 API 값을 신뢰하고 정렬은 자체 수행(ADR-016). `total_count`가 페이징 중 바뀌면 1페이지 재조회. 회사별 재시도 ≤3회, 다른 회사 계속.
+- 스케줄러 tick(`src/worker/scheduler.ts`): `clearExpiredDartHalt`(ADR-022), Slack 정리 스윕(M4, halt 중에도 실행), 슬롯 도래 시 `poll.run`, `master.sync` 자동, 시장 구분 일괄 갱신, 멈춘 백필 재개(최근 dead/failed가 있으면 15분 → 1시간 → 6시간 → 24시간 백오프).
 - 시장 구분 일괄 갱신(`src/core/master/market-sync.ts`, ADR-025): Phase A `list.json` 시장 전체(`pblntf_ty=A`, 89→59→29일 창) → Phase B `company.json` 개별 조회(커서 `phaseBCursor`, 실행당 `MARKET_SYNC_MAX_COMPANY_CALLS`). `master.sync` 성공 후와 주기(`MARKET_SYNC_INTERVAL_DAYS`) 초과 시 enqueue, 폴링에 양보(priority −10), 소프트 상한/halt 존중. 상태는 `system_state['market_sync']`.
 
 ```mermaid
@@ -125,7 +153,9 @@ flowchart LR
 ### 읽기 모델
 
 - RSC 페이지가 `src/server/queries/*`를 직접 호출(M2: `/feed`는 `getFeed`, URL 필터는 `src/lib/feed-query.ts`, 비정규 URL은 정규 형태로 리다이렉트). 피드 정렬 `rcept_dt DESC, rcept_no DESC`, 페이지당 50건, 오프셋 페이지네이션.
-- 기본은 활성 관심 회사만 표시, `former=1`이면 종료된 회사("이전 관심 회사", `isFormer`) 포함. 역할 필터는 없다(2026-12-03). 읽지 않음 개수는 현재 활성 회원의 미읽음 알림.
+- 피드는 기본으로 활성 관심 회사만 표시하고 `former=1`이면 종료된 회사("이전 관심 회사", `isFormer`)를 포함한다. 역할 필터는 없다(2026-12-03).
+- 알림함(M4, `/`): `getAlerts`는 이전 관심 회사의 알림을 **항상 포함**하고(사용자 결정 D7) `created_at DESC, id DESC` 50건씩 보여준다. 읽음 상태는 단일 전역 상태이며 관리자에게만 보인다(D3): 서버가 `includeReadState=false`면 `readAt`/`unreadCount`를 `null`로 만들고 `?unread=1`을 무시한다. 헤더 배지 개수(`getUnreadCount`)는 읽지 않은 알림 **전체**이고(이전의 "현재 활성 회원의 미읽음 알림" 문장은 대체됨, [ADR-041](DECISIONS.md)) 관리자에게만 렌더링되며 60초마다 `GET /api/admin/alerts/unread-count`를 폴링한다(숨김 탭 중지, 401이면 중지).
+- 공시 상세(M4, `/filings/[rceptNo]`): 저장된 모든 공시에 대해 회사, 카테고리, 제목, 접수일, 제출인, 정정 원공시 링크, DART 링크, 알림 상태를 보여준다. 요약 섹션은 M5까지 숨긴다(D6). 관리자가 읽지 않은 알림의 상세를 열면 클라이언트가 읽음 POST를 한 번 보낸다(`MarkReadOnView`, RSC 부작용이 아니라 링크 prefetch가 읽음 처리하지 않는다).
 - 날짜 표시는 `src/lib/kst-format.ts`(`Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul'})`)로 통일.
 
 ## 레이어 구조와 컨벤션
@@ -177,7 +207,7 @@ flowchart LR
 | OpenDART  | 워커의 `src/core/opendart` 클라이언트만 사용. 호출 전 가드(halt + soft cap) 통과, 시도마다 `api_call_ledger` 1행(키는 저장하지 않음)                                 |
 | LLM(M3 설정/연결 테스트) | `src/core/llm/*`(워커 전용): Anthropic/OpenAI는 SDK에 `fetch`, 명시적 `baseURL`, `maxRetries: 0`, 타임아웃 30초를 주입. Ollama는 주입된 `fetch`로 `/api/tags`, `/api/show`, `/api/chat`을 호출(`redirect: 'error'`, 응답 크기 상한). 벤더 오류 본문은 저장하지 않고 고정 코드만 저장 |
 | LLM(요약, M5)       | `src/core/summaries/provider.ts` 인터페이스: `generateSummary(req) → {json, modelUsed, stopReason, usage}`. 어댑터 anthropic/openai/ollama/mock. SDK `maxRetries: 0` |
-| Slack     | `SLACK_WEBHOOK_URL`이 있을 때만. 없으면 delivery는 `skipped`                                                                                                         |
+| Slack     | `SLACK_WEBHOOK_URL`이 있을 때만. 워커의 `src/core/notifications`만 호출(주입된 `fetch`, `redirect:'manual'`, 10초 타임아웃, 응답 본문 1 KiB 상한). 없으면 delivery는 `skipped`/`webhook_unset` |
 | DART 뷰어 | 링크만 제공(`DART_VIEWER_URL_TEMPLATE`)                                                                                                                              |
 
 OpenDART 상태 코드 처리:

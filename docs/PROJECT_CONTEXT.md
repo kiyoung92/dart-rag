@@ -1,6 +1,6 @@
 # 프로젝트 컨텍스트
 
-최종 수정: 2026-12-03
+최종 수정: 2026-12-05
 
 ## 새 세션 시작 가이드
 
@@ -12,9 +12,10 @@
 4. 활성 기능 기록: [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 5. 2026-12-03 모델 변경(우리 회사/경쟁사 → 관심 회사)은 [ADR-033](DECISIONS.md)와 기능 기록의 "관심 회사 전환" 절 참고
 6. 2026-12-03 하드닝 배치(감사 로그, DB 요청 제한, catch-up 백필 등)는 [ADR-034~039](DECISIONS.md)와 기능 기록의 "하드닝 배치" 절 참고
-7. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
+7. 2026-12-05 M4(알림함, Slack 전송, 공시 상세, 읽음 처리)는 [ADR-040~041](DECISIONS.md)과 기능 기록의 "M4" 절 참고
+8. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
 
-주의: 2026-12-03에 "우리 회사 + 경쟁사" 모델이 단일 "관심 회사" 목록(최대 11곳, 회사별 대량보유 알림 설정)으로 전환되었고 마이그레이션 `0004_watchlist`가 추가되었다(ADR-033). 이전 문서의 `our`/`peer` 표기는 대체된 이력이다. 공개 저장소이며 누구나 자기 키로 로컬 실행한다(README "Bring your own keys"). M0, M1은 완료(`9d828f0`, `d39520a`). M2(분류, 폴링, 백필, 영속화, `/feed`, 시장 구분 일괄 갱신, ResultDialog)는 2026-12-02 구현·검증 완료이며 bb10205이다. M3(LLM 설정 UI: 제공자 선택, Ollama 모델 목록, API 키 암호화 저장, 워커 연결 테스트)는 2026-12-02 구현·검증 완료(`8cd77c5`)이고 다음은 M4다. LLM 설정은 DB가 env보다 우선한다([ADR-032](DECISIONS.md)). 마일스톤은 M3 LLM 설정 UI, M4 알림+Slack, M5 문서+요약, M6 상태/하드닝으로 재번호되었다(ADR-026). 알림함과 상태 페이지는 여전히 플레이스홀더(상태 페이지는 시장 구분 섹션만 있음)다.
+주의: 2026-12-03에 "우리 회사 + 경쟁사" 모델이 단일 "관심 회사" 목록(최대 11곳, 회사별 대량보유 알림 설정)으로 전환되었고 마이그레이션 `0004_watchlist`가 추가되었다(ADR-033). 이전 문서의 `our`/`peer` 표기는 대체된 이력이다. 공개 저장소이며 누구나 자기 키로 로컬 실행한다(README "Bring your own keys"). M0, M1은 완료(`9d828f0`, `d39520a`). M2(분류, 폴링, 백필, 영속화, `/feed`, 시장 구분 일괄 갱신, ResultDialog)는 2026-12-02 구현·검증 완료이며 bb10205이다. M3(LLM 설정 UI: 제공자 선택, Ollama 모델 목록, API 키 암호화 저장, 워커 연결 테스트)는 2026-12-02 구현·검증 완료(`8cd77c5`)다. M4(알림함 `/`, Slack 전송, 공시 상세 `/filings/[rceptNo]`, 관리자 전용 읽음 상태와 헤더 배지, 상태 페이지 Slack 섹션)는 2026-12-05 구현·검증·리뷰 완료이고 커밋 예정이며 다음은 M5다. LLM 설정은 DB가 env보다 우선한다([ADR-032](DECISIONS.md)). 마일스톤은 M3 LLM 설정 UI, M4 알림+Slack, M5 문서+요약, M6 상태/하드닝으로 재번호되었다(ADR-026). 알림함은 M4에서 구현되었고(`ComingSoon` 삭제) 상태 페이지는 시장 구분과 Slack 섹션이 있고 나머지는 M6이다.
 
 ## 프로젝트 개요
 
@@ -59,7 +60,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 
 ## 명령어
 
-2026-12-03 관심 회사 전환 검증 기준(`typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과). 업그레이드 시 `pnpm db:migrate` 전에 `pg_dump` 백업(README "Upgrading to the watchlist model"). 2026-12-03 하드닝 배치: 마이그레이션 `0005_audit_rate_limit`은 새 코드를 시작하기 **전에** 적용해야 한다(README "Upgrading to migration `0005_audit_rate_limit`", 없으면 관리자 변경 요청이 500). "검증됨"은 M0 검증에서 실제 실행되어 통과한 항목이다.
+2026-12-03 관심 회사 전환 검증 기준(`typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과). M4(2026-12-05)는 마이그레이션이 없어 `db:migrate` 순서 제약이 없다(`0005`까지 적용 상태 유지, 코드 되돌리기만으로 롤백). 업그레이드 시 `pnpm db:migrate` 전에 `pg_dump` 백업(README "Upgrading to the watchlist model"). 2026-12-03 하드닝 배치: 마이그레이션 `0005_audit_rate_limit`은 새 코드를 시작하기 **전에** 적용해야 한다(README "Upgrading to migration `0005_audit_rate_limit`", 없으면 관리자 변경 요청이 500). "검증됨"은 M0 검증에서 실제 실행되어 통과한 항목이다.
 
 | 용도                                 | 명령어                                                                            | 검증 여부                                                              |
 | ------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -90,7 +91,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 
 ## 디렉터리 구조
 
-(단일 패키지. M2까지 `core/{config,shared,jobs,opendart,master,workspace,auth,classify,ingestion,audit,rate-limit}`, `server/{auth,queries(feed,status,workspace)}`, `app/{api,login,settings,status,feed}`, `components`(+`ui/ResultDialog.tsx`), `lib`(`feed-query.ts`, `categories.ts`, `market-sync-errors.ts`, `kst-format.ts`), `worker/{scheduler,handlers}`, `proxy.ts`, `instrumentation*.ts` 구현됨. 분류는 `src/core/classify`, 수집은 `src/core/ingestion`(poll/backfill/persist/schedule), 시장 배치는 `src/core/master/{market-sync,market-state,corp-cls}.ts`)
+(단일 패키지. M2까지 `core/{config,shared,jobs,opendart,master,workspace,auth,classify,ingestion,audit,rate-limit}`, `server/{auth,queries(feed,status,workspace)}`, `app/{api,login,settings,status,feed,filings}`(M4: 알림함 `/`와 `filings/[rceptNo]`), `components`(+`ui/ResultDialog.tsx`), `lib`(`feed-query.ts`, `categories.ts`, `market-sync-errors.ts`, `kst-format.ts`), `worker/{scheduler,handlers}`, `core/notifications`(M4, 워커 전용 Slack 전송), `server/{alerts.ts,queries(alerts,filing)}`(M4), `proxy.ts`, `instrumentation*.ts` 구현됨. 분류는 `src/core/classify`, 수집은 `src/core/ingestion`(poll/backfill/persist/schedule), 시장 배치는 `src/core/master/{market-sync,market-state,corp-cls}.ts`)
 
 | 경로                                         | 역할                                                                                                                                                                                    |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -119,7 +120,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 - 워커 / OpenDART: `OPENDART_API_KEY`(워커 전용, 웹 env 스키마에는 없음), `OPENDART_BASE_URL`(https 또는 loopback http만 허용, ADR-037), `DART_DAILY_SOFT_CAP`, `DART_QUOTA_RESET_HOUR_KST`, `DART_HTTP_TIMEOUT_MS`, `DART_MAX_RETRIES`, `DART_RETRY_BASE_MS`
 - 폴링: `POLL_PEAK_DAYS`, `POLL_PEAK_START`, `POLL_PEAK_END`, `POLL_PEAK_INTERVAL_MIN`, `POLL_OFFPEAK_INTERVAL_MIN`, `POLL_LOOKBACK_DAYS`, `BACKFILL_DAYS`, `LIST_PAGE_COUNT`, `MASTER_SYNC_INTERVAL_DAYS`, `MARKET_SYNC_INTERVAL_DAYS`(시장 구분 일괄 갱신 주기, 기본 7일), `MARKET_SYNC_MAX_COMPANY_CALLS`(실행당 `company.json` 호출 상한, 기본 1000)
 - 문서: `DOCUMENT_NOT_FOUND_RETRY_MIN`, `DOCUMENT_MAX_ZIP_MB`
-- Slack: `SLACK_WEBHOOK_URL`(비어 있으면 비활성), `SLACK_MAX_RETRIES`
+- Slack: `SLACK_WEBHOOK_URL`(워커 전용, https만, 비어 있으면 비활성. M4부터 사용: 비활성이면 새 알림의 전송 행은 `skipped`), `SLACK_MAX_RETRIES`(기본 3, 0–10, 총 POST ≤ 1 + 값). Slack 메시지의 상세 링크는 `APP_BASE_URL`로 만들어지므로 기본값 `http://localhost:3000`에서는 로컬에서만 열린다. M4에서 새 환경 변수는 없다
 - LLM 공통: `LLM_PROVIDER`(`ollama|anthropic|openai|none`, `mock`은 테스트 전용), `LLM_DAILY_CAP`, `LLM_MAX_INPUT_CHARS`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_MS`
 - Anthropic: `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`(기본 `claude-opus-5-5`), `ANTHROPIC_EFFORT`, `ANTHROPIC_SERVER_FALLBACKS`
 - OpenAI: `OPENAI_API_KEY`, `OPENAI_MODEL`
@@ -134,7 +135,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | ----------------------------------------------- | ---------------------------------------------------------------------------------- |
 | OpenDART (`https://opendart.fss.or.kr/api/...`) | 워커만 호출. 모든 호출은 `api_call_ledger`에 기록, 가드(halt + soft cap) 통과 필수 |
 | LLM (Ollama 로컬 / Anthropic / OpenAI)          | 워커만 호출. 제공자 중립 인터페이스, 인용문 검증은 자체 코드                       |
-| Slack Incoming Webhook                          | 워커만 호출. 선택(환경 변수), 요약문은 전송하지 않음, 최대 1회 전송                |
+| Slack Incoming Webhook                          | 워커만 호출(`src/core/notifications`). 선택(환경 변수), 알림마다 개별 메시지, 요약문은 전송하지 않음, 최대 1회 전송, 결과 불명은 재전송 안 함, M4 이전 알림은 전송 안 함 |
 | DART 뷰어 링크                                  | 외부 링크만 제공(호출 없음). URL `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>` 확인됨(G11) |
 
 ## OpenDART 확인된 사실
@@ -184,6 +185,9 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | 관심 회사         | 워크스페이스에서 모니터링하는 동등한 회사(활성 최대 11곳, 한도는 추가 시에만 검사). 이전의 우리 회사(`our`)/경쟁사(`peer`) 개념을 대체(2026-12-03, ADR-033) |
 | 이전 관심 회사    | 제외되어 멤버십이 종료된 회사. 공시는 피드의 "이전 관심 회사 포함"(`former=1`)으로 본다 |
 | 대량보유 알림 설정 | 회사별 `workspace_member.large_holding_alert`(기본 꺼짐). 켠 회사의 5% 보고만 알림, 다른 카테고리는 모든 관심 회사 알림. 재추가 시 기본값으로 초기화 |
+| 아웃박스 (Slack) | 알림 INSERT와 같은 트랜잭션에서 `notification_delivery(pending)` 행과 `notify.slack` 작업을 만드는 방식(M4, ADR-040) |
+| `unknown` 전송 | 요청이 나갔는지 알 수 없는 Slack 전송. 절대 다시 보내지 않고 상태 페이지에 표시(M4) |
+| 읽음 상태 | 단일 전역 `alert.read_at`. 관리자에게만 보인다(M4, ADR-041) |
 | 백필(backfill)    | 회사 추가 시 과거 90일 공시를 알림 없이 적재                           |
 | 알림 카테고리     | 알림 대상으로 분류된 공시 종류(예: 유상증자, 감자, 대량보유 등)        |
 | 대량보유          | 주식등의대량보유상황보고서(5% 보고). 회사의 대량보유 알림 설정이 켜져 있을 때만 알림 |

@@ -338,24 +338,62 @@ export interface AlertDTO {
   dartViewerUrl: string;
 }
 
+/**
+ * 알림함 URL 쿼리 (src/lib/alerts-query.ts 가 파싱/직렬화).
+ * 이전 관심 회사의 알림도 항상 포함한다 (M4 D7). unreadOnly 는 관리자에게만 적용된다.
+ */
 export interface AlertsQuery {
+  /** 1부터 */
   page: number;
+  /** "안 읽음만" 필터 (관리자 전용. 방문자는 무시하고 정규 URL 로 이동) */
   unreadOnly: boolean;
-  former: boolean;
 }
 
 export interface AlertsPage {
+  /** created_at DESC, id DESC */
   items: AlertDTO[];
+  /** 1부터. 요청한 page 그대로 (범위를 넘으면 items 가 빈 배열) */
   page: number;
   pageSize: number;
+  /** 조건(unreadOnly)에 맞는 전체 건수 */
   total: number;
-  unreadCount: number;
+  /** 읽지 않은 알림 전체 수. 방문자(읽음 상태 비공개)는 null */
+  unreadCount: number | null;
+  /** 전체 알림 중 가장 큰 id (읽음 상태 무관). "모두 읽음" 의 upToId 로 쓴다. 알림이 없으면 null */
+  latestAlertId: number | null;
 }
 
-/** GET /api/alerts/unread-count 응답 */
+/** 읽음 상태 표시 문구 (관리자 전용) */
+export const READ_STATE_LABELS = { unread: '안 읽음', read: '읽음' } as const;
+/** 알림함 "안 읽음만" 필터 문구 (관리자 전용) */
+export const UNREAD_FILTER_LABEL = '안 읽음만';
+
+/**
+ * GET /api/admin/alerts/unread-count 응답 (관리자 전용, 읽음 상태는 관리자에게만 공개 — M4 D4).
+ * count 는 이전 관심 회사를 포함한 읽지 않은 알림 전체 수
+ */
 export interface UnreadCountResponse {
   count: number;
 }
+
+/**
+ * POST /api/admin/alerts/read-all 요청 (본문 생략 가능).
+ * upToId 를 주면 id <= upToId 인 알림만 읽음 처리한다 (화면을 본 뒤 도착한 알림은 남긴다)
+ */
+export interface MarkAllReadRequest {
+  upToId?: number;
+}
+
+/** POST /api/admin/alerts/read-all 응답 */
+export interface MarkAllReadResponse {
+  /** 이번 요청으로 읽음 처리된 알림 수 */
+  updated: number;
+}
+
+// 관리자 알림 API (모두 관리자 세션 + 동일 출처, POST 는 X-Requested-With: fetch 필요, Cache-Control: no-store)
+//   GET  /api/admin/alerts/unread-count  → 200 UnreadCountResponse (GET 이라 요청 상한을 소비하지 않음)
+//   POST /api/admin/alerts/{id}/read     → 204 (멱등, 처음 읽은 시각 유지). 404 not_found, 400 invalid_input
+//   POST /api/admin/alerts/read-all      { upToId? } → 200 MarkAllReadResponse
 
 export interface CitationDTO {
   id: number;
@@ -472,6 +510,91 @@ export interface MarketSyncDTO {
   error: MarketSyncErrorCode | null;
 }
 
+/**
+ * Slack 전송 상태 (notification_delivery.status, at-most-once 상태 기계 — AC33).
+ * src/db/schema/alerts.ts 의 DELIVERY_STATUSES 와 같아야 한다 (이 파일은 db 모듈을 import 하지 않는다).
+ */
+export type DeliveryStatus = 'pending' | 'sending' | 'sent' | 'failed' | 'unknown' | 'skipped';
+
+export const DELIVERY_STATUS_KEYS: readonly DeliveryStatus[] = [
+  'pending',
+  'sending',
+  'sent',
+  'failed',
+  'unknown',
+  'skipped',
+];
+
+export const DELIVERY_STATUS_LABELS: Record<DeliveryStatus, string> = {
+  pending: '대기',
+  sending: '전송 중',
+  sent: '전송됨',
+  failed: '실패',
+  unknown: '결과 불명(재전송 안 함)',
+  skipped: '건너뜀(Slack 미설정)',
+};
+
+/**
+ * Slack 전송 오류 코드(notification_delivery.last_error)의 접두어별 문구.
+ * 코드 형식: http_<status>[:<slack_error>], network:<CODE>, timeout, aborted, lease_expired,
+ * job_exhausted, retries_exhausted, webhook_unset. URL·응답 원문은 담지 않는다.
+ */
+export const SLACK_ERROR_LABELS = {
+  http: 'Slack 응답 오류',
+  network: '네트워크 오류',
+  timeout: '응답 시간 초과(전송 여부 불명)',
+  aborted: '전송 중 작업 중단(전송 여부 불명)',
+  lease_expired: '전송 중 워커 중단(전송 여부 불명)',
+  job_exhausted: '전송 작업 재시도 소진',
+  retries_exhausted: '재시도 한도 초과',
+  webhook_unset: 'Slack 미설정',
+  unknown: '알 수 없는 오류',
+} as const;
+
+/** last_error 코드 → 화면 문구 (예: 'http_404:no_service' → 'Slack 응답 오류 (HTTP 404, no_service)') */
+export function slackErrorLabel(code: string | null): string {
+  if (!code) return '';
+  const http = /^http_([0-9]{3})(?::([a-z_]{1,40}))?$/.exec(code);
+  if (http) {
+    const detail = http[2] ? `HTTP ${http[1]}, ${http[2]}` : `HTTP ${http[1]}`;
+    return `${SLACK_ERROR_LABELS.http} (${detail})`;
+  }
+  const network = /^network:([A-Z0-9_]{1,40})$/.exec(code);
+  if (network) return `${SLACK_ERROR_LABELS.network} (${network[1]})`;
+  if (Object.hasOwn(SLACK_ERROR_LABELS, code) && code !== 'http' && code !== 'network') {
+    return SLACK_ERROR_LABELS[code as keyof typeof SLACK_ERROR_LABELS];
+  }
+  return SLACK_ERROR_LABELS.unknown;
+}
+
+/** 상태 화면의 결과 불명/실패 전송 항목 */
+export interface SlackDeliveryIssueDTO {
+  alertId: number;
+  rceptNo: string;
+  corpName: string;
+  /** 정규화된 보고서명 */
+  reportNm: string;
+  status: 'unknown' | 'failed';
+  /** 고정 오류 코드 (URL·응답 원문 없음) */
+  lastError: string | null;
+  /** slackErrorLabel(lastError) */
+  lastErrorLabel: string;
+  /** ISO 시각 */
+  updatedAt: string;
+}
+
+/** 상태 화면의 Slack 전송 섹션 (M4 D8) */
+export interface SlackStatusDTO {
+  /** 워커가 보고한 Slack 사용 여부. 워커 보고가 없으면 null ("워커 보고 없음") */
+  enabled: boolean | null;
+  /** 워커 보고 시각 (ISO). 보고가 없으면 null */
+  reportedAt: string | null;
+  /** 상태별 전송 건수 (모든 키 포함, 없으면 0) */
+  counts: Record<DeliveryStatus, number>;
+  /** 결과 불명/실패 최근 항목 (최대 10건, updatedAt 내림차순) */
+  recentIssues: SlackDeliveryIssueDTO[];
+}
+
 export interface StatusDTO {
   companies: CompanyStatusDTO[];
   /** 오늘(KST) OpenDART 호출 수 (원장 기준, 재시도 포함) */
@@ -495,8 +618,10 @@ export interface StatusDTO {
   marketSync: MarketSyncDTO | null;
   /** 회사 마스터 행 수 */
   masterRowCount: number;
-  /** 웹 프로세스는 Slack 설정을 알 수 없다 — 워커가 보고하기 전에는 null */
+  /** 워커가 보고한 Slack 사용 여부 (= slack.enabled). 워커가 보고하기 전에는 null */
   slackEnabled: boolean | null;
+  /** Slack 전송 상태 (M4) */
+  slack: SlackStatusDTO;
   isConfigured: boolean;
   banners: Banner[];
 }

@@ -11,6 +11,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import type { DbOrTx } from '@/db/client';
 import { normalizeReportName } from '@/core/classify/normalize';
 import { categoryLabel, isAlertCategory, isCategoryKey, OTHER_CATEGORY } from '@/lib/categories';
+import { dartViewerUrl } from '@/lib/dart-viewer';
 import {
   PAGE_SIZE,
   type BackfillStatus,
@@ -22,16 +23,14 @@ import {
 } from '../contracts';
 import { getServerDeps } from '../deps';
 
-/** DART 원문 뷰어 URL (G11 확인: https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>) */
-export function dartViewerUrl(template: string, rceptNo: string): string {
-  return template.replace('{rcept_no}', encodeURIComponent(rceptNo));
-}
+/** DART 원문 뷰어 URL — 웹·워커 공용 순수 함수 src/lib/dart-viewer.ts 를 다시 내보낸다 (기존 import 호환) */
+export { dartViewerUrl };
 
 const CORP_CLS = new Set(['Y', 'K', 'N', 'E']);
 const toCorpCls = (v: unknown): CorpCls | null =>
   typeof v === 'string' && CORP_CLS.has(v.trim()) ? (v.trim() as CorpCls) : null;
 
-const toIso = (v: unknown): string | null => {
+export const toIso = (v: unknown): string | null => {
   if (v === null || v === undefined) return null;
   const d = v instanceof Date ? v : new Date(String(v));
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
@@ -44,10 +43,13 @@ const inList = (values: readonly string[]) =>
     sql`, `,
   );
 
-/** 피드 공통 FROM 절 (회사·now 시점 구성원 여부) */
-function fromClause(now: Date): SQL {
+/**
+ * 공시(f)의 회사 정보(c)와 now 시점 구성원 여부(mem) 조인. FROM 절에서 filing f 뒤에 붙인다.
+ * mem.member_id 가 NULL 이면 구성원 이력 없음, mem.is_active 가 true 가 아니면 이전 관심 회사.
+ * 피드·알림함·공시 상세가 같은 규칙을 쓴다.
+ */
+export function filingJoins(now: Date): SQL {
   return sql`
-    FROM filing f
     LEFT JOIN corp c ON c.corp_code = f.corp_code
     LEFT JOIN LATERAL (
       SELECT wm.id AS member_id,
@@ -61,6 +63,22 @@ function fromClause(now: Date): SQL {
   `;
 }
 
+/** 피드 공통 FROM 절 (회사·now 시점 구성원 여부) */
+function fromClause(now: Date): SQL {
+  return sql`FROM filing f ${filingJoins(now)}`;
+}
+
+/** toFeedItem 이 읽는 열 목록 (filingJoins 와 함께 사용, has_alert 포함) */
+export const FEED_ITEM_COLUMNS: SQL = sql`
+  f.rcept_no, f.corp_code,
+  coalesce(c.corp_name, f.corp_name) AS corp_name,
+  coalesce(c.corp_cls, f.corp_cls) AS corp_cls,
+  f.report_nm, f.report_nm_detail, f.prefixes, f.is_amendment, f.original_rcept_no,
+  f.category, to_char(f.rcept_dt, 'YYYY-MM-DD') AS rcept_dt, f.flr_nm, f.is_backfill,
+  mem.is_active,
+  EXISTS (SELECT 1 FROM alert a0 WHERE a0.rcept_no = f.rcept_no) AS has_alert
+`;
+
 function whereClause(q: FeedQuery): SQL {
   const conds: SQL[] = [];
   conds.push(q.former ? sql`mem.member_id IS NOT NULL` : sql`mem.is_active IS TRUE`);
@@ -73,7 +91,7 @@ function whereClause(q: FeedQuery): SQL {
   return sql`WHERE ${sql.join(conds, sql` AND `)}`;
 }
 
-interface FeedRow {
+export interface FeedRow {
   rcept_no: string;
   corp_code: string;
   corp_name: string;
@@ -91,7 +109,8 @@ interface FeedRow {
   has_alert: boolean;
 }
 
-function toFeedItem(r: FeedRow, viewerTemplate: string): FeedItemDTO {
+/** FEED_ITEM_COLUMNS 행 → FeedItemDTO */
+export function toFeedItem(r: FeedRow, viewerTemplate: string): FeedItemDTO {
   const normalized = normalizeReportName(r.report_nm);
   const category = isCategoryKey(r.category) ? r.category : OTHER_CATEGORY;
   return {
@@ -179,13 +198,7 @@ export async function getFeed(q: FeedQuery, db?: DbOrTx): Promise<FeedResult> {
   const where = whereClause(q);
   const [rowsRes, countRes, companies] = await Promise.all([
     d.execute(sql`
-      SELECT f.rcept_no, f.corp_code,
-             coalesce(c.corp_name, f.corp_name) AS corp_name,
-             coalesce(c.corp_cls, f.corp_cls) AS corp_cls,
-             f.report_nm, f.report_nm_detail, f.prefixes, f.is_amendment, f.original_rcept_no,
-             f.category, to_char(f.rcept_dt, 'YYYY-MM-DD') AS rcept_dt, f.flr_nm, f.is_backfill,
-             mem.is_active,
-             EXISTS (SELECT 1 FROM alert a WHERE a.rcept_no = f.rcept_no) AS has_alert
+      SELECT ${FEED_ITEM_COLUMNS}
       ${from}
       ${where}
       ORDER BY f.rcept_dt DESC, f.rcept_no DESC

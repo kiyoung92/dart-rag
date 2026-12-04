@@ -146,6 +146,8 @@ export const SYSTEM_STATE_KEYS = {
   marketSync: 'market_sync',
   /** 워커가 읽어 온 Ollama 모델 목록 (LlmOllamaModelsStateValue, src/db/schema/llm.ts) */
   llmOllamaModels: 'llm_ollama_models',
+  /** 워커가 기동 시 보고하는 Slack 전송 설정 (SlackNotifyStateValue). 웹훅 URL 은 담지 않는다 */
+  slackNotify: 'slack_notify',
 } as const;
 
 export const DART_HALT_REASONS = ['rate_limited', 'config_error', 'maintenance'] as const;
@@ -254,6 +256,41 @@ export function parseMarketSyncValue(value: unknown): MarketSyncStateValue | nul
       typeof v.phaseBCursor === 'string' && /^[0-9]{8}$/.test(v.phaseBCursor)
         ? v.phaseBCursor
         : null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// system_state['slack_notify'] — 워커의 Slack 전송 설정 보고 (M4, 상태 화면 표시용)
+// ---------------------------------------------------------------------------
+
+/** system_state['slack_notify'] 값. 웹훅 URL 등 비밀값은 절대 담지 않는다 (사용 여부만) */
+export interface SlackNotifyStateValue {
+  /** SLACK_WEBHOOK_URL 이 설정되어 있는지 */
+  enabled: boolean;
+  /** SLACK_MAX_RETRIES */
+  maxRetries: number;
+  /** 보고 시각 (ISO) */
+  reportedAt: string;
+}
+
+/** jsonb 값을 SlackNotifyStateValue 로 해석한다 (형식이 틀리면 null) */
+export function parseSlackNotifyStateValue(value: unknown): SlackNotifyStateValue | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v.enabled !== 'boolean') return null;
+  if (typeof v.reportedAt !== 'string' || Number.isNaN(Date.parse(v.reportedAt))) return null;
+  const maxRetries =
+    typeof v.maxRetries === 'number' &&
+    Number.isInteger(v.maxRetries) &&
+    v.maxRetries >= 0 &&
+    v.maxRetries <= 10
+      ? v.maxRetries
+      : null;
+  if (maxRetries === null) return null;
+  return {
+    enabled: v.enabled,
+    maxRetries,
+    reportedAt: new Date(v.reportedAt).toISOString(),
   };
 }
 

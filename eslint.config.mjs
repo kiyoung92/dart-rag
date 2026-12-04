@@ -67,11 +67,11 @@ function dynamicImportBans(regexSource, message) {
   ];
 }
 
-// src/core/llm(복호화·외부 호출)·src/worker 동적 import 금지 — 웹 코드·UI·src/lib
+// src/core/llm(복호화·외부 호출)·src/core/notifications(Slack 전송)·src/worker 동적 import 금지 — 웹 코드·UI·src/lib
 // (src/worker/main 을 불러오면 markWorkerProcess() 가 실행되어 런타임 복호화 가드가 풀리므로 함께 막는다)
 const noDynamicCoreLlm = dynamicImportBans(
-  '(^|\\W)(core\\W+llm|worker)(?![\\w-])',
-  '웹 코드·UI 는 src/core/llm, src/worker 를 동적 import 할 수 없습니다 (복호화·외부 호출은 워커 전용).',
+  '(^|\\W)(core\\W+(llm|notifications)|worker)(?![\\w-])',
+  '웹 코드·UI 는 src/core/llm, src/core/notifications, src/worker 를 동적 import 할 수 없습니다 (복호화·외부 호출은 워커 전용).',
 );
 
 // src/core/llm-settings 에서는 상대 경로 '../llm' 도 막는다 ('llm-settings' 는 허용)
@@ -87,6 +87,22 @@ const noDecipherPaths = ['node:crypto', 'crypto'].map((name) => ({
   importNames: ['createDecipheriv'],
   message: '복호화(createDecipheriv)는 워커 전용 모듈 src/core/llm/decrypt.ts 에서만 사용합니다.',
 }));
+
+// 웹 프로세스(라우트 핸들러, 서버 읽기 모델, proxy)가 import 할 수 없는 워커 전용 모듈 패턴
+const webOutboundMessage =
+  '웹 코드는 src/core/opendart, src/core/llm, src/core/notifications, src/worker 를 import 할 수 없습니다 (외부 호출·복호화는 워커 전용).';
+const webOutboundPatterns = [
+  dotSegmentPattern,
+  pathAnomalyPattern,
+  {
+    regex: '^@/(core/opendart|core/llm|core/notifications|worker)(/|$)',
+    message: webOutboundMessage,
+  },
+  {
+    regex: '^(\\.\\./)+(core/opendart|core/llm|core/notifications|worker)(/|$)',
+    message: webOutboundMessage,
+  },
+];
 
 export default defineConfig([
   ...nextVitals,
@@ -131,25 +147,33 @@ export default defineConfig([
   },
   {
     // 웹 프로세스(라우트 핸들러, 서버 읽기 모델)는 외부 호출을 하지 않는다 — OpenDART 클라이언트와
-    // LLM 호출·API 키 복호화(src/core/llm)는 워커 전용 (M3, LS5)
+    // LLM 호출·API 키 복호화(src/core/llm), Slack 전송(src/core/notifications, M4)은 워커 전용 (M3, LS5)
     files: ['src/app/api/**/*.ts', 'src/server/**/*.ts', 'src/proxy.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
           paths: noDecipherPaths,
+          patterns: webOutboundPatterns,
+        },
+      ],
+      'no-restricted-syntax': ['error', ...noDynamicCoreLlm],
+    },
+  },
+  {
+    // src/proxy.ts 는 src/ 바로 아래에 있으므로 './core/llm', './worker' 같은 상대 경로로도 경계를 넘을 수 있다.
+    // 같은 규칙은 뒤 블록이 덮어쓰므로 웹 공통 패턴에 './' 접두 패턴을 더해 다시 선언한다
+    files: ['src/proxy.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: noDecipherPaths,
           patterns: [
-            dotSegmentPattern,
-            pathAnomalyPattern,
+            ...webOutboundPatterns,
             {
-              regex: '^@/(core/opendart|core/llm|worker)(/|$)',
-              message:
-                '웹 코드는 src/core/opendart, src/core/llm, src/worker 를 import 할 수 없습니다 (외부 호출·복호화는 워커 전용).',
-            },
-            {
-              regex: '^(\\.\\./)+(core/opendart|core/llm|worker)(/|$)',
-              message:
-                '웹 코드는 src/core/opendart, src/core/llm, src/worker 를 import 할 수 없습니다 (외부 호출·복호화는 워커 전용).',
+              regex: '^\\./(core/opendart|core/llm|core/notifications|worker)(/|$)',
+              message: webOutboundMessage,
             },
           ],
         },
