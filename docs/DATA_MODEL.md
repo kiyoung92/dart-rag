@@ -26,7 +26,7 @@ erDiagram
 
 ### 회사/워크스페이스
 
-- `corp`: `corp_code char(8) PK`, `corp_name`, `corp_name_eng`, `stock_code char(6) null`, `modify_date date`, `first_seen_at`, `last_seen_at`. 인덱스: btree `stock_code`, GIN `corp_name gin_trgm_ops`. 검색: 숫자는 `stock_code` 접두, 문자는 `ILIKE '%q%'`, 정확 일치 > 접두 > 포함 순, 최대 20건.
+- `corp`: `corp_code char(8) PK`, `corp_name`, `corp_name_eng`, `stock_code char(6) null`(영숫자 6자, 예: `0001A0`; 공백은 null, ADR-013), `modify_date date`, `first_seen_at`, `last_seen_at`. 인덱스: btree `stock_code`, GIN `corp_name gin_trgm_ops`. 검색: 숫자는 `stock_code` 접두, 문자는 `ILIKE '%q%'`, 정확 일치 > 접두 > 포함 순, 최대 20건.
 - `corp_master_sync`: `id`, `started_at`, `finished_at`, `status`, `source_sha256`, `rows_total`, `inserted`, `updated`, `error_code`. 멱등(AC2): 직전 성공 sha256과 같으면 건너뛰고, 아니면 1,000건 배치 `ON CONFLICT (corp_code) DO UPDATE ... WHERE (cols) IS DISTINCT FROM (excluded cols)`. 파일에서 사라진 회사도 삭제하지 않는다.
 - `workspace_member`: `id`, `corp_code`(FK corp), `role` in (`our`,`peer`), `effective_from`, `effective_to null`, `backfill_status`(`pending`,`running`,`done`,`paused_cap`), `backfill_completed_at`, `created_by`. 제약:
   - 부분 유니크 `(corp_code) WHERE effective_to IS NULL` (중복 금지, 우리 회사가 경쟁사도 겸할 수 없음)
@@ -36,7 +36,7 @@ erDiagram
 
 ### 공시/알림
 
-- `filing`: `rcept_no char(14) PK`(체크 `^\d{14}$`), `corp_code`, `corp_name`, `stock_code`, `corp_cls`, `report_nm`(원문), `base_report_nm`, `prefixes text[]`, `is_amendment bool`, `original_rcept_no null`(휴리스틱), `category text`, `classifier_version`, `flr_nm`, `rcept_dt date`, `rm`, `is_backfill bool`, `first_seen_at`, `first_seen_poll_run_id`, `raw jsonb`. 인덱스: `(rcept_dt DESC, rcept_no DESC)`, `(corp_code, rcept_dt DESC, rcept_no DESC)`, `(corp_code, base_report_nm, rcept_no)`, `(category)`.
+- `filing`(`rcept_dt`는 API 값을 사용하며 `rcept_no`에서 유도하지 않음 — ADR-016; `corp_cls`는 `list.json`/`company.json`에서 취득 — ADR-013): `rcept_no char(14) PK`(체크 `^\d{14}$`), `corp_code`, `corp_name`, `stock_code`, `corp_cls`, `report_nm`(원문), `base_report_nm`, `prefixes text[]`, `is_amendment bool`, `original_rcept_no null`(휴리스틱), `category text`, `classifier_version`, `flr_nm`, `rcept_dt date`, `rm`, `is_backfill bool`, `first_seen_at`, `first_seen_poll_run_id`, `raw jsonb`. 인덱스: `(rcept_dt DESC, rcept_no DESC)`, `(corp_code, rcept_dt DESC, rcept_no DESC)`, `(corp_code, base_report_nm, rcept_no)`, `(category)`.
 - `alert`: `id`, `rcept_no UNIQUE`(FK filing, AC7), `corp_code`, `role_at_detection`, `category`, `created_at`, `read_at null`(워크스페이스 단위 읽음 상태). 인덱스 `(read_at) WHERE read_at IS NULL`, `(created_at DESC)`.
 - `notification_delivery`: `id`, `alert_id`, `channel`(`slack`), `status`(`pending`,`sending`,`sent`,`failed`,`unknown`,`skipped`), `attempts`, `last_error`, `sent_at`. `UNIQUE (alert_id, channel)`.
 
