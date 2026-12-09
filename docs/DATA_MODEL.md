@@ -2,7 +2,7 @@
 
 최종 수정: 2026-12-02
 
-상태: M1에서 전체 Phase 1 스키마(`drizzle/0002_phase1_schema.sql`, 20개 테이블 + M0의 `jobs`) 구현 완료. 아래 제약/인덱스는 구현 기준이며 계획과의 차이는 [ADR-019](DECISIONS.md)에 기록했다. 모든 테이블은 M1에서 일괄 생성한다(ADR-010). 모든 타임스탬프는 UTC `timestamptz`, 영업일 날짜는 KST 기준 `date`.
+상태: M2는 마이그레이션 없음(0000–0002 유지, 신규 컬럼/테이블 없음; `system_state` 키와 원장 purpose 값만 추가). M1에서 전체 Phase 1 스키마(`drizzle/0002_phase1_schema.sql`, 20개 테이블 + M0의 `jobs`) 구현 완료. 아래 제약/인덱스는 구현 기준이며 계획과의 차이는 [ADR-019](DECISIONS.md)에 기록했다. 모든 테이블은 M1에서 일괄 생성한다(ADR-010). 모든 타임스탬프는 UTC `timestamptz`, 영업일 날짜는 KST 기준 `date`.
 
 ## ER 다이어그램
 
@@ -26,7 +26,7 @@ erDiagram
 
 ### 회사/워크스페이스
 
-- `corp`: `corp_code char(8) PK`, `corp_name`, `corp_name_eng`, `stock_code char(6) null`(영숫자 6자, 예: `0001A0`; 공백은 null, ADR-013), `corp_cls char(1) null`(`Y/K/N/E`; corpCode.xml에 시장 정보가 없어 M2에서 `list.json` 항목으로 채움), `modify_date date`, `first_seen_at`, `last_seen_at`(의미: **마지막으로 변경된 시각**, ADR-019). 체크: `corp_corp_code_chk`(`^[0-9]{8}$`), `corp_stock_code_chk`(null 또는 `^[0-9A-Z]{6}$`), `corp_corp_cls_chk`. 인덱스: `corp_stock_code_idx`(btree), `corp_name_trgm_idx`(GIN `corp_name gin_trgm_ops`). 검색: 이름 `ILIKE '%q%'`(trigram), 6자 영숫자이면 `stock_code` 대소문자 무시 정확 일치를 OR로 추가, 정확 일치 > 접두 > 포함 순, 상장사 우선, 최대 20건.
+- `corp`: `corp_code char(8) PK`, `corp_name`, `corp_name_eng`, `stock_code char(6) null`(영숫자 6자, 예: `0001A0`; 공백은 null, ADR-013), `corp_cls char(1) null`(`Y/K/N/E`; corpCode.xml에 시장 정보가 없어 M2에서 폴링/백필의 `list.json` 항목과 `master.market_sync` 배치(ADR-025)로 채움, `IS DISTINCT FROM` 갱신), `modify_date date`, `first_seen_at`, `last_seen_at`(의미: **마지막으로 변경된 시각**, ADR-019). 체크: `corp_corp_code_chk`(`^[0-9]{8}$`), `corp_stock_code_chk`(null 또는 `^[0-9A-Z]{6}$`), `corp_corp_cls_chk`. 인덱스: `corp_stock_code_idx`(btree), `corp_name_trgm_idx`(GIN `corp_name gin_trgm_ops`). 검색: 이름 `ILIKE '%q%'`(trigram), 6자 영숫자이면 `stock_code` 대소문자 무시 정확 일치를 OR로 추가, 정확 일치 > 접두 > 포함 순, 상장사 우선, 최대 20건.
 - `corp_master_sync`: `id`, `started_at`, `finished_at`, `status`(체크 `running/success/skipped/failed`), `source_sha256`, `rows_total`, `inserted`, `updated`, `error_code`. 멱등(AC2): 직전 성공 sha256과 같으면 건너뛰고, 아니면 1,000건 배치 `ON CONFLICT (corp_code) DO UPDATE ... WHERE (cols) IS DISTINCT FROM (excluded cols)`. 파일에서 사라진 회사도 삭제하지 않는다. 1시간 넘게 `running`인 행은 다음 동기화 시작 시 `failed`(`error_code='abandoned'`)로 표시한다. 인덱스 `corp_master_sync_status_started_idx`.
 - `workspace_member`: `id`, `corp_code`(FK corp), `role` in (`our`,`peer`), `effective_from`, `effective_to null`, `backfill_status`(`pending`,`running`,`done`,`paused_cap`), `backfill_completed_at`, `created_by`. 제약:
   - 부분 유니크 `workspace_member_active_corp_uq`: `(corp_code) WHERE effective_to IS NULL` (중복 금지, 우리 회사가 경쟁사도 겸할 수 없음)
@@ -46,7 +46,7 @@ erDiagram
 
 - `poll_run`: `id`, `kind`(`scheduled`,`manual`,`backfill`), `slot_start`, `started_at`, `finished_at`, `status`(`running`,`success`,`partial`,`halted`,`maintenance`,`failed`; 체크 `poll_run_kind_chk`, `poll_run_status_chk`). 인덱스 `poll_run_started_idx`.
 - `poll_company_run`: `poll_run_id`, `corp_code`, `status`, `pages`, `items_seen`, `items_new`, `attempts`, `error_class`, `dart_status`. PK `(poll_run_id, corp_code)`, FK `poll_run` ON DELETE CASCADE, 인덱스 `poll_company_run_corp_idx`.
-- `company_poll_state`: `corp_code PK`, `last_success_at`, `last_attempt_at`, `last_error_class`, `consecutive_failures`. FK `corp_code → corp`.
+- `company_poll_state`: `corp_code PK`, `last_success_at`, `last_attempt_at`, `last_error_class`, `consecutive_failures`, `last_dart_status`(마지막 OpenDART 상태 코드, M2부터 폴링이 기록). FK `corp_code → corp`. 폴링이 회사별로 갱신한다(013은 성공/빈 결과).
 
 ### 문서
 
@@ -63,9 +63,10 @@ erDiagram
 
 ### 운영
 
-- `api_call_ledger`: `id bigserial`, `called_at`, `kst_date`, `endpoint`, `purpose`(코드에서 검증하는 TS 유니온: `poll`,`backfill`,`document`,`master`,`spike`; DB CHECK 없음, ADR-019), `corp_code`, `rcept_no`, `http_status`, `dart_status`, `duration_ms`, `error_class`. HTTP 시도마다 1행(재시도 포함). 인덱스 `api_call_ledger_kst_date_purpose_idx` `(kst_date, purpose)`, `api_call_ledger_called_idx` `(called_at DESC)`. 키는 저장하지 않는다.
-- `system_state`: `key PK`, `value jsonb`, `updated_at`. 키: `dart_halt` = `{reason: rate_limited|config_error|maintenance, until(ISO 또는 null), dartStatus, dartMessage(마스킹됨), keyFingerprint, setAt}`(JSON 키는 camelCase)(지문은 sha256(key) 앞 8 hex, 시작 시 지문이 다르면 `config_error` 자동 해제), `soft_cap_paused_date`.
-- `jobs`: `id bigserial`, `queue`, `payload jsonb`, `status`(`queued`,`running`,`succeeded`,`failed`,`dead`), `priority int`, `run_after`, `attempts`, `max_attempts`, `locked_by`, `locked_until`, `dedupe_key null`, `last_error`, 타임스탬프. 부분 유니크 `(dedupe_key) WHERE status IN ('queued','running')`, 인덱스 `(queue, status, run_after, priority)`. 소비자는 `FOR UPDATE SKIP LOCKED`로 명시된 큐 목록만 claim.
+- `api_call_ledger`: `id bigserial`, `called_at`, `kst_date`, `endpoint`, `purpose`(코드에서 검증하는 TS 유니온: `poll`,`backfill`,`document`,`master`,`market_sync`(M2 추가, 소프트 상한이 차단),`spike`; DB CHECK 없음, ADR-019), `corp_code`, `rcept_no`, `http_status`, `dart_status`, `duration_ms`, `error_class`. HTTP 시도마다 1행(재시도 포함). 인덱스 `api_call_ledger_kst_date_purpose_idx` `(kst_date, purpose)`, `api_call_ledger_called_idx` `(called_at DESC)`. 키는 저장하지 않는다.
+- `system_state`: `key PK`, `value jsonb`, `updated_at`. 키: `dart_halt` = `{reason: rate_limited|config_error|maintenance, until(ISO 또는 null), dartStatus, dartMessage(마스킹됨), keyFingerprint, setAt}`(JSON 키는 camelCase)(지문은 sha256(key) 앞 8 hex, 시작 시 지문이 다르면 `config_error` 자동 해제), `soft_cap_paused_date`, `market_sync`(M2, 아래).
+  - `market_sync` 값(camelCase): `{status(running|success|partial|halted|failed), startedAt, finishedAt|null, updatedCount, remainingUnknown|null, error(고정 코드 또는 null), lastSuccessAt|null, phaseAPages?, phaseAUpdated?, phaseBCalls?, phaseBUpdated?, phaseACompletedAt?, phaseBCursor?}`(타입 `MarketSyncStateValue`, `src/db/schema/ops.ts`). `error`는 `src/lib/market-sync-errors.ts`의 `MARKET_SYNC_ERROR_CODES`(`soft_cap`, `rate_limited`, `config_error`, `maintenance`, `aborted`, `yielded_to_poll`, `call_limit_reached`, `phase_a_failed`, `phase_b_failed`, `internal_error`)만 기록. `phaseACompletedAt`이 `MARKET_SYNC_INTERVAL_DAYS` 이내이면 재시도에서 Phase A 생략, `phaseBCursor`(마지막 시도 `corp_code`) 다음부터 Phase B 재개.
+- `jobs`: `id bigserial`, `queue`, `payload jsonb`, `status`(`queued`,`running`,`succeeded`,`failed`,`dead`), `priority int`, `run_after`, `attempts`, `max_attempts`, `locked_by`, `locked_until`, `dedupe_key null`, `last_error`, 타임스탬프. 부분 유니크 `(dedupe_key) WHERE status IN ('queued','running')`, 인덱스 `(queue, status, run_after, priority)`. 소비자는 `FOR UPDATE SKIP LOCKED`로 명시된 큐 목록만 claim. `priority` 사용(M2): `poll.run` 10, `master.market_sync` −10, 나머지 0. 백필 재개는 dedupe 키 `backfill:<memberId>`이며 최근 dead/failed가 있으면 15분/1시간/6시간/24시간으로 재큐 지연을 늘린다.
 - `admin_session`: `token_hash char(64) PK`(= HMAC-SHA256(`SESSION_SECRET`, 토큰), ADR-021), `created_at`, `expires_at`, `last_seen_at`. 인덱스 `admin_session_expires_idx`. 만료 세션은 워커 tick이 삭제.
 - `login_attempt`: `id`, `ip_hash`(HMAC 해시; `TRUSTED_PROXY_HOPS=0`이면 상수 `direct` 키의 해시), `attempted_at`, `success`. 인덱스 `login_attempt_ip_time_idx` `(ip_hash, attempted_at)`, `login_attempt_failed_time_idx` `(attempted_at) WHERE success = false`(전역 상한/정리용). 24시간 지난 행은 워커 tick이 삭제.
 
@@ -81,6 +82,7 @@ Phase 2: `document_chunk`(+ `embedding vector`), `qa_question`, `qa_answer`. Pha
 | ---------- | ----------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------- |
 | 2026-12-01 | `drizzle/0000_extensions.sql` | 커스텀: `CREATE EXTENSION IF NOT EXISTS pg_trgm`                | 전진 전용                                                  |
 | 2026-12-01 | `drizzle/0001_jobs_queue.sql` | `jobs` 테이블과 인덱스(아래 참고)                               | 전진 전용 (로컬은 `docker compose down -v`로 재생성)       |
+| 2026-12-02 | (M2) 없음 | M2는 스키마 변경 없음. `api_call_ledger.purpose`에 `market_sync` 값과 `system_state` 키 `market_sync` 추가는 코드 수준 | 해당 없음 |
 | 2026-12-02 | `drizzle/0002_phase1_schema.sql` | 나머지 전체 Phase 1 스키마(20개 테이블, 체크/부분 유니크/trigram 인덱스) | 전진 전용 (로컬은 `docker compose down -v`로 재생성) |
 
 ### jobs 인덱스와 보존 (M0 구현)

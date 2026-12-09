@@ -5,6 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { sql, type SQL } from 'drizzle-orm';
 import { createTestDb } from '../support/db';
 import { E2E_ADMIN_PASSWORD, E2E_ADMIN_USERNAME, E2E_BASE_URL } from './support/env';
+import { expectResultDialog } from './support/ui';
 
 const { db, close } = createTestDb({ max: 2 });
 
@@ -42,8 +43,6 @@ async function scalarN(query: SQL): Promise<number> {
 
 /** 앱의 api-client 가 모든 요청에 보내는 CSRF 방어 헤더 */
 const CSRF = { 'x-requested-with': 'fetch' } as const;
-
-const notice = (page: Page) => page.getByRole('status').or(page.getByRole('alert'));
 
 test.describe('방문자 (AC27)', () => {
   test('설정 화면은 읽기 전용이고 편집 컨트롤이 없다', async ({ page }) => {
@@ -244,16 +243,12 @@ test.describe('설정 편집 (AC3 / AC32)', () => {
   }) => {
     await pickCompany(page, '066970', '엘앤에프');
     await page.getByRole('button', { name: '우리 회사로 지정' }).click();
-    await expect(
-      notice(page).filter({ hasText: '우리 회사를 지정했습니다: 엘앤에프' }),
-    ).toBeVisible();
+    await expectResultDialog(page, '완료', '우리 회사를 지정했습니다: 엘앤에프');
     await expect(page.getByRole('heading', { name: /우리 회사/ }).first()).toBeVisible();
 
     await pickCompany(page, '005070', '코스모신소재');
     await page.getByRole('button', { name: '우리 회사로 교체' }).click();
-    await expect(
-      notice(page).filter({ hasText: '우리 회사를 교체했습니다: 엘앤에프 → 코스모신소재' }),
-    ).toBeVisible();
+    await expectResultDialog(page, '완료', '우리 회사를 교체했습니다: 엘앤에프 → 코스모신소재');
 
     // 서버 상태: 활성 우리 회사 1곳 + 종료된 이력 1건
     const rows = (
@@ -275,34 +270,26 @@ test.describe('설정 편집 (AC3 / AC32)', () => {
   }) => {
     await pickCompany(page, '066970', '엘앤에프');
     await page.getByRole('button', { name: '우리 회사로 지정' }).click();
-    await expect(notice(page).filter({ hasText: '우리 회사를 지정했습니다' })).toBeVisible();
+    await expectResultDialog(page, '완료', '우리 회사를 지정했습니다');
 
     await pickCompany(page, '200000', '경쟁후보1');
     await page.getByRole('button', { name: '경쟁사로 추가' }).click();
-    await expect(
-      notice(page).filter({ hasText: '경쟁사로 추가했습니다: 경쟁후보1' }),
-    ).toBeVisible();
+    await expectResultDialog(page, '완료', '경쟁사로 추가했습니다: 경쟁후보1');
 
     // 같은 회사를 다시 경쟁사로 추가 → duplicate_peer
     await pickCompany(page, '200000', '경쟁후보1');
     await page.getByRole('button', { name: '경쟁사로 추가' }).click();
-    await expect(
-      page.getByRole('alert').filter({ hasText: '이미 경쟁사로 등록된 회사입니다.' }),
-    ).toBeVisible();
+    await expectResultDialog(page, '오류', '이미 경쟁사로 등록된 회사입니다.');
 
     // 우리 회사를 경쟁사로 → is_our_company
     await pickCompany(page, '066970', '엘앤에프');
     await page.getByRole('button', { name: '경쟁사로 추가' }).click();
-    await expect(
-      page.getByRole('alert').filter({ hasText: '우리 회사는 경쟁사로 추가할 수 없습니다.' }),
-    ).toBeVisible();
+    await expectResultDialog(page, '오류', '우리 회사는 경쟁사로 추가할 수 없습니다.');
 
     // 현재 경쟁사를 우리 회사로 교체 → is_current_peer
     await pickCompany(page, '200000', '경쟁후보1');
     await page.getByRole('button', { name: '우리 회사로 교체' }).click();
-    await expect(
-      page.getByRole('alert').filter({ hasText: '현재 경쟁사로 등록된 회사입니다.' }),
-    ).toBeVisible();
+    await expectResultDialog(page, '오류', '현재 경쟁사로 등록된 회사입니다.');
 
     const rows = (
       await db.execute(
@@ -327,9 +314,7 @@ test.describe('설정 편집 (AC3 / AC32)', () => {
     await page.reload();
     await pickCompany(page, '200010', '경쟁후보11');
     await page.getByRole('button', { name: '경쟁사로 추가' }).click();
-    await expect(
-      page.getByRole('alert').filter({ hasText: '경쟁사는 최대 10곳까지 등록할 수 있습니다.' }),
-    ).toBeVisible();
+    await expectResultDialog(page, '오류', '경쟁사는 최대 10곳까지 등록할 수 있습니다.');
     const n = await scalarN(
       sql`SELECT count(*)::int AS n FROM workspace_member WHERE role='peer' AND effective_to IS NULL`,
     );
@@ -339,15 +324,11 @@ test.describe('설정 편집 (AC3 / AC32)', () => {
   test('경쟁사 제외는 확인 단계를 거치고 이력에 남는다', async ({ page }) => {
     await pickCompany(page, '200001', '경쟁후보2');
     await page.getByRole('button', { name: '경쟁사로 추가' }).click();
-    await expect(
-      notice(page).filter({ hasText: '경쟁사로 추가했습니다: 경쟁후보2' }),
-    ).toBeVisible();
+    await expectResultDialog(page, '완료', '경쟁사로 추가했습니다: 경쟁후보2');
 
     await page.getByRole('button', { name: '경쟁후보2 경쟁사에서 제외' }).click();
     await page.getByRole('button', { name: '경쟁후보2 경쟁사 제외 확인' }).click();
-    await expect(
-      notice(page).filter({ hasText: '경쟁사에서 제외했습니다: 경쟁후보2' }),
-    ).toBeVisible();
+    await expectResultDialog(page, '완료', '경쟁사에서 제외했습니다: 경쟁후보2');
     const rows = (
       await db.execute(
         sql`SELECT effective_to IS NOT NULL AS ended FROM workspace_member WHERE corp_code = '00000002'`,
@@ -358,18 +339,18 @@ test.describe('설정 편집 (AC3 / AC32)', () => {
 
   test('데모 구성: 6곳이 등록되고, 다시 실행하면 서버 메시지로 거부된다', async ({ page }) => {
     await page.getByRole('button', { name: '데모 구성 적용' }).click();
-    await expect(
-      notice(page).filter({ hasText: '데모 워크스페이스를 구성했습니다: 6곳 등록, 0곳 미확인' }),
-    ).toBeVisible();
+    await expectResultDialog(
+      page,
+      '완료',
+      '데모 워크스페이스를 구성했습니다: 6곳 등록, 0곳 미확인',
+    );
     const n = await scalarN(
       sql`SELECT count(*)::int AS n FROM workspace_member WHERE effective_to IS NULL`,
     );
     expect(n).toBe(6);
 
     await page.getByRole('button', { name: '데모 구성 적용' }).click();
-    await expect(
-      page.getByRole('alert').filter({ hasText: '이미 워크스페이스가 구성되어 있습니다.' }),
-    ).toBeVisible();
+    await expectResultDialog(page, '오류', '이미 워크스페이스가 구성되어 있습니다.');
   });
 
   test('마스터 동기화 실행은 작업만 등록하고 (외부 호출 없음) 중복 실행은 거부된다', async ({
@@ -382,9 +363,7 @@ test.describe('설정 편집 (AC3 / AC32)', () => {
       if (new URL(req.url()).origin !== origin) external.push(req.url());
     });
     await page.getByRole('button', { name: '마스터 동기화 실행' }).click();
-    await expect(
-      notice(page).filter({ hasText: '회사 마스터 동기화 작업을 등록했습니다' }),
-    ).toBeVisible();
+    await expectResultDialog(page, '완료', '회사 마스터 동기화 작업을 등록했습니다');
     const jobsRows = (await db.execute(sql`SELECT queue, status FROM jobs`)).rows as Array<{
       queue: string;
       status: string;
@@ -392,9 +371,7 @@ test.describe('설정 편집 (AC3 / AC32)', () => {
     expect(jobsRows).toEqual([{ queue: 'master.sync', status: 'queued' }]);
 
     await page.getByRole('button', { name: '마스터 동기화 실행' }).click();
-    await expect(
-      page.getByRole('alert').filter({ hasText: '이미 대기 중이거나 실행 중' }),
-    ).toBeVisible();
+    await expectResultDialog(page, '오류', '이미 대기 중이거나 실행 중');
     expect(external).toEqual([]);
   });
 

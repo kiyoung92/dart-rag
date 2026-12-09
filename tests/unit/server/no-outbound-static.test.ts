@@ -62,7 +62,8 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
 
   it('src/app/api 의 라우트는 서버 의존성 주입점(runRoute)과 관리자 가드를 사용한다', () => {
     const routes = serverSide.filter((f) => f.endsWith('route.ts'));
-    expect(routes.length).toBe(9);
+    // M2: POST /api/admin/master/market-sync 라우트가 추가되어 9 → 10
+    expect(routes.length).toBe(10);
     for (const f of routes) {
       const code = stripComments(read(f));
       expect(code, rel(f)).toContain('runRoute');

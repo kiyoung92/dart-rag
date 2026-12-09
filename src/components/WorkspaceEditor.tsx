@@ -1,17 +1,19 @@
 'use client';
 
 // 관리자용 워크스페이스 편집기 (설정 화면).
-// - 우리 회사 지정/교체, 경쟁사 추가/제거, 데모 워크스페이스 구성, 회사 마스터 동기화 등록.
+// - 우리 회사 지정/교체, 경쟁사 추가/제거, 데모 워크스페이스 구성, 회사 마스터 동기화·시장 구분 갱신 등록.
 // - 규칙 위반(중복, 10곳 초과, 자사=경쟁사 등)은 서버가 판단하며, 서버 오류 메시지를 그대로 표시한다 (AC3).
+// - 동작 결과(성공·실패)는 결과 대화상자(ResultDialog)로 알리고, 닫으면 동작을 시작한 버튼으로 포커스를 되돌린다.
 // - 변경이 성공하면 router.refresh() 로 서버 데이터(워크스페이스·배너)를 다시 불러온다.
 // - 처리 중에는 모든 변경 버튼을 비활성화해 중복 제출을 막는다.
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState, useTransition } from 'react';
+import { useState, useTransition } from 'react';
 import {
   ROLE_LABELS,
   type CompanySearchItem,
   type CorpCodeRequest,
   type JobAcceptedResponse,
+  type MarketSyncDTO,
   type Member,
   type SeedDemoResponse,
   type WorkspaceDTO,
@@ -20,27 +22,38 @@ import { apiRequest, type ApiResult } from './api-client';
 import { CompanyCodes, MarketBadge } from './CompanyMeta';
 import { CompanySearch } from './CompanySearch';
 import { MembershipHistory } from './MembershipHistory';
+import { MarketSyncInfo } from './MarketSyncInfo';
 import { MasterInfo } from './MasterInfo';
 import { RoleBadge } from './RoleBadge';
 import { WorkspaceSections } from './WorkspaceSections';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
-import { Notice } from './ui/Notice';
+import { firstFocusableIn, ResultDialog, useResultDialog } from './ui/ResultDialog';
 
-type FeedbackArea = 'select' | 'peers' | 'tools';
+type ActionArea = 'select' | 'peers' | 'tools';
 
-interface Feedback {
-  area: FeedbackArea;
-  level: 'success' | 'error';
-  text: string;
-  /** 표시 후 메시지로 포커스를 옮길지 (버튼이 사라지는 동작용) */
-  focus?: boolean;
+/** 동작을 시작한 버튼이 사라졌을 때 포커스를 옮길 영역 */
+const AREA_SECTION_IDS: Record<ActionArea, string> = {
+  select: 'select-heading',
+  peers: 'peers-heading',
+  tools: 'tools-heading',
+};
+
+function areaFallback(area: ActionArea): () => HTMLElement | null {
+  return () => {
+    const heading = document.getElementById(AREA_SECTION_IDS[area]);
+    // 영역 안의 첫 조작 요소, 없으면 영역 제목(tabIndex=-1)
+    return firstFocusableIn(heading?.closest('section') ?? null) ?? heading;
+  };
 }
 
 export interface WorkspaceEditorProps {
   workspace: WorkspaceDTO;
   masterRowCount: number;
   masterLastSyncAt: string | null;
+  marketLastSyncAt: string | null;
+  marketUnknownListedCount: number;
+  marketSync: MarketSyncDTO | null;
 }
 
 const UNRESOLVED_REASON_LABELS: Record<SeedDemoResponse['unresolved'][number]['reason'], string> = {
@@ -52,39 +65,43 @@ export function WorkspaceEditor({
   workspace,
   masterRowCount,
   masterLastSyncAt,
+  marketLastSyncAt,
+  marketUnknownListedCount,
+  marketSync,
 }: WorkspaceEditorProps) {
   const router = useRouter();
   const [isRefreshing, startTransition] = useTransition();
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [selected, setSelected] = useState<CompanySearchItem | null>(null);
   const [searchKey, setSearchKey] = useState(0);
-  const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [seedResult, setSeedResult] = useState<SeedDemoResponse | null>(null);
-  const feedbackRef = useRef<HTMLDivElement>(null);
   const busy = busyAction !== null || isRefreshing;
+  const result = useResultDialog({ blocked: busy });
 
-  useEffect(() => {
-    if (feedback?.focus) feedbackRef.current?.focus();
-  }, [feedback]);
+  function notify(area: ActionArea, tone: 'success' | 'error', title: string, message: string) {
+    result.show({ tone, title, message }, { fallback: areaFallback(area) });
+  }
 
   function refresh() {
     startTransition(() => router.refresh());
   }
 
-  /** 변경 요청 공통 처리: 중복 실행 방지, 오류 메시지 표시 */
+  /** 변경 요청 공통 처리: 중복 실행 방지, 실패 시 오류 대화상자 표시 */
   async function mutate<T>(
     action: string,
-    area: FeedbackArea,
+    area: ActionArea,
+    title: string,
     request: () => Promise<ApiResult<T>>,
   ): Promise<T | null | undefined> {
     if (busy) return undefined;
+    // 버튼이 비활성화되기 전에(동기 구간) 포커스를 되돌릴 요소를 기억한다
+    result.begin();
     setBusyAction(action);
-    setFeedback(null);
     try {
       const res = await request();
       if (!res.ok) {
-        setFeedback({ area, level: 'error', text: res.message });
+        notify(area, 'error', title, res.message);
         return undefined;
       }
       return res.data;
@@ -95,97 +112,109 @@ export function WorkspaceEditor({
 
   async function setOurCompany(item: CompanySearchItem) {
     const previous = workspace.our;
+    const title = previous ? '우리 회사 교체' : '우리 회사 지정';
     const body: CorpCodeRequest = { corpCode: item.corpCode };
-    const data = await mutate<WorkspaceDTO>('set-our', 'select', () =>
+    const data = await mutate<WorkspaceDTO>('set-our', 'select', title, () =>
       apiRequest<WorkspaceDTO>('/api/admin/workspace/our-company', { method: 'PUT', body }),
     );
     if (data === undefined) return;
     setSelected(null);
     setSearchKey((k) => k + 1);
-    setFeedback({
-      area: 'select',
-      level: 'success',
-      text: previous
+    notify(
+      'select',
+      'success',
+      title,
+      previous
         ? `우리 회사를 교체했습니다: ${previous.corpName} → ${item.corpName}`
         : `우리 회사를 지정했습니다: ${item.corpName}`,
-    });
+    );
     refresh();
   }
 
   async function addPeer(item: CompanySearchItem) {
     const body: CorpCodeRequest = { corpCode: item.corpCode };
-    const data = await mutate<WorkspaceDTO>('add-peer', 'select', () =>
+    const data = await mutate<WorkspaceDTO>('add-peer', 'select', '경쟁사 추가', () =>
       apiRequest<WorkspaceDTO>('/api/admin/workspace/peers', { method: 'POST', body }),
     );
     if (data === undefined) return;
     setSelected(null);
     setSearchKey((k) => k + 1);
-    setFeedback({
-      area: 'select',
-      level: 'success',
-      text: `경쟁사로 추가했습니다: ${item.corpName} (과거 공시 수집 작업이 등록되었습니다)`,
-    });
+    notify(
+      'select',
+      'success',
+      '경쟁사 추가',
+      `경쟁사로 추가했습니다: ${item.corpName} (과거 공시 수집 작업이 등록되었습니다)`,
+    );
     refresh();
   }
 
   async function removePeer(member: Member) {
-    const data = await mutate<WorkspaceDTO>(`remove-${member.corpCode}`, 'peers', () =>
-      apiRequest<WorkspaceDTO>(
-        `/api/admin/workspace/peers/${encodeURIComponent(member.corpCode)}`,
-        { method: 'DELETE' },
-      ),
+    const data = await mutate<WorkspaceDTO>(
+      `remove-${member.corpCode}`,
+      'peers',
+      '경쟁사 제외',
+      () =>
+        apiRequest<WorkspaceDTO>(
+          `/api/admin/workspace/peers/${encodeURIComponent(member.corpCode)}`,
+          { method: 'DELETE' },
+        ),
     );
     setConfirmRemove(null);
     if (data === undefined) return;
-    setFeedback({
-      area: 'peers',
-      level: 'success',
-      text: `경쟁사에서 제외했습니다: ${member.corpName} (구성 변경 이력에 남습니다)`,
-      focus: true,
-    });
+    notify(
+      'peers',
+      'success',
+      '경쟁사 제외',
+      `경쟁사에서 제외했습니다: ${member.corpName} (구성 변경 이력에 남습니다)`,
+    );
     refresh();
   }
 
   async function seedDemo() {
     setSeedResult(null);
-    const data = await mutate<SeedDemoResponse>('seed-demo', 'tools', () =>
+    const data = await mutate<SeedDemoResponse>('seed-demo', 'tools', '데모 워크스페이스', () =>
       apiRequest<SeedDemoResponse>('/api/admin/workspace/seed-demo', { method: 'POST' }),
     );
     if (data === undefined || data === null) return;
     setSeedResult(data);
-    setFeedback({
-      area: 'tools',
-      level: 'success',
-      text: `데모 워크스페이스를 구성했습니다: ${data.resolved.length}곳 등록, ${data.unresolved.length}곳 미확인`,
-    });
+    notify(
+      'tools',
+      'success',
+      '데모 워크스페이스',
+      `데모 워크스페이스를 구성했습니다: ${data.resolved.length}곳 등록, ${data.unresolved.length}곳 미확인`,
+    );
     refresh();
   }
 
   async function syncMaster() {
-    const data = await mutate<JobAcceptedResponse>('master-sync', 'tools', () =>
-      apiRequest<JobAcceptedResponse>('/api/admin/master/sync', { method: 'POST' }),
+    const data = await mutate<JobAcceptedResponse>(
+      'master-sync',
+      'tools',
+      '회사 마스터 동기화',
+      () => apiRequest<JobAcceptedResponse>('/api/admin/master/sync', { method: 'POST' }),
     );
     if (data === undefined) return;
-    setFeedback({
-      area: 'tools',
-      level: 'success',
-      text: `회사 마스터 동기화 작업을 등록했습니다${data ? ` (작업 번호 ${data.jobId})` : ''}. 워커가 실행 중이어야 처리되며, 완료까지 몇 분 걸릴 수 있습니다.`,
-    });
+    notify(
+      'tools',
+      'success',
+      '회사 마스터 동기화',
+      `회사 마스터 동기화 작업을 등록했습니다${data ? ` (작업 번호 ${data.jobId})` : ''}. 워커가 실행 중이어야 처리되며, 완료까지 몇 분 걸릴 수 있습니다.`,
+    );
     refresh();
   }
 
-  function renderFeedback(area: FeedbackArea) {
-    if (!feedback || feedback.area !== area) return null;
-    return (
-      <div ref={feedbackRef} tabIndex={-1} className="mt-3 rounded-md outline-none">
-        <Notice
-          level={feedback.level === 'error' ? 'error' : 'success'}
-          role={feedback.level === 'error' ? 'alert' : 'status'}
-        >
-          {feedback.text}
-        </Notice>
-      </div>
+  async function syncMarket() {
+    const data = await mutate<JobAcceptedResponse>('market-sync', 'tools', '시장 구분 갱신', () =>
+      apiRequest<JobAcceptedResponse>('/api/admin/master/market-sync', { method: 'POST' }),
     );
+    if (data === undefined) return;
+    notify(
+      'tools',
+      'success',
+      '시장 구분 갱신',
+      `시장 구분 갱신 작업을 등록했습니다${data ? ` (작업 번호 ${data.jobId})` : ''}. 워커가 실행 중이어야 처리되며, OpenDART 호출 한도 안에서 나누어 진행됩니다.`,
+    );
+    refresh();
   }
 
   const our = workspace.our;
@@ -193,12 +222,13 @@ export function WorkspaceEditor({
 
   return (
     <div className="space-y-6">
+      <ResultDialog {...result.dialogProps} />
       {/* 회사 검색 및 지정 */}
       <section
         aria-labelledby="select-heading"
         className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5"
       >
-        <h2 id="select-heading" className="text-lg font-semibold">
+        <h2 id="select-heading" tabIndex={-1} className="text-lg font-semibold">
           회사 검색
         </h2>
         <p className="mt-1 mb-4 text-sm text-slate-600">
@@ -211,7 +241,6 @@ export function WorkspaceEditor({
           description="회사명 일부 또는 종목코드 6자리(영문·숫자)로 검색합니다."
           onSelect={(item) => {
             setSelected(item);
-            setFeedback(null);
           }}
         />
 
@@ -270,7 +299,6 @@ export function WorkspaceEditor({
             </div>
           </div>
         ) : null}
-        {renderFeedback('select')}
       </section>
 
       <WorkspaceSections
@@ -305,7 +333,6 @@ export function WorkspaceEditor({
               disabled={busy}
               onClick={() => {
                 setConfirmRemove(m.corpCode);
-                setFeedback(null);
               }}
               aria-label={`${m.corpName} 경쟁사에서 제외`}
             >
@@ -313,7 +340,6 @@ export function WorkspaceEditor({
             </Button>
           )
         }
-        peersFooter={renderFeedback('peers')}
       />
 
       <MembershipHistory history={workspace.history} />
@@ -323,7 +349,7 @@ export function WorkspaceEditor({
         aria-labelledby="tools-heading"
         className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5"
       >
-        <h2 id="tools-heading" className="text-lg font-semibold">
+        <h2 id="tools-heading" tabIndex={-1} className="text-lg font-semibold">
           데이터 관리
         </h2>
         <div className="mt-3 grid gap-4 md:grid-cols-2">
@@ -344,6 +370,26 @@ export function WorkspaceEditor({
             </Button>
           </div>
           <div className="space-y-2">
+            <h3 className="text-sm font-semibold">시장 구분 갱신</h3>
+            <MarketSyncInfo
+              lastSyncAt={marketLastSyncAt}
+              unknownListedCount={marketUnknownListedCount}
+              lastRun={marketSync}
+            />
+            <p className="text-xs text-slate-600">
+              상장사의 시장 구분(유가증권·코스닥·코넥스)을 OpenDART 공시 목록에서 일괄로 채웁니다.
+              작업은 워커가 처리하며, 호출 한도에 도달하면 멈췄다가 다음 실행에서 이어집니다.
+            </p>
+            <Button
+              variant="secondary"
+              busy={busyAction === 'market-sync'}
+              disabled={busy}
+              onClick={() => void syncMarket()}
+            >
+              시장 구분 갱신
+            </Button>
+          </div>
+          <div className="space-y-2">
             <h3 className="text-sm font-semibold">데모 워크스페이스</h3>
             <p className="text-xs text-slate-600">
               엘앤에프를 우리 회사로, 에코프로비엠·포스코퓨처엠·코스모신소재·에코프로·LG화학을
@@ -359,7 +405,6 @@ export function WorkspaceEditor({
             </Button>
           </div>
         </div>
-        {renderFeedback('tools')}
         {seedResult ? <SeedResult result={seedResult} /> : null}
       </section>
     </div>

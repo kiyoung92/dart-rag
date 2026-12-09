@@ -43,7 +43,7 @@ export function WorkspaceSections({
         className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="peers-heading" className="text-lg font-semibold">
+          <h2 id="peers-heading" tabIndex={-1} className="text-lg font-semibold">
             경쟁사
           </h2>
           <p className="text-sm text-slate-600 tabular-nums">

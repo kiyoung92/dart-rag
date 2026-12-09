@@ -77,9 +77,27 @@ sequenceDiagram
 - 보안 헤더(`src/proxy.ts`, Next 16 proxy 규약): 요청별 nonce CSP, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy`, `APP_BASE_URL`이 https이면 `Strict-Transport-Security: max-age=31536000`. `pnpm start`는 `next start -H 127.0.0.1`로 loopback에만 바인딩한다.
 - 모듈 경계(ESLint `no-restricted-imports`, M1 구현): `src/app/api`, `src/server`, `src/proxy.ts`는 `@/core/opendart`와 `@/worker`를 import할 수 없다(웹은 외부 호출 금지, AC27). 정적 테스트 `tests/unit/server/no-outbound-static.test.ts`가 추가로 확인한다.
 
+### 수집 구현 (M2)
+
+- 분류(`src/core/classify`): `report_nm` 정규화(trim, 공백 정리, NFC, 가운뎃점 변형) → 대괄호 접두를 먼저 제거한 뒤 패딩 분리(접미는 `report_nm_detail`, ADR-014) → 순서 있는 규칙 표(첫 일치 우선, 불일치는 `기타`, `CLASSIFIER_VERSION` 1). 정정 접두 `[기재정정]/[첨부정정]/[첨부추가]/[정정명령부과]`, 종속회사 변형 플래그. `treasury_stock`은 결정 공시만(ADR-031). 정정 원본 = 같은 `corp_code`+기본 보고서명의 직전 비정정 공시.
+- 수집(`src/core/ingestion`): `poll.run`(스케줄러 슬롯, 백필 완료 회원만), `backfill.company`(90일, `is_backfill=true`, 알림 없음, 소프트 상한 시 `paused_cap` 후 재개), 항목별 한 트랜잭션 영속화(`filing` `ON CONFLICT DO NOTHING`, 알림 자격이면 `alert` 행). Slack 전송/요약 enqueue 이음새 `onAlertCreated`는 있으나 M2에서는 연결되지 않음. `rcept_dt`는 API 값을 신뢰하고 정렬은 자체 수행(ADR-016). `total_count`가 페이징 중 바뀌면 1페이지 재조회. 회사별 재시도 ≤3회, 다른 회사 계속.
+- 스케줄러 tick(`src/worker/scheduler.ts`): `clearExpiredDartHalt`(ADR-022), 슬롯 도래 시 `poll.run`, `master.sync` 자동, 시장 구분 일괄 갱신, 멈춘 백필 재개(최근 dead/failed가 있으면 15분 → 1시간 → 6시간 → 24시간 백오프).
+- 시장 구분 일괄 갱신(`src/core/master/market-sync.ts`, ADR-025): Phase A `list.json` 시장 전체(`pblntf_ty=A`, 89→59→29일 창) → Phase B `company.json` 개별 조회(커서 `phaseBCursor`, 실행당 `MARKET_SYNC_MAX_COMPANY_CALLS`). `master.sync` 성공 후와 주기(`MARKET_SYNC_INTERVAL_DAYS`) 초과 시 enqueue, 폴링에 양보(priority −10), 소프트 상한/halt 존중. 상태는 `system_state['market_sync']`.
+
+```mermaid
+flowchart LR
+  S[스케줄러 tick] -->|슬롯 도래| P[poll.run]
+  S -->|주기 7일 / master.sync 성공 후| M[master.market_sync]
+  A[관리자 POST market-sync] -->|enqueue 202| M
+  M --> PA[Phase A: 시장 전체 list.json] --> PB[Phase B: company.json 커서]
+  P --> DB[(Postgres: filing, alert)]
+  PA --> DB2[(corp.corp_cls)]
+  PB --> DB2
+```
+
 ### 읽기 모델
 
-- RSC 페이지가 `src/server/queries/*`를 직접 호출. 피드 정렬 `rcept_dt DESC, rcept_no DESC`, 페이지당 50건, 오프셋 페이지네이션.
+- RSC 페이지가 `src/server/queries/*`를 직접 호출(M2: `/feed`는 `getFeed`, URL 필터는 `src/lib/feed-query.ts`, 비정규 URL은 정규 형태로 리다이렉트). 피드 정렬 `rcept_dt DESC, rcept_no DESC`, 페이지당 50건, 오프셋 페이지네이션.
 - 기본은 활성 회원만 표시, `former=1`이면 종료된 회원 포함. 읽지 않음 개수는 현재 활성 회원의 미읽음 알림.
 - 날짜 표시는 `src/lib/kst-format.ts`(`Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul'})`)로 통일.
 
@@ -106,13 +124,13 @@ sequenceDiagram
 
 ### OpenDART 클라이언트 코어 (M1 구현, 워커 전용)
 
-`src/core/opendart/{client,status-codes,guard,ledger,retry,types,mask}.ts`. `fetch`/시계/sleep 주입. 모든 호출은 guard(`dart_halt` 확인 + `backfill`/`document` 소프트 상한)를 통과하고 HTTP 시도마다 `api_call_ledger` 1행을 기록한다(용도는 코드에서 검증). `900`/5xx/네트워크 오류는 `DART_MAX_RETRIES`까지 재시도. 키는 `crtfc_key=***`로 마스킹. ZIP 매직이 아닌 응답은 XML/JSON 상태로 파싱. `clearExpiredDartHalt`는 구현되었으나 스케줄러 연결은 M2.
+`src/core/opendart/{client,status-codes,guard,ledger,retry,types,mask}.ts`. `fetch`/시계/sleep 주입. 모든 호출은 guard(`dart_halt` 확인 + `backfill`/`document` 소프트 상한)를 통과하고 HTTP 시도마다 `api_call_ledger` 1행을 기록한다(용도는 코드에서 검증). `900`/5xx/네트워크 오류는 `DART_MAX_RETRIES`까지 재시도. 키는 `crtfc_key=***`로 마스킹. ZIP 매직이 아닌 응답은 XML/JSON 상태로 파싱. `clearExpiredDartHalt`는 M2에서 스케줄러 tick에 연결되었다. 원장 purpose `market_sync`는 소프트 상한이 백필/문서와 같이 차단한다.
 
 ### 회사 마스터와 워크스페이스 (M1 구현)
 
 - `master.sync` 작업(워커 `dart` 레인): corpCode ZIP(fflate) → CORPCODE.xml SAX 파싱(htmlparser2) → sha256이 직전 성공과 같으면 건너뜀, 아니면 1,000건 배치 upsert(`IS DISTINCT FROM`), 삭제 없음. 1시간 넘게 `running`인 행은 `abandoned`로 실패 처리.
 - 검색(`src/core/master/search.ts`): 이름 ILIKE(trigram) + 6자 영숫자 종목코드 정확 일치, 최대 20건. 쿼리 계획 테스트로 trigram/`stock_code` 인덱스 사용 확인.
-- 워크스페이스(`src/core/workspace/service.ts`): `pg_advisory_xact_lock(hashtext('workspace'))` 하에서 규칙 강제. 우리 회사 교체는 기존 회원 자격 종료와 신규 생성을 한 트랜잭션에서 수행(AC32). 회원 추가/재추가 시 `backfill.company`를 `backfill:<memberId>` dedupe로 enqueue한다. **M1에는 핸들러가 등록되어 있지 않으므로(러너는 핸들러가 있는 큐만 claim) 작업은 M2 핸들러 구현 전까지 `queued`로 남는다.**
+- 워크스페이스(`src/core/workspace/service.ts`): `pg_advisory_xact_lock(hashtext('workspace'))` 하에서 규칙 강제. 우리 회사 교체는 기존 회원 자격 종료와 신규 생성을 한 트랜잭션에서 수행(AC32). 회원 추가/재추가 시 `backfill.company`를 `backfill:<memberId>` dedupe로 enqueue한다. M2에서 `backfill.company` 핸들러가 등록되어 대기 중이던 작업이 처리된다.
 - 데모 시드(`demo-seed.ts`): 상장사 중 정확한 이름으로 해석(엘앤에프=우리 회사; 에코프로비엠, 포스코퓨처엠, 코스모신소재, 에코프로, LG화학=경쟁사).
 
 ### 보안 구현 메모 (M0)
@@ -120,6 +138,10 @@ sequenceDiagram
 - 관리자 비밀번호 해시 형식: `scrypt:N:r:p:salt:hash`(salt/hash는 base64url). 기본값 N=2^17, r=8, p=1. 형식 파싱과 경계 검사는 공유 모듈 `src/core/shared/scrypt-format.ts`에 있다.
 - `esbuild` 취약점 GHSA-67mh-4wv8-2f99는 pnpm override로 처리했고 `pnpm audit`는 깨끗하다.
 - 로거는 `isSensitiveKey`로 비밀 키 필드를 마스킹한다. 사용량 토큰 카운터(input/output tokens)는 마스킹 대상이 아니다.
+
+### UI 알림 규약 (M2)
+
+사용자 동작 결과는 `src/components/ui/ResultDialog.tsx`(네이티브 `<dialog>`)로 표시한다(ADR-029). 인라인은 로그인 오류, 배너, 빈 상태, 페이지 알림에만 쓴다.
 
 ## 외부 연동 경계
 

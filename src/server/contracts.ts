@@ -4,6 +4,10 @@
 //   클라이언트 컴포넌트에서도 import 할 수 있다.
 // - 모든 날짜/시각 문자열: 시각은 ISO 8601(UTC, 예: '2026-12-02T01:23:45.000Z'),
 //   영업일 날짜는 KST 기준 'YYYY-MM-DD'. 화면 표시는 src/lib/kst-format.ts 를 사용한다.
+// - 공시 카테고리 표는 isomorphic 모듈 src/lib/categories.ts 에서 다시 내보낸다.
+
+import type { CategoryKey } from '@/lib/categories';
+import type { MarketSyncErrorCode } from '@/lib/market-sync-errors';
 
 // ---------------------------------------------------------------------------
 // 공통
@@ -170,7 +174,7 @@ export interface SeedDemoResponse {
   }>;
 }
 
-/** 작업 등록 API(마스터 동기화, 즉시 폴링) 202 응답 */
+/** 작업 등록 API(마스터 동기화, 시장 구분 갱신, 즉시 폴링) 202 응답 */
 export interface JobAcceptedResponse {
   jobId: number;
 }
@@ -179,8 +183,18 @@ export interface JobAcceptedResponse {
 // 피드 / 알림 / 공시 상세 (M2–M4 에서 구현, 계약은 지금 고정)
 // ---------------------------------------------------------------------------
 
-/** 공시 카테고리 키 (분류 규칙 표는 M2 의 src/core/classification) */
-export type CategoryKey = string;
+/**
+ * 공시 카테고리 키. 키·라벨·알림 대상 여부 표는 src/lib/categories.ts (CATEGORY_DEFS),
+ * 분류 규칙 표는 src/core/classify/rules.ts 에 있다.
+ */
+export type { CategoryKey, CategoryDef } from '@/lib/categories';
+export { CATEGORY_DEFS, CATEGORY_KEYS, categoryLabel, isAlertCategory } from '@/lib/categories';
+export type { MarketSyncErrorCode } from '@/lib/market-sync-errors';
+export {
+  MARKET_SYNC_ERROR_CODES,
+  MARKET_SYNC_ERROR_LABELS,
+  isMarketSyncErrorCode,
+} from '@/lib/market-sync-errors';
 
 export interface FeedItemDTO {
   rceptNo: string;
@@ -199,13 +213,17 @@ export interface FeedItemDTO {
   isAmendment: boolean;
   /** 종속회사/자회사 주요경영사항 변형이면 true ("종속회사" 배지) */
   isSubsidiary: boolean;
-  /** 정정 공시의 추정 원본 */
+  /** 정정 공시의 추정 원본 ("추정 원본" 링크). 찾지 못하면 null */
   originalRceptNo: string | null;
-  /** KST 'YYYY-MM-DD' */
+  /** KST 'YYYY-MM-DD' (API 의 rcept_dt 그대로, rcept_no 에서 유도하지 않음) */
   rceptDt: string;
   flrNm: string | null;
+  /** 시장 구분 (회사 마스터 우선, 없으면 공시 수집 시점 값). 모르면 null → "시장 미확인" */
+  corpCls: CorpCls | null;
   hasAlert: boolean;
+  /** 백필(과거 공시)로 수집됨 → "과거" 라벨 */
   isBackfill: boolean;
+  /** DART 원문 뷰어 URL (새 탭, rel="noopener noreferrer") */
   dartViewerUrl: string;
 }
 
@@ -224,12 +242,37 @@ export interface FeedQuery {
   page: number;
 }
 
+/**
+ * 피드 회사 목록 항목 (필터 선택지 + 빈 피드 안내용, AC13).
+ * 기본은 현재 활성 구성원, former=true 이면 이전 구성원도 포함한다.
+ */
+export interface FeedCompanyDTO {
+  corpCode: string;
+  corpName: string;
+  role: FeedRole;
+  corpCls: CorpCls | null;
+  /** 마지막 성공 수집 시각 (ISO). 아직 없으면 null */
+  lastSuccessAt: string | null;
+  /** 이 회사의 저장된 공시 전체 건수 (필터와 무관). 0 이면 "최근 N일간 공시 없음" 안내 */
+  filingCount: number;
+  backfillStatus: BackfillStatus | null;
+}
+
 export interface FeedPage {
   items: FeedItemDTO[];
+  /** 1부터. 요청한 page 그대로 (범위를 넘으면 items 가 빈 배열) */
   page: number;
   pageSize: number;
+  /** 필터 조건에 맞는 전체 건수 */
   total: number;
+  /** 필터 선택지 및 "최근 N일간 공시 없음" 안내용 회사 목록 */
+  companies: FeedCompanyDTO[];
+  /** 수집 범위 일수 (백필 기간, BACKFILL_DAYS). "최근 N일간 공시 없음" 의 N */
+  coverageDays: number;
 }
+
+/** getFeed() 반환 (FeedPage 별칭) */
+export type FeedResult = FeedPage;
 
 export type SummaryStatus =
   | 'queued'
@@ -394,6 +437,30 @@ export interface Banner {
   href: string | null;
 }
 
+export type MarketSyncStatus = 'running' | 'success' | 'partial' | 'halted' | 'failed';
+
+export const MARKET_SYNC_STATUS_LABELS: Record<MarketSyncStatus, string> = {
+  running: '실행 중',
+  success: '완료',
+  partial: '일부 완료',
+  halted: '중단됨(OpenDART 호출 중단)',
+  failed: '실패',
+};
+
+/** 시장 구분 일괄 갱신(master.market_sync)의 마지막 실행 */
+export interface MarketSyncDTO {
+  status: MarketSyncStatus;
+  /** ISO 시각 */
+  startedAt: string;
+  finishedAt: string | null;
+  /** 이번 실행에서 corp_cls 가 바뀐 회사 수 */
+  updatedCount: number;
+  /** 실행 종료 시점에 시장 미확인 상장사 수 */
+  remainingUnknown: number | null;
+  /** 실패/중단 사유 코드 (화면 표시는 MARKET_SYNC_ERROR_LABELS). 정상이면 null */
+  error: MarketSyncErrorCode | null;
+}
+
 export interface StatusDTO {
   companies: CompanyStatusDTO[];
   /** 오늘(KST) OpenDART 호출 수 (원장 기준, 재시도 포함) */
@@ -406,6 +473,12 @@ export interface StatusDTO {
   llmProvider: string;
   /** ISO 시각. 성공한 동기화가 없으면 null */
   masterLastSyncAt: string | null;
+  /** 시장 구분(corp_cls) 일괄 갱신의 마지막 성공 시각 (ISO). 없으면 null */
+  marketLastSyncAt: string | null;
+  /** 상장사(stock_code 있음) 중 시장 구분을 아직 모르는 회사 수 */
+  marketUnknownListedCount: number;
+  /** 시장 구분 갱신의 마지막 실행 정보. 실행한 적이 없으면 null */
+  marketSync: MarketSyncDTO | null;
   /** 회사 마스터 행 수 */
   masterRowCount: number;
   /** 웹 프로세스는 Slack 설정을 알 수 없다 — 워커가 보고하기 전에는 null */

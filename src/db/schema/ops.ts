@@ -3,6 +3,7 @@
 // 주의: drizzle-kit 이 이 파일을 직접 로드하므로 '@/...' 별칭 대신 상대 경로만 사용한다.
 
 import { sql } from 'drizzle-orm';
+import { isMarketSyncErrorCode, type MarketSyncErrorCode } from '../../lib/market-sync-errors';
 import {
   bigserial,
   char,
@@ -79,7 +80,15 @@ export type JobRow = typeof jobs.$inferSelect;
 
 // 용도 목록은 DB CHECK 로 닫지 않는다 (Phase 3/4 가 용도를 추가해도 마이그레이션이 필요 없도록, ADR-010).
 // 대신 TS 유니언과 기록 시점의 런타임 검증(src/core/opendart/ledger.ts)으로 강제한다.
-export const DART_CALL_PURPOSES = ['poll', 'backfill', 'document', 'master', 'spike'] as const;
+// market_sync: 시장 구분(corp_cls) 일괄 갱신 (M2, master.market_sync 작업)
+export const DART_CALL_PURPOSES = [
+  'poll',
+  'backfill',
+  'document',
+  'master',
+  'market_sync',
+  'spike',
+] as const;
 export type DartCallPurpose = (typeof DART_CALL_PURPOSES)[number];
 
 export function isDartCallPurpose(value: unknown): value is DartCallPurpose {
@@ -132,6 +141,8 @@ export const SYSTEM_STATE_KEYS = {
   dartHalt: 'dart_halt',
   /** 소프트 상한으로 백필/문서 호출을 보류한 KST 날짜 */
   softCapPausedDate: 'soft_cap_paused_date',
+  /** 시장 구분(corp_cls) 일괄 갱신의 마지막 실행 (MarketSyncStateValue) */
+  marketSync: 'market_sync',
 } as const;
 
 export const DART_HALT_REASONS = ['rate_limited', 'config_error', 'maintenance'] as const;
@@ -174,4 +185,71 @@ export function parseDartHaltValue(value: unknown): DartHaltValue | null {
 export function isDartHaltActive(halt: DartHaltValue | null, now: Date): boolean {
   if (!halt) return false;
   return halt.until === null || Date.parse(halt.until) > now.getTime();
+}
+
+// ---------------------------------------------------------------------------
+// system_state['market_sync'] — 시장 구분 일괄 갱신(master.market_sync)의 마지막 실행
+// ---------------------------------------------------------------------------
+
+export const MARKET_SYNC_STATUSES = ['running', 'success', 'partial', 'halted', 'failed'] as const;
+export type MarketSyncStatus = (typeof MARKET_SYNC_STATUSES)[number];
+
+export interface MarketSyncStateValue {
+  status: MarketSyncStatus;
+  /** ISO 시각 */
+  startedAt: string;
+  /** ISO 시각. 실행 중이면 null */
+  finishedAt: string | null;
+  /** 이번 실행에서 corp_cls 가 바뀐 회사 수 (A + B 단계 합계) */
+  updatedCount: number;
+  /** 종료 시점의 시장 미확인 상장사 수 (실행 중이면 null) */
+  remainingUnknown: number | null;
+  /** 실패/중단 사유 코드 (src/lib/market-sync-errors.ts 의 고정 집합). 정상이면 null */
+  error: MarketSyncErrorCode | null;
+  /** 마지막으로 성공한 실행의 종료 시각 (ISO). 이후 실패해도 이전 값을 유지한다 */
+  lastSuccessAt: string | null;
+  /** 단계별 상세 (상태 화면·로그용) */
+  phaseAPages?: number;
+  phaseAUpdated?: number;
+  phaseBCalls?: number;
+  phaseBUpdated?: number;
+  /** A 단계(시장 전체 list.json)를 마지막으로 끝까지 완료한 시각 (ISO). 주기 안이면 재시도 실행은 A 단계를 건너뛴다 */
+  phaseACompletedAt?: string | null;
+  /** B 단계 커서: 마지막으로 시도한 corp_code. 다음 실행은 이보다 큰 코드부터 (끝나면 처음으로) */
+  phaseBCursor?: string | null;
+}
+
+/** jsonb 값을 MarketSyncStateValue 로 해석한다 (형식이 틀리면 null) */
+export function parseMarketSyncValue(value: unknown): MarketSyncStateValue | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as Record<string, unknown>;
+  if (!MARKET_SYNC_STATUSES.includes(v.status as MarketSyncStatus)) return null;
+  const str = (x: unknown) => (typeof x === 'string' && !Number.isNaN(Date.parse(x)) ? x : null);
+  const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  const startedAt = str(v.startedAt);
+  if (startedAt === null) return null;
+  return {
+    status: v.status as MarketSyncStatus,
+    startedAt,
+    finishedAt: str(v.finishedAt),
+    updatedCount: num(v.updatedCount) ?? 0,
+    remainingUnknown: num(v.remainingUnknown),
+    // 알 수 없는 코드(이전 형식 등)는 internal_error 로 취급한다
+    error:
+      v.error === null || v.error === undefined
+        ? null
+        : isMarketSyncErrorCode(v.error)
+          ? v.error
+          : 'internal_error',
+    lastSuccessAt: str(v.lastSuccessAt),
+    phaseAPages: num(v.phaseAPages) ?? undefined,
+    phaseAUpdated: num(v.phaseAUpdated) ?? undefined,
+    phaseBCalls: num(v.phaseBCalls) ?? undefined,
+    phaseBUpdated: num(v.phaseBUpdated) ?? undefined,
+    phaseACompletedAt: str(v.phaseACompletedAt),
+    phaseBCursor:
+      typeof v.phaseBCursor === 'string' && /^[0-9]{8}$/.test(v.phaseBCursor)
+        ? v.phaseBCursor
+        : null,
+  };
 }

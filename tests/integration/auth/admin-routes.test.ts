@@ -5,6 +5,7 @@
 import { isNull } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as searchGet } from '@/app/api/admin/companies/search/route';
+import { POST as marketSync } from '@/app/api/admin/master/market-sync/route';
 import { POST as masterSync } from '@/app/api/admin/master/sync/route';
 import { PUT as putOur } from '@/app/api/admin/workspace/our-company/route';
 import { DELETE as deletePeer } from '@/app/api/admin/workspace/peers/[corpCode]/route';
@@ -108,6 +109,11 @@ const MUTATING: MutatingRoute[] = [
   {
     name: 'POST /api/admin/master/sync',
     call: (o) => masterSync(makeRequest('POST', '/api/admin/master/sync', o)),
+  },
+  // M2: 시장 구분 일괄 갱신 등록 (인덱스 4 의 master/sync 뒤에 추가해 기존 인덱스 참조를 유지한다)
+  {
+    name: 'POST /api/admin/master/market-sync',
+    call: (o) => marketSync(makeRequest('POST', '/api/admin/master/market-sync', o)),
   },
 ];
 
