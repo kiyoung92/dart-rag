@@ -114,6 +114,27 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
     );
   });
 
+  it('M6 관리 작업 라우트 2개가 수집 대상에 있다 (run-now, clear-halt)', () => {
+    const routes = serverSide.filter((f) => f.endsWith('route.ts')).map(rel);
+    expect(routes).toEqual(
+      expect.arrayContaining([
+        'src/app/api/admin/poll/run-now/route.ts',
+        'src/app/api/admin/system/clear-halt/route.ts',
+      ]),
+    );
+  });
+
+  it('M6 쓰기 모듈 src/server/system.ts 는 UI(src/app 페이지·src/components)에서 import 하지 않는다', () => {
+    const uiFiles = [
+      ...listTs(path.join(ROOT, 'src/components')),
+      ...listTs(path.join(ROOT, 'src/app')).filter((f) => !f.includes(`${path.sep}api${path.sep}`)),
+    ];
+    const offenders = uiFiles
+      .filter((f) => /from\s+['"]@\/server\/system['"]/.test(stripComments(read(f))))
+      .map(rel);
+    expect(offenders).toEqual([]);
+  });
+
   it('알림 읽음 변경(쓰기) 모듈 src/server/alerts.ts 는 UI(src/app 페이지·src/components)에서 import 하지 않는다', () => {
     const uiFiles = [
       ...listTs(path.join(ROOT, 'src/components')),
@@ -145,7 +166,8 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
     // M3: /api/admin/llm/** 라우트 5개(settings, providers/[provider], api-key, test, models/refresh)가 추가되어 10 → 15
     // 관심 회사 전환: our-company / peers / peers/[corpCode] 3개 삭제, companies / companies/[corpCode] 2개 추가로 15 → 14
     // M4: /api/admin/alerts/** 라우트 3개(unread-count, [id]/read, read-all)가 추가되어 14 → 17
-    expect(routes.length).toBe(17);
+    // M6: POST /api/admin/poll/run-now, POST /api/admin/system/clear-halt 2개가 추가되어 17 → 19
+    expect(routes.length).toBe(19);
     for (const f of routes) {
       const code = stripComments(read(f));
       expect(code, rel(f)).toContain('runRoute');

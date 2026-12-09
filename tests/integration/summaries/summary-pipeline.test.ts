@@ -50,6 +50,7 @@ import {
   PLAIN_API_KEY,
   TEST_ENCRYPTION_KEY,
   anthropicErrorBody,
+  makeLlmDeps,
   jsonStatus,
 } from '../../support/llm-fixtures';
 import { createFakeFetch } from '../../support/fake-fetch';
@@ -87,6 +88,9 @@ import {
   validOutput,
 } from '../../support/summary-fixtures';
 import { installWebDeps, uninstallWebDeps } from '../../support/web';
+
+// M6: 상태·배너 읽기는 기본이 방문자 형태라 관리자 상세(진단 정보·설정 배너)가 필요한 단언은 관리자 옵션으로 호출한다
+const ADMIN = { includeAdminDetails: true };
 
 const { db, close } = createTestDb();
 const START = '2026-03-03T01:00:00.000Z'; // 화요일 10:00 KST
@@ -141,6 +145,7 @@ describe('M5-1/M5-2: 알림 훅 (같은 트랜잭션)', () => {
     const handlers = createHandlers({
       db,
       client: h.client,
+      llm: makeLlmDeps().deps,
       slack: slackDeps(),
       documents: DOCUMENT_CFG,
       summary: { ...SUMMARY_CFG },
@@ -183,6 +188,7 @@ describe('M5-1/M5-2: 알림 훅 (같은 트랜잭션)', () => {
     const handlers = createHandlers({
       db,
       client: h.client,
+      llm: makeLlmDeps().deps,
       documents: DOCUMENT_CFG,
       summary: { ...SUMMARY_CFG },
     });
@@ -196,10 +202,15 @@ describe('M5-1/M5-2: 알림 훅 (같은 트랜잭션)', () => {
     expect(await db.select().from(notificationDelivery)).toHaveLength(0);
   });
 
-  it('deps.summary 만 있고 deps.documents 가 없으면 요약 훅을 연결하지 않는다 (기존 호출부 호환)', async () => {
+  it('deps.summary 와 deps.llm 만 있고 deps.documents 가 없으면 요약 훅을 연결하지 않는다 (기존 호출부 호환)', async () => {
     const { h } = await pollWith();
     const { createHandlers } = await import('@/worker/handlers');
-    const handlers = createHandlers({ db, client: h.client, summary: { ...SUMMARY_CFG } });
+    const handlers = createHandlers({
+      db,
+      client: h.client,
+      llm: makeLlmDeps().deps,
+      summary: { ...SUMMARY_CFG },
+    });
     await enqueueJob(db, 'poll.run', { kind: 'manual' }, { now: h.clock.now() });
     await processNextJob(
       { db, clock: h.clock, logger: h.captured.logger, workerId: 'w', handlers },
@@ -207,6 +218,23 @@ describe('M5-1/M5-2: 알림 훅 (같은 트랜잭션)', () => {
     );
     expect(await db.select().from(alert)).toHaveLength(1);
     expect(await db.select().from(filingSummary)).toHaveLength(0);
+  });
+
+  it('M6 코드 F2: deps.summary 가 있는데 deps.llm 이 없으면 createHandlers 가 즉시 던진다 (조용한 미연결 금지)', async () => {
+    const { h } = await pollWith();
+    const { createHandlers } = await import('@/worker/handlers');
+    expect(() =>
+      createHandlers({
+        db,
+        client: h.client,
+        documents: DOCUMENT_CFG,
+        summary: { ...SUMMARY_CFG },
+      }),
+    ).toThrow('createHandlers: summary 설정에는 llm 의존성이 필요합니다');
+    // documents 도 없는 경우(예전에는 훅이 연결되지 않아 통과)도 같다
+    expect(() => createHandlers({ db, client: h.client, summary: { ...SUMMARY_CFG } })).toThrow(
+      'llm 의존성이 필요합니다',
+    );
   });
 
   it('훅이 오류를 던지면 공시·알림·요약·문서·작업이 모두 롤백된다', async () => {
@@ -238,6 +266,7 @@ describe('M5-1/M5-2: 알림 훅 (같은 트랜잭션)', () => {
     const handlers = createHandlers({
       db,
       client: h.client,
+      llm: makeLlmDeps().deps,
       documents: DOCUMENT_CFG,
       summary: { ...SUMMARY_CFG },
     });
@@ -536,9 +565,9 @@ describe('M5-15: 정상 생성 → ready', () => {
   it('M5-12: 상태 화면의 "오늘 LLM 호출" 수는 생성 1건당 정확히 1 올라간다', async () => {
     await installWebDeps({ db, clock });
     try {
-      expect((await getStatus(db)).llmCallsToday).toBe(0);
+      expect((await getStatus(ADMIN, db)).llmCallsToday).toBe(0);
       await runAll(generateSpy(genResult(validOutput())).fn);
-      expect((await getStatus(db)).llmCallsToday).toBe(1);
+      expect((await getStatus(ADMIN, db)).llmCallsToday).toBe(1);
     } finally {
       uninstallWebDeps();
     }

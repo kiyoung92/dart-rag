@@ -16,6 +16,9 @@ import {
   seedMember,
 } from '../../support/ingestion';
 
+// M6: 상태·배너 읽기는 기본이 방문자 형태라 관리자 상세(진단 정보·설정 배너)가 필요한 단언은 관리자 옵션으로 호출한다
+const ADMIN = { includeAdminDetails: true };
+
 const { db, close } = createTestDb();
 const POLL = { lookbackDays: 7, pageCount: 100 };
 
@@ -106,7 +109,7 @@ describe('AC17: 회사 단위 재시도와 격리', () => {
         lastErrorClass: 'http_5xx',
         lastSuccessAt: null,
       });
-      const status = await getStatus(db);
+      const status = await getStatus(ADMIN, db);
       const c2 = status.companies.find((c) => c.corpCode === code(2))!;
       expect(c2).toMatchObject({ consecutiveFailures: 2, lastErrorClass: 'http_5xx' });
       expect(status.companies.find((c) => c.corpCode === code(1))).toMatchObject({

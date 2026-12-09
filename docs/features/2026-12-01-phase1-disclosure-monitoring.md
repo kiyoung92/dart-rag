@@ -4,7 +4,7 @@
 
 ## 개요
 
-상태: 진행 중 (M0, M1, M2 완료. M3 구현·검증 완료, `8cd77c5`. 관심 회사 전환 구현·검증 완료 2026-12-03, `e80468a`. 하드닝 배치 `38bdae0`. M4 구현·검증·리뷰 완료 2026-12-05, `2b83b9b`. M5 구현·검증·리뷰 완료 2026-12-10, GitHub PR #41(develop squash `b694f6d`), #42(main 병합 `993444e`), 이슈 #43. 다음 M6)
+상태: 완료 (Phase 1 M0–M6 모두 완료, M6 구현·검증·리뷰 완료 2026-12-10, 이슈 #47. 이하는 마일스톤별 이력: M0, M1, M2 완료. M3 구현·검증 완료, `8cd77c5`. 관심 회사 전환 구현·검증 완료 2026-12-03, `e80468a`. 하드닝 배치 `38bdae0`. M4 구현·검증·리뷰 완료 2026-12-05, `2b83b9b`. M5 구현·검증·리뷰 완료 2026-12-10, GitHub PR #41(develop squash `b694f6d`), #42(main 병합 `993444e`), 이슈 #43)
 
 OpenDART 공시를 관심 회사 최대 11곳에 대해(2026-12-03 이전: 우리 회사 1곳 + 경쟁사 최대 10곳, 대체됨, [ADR-033](../DECISIONS.md)) 주기적으로 폴링해 분류하고, 알림 카테고리 공시는 앱 내 알림과 (선택) Slack으로 알리며, 출처 인용이 검증된 LLM 요약을 비동기로 제공한다. 사용자는 상장사 회사 집합을 추적하려는 누구나다(이전: 한국 상장사 IR 팀 페르소나, 대체됨, ADR-033). 사용자 승인일: 2026-12-01.
 
@@ -637,7 +637,98 @@ M6과 [프로젝트 현황](../PROJECT_STATUS.md)의 "M5에서 이월"에 상세
 - DB 1: 스윕의 상태 전이 쌍(요약/`llm_call`)이 원자적이지 않음. DB 2: `persistExtraction`에 잠금/재확인 없음. DB 3: 문단 읽기 무제한. DB 4: 상태 스윕에 인덱스 없음, `zip_bytes` 영구 보관.
 - LLM의 숫자 바꿔쓰기 오류는 검증되지 않음. Anthropic/OpenAI 실제 요청 형태는 미검증. 비사고형 모델에서 `think:false`는 미검증.
 - M5-29(관리자 "요약 생성" 버튼)는 P4에 따라 구현하지 않음.
-- 다음: M6(상태 페이지, 배너, 하드닝, 접근성 axe E2E 전체).
+- 대체됨 (2026-12-10, 아래 "M6" 절): ~~다음: M6(상태 페이지, 배너, 하드닝, 접근성 axe E2E 전체).~~ M6에서 완료했다.
+
+## M6 상태 페이지, 배너, 관리 작업, 하드닝, 전 화면 감사, README (2026-12-10)
+
+상태: 완료 (구현·검증·리뷰 완료, 이슈 #47. **Phase 1(M0–M6) 완료**). 전달은 GitHub flow(feature → develop 스쿼시, develop → main 병합 커밋)이며 PR 번호는 GitHub에서 확인한다. 관련 결정: [ADR-047](../DECISIONS.md)(상태 페이지 공개 범위), [ADR-048](../DECISIONS.md)(`poll_stale`), [ADR-049](../DECISIONS.md)(관리 작업), [ADR-050](../DECISIONS.md)(뷰어 창), [ADR-051](../DECISIONS.md)(하드닝 묶음), [ADR-052](../DECISIONS.md)(인덱스 마이그레이션 `0006`).
+
+### 요구사항
+
+사용자 결정(2026-12-10, 모두 권장안 채택. Q7은 이후 Q7-B로 보완 승인):
+
+| 결정 | 내용 |
+| ---- | ---- |
+| Q1 | 상태 페이지의 집계와 건강 배지는 공개. 항목별 진단(Slack `recentIssues`, OpenDART `dartMessage`, 회사별 오류 코드)은 관리자 전용이며 서버에서 걸러낸다 |
+| Q2 | 기존 배너 5개 유지 + `poll_stale` 추가(임계 = 현재 폴링 간격의 2배 + 10분). 중단/소프트 상한/`poll_stale`은 모두에게, 설정 안내 배너(`master_missing`, `workspace_unconfigured`)는 관리자에게만 |
+| Q3 | `/status`의 관리자 전용 "관리 작업" 구역에 "지금 폴링"(run-now)과 "중단 해제"(clear-halt, `config_error`만). 감사 로그 기록, 다른 관리자 변경과 같은 요청 제한 |
+| Q4 | 뷰어 응답에 상한(문단 수/문자 수, 약 2 MB 예산)을 두고 인용 문단 주변 창으로 자른다. 안내 "일부만 표시 — DART 원문 보기". 하이라이트는 항상 유지(ADR-046 P7-C) |
+| Q5 | 공개 페이지 요청 제한은 범위 밖. README "공개 노출 전" 체크리스트에 문서화 |
+| Q6 | `zip_bytes`는 영구 보관. `/status`에 저장된 ZIP 총 용량 표시 |
+| Q7 | 코드만으로 해결되는 LOW 항목을 모두 수정(M5 code F1/F2, security F1(F2는 Q4로), DB 1/2/3, M4 `getAlerts` 스냅샷). 인덱스 마이그레이션은 시드한 대용량 데이터의 `EXPLAIN`이 필요성을 보일 때만 사용자에게 묻는다. **보완(Q7-B)**: `EXPLAIN`이 기준 초과를 보여 두 인덱스를 마이그레이션 `0006`으로 추가하기로 승인 |
+| Q8 | README는 텍스트만: 상태, 전체 API 표, 운영 런북, 공개 전 체크리스트, Mermaid 구조도 |
+
+가정(결정으로 확인된 것 외): 관리 작업은 `/status`의 관리자 전용 구역, clear-halt는 멱등(중단이 없으면 204), 두 라우트 모두 `admin_audit_log`에 기록. 테스트는 로컬 환경에서만, LLM은 로컬 Ollama만 사용한다(사용자: GPU 부담 고려).
+
+인수 기준 M6-1 ~ M6-26(product-analyst, 2026-12-10)의 묶음:
+
+- 상태 페이지: M6-1(관리자에게 `dartStatus`/`dartMessage` 리터럴 표시, 키 노출 없음), M6-5(문서·요약 상태별 건수, 0 포함), M6-6(오류 코드의 한국어 라벨, 모르는 코드는 원문), M6-9(방문자 HTML과 RSC에 항목별 진단 없음), M6-25(저장된 ZIP 총량, `NULL` 제외).
+- 배너: M6-7(`poll_stale`), M6-8(공개 범위, 기존 AC14/15/18 문구 불변).
+- 관리 작업: M6-2(clear-halt), M6-3(run-now), M6-4(UI).
+- 전 화면 감사: M6-10(axe), M6-11(가로 스크롤 없음), M6-12(키보드), M6-13(변경 라우트 401/403, 웹은 외부 호출 없음), M6-14(키 노출 스캔), M6-15(XSS 리터럴).
+- 뷰어와 하드닝: M6-16(뷰어 창), M6-17(추출기 스트리밍 상한), M6-18(`createHandlers` 즉시 실패), M6-19(스윕 원자성), M6-20(`persistExtraction` 잠금), M6-23(`getAlerts` 스냅샷), M6-24(`loadSource` 접두 읽기).
+- 문서와 검증: M6-21(README ⇄ 라우트), M6-22(전체 검사), M6-26(`EXPLAIN` 기록).
+
+### 구현 계획
+
+플래그: `Security review: required`(관리 변경 라우트 2개, 방문자 범위 축소, 뷰어 상한, 추출기 입력 한도, 키 노출 스위트, 사용자 상시 규칙), `DB review: required`(새 트랜잭션과 잠금, 새 조회, `EXPLAIN` 관문), `QA: required`. 소유권: backend-developer(코어/쿼리/라우트/계약/마이그레이션), frontend-developer(`src/components/**`, `src/app/**` 페이지), test-engineer(`tests/**`), documentation-manager(문서, README 포함). 계획 전체는 solution-planner 보고서(D1–D8)를 따랐다.
+
+- **D1 상태 읽기 모델**: `getStatus`/`getBanners`가 `{ includeAdminDetails }`를 받고 기본값은 방문자 형태(안전한 기본값). 방문자에게 `dartMessage`, 회사별 `lastErrorClass`/`lastDartStatus`/`lastErrorLabel`, `slack.recentIssues`를 쿼리 계층에서 비운다(`recentIssues`는 쿼리도 실행하지 않음). `StatusDTO.adminDetails`, `StatusDTO.pipeline`(문서/요약 상태별 건수, `zipStoredBytes`, `zipStoredCount`), `CompanyStatusDTO.lastErrorLabel`(`pollErrorLabel`).
+- **D2 배너**: `BANNER_AUDIENCE`, `poll_stale` 정의(중단 없음 + 백필 완료 대상 있음 + 기준 시각 = 대상의 마지막 성공, 없으면 가장 이른 백필 완료 시각, 임계 = `2 × max(현재 간격, 기준 시점 간격) + 10분`). 배너 쿼리를 5개에서 4개로 줄이는 집계 하나로 합침.
+- **D3 관리 작업**: `src/server/system.ts`(`enqueueManualPoll`, `clearConfigErrorHalt`, 각각 한 트랜잭션 + 감사 행), 라우트 2개. 수동 폴링은 예정 슬롯을 소비하지 않는다(T1).
+- **D4 뷰어 창**: `SOURCE_VIEWER_MAX_PARAGRAPHS = 1500`, `SOURCE_VIEWER_MAX_CHARS = 250_000`, 순수 함수 `computeParagraphWindow`, `SourceDTO.paragraphWindow`, `getSourceTitle`.
+- **D5 하드닝**: 추출기 스트리밍 문단 예산(버전 올리지 않음), 스윕 1·3단계를 잠금 순서가 고정된 트랜잭션으로, `persistExtraction`의 `FOR UPDATE` + 상태 재확인, `loadSource` 접두 읽기, `createHandlers` 즉시 실패, `getAlerts`의 `REPEATABLE READ READ ONLY` 스냅샷.
+- **D6 전 화면 테스트**: `a11y`, `responsive`, `auth-mutations`, `key-leak`, `xss` 5개 스펙과 공유 헬퍼 `tests/e2e/support/audit.ts`. 기존 화면별 스펙의 국소 axe/오버플로 검사는 유지한다(T2).
+- **D7 `EXPLAIN` 관문**: 임시 DB에 대용량 시드 후 측정. 주기 작업 문장 50 ms 초과 또는 요청당 문장 100 ms 초과면 중단하고 사용자에게 묻는다. 2건이 초과해 사용자가 Q7-B로 승인했다.
+- **D8 README 마무리**.
+
+계획 대비 편차: (1) `pollStaleThresholdMs`/`pollScheduleConfigFromCommonEnv`를 `src/core/ingestion/schedule.ts`가 아니라 새 `src/core/shared/poll-schedule.ts`에 두고 `schedule.ts`가 재수출한다(`tests/unit/server/no-outbound-static.test.ts`가 `src/server`의 `core/ingestion` 임포트를 금지하므로, 가드는 약화하지 않았다), (2) `clearConfigErrorHalt`는 문자열 대신 `{kind}` 객체를 반환(라우트가 `dartStatus`를 로그에 남기기 위해), `persistExtraction`(비공개)은 불리언 대신 결과 객체를 반환, (3) `computeParagraphWindow`는 한쪽이 상한에 닿으면 그쪽만 닫고 다른 쪽으로 계속 확장, (4) 스윕 UPDATE는 후보 선택 이후의 변화를 막기 위해 조건을 다시 확인한다.
+
+### 구현 내역
+
+- 계약/쿼리: `src/server/contracts.ts`(`StatusDTO` 확장, `pollErrorLabel`, `BANNER_AUDIENCE`, 문서/요약 파이프라인 라벨, `SourceDTO.paragraphWindow`, `SOURCE_TRUNCATED_NOTICE` 등), `src/server/queries/{status,source,alerts}.ts`, 신규 `src/server/queries/source-window.ts`, 신규 `src/core/shared/poll-schedule.ts`.
+- 관리 작업: 신규 `src/server/system.ts`, `src/app/api/admin/poll/run-now/route.ts`, `src/app/api/admin/system/clear-halt/route.ts`, `src/db/schema/ops.ts`의 `ADMIN_AUDIT_ACTIONS`에 `poll.run_now`, `dart_halt.clear` 추가(TS 전용, DDL 없음).
+- 하드닝(워커/코어): `src/core/documents/{extract,fetch}.ts`, `src/core/summaries/{sweep,generate}.ts`, `src/worker/handlers.ts`.
+- 마이그레이션: `drizzle/0006_m6_indexes.sql`(+ `meta/0006_snapshot.json`, `_journal.json` `when = 1796833298023`), `src/db/schema/{ops,alerts}.ts`. 아래 "마이그레이션 `0006`" 참고.
+- 프런트엔드: `src/app/status/page.tsx`, `src/app/layout.tsx`, `src/app/filings/[rceptNo]/source/page.tsx`, `src/components/{AdminStatusActions,PipelineStatus,StatusTable,SlackDeliveryStatus,SourceViewer,WorkspaceEditor}.tsx`, `src/lib/format-bytes.ts`. 1회차 수정에서 `WorkspaceEditor.tsx`의 `/settings` 토글에서 `aria-label`을 없애고 시각적으로 숨긴 회사명(`sr-only`) + 보이는 "대량보유 알림" 텍스트로 접근 가능한 이름을 구성했다(이름은 그대로 "엘앤에프 대량보유 알림").
+- README: 상태 줄, 전체 관리자 API 표(19개 라우트), 운영 런북, "공개 노출 전" 체크리스트, 마이그레이션 `0006` 업그레이드 절차, Mermaid 구조도.
+- 테스트: [테스트 전략](../TESTING.md)의 "M6" 표.
+- API/데이터: [API 명세](../API.md)(run-now, clear-halt 구현됨, 상태 DTO 방문자 범위), [데이터 모델](../DATA_MODEL.md)(`0006`).
+
+#### 마이그레이션 `0006_m6_indexes`
+
+- 인덱스 전용(컬럼/제약/데이터 변경 없음). 새 부분 인덱스 `jobs_dedupe_key_terminal_idx (dedupe_key, id DESC NULLS FIRST) WHERE status in ('succeeded','failed','dead') and dedupe_key is not null`, `alert_created_idx`를 `alert_created_id_idx (created_at DESC NULLS FIRST, id DESC NULLS FIRST)`로 교체.
+- 근거(`EXPLAIN`, 임시 DB, 따뜻한 캐시, jobs 100만 행/alert 10만 행): 백필 재개의 종료 상태 `jobs` 조회 약 75 ms → 0.01–0.03 ms, `getAlerts` 1페이지 약 250 ms → 약 21–25 ms. 깊은 OFFSET(49,950)은 약 150 ms로 그대로(키셋 페이지네이션은 계약 변경이라 범위 밖).
+- 발견: drizzle의 `.desc()`는 `DESC NULLS LAST`를 내지만 `ORDER BY x DESC`는 `NULLS FIRST`가 기본이라 계획이 인덱스를 쓰지 못했다(첫 시도에서 `getAlerts`가 250 ms 그대로). 그래서 `.desc().nullsFirst()`를 쓴다. 옛 `alert_created_idx`(`NULLS LAST`)는 `ORDER BY created_at DESC`를 한 번도 제공하지 못했다.
+- `CONCURRENTLY`는 쓰지 않았다(drizzle `migrate()`가 모든 대기 마이그레이션을 한 트랜잭션으로 실행). 일반 `CREATE INDEX`는 `SHARE` 잠금을 잡지만 jobs 100만 행에서 총 약 1.8초였고, **업그레이드 순서는 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작**이다. 새 코드와 옛 스키마, 옛 코드와 새 스키마가 모두 호환된다(인덱스만 바뀜).
+- 롤백: [데이터 모델](../DATA_MODEL.md)의 "0006 수동 롤백 SQL"(손실 없음, 통합 테스트로 검증, 실행 순서 0006 → 0005 → 0004).
+
+### 검증 이력
+
+#### 1회차 (구현 후)
+
+- test-engineer: 실패 3건. F1 `/settings`(관리자)의 axe `label-content-name-mismatch`(토글 `aria-label`이 보이는 텍스트를 포함하지 않음, 베이스라인 결함: 이전에는 `/settings`에 axe를 돌린 E2E가 없었다, `introduced change`가 아님), F2 `tests/unit/docs/readme-routes.test.ts`(README 라우트 표가 아직 갱신되지 않음, 문서 의존), F3 `migration-rollback.test.ts`(`DATA_MODEL.md`에 `test:rollback-0006` 블록이 아직 없음, 문서 의존). 나머지는 통과했고 단언은 약화하지 않았다.
+- 수정: F2/F3은 README와 데이터 모델 문서 갱신(documentation-manager), F1은 frontend-developer가 `WorkspaceEditor.tsx` 토글의 접근 가능한 이름을 콘텐츠로 구성하도록 변경(위 구현 내역).
+
+#### 2회차 (수정 후 전체 재검증, test-engineer 최종)
+
+- 단위 1233(52개 파일), 통합 1656(70개 파일), E2E 632(실패 0, 데스크톱 + 모바일 + `no-encryption-key`) 통과. `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `pnpm db:generate` "No schema changes"(`0006` 외 변경 없음). 판정 `Sufficient automated evidence`.
+- E2E 첫 전체 실행에서 1건 간헐 실패: `tests/e2e/a11y.spec.ts:31`의 `[공시 상세 / admin]`(데스크톱), axe `document-title`. 같은 스펙 단독 재실행(8/8)과 두 번째 전체 실행(632)에서는 통과했다. 원인 추정(확신도 중간, 재현 불가로 증명 못 함): 관리자가 읽지 않은 알림의 상세를 열면 `MarkReadOnView`가 읽음 처리 후 `router.refresh()`를 호출하고(`src/components/MarkReadOnView.tsx:29`), axe가 그 갱신 중에 실행되면 `<title>`이 잠시 없다. 프로덕션 결함은 확인되지 않았다. 테스트는 변경하지 않았다. 이월 항목으로 기록한다.
+- 브라우저 QA(qa-engineer): `PASS`, 결함 없음, 권고 `Ready for acceptance`. Q1–Q16: 방문자 HTML/RSC에서 진단 문자열 부재와 안내문, 관리자 진단, 파이프라인 건수와 ZIP 총량(3 MB / 3개 파일), run-now 423/202/409, clear-halt 204/409/no-op 204와 감사 행(`dartMessage` 없음), 401 → 403 순서, 429 대화상자, 배너 공개 범위(중단/소프트 상한/`poll_stale`은 모두에게, 설정 배너는 관리자에게만), 뷰어 창(3000문단 파일: 1500문단 표시, 안내 + DART 링크, `<mark>` 1개 + 포커스, 응답 706,999 바이트), 소규모 문서는 안내 없음, 설정 토글 접근 가능한 이름, 375/1280 오버플로 없음(375는 srcdoc 에뮬레이션), 키보드와 대화상자 포커스 복귀, 콘솔/CSP 오류 0. 한계: "처리 중 비활성"은 요청이 너무 빨라 브라우저에서 직접 확인하지 못했고, Chrome 확장에서는 CSP로 axe가 불가해 E2E `a11y.spec`이 맡는다. 참고: 거부/무변경 호출(423, 409, 변경 없는 204)은 감사 행을 쓰지 않는다(계약의 "쓰기 없음", ADR-034).
+- code-reviewer: `No blocking findings`. LOW 3건: F1 `docs/DATA_MODEL.md`의 0004 롤백 선행 조건 문구가 0006을 언급하면서 0005 블록만 가리킴(**메인 세션이 수정 완료**), F2 `src/core/documents/fetch.ts`의 `persistExtraction` JSDoc이 옛 설명으로 남음(후속), F3 간헐 a11y 실패(위, 후속).
+- security-reviewer: `No security blockers`, 발견 없음. 잔여 위험(아래 "후속 작업").
+- db-reviewer: `No DB blockers`. LOW 2건: 0004 롤백 선행 조건 문구(code F1과 같은 항목, 수정 완료), `loadSource` 접두 쿼리가 DB에서는 여전히 문서 전체 텍스트를 정렬한다(후속, 선택).
+- 수정 사이클 1회(한도 5회 중), debugger 호출 없음, 같은 실패의 연속 재발 없음.
+
+### 커밋
+
+이슈 #47. GitHub flow(`kiyoung92/dart-rag`: feature → develop 스쿼시, develop → main 병합 커밋). PR 번호와 커밋 해시는 GitHub에서 확인한다.
+
+### 후속 작업
+
+- Phase 2(사업보고서 Q&A, pgvector) 계획.
+- 사용자 수동 확인: G3, 상업적 사용 FAQ(G10 잔여), `ANTHROPIC_SERVER_FALLBACKS`를 켜기 전 클라우드 LLM(Anthropic/OpenAI) 실호출 확인.
+- 이월 LOW: 간헐적 a11y E2E(공시 상세/관리자, 읽음 처리 갱신 대기), `persistExtraction` JSDoc, `loadSource`의 DB 내 전체 텍스트 정렬, `getAlerts`의 중복 `EXISTS` 서브쿼리(약 20 ms), 합성 센티널 문자열이 공개 비밀 스캐너에 오탐될 수 있음. 상세는 [프로젝트 현황](../PROJECT_STATUS.md)의 "M6에서 이월".
 
 ## 커밋
 
@@ -656,6 +747,8 @@ M3: `8cd77c5`.
 M4(2026-12-05): `2b83b9b`.
 
 M5(2026-12-09): GitHub PR #41(develop squash `b694f6d`), #42(main 병합 `993444e`), 이슈 #43.
+
+M6(2026-12-10): 이슈 #47(PR 번호와 해시는 GitHub에서 확인).
 
 ## 후속 작업
 

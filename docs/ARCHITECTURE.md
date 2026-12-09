@@ -2,7 +2,7 @@
 
 최종 수정: 2026-12-10
 
-상태: Phase 1 승인된 설계(2026-12-01). 2026-12-03 "우리 회사/경쟁사" 모델을 단일 "관심 회사" 목록으로 전환([ADR-033](DECISIONS.md)). M0–M3 구현 완료(2026-12-02; M3은 LLM 설정/연결 테스트와 워커 side 레인 LLM 작업): 작업 큐, OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, 보안 헤더, 설정 UI. 폴링/분류/알림/문서/요약(M2 이후)은 아직 "계획"이다.
+상태: Phase 1 완료(M0–M6, 2026-12-10). Phase 1 승인된 설계(2026-12-01). 아래 "M6 구조 변경"과 "읽기 모델" 끝부분이 M6 변경이며 본문 중 "아직 계획" 같은 표현은 이력이다. 2026-12-03 "우리 회사/경쟁사" 모델을 단일 "관심 회사" 목록으로 전환([ADR-033](DECISIONS.md)). M0–M3 구현 완료(2026-12-02; M3은 LLM 설정/연결 테스트와 워커 side 레인 LLM 작업): 작업 큐, OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, 보안 헤더, 설정 UI. 폴링/분류/알림/문서/요약(M2 이후)은 아직 "계획"이다.
 
 ## 시스템 구성도
 
@@ -187,6 +187,16 @@ flowchart LR
 - 알림함(M4, `/`): `getAlerts`는 이전 관심 회사의 알림을 **항상 포함**하고(사용자 결정 D7) `created_at DESC, id DESC` 50건씩 보여준다. 읽음 상태는 단일 전역 상태이며 관리자에게만 보인다(D3): 서버가 `includeReadState=false`면 `readAt`/`unreadCount`를 `null`로 만들고 `?unread=1`을 무시한다. 헤더 배지 개수(`getUnreadCount`)는 읽지 않은 알림 **전체**이고(이전의 "현재 활성 회원의 미읽음 알림" 문장은 대체됨, [ADR-041](DECISIONS.md)) 관리자에게만 렌더링되며 60초마다 `GET /api/admin/alerts/unread-count`를 폴링한다(숨김 탭 중지, 401이면 중지).
 - 공시 상세(M4, `/filings/[rceptNo]`): 저장된 모든 공시에 대해 회사, 카테고리, 제목, 접수일, 제출인, 정정 원공시 링크, DART 링크, 알림 상태를 보여준다. 요약 섹션은 M5까지 숨긴다(D6). 관리자가 읽지 않은 알림의 상세를 열면 클라이언트가 읽음 POST를 한 번 보낸다(`MarkReadOnView`, RSC 부작용이 아니라 링크 prefetch가 읽음 처리하지 않는다).
 - 날짜 표시는 `src/lib/kst-format.ts`(`Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul'})`)로 통일.
+
+### M6 구조 변경 (2026-12-10)
+
+- **상태 읽기 모델의 공개 범위 분리**([ADR-047](DECISIONS.md)): `getStatus`/`getBanners`는 `{ includeAdminDetails }`를 받으며 기본값이 방문자 형태다. 방문자에게 항목별 진단(`dartMessage`, 회사별 오류 코드/라벨, Slack `recentIssues`)을 쿼리 계층에서 비워 RSC 페이로드에도 새지 않게 한다. 클라이언트 컴포넌트(`AdminStatusActions`)는 스칼라 props만 받는다. `src/app/layout.tsx`는 `session.isAdmin`을 `getBanners`에 넘겨 배너 공개 범위(`BANNER_AUDIENCE`)를 적용한다.
+- **`poll_stale` 계산**([ADR-048](DECISIONS.md)): 순수 함수를 `src/core/shared/poll-schedule.ts`에 두고(웹이 `core/ingestion`을 임포트할 수 없다는 정적 가드 때문) `src/core/ingestion/schedule.ts`가 재수출한다. 배너 쿼리는 활성 회원 집계 하나(활성 여부, 백필 완료 대상, 마지막 성공, 가장 이른 백필 완료, 전체 마지막 성공)로 합쳐 페이지당 4개다.
+- **웹 쓰기 모듈 `src/server/system.ts`**(`server-only`, `src/server/alerts.ts`와 같은 모양): `enqueueManualPoll`, `clearConfigErrorHalt`가 각각 한 트랜잭션에서 DB만 쓴다(`system_state`, `jobs`, `admin_audit_log`). 웹은 `src/core/opendart/**`를 임포트할 수 없으므로 중단 상태는 `src/db/schema/ops`의 `systemState`, `parseDartHaltValue`, `isDartHaltActive`로 직접 읽는다. 외부 호출 없음. 라우트: `src/app/api/admin/poll/run-now/route.ts`, `src/app/api/admin/system/clear-halt/route.ts`([ADR-049](DECISIONS.md)). 워커는 변경 없이 수동 `poll.run`을 처리하며 수동 실행은 예정 슬롯을 소비하지 않는다.
+- **뷰어 창**([ADR-050](DECISIONS.md)): `getSource`가 길이만 먼저 읽고(`src/server/queries/source-window.ts`의 순수 `computeParagraphWindow`) 창 범위의 텍스트만 읽는다. `generateMetadata`는 `getSourceTitle`을 사용한다.
+- **하드닝**([ADR-051](DECISIONS.md)): 스윕은 잠금 순서가 고정된 트랜잭션(`llm_call` → `filing_summary`, `filing_document` → `filing_summary`), `persistExtraction`은 `FOR UPDATE` + 상태 재확인, 추출기는 스트리밍 문단 예산, `loadSource`는 누적 길이 접두 읽기, `createHandlers`는 `summary`만 있고 `llm`이 없으면 부팅 시 실패, `getAlerts`는 `REPEATABLE READ READ ONLY` 스냅샷.
+- **인덱스**([ADR-052](DECISIONS.md)): 마이그레이션 `0006`(`jobs_dedupe_key_terminal_idx`, `alert_created_id_idx`, [데이터 모델](DATA_MODEL.md)).
+- **화면 간 감사 스위트**: Playwright 교차 스펙(`a11y`, `responsive`, `auth-mutations`, `key-leak`, `xss`)과 공유 헬퍼 `tests/e2e/support/audit.ts`. E2E 웹 서버는 워커 전용 키(`OPENDART_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `SLACK_WEBHOOK_URL`)에 합성 센티널을 주입하고 번들/응답에서 스캔한다([테스트 전략](TESTING.md)).
 
 ## 레이어 구조와 컨벤션
 

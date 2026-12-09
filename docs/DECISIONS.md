@@ -576,4 +576,100 @@
   - 텍스트 노드만 쓰고 `dangerouslySetInnerHTML`/`style=` 금지, 긴 행은 `overflow-wrap:anywhere`. 뷰어의 문단 `<section>` 앞에 `sr-only` `<h2>`를 두어 제목 순서(h1 → h2 → h3)를 지킨다.
 - 검토한 대안: 문서 전체 한 페이지(P7-A, 페이로드 큼), ±N 문단 창(P7-C, 페이로드가 문제될 때의 후속 안), 뷰어 관리자 전용(P9-B, G10 대비책).
 - 선택 이유: 대부분의 알림 공시가 ZIP 항목 1개이므로 인용 파일 전체 표시가 단순하다.
+- 대체됨 (2026-12-10, [ADR-050](#adr-050-뷰어-응답-상한과-인용-문단-창)): 아래 "영향"의 "응답 크기 상한 없음"과 "인용된 파일의 모든 문단" 부분. 요청 제한 없음은 그대로다.
 - 영향: 공개 뷰어는 응답 크기 상한과 요청 제한이 없다(보안 LOW 이월). 큰 사업보고서 본문 파일(≈135k자)에서 HTML ≤2 MB 예산은 계획 값이며 QA에서 실측값은 기록되지 않았다. 상업적 사용 FAQ 확인(G10)은 여전히 사용자 몫이다.
+
+## ADR-047: 상태 페이지 공개 범위 — 집계는 공개, 항목별 진단은 관리자 전용
+
+- 날짜: 2026-12-10
+- 상태: 유효
+- 배경: 사용자 결정 Q1, Q2(M6). M4에서 "공개 상태 페이지의 `lastError` 노출"을 수용 위험으로 두었다(Slack `recentIssues`와 회사별 오류 코드가 방문자에게 보임). M5 AC16(`dartMessage` 표시)은 구현되지 않은 상태였다.
+- 결정:
+  - 공개: 집계와 건강 배지(중단 `reason`/`until`/`dartStatus`와 한국어 `message`, 호출 수와 상한, 마스터/시장 정보, Slack `enabled`/`reportedAt`/`counts`, 회사별 `lastSuccessAt`/`lastAttemptAt`/`consecutiveFailures`/`backfillStatus`, 문서·요약 파이프라인 건수, 저장된 ZIP 총량).
+  - 관리자 전용: `halt.dartMessage`, 회사별 `lastErrorClass`/`lastDartStatus`/`lastErrorLabel`, `slack.recentIssues`. 방문자에게는 **쿼리 계층에서 비운다**(`recentIssues`는 쿼리도 실행하지 않음). UI에서 숨기는 방식이 아니다.
+  - `getStatus`/`getBanners`는 `{ includeAdminDetails }`를 받고 **기본값은 방문자 형태**(ADR-041 `includeReadState` 선례). 클라이언트 컴포넌트에는 스칼라 props만 넘겨 RSC 페이로드로도 새지 않게 한다. `StatusDTO.adminDetails`로 화면이 어느 형태인지 알려 "상세 진단 정보는 관리자에게만 표시됩니다." 안내를 보인다.
+  - 회사별 오류는 서버가 `pollErrorLabel`로 한국어 라벨을 만들고(`dart_NNN`, `http_5xx`, `timeout` 등, 모르는 코드는 `기타 오류 (<code>)`), UI는 라벨에 상태 코드를 덧붙인다.
+  - 배너 공개 범위 `BANNER_AUDIENCE`: `dart_config_error`, `dart_rate_limited`, `dart_maintenance`, `soft_cap_reached`, `poll_stale`은 모두에게, `master_missing`, `workspace_unconfigured`, `slack_disabled`는 관리자에게만. 방문자에게는 설정 안내 배너를 아예 보이지 않는다(각 페이지에 자체 빈 상태가 있다).
+- 검토한 대안: 전부 공개 유지(M4 상태), 전부 관리자 전용, UI에서만 숨기기.
+- 선택 이유: 운영 상태(정상/지연/중단)는 공개해도 비밀이 없고 방문자에게 유용하다. 반면 업스트림 메시지와 오류 코드는 운영자용 진단이다. 쿼리 계층 제거와 안전한 기본값은 호출자가 옵션을 빠뜨려도 새지 않게 한다.
+- 영향: 대체됨 (2026-12-10): M4의 수용 위험 "공개 상태 페이지의 `lastError` 노출"은 해소되었다. `/settings`는 방문자 기본값으로 `getStatus()`를 호출한다(마스터/시장 필드만 필요). 방문자 HTML/RSC에 진단 문자열이 없음을 E2E와 브라우저 QA가 확인했다.
+
+## ADR-048: `poll_stale` 배너 정의와 임계값
+
+- 날짜: 2026-12-10
+- 상태: 유효
+- 배경: 사용자 결정 Q2. 워커가 멈추거나 폴링이 성공하지 못해도 중단(halt) 배너가 없는 상태에서는 화면이 정상처럼 보인다. `BannerId`에는 `poll_stale`이 선언만 되어 있었다.
+- 결정: 다음 조건이 모두 참일 때만 표시한다(`warning`, `href /status`).
+  1. 활성 중단이 없다(중단 배너가 이미 설명하고 스케줄러도 중단 중에는 작업을 넣지 않는다).
+  2. 백필이 `done`인 활성 관심 회사가 하나 이상 있다(백필 중인 회사는 폴링 대상이 아니다).
+  3. 기준 시각 = 대상 회사들의 `last_success_at` 최댓값, 없으면 가장 이른 `backfill_completed_at`(백필 후 한 번도 폴링하지 않은 경우를 잡는다). 둘 다 없으면 배너 없음.
+  4. `now − 기준 > (2 × max(현재 시각의 간격, 기준 시각의 간격) + 10)분`. 간격은 `pollIntervalMinAt`(피크/비피크).
+- 해석(사용자 결정 "현재 간격의 2배 + 10분"에 대한): 현재 간격과 기준 시점 간격 중 큰 값을 써서 비피크 → 피크 경계 직후 1분간의 오탐을 막는다(예: 08:00 성공, 09:01 확인 시 단순 규칙은 임계 30분으로 오탐, 최댓값 규칙은 130분). 회사별 실패는 최댓값을 쓰므로 배너가 아니라 회사별 건강 배지가 맡는다.
+- 문구: "공시 수집이 지연되고 있습니다. 예상 수집 주기보다 오래 새 수집 결과가 없습니다." + 상세 "마지막 성공 {KST} (KST)" 또는 "아직 성공한 수집이 없습니다". 위치는 중단 배너 뒤, 설정 배너 앞.
+- 구현: 순수 함수 `pollStaleThresholdMs`, `pollScheduleConfigFromCommonEnv`를 `src/core/shared/poll-schedule.ts`에 두고 `src/core/ingestion/schedule.ts`가 재수출한다(웹의 `core/ingestion` 임포트 금지 가드 때문, 가드는 약화하지 않음). 배너 쿼리는 `hasActiveMember`와 `lastPollSuccess`를 집계 하나로 합쳐 5개에서 4개로 줄었다.
+- 검토한 대안: 모든 회사 중 하나라도 오래되면 표시(개별 실패에 과민), 현재 간격만 사용(경계 오탐), 고정 임계값.
+- 선택 이유: 워커 정지나 반복 실패를 오탐을 줄이며 잡는다.
+- 영향: 긴 중단이 풀린 직후 첫 폴링이 성공할 때까지 배너가 잠시 보일 수 있다(그 시점에는 사실이므로 수용). 라이브 알림 영역은 쓰지 않는다(서버 렌더링, 초기 콘텐츠는 낭독되지 않음).
+
+## ADR-049: 관리 작업 — 지금 폴링(run-now)과 중단 해제(clear-halt)
+
+- 날짜: 2026-12-10
+- 상태: 유효
+- 배경: 사용자 결정 Q3. [API 명세](API.md)에 계약만 있고 라우트가 없던 두 엔드포인트를 구현한다.
+- 결정:
+  - 웹 쓰기 모듈 `src/server/system.ts`(`server-only`)가 각각 한 트랜잭션에서 처리한다. 웹 코드는 `src/core/opendart/**`를 임포트할 수 없으므로(ESLint) `system_state`를 직접 다룬다. 두 라우트 모두 키를 읽거나 쓰지 않고 외부 호출이 없다.
+  - `POST /api/admin/poll/run-now`: 활성 중단이면 423 `dart_halted`(만료됐지만 정리 전인 `rate_limited` 행은 중단 없음으로 본다). 그다음 `poll.run`(`{kind:'manual'}`, dedupe `poll`)을 넣고 `deduped`면 409 `already_running`. 성공하면 202 `{jobId}` + 감사 `poll.run_now {jobId}`. **423이 409보다 먼저**다.
+  - `POST /api/admin/system/clear-halt`: `system_state['dart_halt']`를 `FOR UPDATE`로 읽고, 없거나 활성이 아니면 204(멱등, **감사 행 없음**, ADR-034의 "실제 변경당 한 행"), `config_error`가 아니면 409 `not_config_error`(행 불변), 맞으면 `DELETE ... AND value->>'reason'='config_error'` + 감사 `dart_halt.clear {reason, dartStatus, setAt}`. **`dartMessage`와 `keyFingerprint`는 감사 `detail`과 로그에 넣지 않는다.**
+  - 검사 순서는 401 → 403(동일 출처 + `X-Requested-With: fetch`) → 429(`admin.mutation`) → 비즈니스 오류(423/409). `ADMIN_AUDIT_ACTIONS`에 두 값을 추가한다(TS 유니언, DDL 없음).
+  - 수동 폴링은 예정 슬롯을 소비하지 않는다(T1): `runPoll`의 슬롯 중복 제거와 `duePollSlot`은 `kind='scheduled'`만 센다. 수동 작업이 대기/실행 중이면 예정 슬롯의 enqueue는 dedupe로 건너뛰고 다음 틱에 다시 평가한다(지연되지 않고 사라지지도 않음). 반대로 예정 폴링이 대기/실행 중이면 run-now는 409. 폴링은 소프트 상한에서 제외되므로 소프트 상한 중에도 run-now가 가능하다.
+  - UI는 `/status`의 관리자 전용 "관리 작업" 구역(`AdminStatusActions`): "지금 폴링"은 항상, "중단 해제"는 `config_error`일 때만 표시. 요청 중 비활성, 결과 대화상자, 버튼이 사라지면 구역 제목으로 포커스 복귀.
+- 검토한 대안: 수동 폴링에 별도 dedupe 키(동시 폴링 가능, 거부), 수동 폴링이 슬롯을 대신함(예정 폴링 누락 위험), 중단 해제를 모든 종류에 허용(`rate_limited`/`maintenance`는 자동으로 풀림), 중단 없을 때 409(비멱등).
+- 선택 이유: 기존 `jobs` dedupe와 요청 제한을 그대로 재사용해 새 메커니즘 없이 계약을 만족한다.
+- 영향: 인증된 관리자가 반복해서 누르면 DART 일일 쿼터를 쓸 수 있다(최대 한 번에 하나, `admin.mutation` 60/분, 한 번에 약 11회 호출). 신뢰된 운영자의 자기 영향으로 수용했다. 같은 키로 clear-halt를 하면 워커가 한 번 더 호출하고 키가 여전히 틀리면 새 `config_error` 중단이 생긴다(README 런북에 기재). 라우트 파일은 17개에서 19개가 되었다([API 명세](API.md)).
+
+## ADR-050: 뷰어 응답 상한과 인용 문단 창
+
+- 날짜: 2026-12-10
+- 상태: 유효
+- 배경: 사용자 결정 Q4(ADR-046의 P7-C 구현). M5 공개 뷰어는 선택된 파일의 모든 문단을 읽고 응답 크기 상한이 없었다(보안 F2, DB 3, code F1).
+- 결정:
+  - 상수(`src/server/queries/source.ts`): `SOURCE_VIEWER_MAX_PARAGRAPHS = 1500`, `SOURCE_VIEWER_MAX_CHARS = 250_000`. 한글을 UTF-8 약 3바이트로 보고 HTML과 RSC 데이터에 두 번 실리는 점(250k × 3 × 2 ≈ 1.5 MB)과 문단당 마크업(약 0.3 KB × 1500)을 합친 약 2 MB 예산에서 정했다.
+  - 순수 함수 `computeParagraphWindow(lengths, anchor, caps)`(`src/server/queries/source-window.ts`): 인용 문단(앵커)을 항상 포함하고 뒤, 앞 순서로 번갈아 확장하며, 한쪽이 상한에 닿으면 그쪽을 닫고 다른 쪽을 계속 확장한다. 앵커가 없거나 유효하지 않으면 파일 시작(0). 앵커 문단 하나만 `maxChars`를 넘을 수 있고 그 경우도 포함한다(문단 최대 4000자).
+  - `getSource`는 먼저 `(para_id, seq, char_end - char_start)`만 읽고(텍스트 컬럼 없음), 창을 계산한 뒤 `seq BETWEEN lo AND hi`로 텍스트를 읽는다. `SourceDTO.paragraphWindow { truncated, shown, total }`, 안내문 `SOURCE_TRUNCATED_NOTICE`("원문이 길어 일부만 표시합니다 — 전체는 DART 원문 보기에서 확인하세요")와 `shown/total`, DART 링크를 `SourceViewer`가 표시. 하이라이트(`<mark>` 정확히 1개, 포커스)는 그대로.
+  - `generateMetadata`는 새 `getSourceTitle`(`filing` 한 행)을 쓰므로 `getSource`는 요청당 한 번만 실행된다.
+- 검토한 대안: 문서 전체 한 페이지(ADR-046 P7-A, 크기 무제한), 고정 ±N 문단, 뷰어 관리자 전용.
+- 선택 이유: 큰 사업보고서(약 135k자 본문 파일)도 문자 수 기준으로는 한 번에 들어가고, 문단 수가 많은 파일만 잘린다. 인용 문단이 항상 보이므로 AC21(인용 → 원문)이 유지된다.
+- 영향: 대체됨 (2026-12-10): ADR-046의 "인용된 파일의 모든 문단"과 "응답 크기 상한 없음". 실측: 3000문단 파일에서 1500문단 표시, 응답 706,999바이트(QA), 최악 경우 약 1.56 MiB(E2E, 2.5 MiB 예산 이내). 공개 페이지 요청 제한은 여전히 없다(Q5, README 체크리스트).
+
+## ADR-051: M6 하드닝 묶음
+
+- 날짜: 2026-12-10
+- 상태: 유효
+- 배경: 사용자 결정 Q7(M5 리뷰의 코드만으로 고칠 수 있는 LOW 항목 + M4 `getAlerts` 스냅샷). 인덱스는 [ADR-052](#adr-052-인덱스-마이그레이션-0006-q7-b)에서 따로 다룬다.
+- 결정:
+  - **추출기 스트리밍 상한(security F1)**: `extractRawParagraphs(source, { maxParagraphs })`가 문단을 넣기 전에 예산을 확인해 초과하면 `ExtractError('too_many_paragraphs')`를 던진다(동기 htmlparser2 콜백이므로 `parser.write`가 중단됨). `extractDocument`는 `limits.maxParagraphs - total`을 넘기고 기존 사후 검사를 방어선으로 유지한다. 상한 이하 입력은 코드 경로와 출력이 같고 경계(`total == max` 허용)도 같으므로 **`EXTRACTOR_VERSION`을 올리지 않는다**. 증거: 기존 문서 픽스처 13개의 출력 해시(골든)를 HEAD 코드로 계산해 작업 트리와 비교, 일치.
+  - **스윕 원자성(DB 1)**: 데이터 변경 CTE는 하위 문장 순서를 보장하지 않으므로 명시적 트랜잭션을 쓴다. 1단계는 `llm_call`(`ORDER BY rcept_no, id FOR UPDATE`) → `filing_summary` → `llm_call`, 3단계는 `filing_document`(`ORDER BY rcept_no FOR UPDATE`) → `filing_summary` → `filing_document`. 잠금 순서는 기존 트랜잭션과 같아(generate 실패 트랜잭션은 `llm_call` → `filing_summary`, fetch/persist는 `filing_document` → `filing_summary`) 교착이 없다. UPDATE는 후보 선택 이후 변화를 막기 위해 조건을 다시 확인한다.
+  - **`persistExtraction`(DB 2)**: 첫 문장 `SELECT status FROM filing_document ... FOR UPDATE`, 상태가 `pending`/`deferred_cap`이 아니면 쓰기 없이 건너뛰고 `document.persist_skipped`를 기록한다(같은 `rcept_no`의 동시 영속화가 직렬화되어 PK 충돌과 포기된 행 덮어쓰기가 사라진다).
+  - **`loadSource` 접두 읽기(DB 3 워커 쪽)**: 창 함수 누적 합으로 `before <= maxChars`인 문단만 읽는다(프롬프트 한 줄 길이 ≥ 텍스트 길이 + 3이므로 `buildSummaryInput`이 쓸 수 있는 모든 문단과 첫 초과 문단이 포함되고 `user`, `truncated`, 해시가 전체 읽기와 같다). `char_end - char_start == length(text)`(추출기 v1) 가정에 의존한다.
+  - **`createHandlers` 즉시 실패(code F2)**: `deps.summary`가 있고 `deps.llm`이 없으면 부팅 시 예외.
+  - **`getAlerts` 스냅샷(M4 DB LOW 1)**: 연결을 직접 얻을 때 4개 문장을 `REPEATABLE READ READ ONLY` 트랜잭션에서 순차 실행. 주입된 `db`/트랜잭션이면 중첩 없이 그 위에서 순차 실행.
+  - **ZIP 보관(Q6)**: `zip_bytes`는 영구 보관하고 `/status`에 `zip_size` 합계(`zip_bytes IS NOT NULL`만, 디토스트 없음)를 표시한다.
+- 검토한 대안: `EXTRACTOR_VERSION` 상향(기존 인용 오프셋 재계산 필요, 불필요), CTE 한 문장 쌍(순서 보장 없음), 보관 기한 설정.
+- 선택 이유: 각 항목이 작고 증거(골든 해시, 트랜잭션 장애 주입, 동시성 테스트, 접두 읽기와 전체 읽기 동치 테스트, 스냅샷 테스트)로 안전성을 확인할 수 있다.
+- 영향: 대체됨 (2026-12-10): M5 이월 항목(code F1/F2, security F1/F2, DB 1/2/3)과 M4 DB LOW 1이 해소되었다. 남은 것: `loadSource`가 DB에서는 여전히 문서 전체 텍스트를 정렬(LOW, 워커에서 작업당 1회).
+
+## ADR-052: 인덱스 마이그레이션 `0006` (Q7-B)
+
+- 날짜: 2026-12-10
+- 상태: 유효
+- 배경: 사용자 결정 Q7은 "`EXPLAIN`이 필요성을 보일 때만 인덱스 마이그레이션, 그때는 사용자에게 질문"이었다. 임시 DB(jobs 100만 행, alert 10만 행 등 시드, 따뜻한 캐시)의 측정에서 두 문장이 기준(주기 작업 > 50 ms, 요청 > 100 ms)을 넘었다: 백필 재개의 종료 상태 `jobs` 조회(`scheduler.ts` 약 277행) 약 75 ms, `getAlerts` 1페이지 약 250 ms. 사용자가 Q7-B로 두 인덱스를 `0006`으로 추가하기를 승인했다.
+- 결정: 마이그레이션 `0006_m6_indexes`(`when = 1796833298023`):
+  - `CREATE INDEX jobs_dedupe_key_terminal_idx ON jobs (dedupe_key, id DESC NULLS FIRST) WHERE status in ('succeeded','failed','dead') and dedupe_key is not null`.
+  - `CREATE INDEX alert_created_id_idx ON alert (created_at DESC NULLS FIRST, id DESC NULLS FIRST)`, 그리고 `DROP INDEX alert_created_idx`.
+  - `NULLS FIRST`가 필수다. drizzle의 `.desc()`는 `NULLS LAST`를 내는데 `ORDER BY x DESC`는 `NULLS FIRST` 순서라 플래너가 그 인덱스를 쓰지 못한다(첫 시도에서 `getAlerts`가 250 ms 그대로였음). 옛 `alert_created_idx (created_at DESC NULLS LAST)`는 어떤 쿼리도 제공하지 못해 교체한다(`alert_unread_idx`는 유지).
+  - 부분 인덱스 조건은 스케줄러 문장의 `status IN (...)`과 텍스트상 같아야 플래너가 조건을 증명한다(스키마 주석과 `schema-constraints` EXPLAIN 테스트가 보호).
+- 측정(이전 → 이후): 종료 상태 `jobs` 조회 74.9–75.9 ms → 0.009–0.026 ms(`Limit → Index Scan`), `getAlerts` 1페이지 227.9–251.0 ms → 21.2–24.8 ms, 읽지 않음 목록 20.5 ms → 0.17 ms. 깊은 OFFSET(49,950)은 약 150 ms 그대로(키셋 페이지네이션은 계약 변경, 범위 밖). `getAlerts`의 남은 약 20 ms는 선택 목록의 중복 `EXISTS (... alert a0 ...)` 서브쿼리(알림 목록 안에서는 항상 참)이며 이월한다. 그 외 주기/요청 문장(스윕 1–4단계 1.1–18 ms, 파이프라인 GROUP BY 약 18 ms, 뷰어 10.6/4 ms, `loadSource` 18.8 ms, Slack 스윕 13.7 ms)은 기준 이내라 인덱스를 추가하지 않았다.
+- 검토한 대안: 인덱스 없이 이월(M6 결정 기본값), `CREATE INDEX CONCURRENTLY`(drizzle `migrate()`가 대기 마이그레이션 전체를 한 트랜잭션으로 실행해 불가), 옛 인덱스 유지(쓰이지 않는 쓰기 비용), `.desc()` 기본값(`NULLS LAST`, 사용되지 않음).
+- 선택 이유: 측정 근거가 있고 인덱스 전용이라 데이터 손실이 없으며 옛/새 코드가 모두 호환된다.
+- 영향: 일반 `CREATE INDEX`는 `jobs`/`alert`에 `SHARE` 잠금을 잡고(`DROP INDEX`는 `alert`에 `ACCESS EXCLUSIVE`) 마이그레이션 트랜잭션이 끝날 때까지 유지된다. 측정상 약 1.8초이고 업그레이드 순서(웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작)가 실영향을 없앤다. `jobs` 인덱스는 종료 상태 작업당 항목 하나의 쓰기 비용이 늘며(100만 행에서 39 MB) 보존 정책(14/60일)으로 제한된다. 롤백은 [데이터 모델](DATA_MODEL.md)의 "0006 수동 롤백 SQL"(0006 → 0005 → 0004 순서). 이로써 M5 이월 "`jobs (dedupe_key, id)` 인덱스 M6 재평가"와 "DB 4 중 인덱스"는 해소된다(다른 상태 스윕 인덱스는 측정상 불필요).
+

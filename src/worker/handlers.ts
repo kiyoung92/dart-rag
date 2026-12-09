@@ -7,7 +7,8 @@
 // - notify.slack (side 레인, M4): 항상 등록한다. 웹훅이 없으면 남은 pending 행을 skipped 로 정리한다
 //   (deps.slack 이 없으면 Slack 비활성 기본값을 쓴다)
 // - document.fetch (dart 레인, M5): deps.documents 가 있을 때만 등록한다
-// - summary.generate (llm 레인, M5): deps.summary 와 deps.llm 이 모두 있을 때만 등록한다
+// - summary.generate (llm 레인, M5): deps.summary 와 deps.llm 이 모두 있을 때 등록한다.
+//   deps.summary 만 있고 deps.llm 이 없으면 createHandlers 가 오류를 던진다 (M6, 기동 시 실패)
 // - 새 알림 아웃박스 훅(onAlertCreated): 지정하지 않으면 Slack 아웃박스 훅(deps.slack 이 있을 때)과
 //   요약 아웃박스 훅(deps.summary 와 deps.documents 가 있을 때, Slack 과 무관)을 이 순서로 묶어
 //   poll.run 에만 연결한다 (같은 트랜잭션. 백필은 알림을 만들지 않는다)
@@ -70,7 +71,7 @@ export interface HandlerDeps {
   /** 원문 수집 설정 (M5). 생략하면 document.fetch 를 등록하지 않는다 */
   documents?: DocumentWorkerConfig;
   /**
-   * 요약 생성 설정 (M5). deps.llm 과 함께 있으면 summary.generate 를 등록하고,
+   * 요약 생성 설정 (M5). deps.llm 이 반드시 함께 있어야 하며(없으면 createHandlers 가 던진다) summary.generate 를 등록하고,
    * deps.documents 와 함께 있으면 요약 아웃박스 훅을 연결한다. generate 는 테스트용 주입 (생략 시 실제 제공자 호출)
    */
   summary?: SummaryWorkerConfig & { generate?: StructuredGenerateFn };
@@ -264,6 +265,11 @@ export function createNotifySlackHandler(deps: HandlerDeps): JobHandler<'notify.
 }
 
 export function createHandlers(deps: HandlerDeps): HandlerRegistry {
+  // M6 (코드 F2): summary 만 있고 llm 이 없으면 요약 훅은 연결되는데 summary.generate 핸들러가 없어
+  // 작업이 쌓이기만 한다. 조용히 넘어가지 않고 기동 시점에 실패시킨다
+  if (deps.summary && !deps.llm) {
+    throw new Error('createHandlers: summary 설정에는 llm 의존성이 필요합니다');
+  }
   const registry: HandlerRegistry = {
     'master.sync': createMasterSyncHandler(deps),
     'master.market_sync': createMarketSyncHandler(deps),

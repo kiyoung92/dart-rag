@@ -13,6 +13,17 @@ export const E2E_ADMIN_PASSWORD = 'example-password-e2e-0123456789';
 export const E2E_SESSION_SECRET = 'example-session-secret-e2e-0123456789abcdef-0123';
 /** 테스트 전용 합성 APP_ENCRYPTION_KEY (base64 32바이트, 실제 값과 무관) */
 export const E2E_ENCRYPTION_KEY = Buffer.alloc(32, 0x5e).toString('base64');
+/**
+ * 키 유출 검사(M6-14)용 합성 sentinel 값. 이 키들은 워커 전용(workerEnvSchema)이라 웹 서버·빌드는 읽지 않는다.
+ * 어느 산출물(.next/static, 응답 본문·헤더)에도 나타나면 안 된다. 실제 키와 무관한 가짜 값이다.
+ */
+export const E2E_SENTINELS = {
+  OPENDART_API_KEY: 'SENTINELdartKEY0123456789abcdefghijABCDEFGH', // 40자 영숫자
+  ANTHROPIC_API_KEY: 'sk-ant-SENTINEL-anthropic-0123456789abcdef',
+  OPENAI_API_KEY: 'sk-SENTINEL-openai-0123456789abcdefghij',
+  SLACK_WEBHOOK_URL: 'https://hooks.slack.com/services/TSENTINEL/BSENTINEL/sentinelWebhookToken01',
+} as const;
+
 export const E2E_TEST_DATABASE_URL =
   process.env.TEST_DATABASE_URL?.trim() || 'postgres://dart:dart@localhost:54339/dart_api_test';
 
@@ -48,11 +59,9 @@ export function e2eWebServerEnv(opts: E2eWebServerEnvOptions = {}): Record<strin
     SESSION_SECRET: E2E_SESSION_SECRET,
     SESSION_TTL_HOURS: '12',
     LOG_LEVEL: 'warn',
-    // 실제 키가 .env 에 있더라도 웹 서버 프로세스에는 전달하지 않는다 (빈 값 = 미설정)
-    OPENDART_API_KEY: '',
-    ANTHROPIC_API_KEY: '',
-    OPENAI_API_KEY: '',
-    SLACK_WEBHOOK_URL: '',
+    // 실제 키가 .env 에 있더라도 웹 서버 프로세스에는 전달하지 않는다. 대신 합성 sentinel 값을 넣어
+    // 웹 산출물에 새어 나오는지 key-leak.spec.ts 가 검사한다 (이 키는 워커 전용이라 웹은 읽지 않는다)
+    ...E2E_SENTINELS,
     LLM_PROVIDER: 'none',
     // M3: 화면에서 저장하는 LLM API 키의 암호화 키 (테스트 전용 합성 값, 빈 문자열이면 미설정)
     APP_ENCRYPTION_KEY: opts.encryptionKey ?? E2E_ENCRYPTION_KEY,

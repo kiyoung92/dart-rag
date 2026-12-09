@@ -1,10 +1,14 @@
-// 읽기 모델: 상태 화면과 레이아웃 배너 (M1 최소 구현, M5 에서 확장).
+// 읽기 모델: 상태 화면과 레이아웃 배너 (M1 최소 구현, M5·M6 에서 확장).
 // 웹 프로세스는 OpenDART 모듈(src/core/opendart)·Slack 모듈(src/core/notifications)을 import 하지 않고 DB 만 읽는다.
 // Slack 섹션(M4): 워커가 보고한 system_state['slack_notify'], 상태별 전송 건수, 최근 결과 불명/실패 항목.
 // Slack 미설정은 상태 화면에만 표시하고 전역 배너(slack_disabled)는 만들지 않는다.
+// 공개 범위(M6, ADR-047): 집계·상태 배지는 모두에게, 항목별 진단 정보(회사별 오류 코드·문구,
+// halt.dartMessage, Slack 최근 문제 항목)는 관리자에게만. includeAdminDetails 기본값은 false(방문자)이며
+// 감추는 값은 UI 가 아니라 이 모듈에서 비운다 (RSC 페이로드에 실리지 않음). 배너도 BANNER_AUDIENCE 로 거른다.
 
 import 'server-only';
-import { count, desc, eq, inArray, isNull, max, sql } from 'drizzle-orm';
+import { count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import type { CommonEnv } from '@/core/config/env';
 import type { DbOrTx } from '@/db/client';
 import { companyPollState } from '@/db/schema/filings';
 import { corp, corpMasterSync } from '@/db/schema/master';
@@ -21,23 +25,41 @@ import {
 } from '@/db/schema/ops';
 import { llmCall } from '@/db/schema/summaries';
 import { workspaceMember } from '@/db/schema/workspace';
+import { pollScheduleConfigFromCommonEnv, pollStaleThresholdMs } from '@/core/shared/poll-schedule';
 import { readEffectiveProvider } from '@/core/llm-settings/repository';
 import { countUnknownListedCorps } from '@/core/master/corp-cls';
 import { toKstDate } from '@/core/shared/kst';
 import { formatKstDateTime } from '@/lib/kst-format';
 import {
+  BANNER_AUDIENCE,
   DELIVERY_STATUS_KEYS,
+  DOCUMENT_STATUS_KEYS,
+  POLL_STALE_MESSAGE,
+  POLL_STALE_NO_SUCCESS_DETAIL,
+  SUMMARY_STATUS_KEYS,
+  pollErrorLabel,
   slackErrorLabel,
   type Banner,
   type CompanyStatusDTO,
   type DartHaltDTO,
   type DeliveryStatus,
   type MarketSyncDTO,
+  type PipelineStatusDTO,
   type SlackDeliveryIssueDTO,
   type SlackStatusDTO,
+  type SourceStatus,
   type StatusDTO,
+  type SummaryStatus,
 } from '../contracts';
 import { getServerDeps } from '../deps';
+
+/** 상태 화면·배너의 공개 범위 옵션 (ADR-041 includeReadState 와 같은 방식) */
+export interface AdminDetailsOptions {
+  /** 관리자 전용 진단 정보·배너 포함 여부 (관리자 세션일 때만 true) */
+  includeAdminDetails: boolean;
+}
+
+const VISITOR: AdminDetailsOptions = { includeAdminDetails: false };
 
 export const HALT_MESSAGES: Record<DartHaltValue['reason'], string> = {
   rate_limited: 'OpenDART 일일 호출 한도 초과 — 한도 초기화 후 자동으로 재개합니다.',
@@ -50,12 +72,35 @@ export interface BannerInput {
   masterRowCount: number;
   isConfigured: boolean;
   softCapReached: boolean;
-  /** 마지막 성공 폴링 시각 (rate_limited 배너 상세용) */
+  /** 마지막 성공 폴링 시각 (rate_limited 배너 상세용, 이전 관심 회사 포함 전체) */
   lastPollSuccessAt: Date | null;
+  /** 현재 시각 (poll_stale 판정용) */
+  now: Date;
+  /** 폴링 대상(활성 + 백필 완료) 회사가 1곳 이상인지 */
+  hasPollTarget: boolean;
+  /**
+   * poll_stale 기준 시각: 폴링 대상의 마지막 성공 시각, 성공이 없으면 가장 이른 백필 완료 시각.
+   * 둘 다 없으면 null (배너 없음)
+   */
+  pollReference: Date | null;
+  /** pollReference 가 성공 시각인지 (false 면 백필 완료 시각) */
+  pollReferenceIsSuccess: boolean;
+  /** poll_stale 임계값(ms) — pollStaleThresholdMs(now, pollReference). pollReference 가 없으면 null */
+  pollThresholdMs: number | null;
 }
 
-/** 배너 계산 (순수 함수). 심각도 순서: error → warning → info */
-export function computeBanners(input: BannerInput): Banner[] {
+/** poll_stale 판정 (순수 함수): 중단 없음 + 폴링 대상 있음 + 기준 시각 이후 임계값 초과 */
+export function isPollStale(input: BannerInput): boolean {
+  if (input.halt) return false;
+  if (!input.hasPollTarget || !input.pollReference || input.pollThresholdMs === null) return false;
+  return input.now.getTime() - input.pollReference.getTime() > input.pollThresholdMs;
+}
+
+/**
+ * 배너 계산 (순수 함수). 순서: 중단 배너 → poll_stale → 설정 안내 → 소프트 상한.
+ * 마지막에 공개 범위(BANNER_AUDIENCE)를 적용한다 (기본: 방문자 — 관리자 전용 배너 제외)
+ */
+export function computeBanners(input: BannerInput, opts: AdminDetailsOptions = VISITOR): Banner[] {
   const banners: Banner[] = [];
   const { halt } = input;
   if (halt?.reason === 'config_error') {
@@ -88,6 +133,18 @@ export function computeBanners(input: BannerInput): Banner[] {
       href: '/status',
     });
   }
+  if (isPollStale(input)) {
+    banners.push({
+      id: 'poll_stale',
+      level: 'warning',
+      message: POLL_STALE_MESSAGE,
+      detail:
+        input.pollReferenceIsSuccess && input.pollReference
+          ? `마지막 성공 ${formatKstDateTime(input.pollReference)} (KST)`
+          : POLL_STALE_NO_SUCCESS_DETAIL,
+      href: '/status',
+    });
+  }
   if (input.masterRowCount === 0) {
     banners.push({
       id: 'master_missing',
@@ -115,7 +172,9 @@ export function computeBanners(input: BannerInput): Banner[] {
       href: '/status',
     });
   }
-  return banners;
+  return opts.includeAdminDetails
+    ? banners
+    : banners.filter((b) => BANNER_AUDIENCE[b.id] === 'all');
 }
 
 async function readHalt(db: DbOrTx, now: Date): Promise<DartHaltValue | null> {
@@ -127,13 +186,13 @@ async function readHalt(db: DbOrTx, now: Date): Promise<DartHaltValue | null> {
   return isDartHaltActive(halt, now) ? halt : null;
 }
 
-function toHaltDTO(halt: DartHaltValue): DartHaltDTO {
+function toHaltDTO(halt: DartHaltValue, includeAdminDetails: boolean): DartHaltDTO {
   return {
     reason: halt.reason,
     until: halt.until,
     dartStatus: halt.dartStatus,
-    // 저장 시점에 이미 마스킹된 값 (인증키 미포함)
-    dartMessage: halt.dartMessage,
+    // 저장 시점에 이미 마스킹된 값 (인증키 미포함). 관리자 전용 (ADR-047)
+    dartMessage: includeAdminDetails ? halt.dartMessage : null,
     message: HALT_MESSAGES[halt.reason],
   };
 }
@@ -168,8 +227,15 @@ const toIsoString = (v: unknown): string => {
   return Number.isNaN(d.getTime()) ? new Date(0).toISOString() : d.toISOString();
 };
 
-/** Slack 전송 섹션 (워커 보고 + 전송 행 집계). 웹훅 URL 은 어디에도 없다 */
-export async function readSlackStatus(db: DbOrTx): Promise<SlackStatusDTO> {
+/**
+ * Slack 전송 섹션 (워커 보고 + 전송 행 집계). 웹훅 URL 은 어디에도 없다.
+ * 최근 문제 항목(recentIssues)은 관리자 전용 — 방문자이면 조회하지 않고 빈 배열 (ADR-047)
+ */
+export async function readSlackStatus(
+  db: DbOrTx,
+  opts: AdminDetailsOptions = VISITOR,
+): Promise<SlackStatusDTO> {
+  const noIssues = Promise.resolve({ rows: [] as unknown[] });
   const [stateRows, countRes, issueRes] = await Promise.all([
     db
       .select({ value: systemState.value })
@@ -181,17 +247,19 @@ export async function readSlackStatus(db: DbOrTx): Promise<SlackStatusDTO> {
       WHERE channel = 'slack'
       GROUP BY status
     `),
-    db.execute(sql`
-      SELECT d.alert_id, f.rcept_no, coalesce(c.corp_name, f.corp_name) AS corp_name,
-             f.report_nm, d.status, d.last_error, d.updated_at
-      FROM notification_delivery d
-      JOIN alert a ON a.id = d.alert_id
-      JOIN filing f ON f.rcept_no = a.rcept_no
-      LEFT JOIN corp c ON c.corp_code = f.corp_code
-      WHERE d.channel = 'slack' AND d.status IN ('unknown', 'failed')
-      ORDER BY d.updated_at DESC, d.id DESC
-      LIMIT ${SLACK_RECENT_ISSUES_LIMIT}
-    `),
+    opts.includeAdminDetails
+      ? db.execute(sql`
+          SELECT d.alert_id, f.rcept_no, coalesce(c.corp_name, f.corp_name) AS corp_name,
+                 f.report_nm, d.status, d.last_error, d.updated_at
+          FROM notification_delivery d
+          JOIN alert a ON a.id = d.alert_id
+          JOIN filing f ON f.rcept_no = a.rcept_no
+          LEFT JOIN corp c ON c.corp_code = f.corp_code
+          WHERE d.channel = 'slack' AND d.status IN ('unknown', 'failed')
+          ORDER BY d.updated_at DESC, d.id DESC
+          LIMIT ${SLACK_RECENT_ISSUES_LIMIT}
+        `)
+      : noIssues,
   ]);
   const state = stateRows[0] ? parseSlackNotifyStateValue(stateRows[0].value) : null;
 
@@ -246,16 +314,6 @@ async function hasAnyCorp(db: DbOrTx): Promise<boolean> {
   return row?.present === true;
 }
 
-/** 활성 관심 회사가 1곳이라도 있는지 (배너용) */
-async function hasActiveMember(db: DbOrTx): Promise<boolean> {
-  const [row] = await db
-    .select({ id: workspaceMember.id })
-    .from(workspaceMember)
-    .where(isNull(workspaceMember.effectiveTo))
-    .limit(1);
-  return Boolean(row);
-}
-
 async function countDartCallsToday(db: DbOrTx, kstDate: string): Promise<number> {
   const [row] = await db
     .select({ n: count() })
@@ -264,40 +322,165 @@ async function countDartCallsToday(db: DbOrTx, kstDate: string): Promise<number>
   return Number(row?.n ?? 0);
 }
 
-async function lastPollSuccess(db: DbOrTx): Promise<Date | null> {
-  const [row] = await db.select({ at: max(companyPollState.lastSuccessAt) }).from(companyPollState);
-  return row?.at ?? null;
+const toDateOrNull = (v: unknown): Date | null => {
+  if (v === null || v === undefined) return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+/** 관심 회사·폴링 상태 집계 (배너용, 활성 구성원 최대 11행 + company_poll_state max 1회) */
+export interface PollHealth {
+  /** 활성 관심 회사가 1곳 이상인지 */
+  hasActive: boolean;
+  /** 폴링 대상(활성 + 백필 완료) 회사가 1곳 이상인지 */
+  hasTarget: boolean;
+  /** 폴링 대상의 마지막 성공 시각 중 가장 늦은 값 */
+  targetLastSuccess: Date | null;
+  /** 폴링 대상의 백필 완료 시각 중 가장 이른 값 (성공이 없을 때의 poll_stale 기준) */
+  targetBackfillDoneAt: Date | null;
+  /** 전체(이전 관심 회사 포함) 마지막 성공 시각 — rate_limited 배너 "마지막 성공" (기존 의미 유지) */
+  anyLastSuccess: Date | null;
 }
 
-/** 레이아웃 배너 */
-export async function getBanners(db?: DbOrTx): Promise<Banner[]> {
+/** 활성 관심 회사 여부와 폴링 기준 시각을 한 번에 읽는다 (M6: hasActiveMember + lastPollSuccess 대체) */
+export async function readPollHealth(db: DbOrTx): Promise<PollHealth> {
+  const res = await db.execute(sql`
+    SELECT count(*) > 0 AS has_active,
+           count(*) FILTER (WHERE m.backfill_status = 'done') > 0 AS has_target,
+           max(ps.last_success_at) FILTER (WHERE m.backfill_status = 'done') AS target_last_success,
+           min(m.backfill_completed_at) FILTER (WHERE m.backfill_status = 'done')
+             AS target_backfill_done_at,
+           (SELECT max(last_success_at) FROM company_poll_state) AS any_last_success
+    FROM workspace_member m
+    LEFT JOIN company_poll_state ps ON ps.corp_code = m.corp_code
+    WHERE m.effective_to IS NULL
+  `);
+  const row = res.rows[0] as
+    | {
+        has_active?: unknown;
+        has_target?: unknown;
+        target_last_success?: unknown;
+        target_backfill_done_at?: unknown;
+        any_last_success?: unknown;
+      }
+    | undefined;
+  return {
+    hasActive: row?.has_active === true,
+    hasTarget: row?.has_target === true,
+    targetLastSuccess: toDateOrNull(row?.target_last_success),
+    targetBackfillDoneAt: toDateOrNull(row?.target_backfill_done_at),
+    anyLastSuccess: toDateOrNull(row?.any_last_success),
+  };
+}
+
+/** PollHealth + 스케줄 설정 → computeBanners 의 poll_stale 입력 */
+function pollStaleInput(
+  health: PollHealth,
+  now: Date,
+  env: CommonEnv,
+): Pick<
+  BannerInput,
+  'now' | 'hasPollTarget' | 'pollReference' | 'pollReferenceIsSuccess' | 'pollThresholdMs'
+> {
+  const reference = health.targetLastSuccess ?? health.targetBackfillDoneAt;
+  return {
+    now,
+    hasPollTarget: health.hasTarget,
+    pollReference: reference,
+    pollReferenceIsSuccess: health.targetLastSuccess !== null,
+    pollThresholdMs: reference
+      ? pollStaleThresholdMs(now, reference, pollScheduleConfigFromCommonEnv(env))
+      : null,
+  };
+}
+
+/** 레이아웃 배너 (기본: 방문자 — 관리자 전용 배너 제외) */
+export async function getBanners(
+  opts: AdminDetailsOptions = VISITOR,
+  db?: DbOrTx,
+): Promise<Banner[]> {
   const deps = getServerDeps();
   const d = db ?? deps.db;
+  const env = deps.commonEnv();
   const now = deps.clock.now();
-  const [halt, masterPresent, isConfigured, callsToday, lastSuccess] = await Promise.all([
+  const [halt, masterPresent, callsToday, health] = await Promise.all([
     readHalt(d, now),
     hasAnyCorp(d),
-    hasActiveMember(d),
     countDartCallsToday(d, toKstDate(now)),
-    lastPollSuccess(d),
+    readPollHealth(d),
   ]);
-  return computeBanners({
-    halt,
-    // 배너는 0 여부만 본다 (정확한 행 수는 /status 에서만 계산)
-    masterRowCount: masterPresent ? 1 : 0,
-    isConfigured,
-    softCapReached: callsToday >= deps.commonEnv().DART_DAILY_SOFT_CAP,
-    lastPollSuccessAt: lastSuccess,
-  });
+  return computeBanners(
+    {
+      halt,
+      // 배너는 0 여부만 본다 (정확한 행 수는 /status 에서만 계산)
+      masterRowCount: masterPresent ? 1 : 0,
+      isConfigured: health.hasActive,
+      softCapReached: callsToday >= env.DART_DAILY_SOFT_CAP,
+      lastPollSuccessAt: health.anyLastSuccess,
+      ...pollStaleInput(health, now, env),
+    },
+    opts,
+  );
 }
 
-/** 상태 화면 */
-export async function getStatus(db?: DbOrTx): Promise<StatusDTO> {
+/**
+ * 원문·요약 처리 현황 (공개 집계). zip_bytes IS NOT NULL 판정은 TOAST 값을 읽지 않고,
+ * 용량은 octet_length 대신 저장된 zip_size 를 더한다
+ */
+export async function readPipelineStatus(db: DbOrTx): Promise<PipelineStatusDTO> {
+  const [docRes, sumRes] = await Promise.all([
+    db.execute(sql`
+      SELECT status,
+             count(*)::int AS n,
+             coalesce(sum(zip_size) FILTER (WHERE zip_bytes IS NOT NULL), 0)::bigint AS zip_bytes,
+             count(*) FILTER (WHERE zip_bytes IS NOT NULL)::int AS zip_count
+      FROM filing_document
+      GROUP BY status
+    `),
+    db.execute(sql`SELECT status, count(*)::int AS n FROM filing_summary GROUP BY status`),
+  ]);
+  const documents = Object.fromEntries(DOCUMENT_STATUS_KEYS.map((k) => [k, 0])) as Record<
+    SourceStatus,
+    number
+  >;
+  let zipStoredBytes = 0;
+  let zipStoredCount = 0;
+  for (const row of docRes.rows as Array<{
+    status: string;
+    n: unknown;
+    zip_bytes: unknown;
+    zip_count: unknown;
+  }>) {
+    if ((DOCUMENT_STATUS_KEYS as readonly string[]).includes(row.status)) {
+      documents[row.status as SourceStatus] = Number(row.n ?? 0);
+    }
+    // bigint 는 문자열로 온다. 2^53 바이트 미만이면 Number 변환이 정확하다
+    zipStoredBytes += Number(row.zip_bytes ?? 0);
+    zipStoredCount += Number(row.zip_count ?? 0);
+  }
+  const summaries = Object.fromEntries(SUMMARY_STATUS_KEYS.map((k) => [k, 0])) as Record<
+    SummaryStatus,
+    number
+  >;
+  for (const row of sumRes.rows as Array<{ status: string; n: unknown }>) {
+    if ((SUMMARY_STATUS_KEYS as readonly string[]).includes(row.status)) {
+      summaries[row.status as SummaryStatus] = Number(row.n ?? 0);
+    }
+  }
+  return { documents, summaries, zipStoredBytes, zipStoredCount };
+}
+
+/** 상태 화면 (기본: 방문자 — 항목별 진단 정보를 비운다, ADR-047) */
+export async function getStatus(
+  opts: AdminDetailsOptions = VISITOR,
+  db?: DbOrTx,
+): Promise<StatusDTO> {
   const deps = getServerDeps();
   const d = db ?? deps.db;
   const env = deps.commonEnv();
   const now = deps.clock.now();
   const today = toKstDate(now);
+  const admin = opts.includeAdminDetails;
 
   const companyRows = await d
     .select({
@@ -321,8 +504,10 @@ export async function getStatus(db?: DbOrTx): Promise<StatusDTO> {
     corpName: r.corpName,
     lastSuccessAt: r.lastSuccessAt ? r.lastSuccessAt.toISOString() : null,
     lastAttemptAt: r.lastAttemptAt ? r.lastAttemptAt.toISOString() : null,
-    lastErrorClass: r.lastErrorClass ?? null,
-    lastDartStatus: r.lastDartStatus ?? null,
+    // 항목별 오류 진단은 관리자 전용 (방문자는 consecutiveFailures 기반 상태 배지만)
+    lastErrorClass: admin ? (r.lastErrorClass ?? null) : null,
+    lastDartStatus: admin ? (r.lastDartStatus ?? null) : null,
+    lastErrorLabel: admin ? pollErrorLabel(r.lastErrorClass ?? null) : null,
     consecutiveFailures: r.consecutiveFailures ?? 0,
     backfillStatus: r.backfillStatus,
   }));
@@ -331,18 +516,19 @@ export async function getStatus(db?: DbOrTx): Promise<StatusDTO> {
     halt,
     masterRowCount,
     dartCallsToday,
-    lastSuccess,
+    health,
     llmRow,
     syncRow,
     marketSync,
     marketUnknownListedCount,
     llmEffective,
     slack,
+    pipeline,
   ] = await Promise.all([
     readHalt(d, now),
     countCorps(d),
     countDartCallsToday(d, today),
-    lastPollSuccess(d),
+    readPollHealth(d),
     d.select({ n: count() }).from(llmCall).where(eq(llmCall.kstDate, today)),
     d
       .select({ finishedAt: corpMasterSync.finishedAt })
@@ -354,17 +540,19 @@ export async function getStatus(db?: DbOrTx): Promise<StatusDTO> {
     countUnknownListedCorps(d),
     // 설정 화면에서 지정한 제공자가 있으면 그 값, 없으면 env LLM_PROVIDER (M3)
     readEffectiveProvider(d, env.LLM_PROVIDER),
-    readSlackStatus(d),
+    readSlackStatus(d, opts),
+    readPipelineStatus(d),
   ]);
 
   const isConfigured = companies.length > 0;
   const softCapReached = dartCallsToday >= env.DART_DAILY_SOFT_CAP;
   return {
+    adminDetails: admin,
     companies,
     dartCallsToday,
     softCap: env.DART_DAILY_SOFT_CAP,
     softCapReached,
-    halt: halt ? toHaltDTO(halt) : null,
+    halt: halt ? toHaltDTO(halt, admin) : null,
     llmCallsToday: Number(llmRow[0]?.n ?? 0),
     llmDailyCap: env.LLM_DAILY_CAP,
     llmProvider: llmEffective.provider,
@@ -376,13 +564,18 @@ export async function getStatus(db?: DbOrTx): Promise<StatusDTO> {
     marketSync: marketSync.dto,
     slackEnabled: slack.enabled,
     slack,
+    pipeline,
     isConfigured,
-    banners: computeBanners({
-      halt,
-      masterRowCount,
-      isConfigured,
-      softCapReached,
-      lastPollSuccessAt: lastSuccess,
-    }),
+    banners: computeBanners(
+      {
+        halt,
+        masterRowCount,
+        isConfigured,
+        softCapReached,
+        lastPollSuccessAt: health.anyLastSuccess,
+        ...pollStaleInput(health, now, env),
+      },
+      opts,
+    ),
   };
 }

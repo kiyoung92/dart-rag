@@ -8,6 +8,9 @@ import { createTestDb, truncateAll } from '../../support/db';
 import { installWebDeps, uninstallWebDeps } from '../../support/web';
 import { seedCorps } from '../../support/ingestion';
 
+// M6: 상태·배너 읽기는 기본이 방문자 형태라 관리자 상세(진단 정보·설정 배너)가 필요한 단언은 관리자 옵션으로 호출한다
+const ADMIN = { includeAdminDetails: true };
+
 const { db, close } = createTestDb();
 const clock = createFakeClock('2026-03-03T01:00:00.000Z');
 
@@ -26,7 +29,7 @@ describe('getStatus: 시장 구분 일괄 갱신', () => {
       stockCode: n === 5 ? null : String(100_000 + n),
       corpCls: n <= 2 ? 'K' : null,
     }));
-    const s = await getStatus(db);
+    const s = await getStatus(ADMIN, db);
     expect(s.marketLastSyncAt).toBeNull();
     expect(s.marketSync).toBeNull();
     expect(s.marketUnknownListedCount).toBe(2);
@@ -48,7 +51,7 @@ describe('getStatus: 시장 구분 일괄 갱신', () => {
       },
       clock.now(),
     );
-    const s = await getStatus(db);
+    const s = await getStatus(ADMIN, db);
     expect(s.marketLastSyncAt).toBe(ok);
     expect(s.marketSync).toEqual({
       status: 'partial',
@@ -64,7 +67,7 @@ describe('getStatus: 시장 구분 일괄 갱신', () => {
     await db.execute(
       sql`INSERT INTO system_state (key, value, updated_at) VALUES ('market_sync', '{"status":"bogus"}'::jsonb, now())`,
     );
-    const s = await getStatus(db);
+    const s = await getStatus(ADMIN, db);
     expect(s.marketSync).toBeNull();
     expect(s.marketLastSyncAt).toBeNull();
   });

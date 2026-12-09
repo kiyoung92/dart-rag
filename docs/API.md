@@ -2,7 +2,7 @@
 
 최종 수정: 2026-12-10
 
-상태: 2026-12-05 M4로 관리자 알림 라우트 3개(`GET /api/admin/alerts/unread-count`, `POST /api/admin/alerts/{id}/read`, `POST /api/admin/alerts/read-all`)를 구현했다(라우트 파일 14 → 17개, 공개 `GET /api/alerts/unread-count` 계획은 폐기, [ADR-041](DECISIONS.md)). 2026-12-03 하드닝 배치로 관리자 변경 요청에 요청 제한(429 `rate_limited`)을 추가했다([ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 워크스페이스 라우트 교체(라우트 파일 삭제 3 + 추가 2, 라우트 파일 15 → 14개, 연산은 삭제 3 + 추가 3, [ADR-033](DECISIONS.md)). M3까지 15개 라우트 구현(M3에서 `/api/admin/llm/*` 5개 라우트 파일, 7개 연산 추가). M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
+상태: 2026-12-10 M6로 `POST /api/admin/poll/run-now`와 `POST /api/admin/system/clear-halt`를 구현했다(라우트 파일 17 → 19개, [ADR-049](DECISIONS.md)). 2026-12-05 M4로 관리자 알림 라우트 3개(`GET /api/admin/alerts/unread-count`, `POST /api/admin/alerts/{id}/read`, `POST /api/admin/alerts/read-all`)를 구현했다(라우트 파일 14 → 17개, 공개 `GET /api/alerts/unread-count` 계획은 폐기, [ADR-041](DECISIONS.md)). 2026-12-03 하드닝 배치로 관리자 변경 요청에 요청 제한(429 `rate_limited`)을 추가했다([ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 워크스페이스 라우트 교체(라우트 파일 삭제 3 + 추가 2, 라우트 파일 15 → 14개, 연산은 삭제 3 + 추가 3, [ADR-033](DECISIONS.md)). M3까지 15개 라우트 구현(M3에서 `/api/admin/llm/*` 5개 라우트 파일, 7개 연산 추가). M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
 
 ## 공통 규칙
 
@@ -169,13 +169,14 @@
 - 에러: 401, 403, 409 `already_running`
 - 예시: 위와 같은 헤더로 POST
 
-### POST /api/admin/poll/run-now
+### POST /api/admin/poll/run-now (구현됨, M6)
 
-- 인증: 관리자
-- 요청: 없음
-- 응답: 202 `{jobId}`
-- 에러: 409 `already_running`, 423 `dart_halted`
-- 예시: (구현 후 기록)
+- 인증: 관리자 + `X-Requested-With: fetch`
+- 요청: 없음(본문은 읽지 않고 무시한다)
+- 응답: 202 `{jobId}`(`JobAcceptedResponse`). `poll.run` 작업 1건(`{kind:'manual'}`, dedupe 키 `poll`)과 감사 행 `poll.run_now {jobId}` 1건을 같은 트랜잭션에 쓴다. 로그 `poll.run_now_enqueued {jobId}`.
+- 에러(판정 순서): 401 `unauthorized` → 403 `forbidden`(동일 출처 + `X-Requested-With`) → 429 `rate_limited`(`Retry-After`, `admin.mutation` 1회 소비) → 423 `dart_halted`("OpenDART 호출이 중단된 상태라 지금 폴링할 수 없습니다. 중단이 풀린 뒤 다시 시도하세요.") → 409 `already_running`("폴링이 이미 대기 중이거나 실행 중입니다."). 423과 409에서는 작업과 감사 행이 만들어지지 않는다. 만료됐지만 정리 전인 `rate_limited` 중단은 중단 없음으로 본다.
+- 동작: 수동 실행은 예정 슬롯을 소비하지 않는다. 예정 폴링이 대기/실행 중이면 409, 수동 작업이 대기/실행 중일 때 예정 슬롯은 다음 틱에 다시 평가된다([ADR-049](DECISIONS.md)). 폴링은 소프트 상한에서 제외되므로 소프트 상한 중에도 실행된다. 외부 호출과 키 접근은 없다.
+- 예시: `curl -X POST -H 'X-Requested-With: fetch' $APP_BASE_URL/api/admin/poll/run-now`(관리자 세션 쿠키 필요) → 202 `{"jobId":1}`
 
 ### GET /api/admin/alerts/unread-count (구현됨, M4)
 
@@ -206,13 +207,14 @@
 - 동작: `UPDATE alert SET read_at = now WHERE read_at IS NULL [AND id <= upToId]` 한 문장. 로그 `alerts.marked_all_read {count}`.
 - 예시: `curl -X POST -H 'X-Requested-With: fetch' -H 'Content-Type: application/json' --data '{"upToId":60}' $APP_BASE_URL/api/admin/alerts/read-all`
 
-### POST /api/admin/system/clear-halt
+### POST /api/admin/system/clear-halt (구현됨, M6)
 
-- 인증: 관리자
+- 인증: 관리자 + `X-Requested-With: fetch`
 - 요청: 없음
-- 응답: 204 (`config_error`만 해제, 워커가 다음 호출 시 재확인)
-- 에러: 409 `not_config_error`
-- 예시: (구현 후 기록)
+- 응답: 204. `config_error` 중단이면 `system_state['dart_halt']`를 지우고(워커가 다음 호출 때 인증키를 다시 확인) 감사 행 `dart_halt.clear {reason, dartStatus, setAt}`을 쓴다. 로그 `system.dart_halt_cleared {dartStatus}`. 활성 중단이 없으면 멱등으로 204이고 쓰기와 감사 행이 없다(로그 `system.clear_halt_noop`).
+- 에러(판정 순서): 401 `unauthorized` → 403 `forbidden` → 429 `rate_limited` → 409 `not_config_error`("인증키 설정 오류로 인한 중단만 해제할 수 있습니다. 한도 초과·점검 중단은 자동으로 풀립니다.", 행 불변).
+- 보안: 감사 `detail`과 로그에 `dartMessage`와 `keyFingerprint`를 넣지 않는다. `FOR UPDATE`와 조건부 `DELETE`로 동시 호출과 다른 종류의 중단을 보호한다. 외부 호출과 키 접근은 없다.
+- 예시: `curl -X POST -H 'X-Requested-With: fetch' $APP_BASE_URL/api/admin/system/clear-halt`(관리자 세션 쿠키 필요) → 204
 
 ## 페이지 라우트 (HTTP API가 아닌 서버 렌더링 페이지)
 
@@ -220,7 +222,7 @@
 
 - 인증: 없음(공개, ADR-012, P9). 관리자와 방문자에게 같은 내용.
 - 요청: 경로 `rceptNo`는 14자리 숫자. 쿼리 `cite`(인용 id, `^\d{1,18}$`)와 `file`(파일 이름 허용 목록 `^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`, `..` 불가)은 선택이며 잘못된 값은 오류 없이 무시한다.
-- 응답: HTML(RSC). `cite`가 유효하면 인용된 파일의 모든 문단과 하나의 `<mark id="quote">`, 없으면 첫 파일을 처음부터. 미수집이면 상태 문구와 DART 링크. 항상 "출처: 금융감독원 DART". 보안 헤더(CSP nonce, `frame-ancestors 'none'`, `Cache-Control: private, no-store`).
+- 응답: HTML(RSC). `cite`가 유효하면 인용된 파일의 문단(M6부터 최대 1500문단/250,000자의 인용 문단 주변 창, [ADR-050](DECISIONS.md))과 하나의 `<mark id="quote">`, 없으면 첫 파일을 처음부터. 미수집이면 상태 문구와 DART 링크. 항상 "출처: 금융감독원 DART". 보안 헤더(CSP nonce, `frame-ancestors 'none'`, `Cache-Control: private, no-store`).
 - 에러: 형식이 틀린 `rceptNo`나 저장되지 않은 공시는 404.
 - 예시: `/filings/20260313000741/source?cite=5`
 
@@ -238,6 +240,8 @@
 - M5 DTO 추가([ADR-046](DECISIONS.md)): `FilingDetailDTO.summary`는 `filing_summary` 행이 없으면 `null`(P3), 있으면 `SummaryDTO = {status, label, bullets: [{text, citations: CitationDTO[]}](ready일 때만, 아니면 []), provider, modelUsed, promptVersion, generatedAt(ready일 때만 ISO, 아니면 null), truncated: boolean, partial: boolean, sourceStatus: SourceStatus|null}`이며 `CitationDTO = {id, fileName, paraId, quote}`. `output_raw`의 원문 텍스트는 어떤 DTO에도 없다. `AlertDTO.summaryStatus`는 요약 행이 없으면 `null`, 있으면 `SummaryStatus`다(알림함 배지). 새 상수: `SUMMARY_PARTIAL_NOTICE`, `SUMMARY_TRUNCATED_NOTICE`, `SOURCE_ATTRIBUTION`, `SOURCE_STATUS_LABELS`, `SOURCE_NOT_FETCHED_LABEL`(기존 `SUMMARY_STATUS_LABELS`, `AI_SUMMARY_LABEL` 유지).
 대체됨 (2026-12-10, M5): ~~`getSource(rceptNo, citationId?) → {files:[{fileName, paragraphs}], highlight|null, status}`~~
 - `getSource(rceptNo, {file?, cite?}) → SourceDTO | null`(M5 구현, `src/server/queries/source.ts`). `rceptNo`는 14자리 숫자가 아니거나 공시가 없으면 `null`(페이지는 404). `SourceDTO = {rceptNo, corpName, reportNm, status: SourceStatus|null, files: [{fileName, seq, paragraphCount}], selectedFile: string|null, paragraphs: [{paraId, kind, text}], highlight: {fileName, paraId, charStart, charEnd, citationId}|null, dartViewerUrl}`. `status`가 `null`이면 `filing_document` 행이 없는 것이다. `cite`(숫자 ≤18자리)가 이 `rcept_no`의 `summary_bullet` 인용이면 그 파일이 선택되고, 문단이 있고 `0 ≤ charStart < charEnd ≤ text.length`일 때만 `highlight`가 채워진다. 다른 공시의 인용이나 잘못된 `cite`는 오류 없이 하이라이트 없음이다. `cite`가 없으면 `file`(허용 목록 정규식 + 존재해야 함), 그것도 없으면 `seq`가 첫 파일. `paragraphs`는 상태가 `fetched`일 때 선택된 파일의 것만(P7). 웹은 DB만 읽는다(DART/LLM 호출 0).
+- M6 상태 읽기 모델([ADR-047](DECISIONS.md), `src/server/queries/status.ts`): `getStatus({ includeAdminDetails }, db?)`와 `getBanners({ includeAdminDetails }, db?)`는 인자가 없으면 **방문자 형태**(안전한 기본값)다. 방문자에게는 쿼리 계층에서 `halt.dartMessage`, `companies[].lastErrorClass`/`lastDartStatus`/`lastErrorLabel`을 `null`로, `slack.recentIssues`를 `[]`로 비운다(쿼리도 실행하지 않음). 집계, 건강 배지, 중단 `reason`/`until`/`dartStatus`/`message`는 공개. 새 필드: `StatusDTO.adminDetails: boolean`, `StatusDTO.pipeline = {documents: Record<SourceStatus, number>, summaries: Record<SummaryStatus, number>, zipStoredBytes: number, zipStoredCount: number}`(모든 키 0으로 채움, ZIP은 `zip_bytes IS NOT NULL`만 `zip_size`로 합산), `CompanyStatusDTO.lastErrorLabel: string|null`(`pollErrorLabel`, 모르는 코드는 `기타 오류 (<code>)`). 새 상수: `BANNER_AUDIENCE`, `POLL_STALE_MESSAGE`, `POLL_STALE_NO_SUCCESS_DETAIL`, `DOCUMENT_PIPELINE_STATUS_LABELS`, `SUMMARY_PIPELINE_STATUS_LABELS`, `DOCUMENT_STATUS_KEYS`, `SUMMARY_STATUS_KEYS`, `ADMIN_DETAILS_HIDDEN_NOTICE`, `RUN_NOW_SUCCESS_MESSAGE`, `CLEAR_HALT_SUCCESS_MESSAGE`, `SOURCE_TRUNCATED_NOTICE`. 배너 `poll_stale`([ADR-048](DECISIONS.md))이 계산되고 `master_missing`/`workspace_unconfigured`/`slack_disabled`는 관리자에게만 반환된다. 위 M4의 "상태 페이지는 공개라서 이 섹션도 방문자에게 보인다" 중 `recentIssues`는 대체됨 (2026-12-10, ADR-047).
+- M6 뷰어 읽기 모델([ADR-050](DECISIONS.md)): `SourceDTO.paragraphWindow = {truncated: boolean, shown: number, total: number}`가 추가되었다(비파괴, 상태가 `fetched`가 아니면 `{false, 0, 0}`). `paragraphs`는 인용 문단(없으면 파일 시작)을 포함한 연속 창이며 최대 1500문단/250,000자다. 새 `getSourceTitle(rceptNo) → {reportNm} | null`(`generateMetadata`용, `filing` 한 행). `getAlerts`는 연결을 직접 얻으면 `REPEATABLE READ READ ONLY` 트랜잭션에서 4개 문장을 순차 실행해 목록, `total`, `latestAlertId`, `unreadCount`가 같은 스냅샷이다(출력 형태 불변).
 - `getWorkspace() → {companies: Member[], history: Member[], isConfigured, companyLimit}` (`isConfigured` = 활성 회사 ≥1, `companyLimit` = 11, 활성 회사는 `effective_from, id` 순). `Member` = `{memberId, corpCode, corpName, stockCode, corpCls, largeHoldingAlert, effectiveFrom, effectiveTo, backfillStatus, backfillCompletedAt}`. 계약 상수(`src/server/contracts.ts`): `WATCHLIST_LIMIT=11`, `FORMER_WATCH_LABEL='이전 관심 회사'`, `LARGE_HOLDING_ALERT_LABELS={on:'대량보유 알림 켜짐', off:'대량보유 알림 꺼짐'}`, 요청 타입 `LargeHoldingAlertRequest`. 삭제: `Role`, `FeedRole`, `ROLE_LABELS`, `FEED_ROLE_LABELS`, `PEER_LIMIT`.
 - `getStatus()` → 회사별 폴링 상태, 오늘 DART 호출 수, soft cap, halt, LLM 호출 수/상한/제공자, 마스터 마지막 동기화, 시장 구분 마지막 갱신(`marketLastSyncAt`)과 미확인 상장사 수(`marketUnknownListedCount`)와 오류 코드(`MARKET_SYNC_ERROR_CODES`), 회사별 `lastErrorClass`, Slack 활성 여부, 배너 목록. M4: `StatusDTO.slack = {enabled: boolean|null, reportedAt: string|null, counts: Record<DeliveryStatus, number>, recentIssues: [{alertId, rceptNo, corpName, reportNm, status: 'unknown'|'failed', lastError, lastErrorLabel, updatedAt}]}`(최대 10건, 최신순). `enabled`가 `null`이면 워커가 한 번도 보고하지 않은 것이다("워커 보고 없음"). `slackEnabled`는 `slack.enabled`와 같다. 상태 페이지는 공개라서 이 섹션도 방문자에게 보인다(수용, 프로젝트 현황의 이월 항목 참고)
 
@@ -253,3 +257,4 @@
 | 2026-12-03 | 하드닝 배치: 관리자 변경 요청 요청 제한 추가(순수 추가). `ApiErrorCode`에 `rate_limited`(429) 추가, `Retry-After` 헤더, 판정 순서 401 → 403 → 429, 연결 테스트 제공자별 버킷. 신규 env `ADMIN_MUTATION_RATE_LIMIT_PER_MIN`, `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR`. 로그인 예시를 `$HOME/login.json`(레포 밖)로 변경 |
 | 2026-12-05 | M4: 관리자 알림 라우트 3개 추가(`GET unread-count` 200 `{count}`, `POST {id}/read` 204, `POST read-all` 200 `{updated}`). 공개 `GET /api/alerts/unread-count` 계획 폐기(구현된 적 없음, ADR-041). 읽기 모델 변경: `AlertsQuery`에서 `former` 삭제, `AlertsPage`에 `latestAlertId`와 nullable `unreadCount`, `StatusDTO.slack` 추가, `getFilingDetail`/`getAlerts`에 `includeReadState`. 라우트 파일 14 → 17. 신규 `ApiErrorCode` 없음 |
 | 2026-12-10 | M5: 새 JSON 라우트 없음. 새 페이지 `GET /filings/{rceptNo}/source`(공개). 읽기 모델: `SummaryDTO`에 `truncated`, `partial`, `sourceStatus` 추가(비파괴, 추가 필드), `AlertDTO.summaryStatus`가 채워짐, `SourceDTO`가 계획 형태에서 위 형태로 확정(구현된 적 없어 비파괴), `getFilingDetail.summary`가 더 이상 항상 `null`이 아님, 새 상수 5개 |
+| 2026-12-10 | M6: `POST /api/admin/poll/run-now`(202/409/423)와 `POST /api/admin/system/clear-halt`(204/409) 구현(라우트 파일 17 → 19개, ADR-049). 읽기 모델: `getStatus`/`getBanners`가 `{includeAdminDetails}`를 받고 기본값은 방문자 형태(항목별 진단은 관리자 전용으로 **축소**, ADR-047), `StatusDTO.adminDetails`/`pipeline`와 `CompanyStatusDTO.lastErrorLabel` 추가, `poll_stale` 배너와 배너 공개 범위, `SourceDTO.paragraphWindow`와 `getSourceTitle`(ADR-050). 마이그레이션 `0006`은 인덱스만 바꾸므로 API에 영향이 없다 |

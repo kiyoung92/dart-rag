@@ -4,7 +4,7 @@
 // - 서버 렌더링에서 DB 만 읽는다 (외부 DART·LLM 호출 없음, M5-28). 방문자와 관리자가 같은 내용을 본다.
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { getSource, SOURCE_FILE_NAME_RE } from '@/server/queries/source';
+import { getSource, getSourceTitle, SOURCE_FILE_NAME_RE } from '@/server/queries/source';
 import { SourceViewer } from '@/components/SourceViewer';
 
 const RCEPT_NO_RE = /^[0-9]{14}$/;
@@ -34,10 +34,11 @@ function parseFile(value: string | null): string | null {
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { rceptNo } = await params;
   if (!RCEPT_NO_RE.test(rceptNo)) return { title: '공시를 찾을 수 없습니다' };
-  // 제목만 필요하다. 조회 오류는 본문 렌더링에서 오류 화면으로 처리하므로 여기서는 기본 제목만 쓴다
-  const source = await getSource(rceptNo).catch(() => undefined);
-  if (source === undefined) return { title: '원문' };
-  return { title: source ? `원문 — ${source.reportNm}` : '공시를 찾을 수 없습니다' };
+  // 제목만 필요하므로 보고서명 한 행만 읽는다 (문단 조회는 본문 렌더링에서 한 번만).
+  // 조회 오류는 본문 렌더링에서 오류 화면으로 처리하므로 여기서는 기본 제목만 쓴다
+  const title = await getSourceTitle(rceptNo).catch(() => undefined);
+  if (title === undefined) return { title: '원문' };
+  return { title: title ? `원문 — ${title.reportNm}` : '공시를 찾을 수 없습니다' };
 }
 
 export default async function FilingSourcePage({

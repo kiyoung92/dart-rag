@@ -88,6 +88,50 @@ describe('핸들러 등록', () => {
       'poll.run',
     ]);
   });
+
+  // M6 (코드 F2): 요약 설정이 있는데 llm 이 없으면 훅만 연결되고 핸들러가 없는 조용한 오설정이 된다
+  it('M6-18: summary 설정이 있는데 llm 의존성이 없으면 createHandlers 가 던진다 (기동 시 실패)', () => {
+    const summary = {
+      envProvider: 'mock',
+      dailyCap: 50,
+      maxInputChars: 30_000,
+      maxOutputTokens: 2000,
+      timeoutMs: 300_000,
+      ollamaNumCtx: 32_768,
+      anthropicEffort: 'medium',
+      anthropicServerFallbacks: false,
+    } as const;
+    expect(() => createHandlers({ db, client, summary })).toThrow(
+      'createHandlers: summary 설정에는 llm 의존성이 필요합니다',
+    );
+  });
+
+  it('M6-18: summary 와 llm 이 모두 있으면 summary.generate 가 llm 레인에 등록된다', () => {
+    const { deps } = makeLlmDeps();
+    const handlers = createHandlers({
+      db,
+      client,
+      llm: deps,
+      summary: {
+        envProvider: 'mock',
+        dailyCap: 50,
+        maxInputChars: 30_000,
+        maxOutputTokens: 2000,
+        timeoutMs: 300_000,
+        ollamaNumCtx: 32_768,
+        anthropicEffort: 'medium',
+        anthropicServerFallbacks: false,
+      },
+    });
+    expect(Object.keys(handlers)).toContain('summary.generate');
+    expect(queuesForLane('llm', handlers)).toContain('summary.generate');
+  });
+
+  it('M6-18: summary 없이 llm 만 있으면 summary.generate 는 등록되지 않는다 (예외 없음)', () => {
+    const { deps } = makeLlmDeps();
+    const handlers = createHandlers({ db, client, llm: deps });
+    expect(Object.keys(handlers)).not.toContain('summary.generate');
+  });
 });
 
 describe('llm.models_refresh 작업 실행', () => {

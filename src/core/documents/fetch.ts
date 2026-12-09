@@ -16,7 +16,8 @@
 //      마지막 시도면 not_found(fetch_failed) / no_source
 //    - 작업 취소(리스 상실·종료) → 아무것도 쓰지 않고 고정 메시지 오류를 던진다
 // 4) 안전 해제 → 추출. 실패하면 ZIP 바이트는 보관하고(다음 추출기 버전이 다시 추출할 수 있게) extract_failed / no_source
-// 5) 성공: 한 트랜잭션에서 기존 파일 행 삭제(문단은 연쇄 삭제) → 파일·문단(500행씩) 삽입 → fetched →
+// 5) 성공: 한 트랜잭션에서 문서 행 FOR UPDATE 후 상태 재확인(pending/deferred_cap 이 아니면 쓰지 않고
+//    document.persist_skipped 로그, M6) → 기존 파일 행 삭제(문단은 연쇄 삭제) → 파일·문단(500행씩) 삽입 → fetched →
 //    요약 queued → summary.generate 등록 (dedupe summary:{rceptNo})
 // 로그에는 본문·URL 을 남기지 않는다.
 
@@ -267,15 +268,36 @@ async function handleDownloadError(
   throw err;
 }
 
-/** 추출 결과를 한 트랜잭션에 저장하고 요약 작업을 등록한다. 반환: 요약 작업 등록 여부 */
+/** 저장 결과. persisted=false 면 다른 실행이 먼저 끝냈거나 정리되어 아무것도 쓰지 않았다 */
+interface PersistResult {
+  persisted: boolean;
+  summaryEnqueued: boolean;
+  /** persisted=false 일 때 잠근 시점의 문서 상태 */
+  skippedStatus?: string | null;
+}
+
+/**
+ * 추출 결과를 한 트랜잭션에 저장하고 요약 작업을 등록한다.
+ * 문서 행을 FOR UPDATE 로 잠근 뒤 상태가 pending/deferred_cap 이 아니면 아무것도 쓰지 않고
+ * persisted=false 를 돌려준다 (호출자는 이 경로를 처리해야 한다).
+ */
 async function persistExtraction(
   ctx: DocumentFetchContext,
   rceptNo: string,
   zip: Uint8Array,
   files: ReturnType<typeof extractDocument>,
-): Promise<boolean> {
+): Promise<PersistResult> {
   const now = ctx.clock.now();
   return ctx.db.transaction(async (tx) => {
+    // M6 (DB 2): 문서 행을 먼저 잠그고 상태를 다시 확인한다. 같은 공시를 동시에 수집하거나
+    // 다운로드 중에 sweep 이 포기(not_found)한 경우 덮어쓰지 않는다. 잠금 순서: filing_document → filing_summary
+    const lock = await tx.execute(sql`
+      SELECT status FROM filing_document WHERE rcept_no = ${rceptNo} FOR UPDATE
+    `);
+    const current = (lock.rows[0] as { status?: string | null } | undefined)?.status ?? null;
+    if (current !== 'pending' && current !== 'deferred_cap') {
+      return { persisted: false, summaryEnqueued: false, skippedStatus: current };
+    }
     // 재실행에도 같은 결과가 되도록 기존 행을 지운다 (문단은 연쇄 삭제)
     await tx.execute(sql`DELETE FROM document_file WHERE rcept_no = ${rceptNo}`);
     if (files.length > 0) {
@@ -318,9 +340,9 @@ async function persistExtraction(
       WHERE rcept_no = ${rceptNo} AND status IN ${WAITING}
       RETURNING id
     `);
-    if (queued.rows.length === 0) return false;
+    if (queued.rows.length === 0) return { persisted: true, summaryEnqueued: false };
     await enqueueJob(tx, 'summary.generate', { rceptNo }, { now });
-    return true;
+    return { persisted: true, summaryEnqueued: true };
   });
 }
 
@@ -386,7 +408,12 @@ export async function runDocumentFetch(
   }
   if (ctx.signal?.aborted) throw abortedError();
 
-  const enqueued = await persistExtraction(ctx, rceptNo, zip, files);
+  const persisted = await persistExtraction(ctx, rceptNo, zip, files);
+  if (!persisted.persisted) {
+    logger.info('document.persist_skipped', { rceptNo, status: persisted.skippedStatus ?? null });
+    return;
+  }
+  const enqueued = persisted.summaryEnqueued;
   logger.info('document.fetched', {
     rceptNo,
     files: files.length,
