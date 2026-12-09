@@ -1,10 +1,10 @@
 # Phase 1 공시 모니터링 및 알림
 
-최종 수정: 2026-12-03
+최종 수정: 2026-12-05
 
 ## 개요
 
-상태: 진행 중 (M0, M1, M2 완료. M3 구현·검증 완료, `8cd77c5`. 관심 회사 전환 구현·검증 완료 2026-12-03, `e80468a`. 다음 M4)
+상태: 진행 중 (M0, M1, M2 완료. M3 구현·검증 완료, `8cd77c5`. 관심 회사 전환 구현·검증 완료 2026-12-03, `e80468a`. 하드닝 배치 `38bdae0`. M4 구현·검증·리뷰 완료 2026-12-05, 커밋 예정. 다음 M5)
 
 OpenDART 공시를 관심 회사 최대 11곳에 대해(2026-12-03 이전: 우리 회사 1곳 + 경쟁사 최대 10곳, 대체됨, [ADR-033](../DECISIONS.md)) 주기적으로 폴링해 분류하고, 알림 카테고리 공시는 앱 내 알림과 (선택) Slack으로 알리며, 출처 인용이 검증된 LLM 요약을 비동기로 제공한다. 사용자는 상장사 회사 집합을 추적하려는 누구나다(이전: 한국 상장사 IR 팀 페르소나, 대체됨, ADR-033). 사용자 승인일: 2026-12-01.
 
@@ -452,6 +452,100 @@ LLM 설정 UI([ADR-027](../DECISIONS.md), 최종 설계와 후속 결정은 [ADR
 - 개발 DB(`dart_api`)에는 0005가 아직 적용되지 않았다. 새 코드 실행 전 `pg_dump`($HOME) 후 `pnpm db:migrate`가 필요하다(운영자 작업).
 - 이월 해소: 관리자 변경 요청 제한 없음, 설정 변경 감사 이력 없음, 연결 테스트 요청 제한 없음, 수동 롤백 SQL 미검증, 피드 폼 `autoComplete`, `APP_ENCRYPTION_KEY` 없음 UI의 자동 E2E 부재(H7). 공유 `expectResultDialog`/`expectFocusSettled` 포커스 안정화는 기본 적용했으나 `llm-settings.spec.ts`는 아직 로컬 `expectDialog`를 쓴다(잔여).
 
+## M4 알림함, Slack, 공시 상세, 읽음 처리 (2026-12-05)
+
+상태: 완료 (구현·검증·리뷰 완료, 커밋 예정). 관련 결정: [ADR-040](../DECISIONS.md)(Slack 전송), [ADR-041](../DECISIONS.md)(읽음 상태). 사용자 결정 D1–D8(2026-12-04). 마이그레이션과 새 의존성은 없다.
+
+### 요구사항
+
+사용자 결정(2026-12-04):
+
+| ID | 결정 |
+| -- | ---- |
+| D1 | Slack 메시지: 회사명, 카테고리 라벨, 보고서명, 접수일, 정정 표시, DART 링크, `APP_BASE_URL` 기반 앱 공시 상세 링크 |
+| D2 | 인박스에 들어가는 **모든** 알림을 묶음/요약 없이 한 건씩 전송(다운타임 뒤 폭주 포함), Slack 한도는 페이싱/백오프로 준수 |
+| D3 | 읽음 상태는 단일 전역이며 관리자에게만 보인다. 관리자가 공시 상세를 열거나 "읽음"/"모두 읽음" 버튼을 누르면 읽음 처리. 방문자는 읽음 상태를 보지 못한다 |
+| D4 | 헤더 읽지 않음 배지는 60초 자동 갱신(개수 엔드포인트 필요). 읽음이 관리자 전용이므로 엔드포인트와 배지도 관리자 전용 |
+| D5 | `/filings/[rceptNo]`는 저장된 모든 공시에서 동작(알림 대상이 아니어도): 회사, 카테고리, 제목, 접수일, 제출인, 정정 원공시 링크, DART 링크, 알림 상태(관리자는 읽음 상태 포함) |
+| D6 | 요약 섹션은 M5까지 숨김 |
+| D7 | 알림함 기본: 전체 알림 최신순 50건씩, 이전 관심 회사 알림 포함, 관리자 전용 "안 읽음만" 필터 |
+| D8 | Slack 결과를 알 수 없으면(무응답 등) 절대 다시 보내지 않고 상태 페이지에 표시. M4 배포 전에 만들어진 알림은 Slack으로 보내지 않는다 |
+
+인수 기준(M4-1 ~ M4-20, 모두 충족):
+
+| ID | 내용 |
+| -- | ---- |
+| M4-1 | `poll.run`이 만든 새 알림은 같은 트랜잭션에서 `notification_delivery(slack, pending)` 1행과 `notify.slack` 작업 1개(dedupe `notify.slack:{id}`, `max_attempts = SLACK_MAX_RETRIES + 2`)를 만든다. 훅 오류는 공시+알림을 롤백. 웹훅이 없으면 `skipped`/`webhook_unset` 행만, 작업 없음. 백필은 둘 다 만들지 않는다 |
+| M4-2 | 행이 없는 알림(M4 이전)은 행, 작업, POST가 생기지 않고 핸들러는 no-op |
+| M4-3 | 2xx → `sent`, `sent_at`, `attempts=1`, POST 정확히 1회. 재실행/재enqueue해도 두 번째 POST 없음 |
+| M4-4 | 5xx/429/요청 전 연결 오류는 백오프로 재시도(429는 `Retry-After`, 상한 10분), 총 POST ≤ `1 + SLACK_MAX_RETRIES`, 소진 시 `failed`/`retries_exhausted`. 400/403/404/410은 1회 후 `failed`. `SLACK_MAX_RETRIES=0`이면 POST 1회 |
+| M4-5 | 요청 후 타임아웃, `ECONNRESET`, 전송 중 중단, 알 수 없는 오류는 `unknown`이며 추가 POST 0. `sending` 재진입은 `unknown`/`lease_expired`. 스윕은 15분 넘은 멈춘 행을 정리하고 활성 작업이 있는 행은 두며 DART halt 중에도 실행 |
+| M4-6 | 메시지에 회사명, 카테고리 라벨, 보고서명, 접수일, 정정 표시, DART 링크, 앱 상세 링크. `& < >` 이스케이프, 역할/요약 없음, `unfurl_*` false, `<script>` 이름은 이스케이프된 문자열 |
+| M4-7 | 웹훅 URL이 로그, `jobs.last_error`, `notification_delivery.last_error`, `system_state`에 없다. `last_error`는 고정 코드 정규식. 웹 코드는 `core/notifications`를 임포트하거나 `SLACK_WEBHOOK_URL`을 참조하지 않는다(ESLint + 정적 테스트) |
+| M4-8 | 한 워커의 연속 POST는 가짜 시계 기준 1100ms 이상 간격(동시 side 슬롯 포함) |
+| M4-9 | Slack 실패가 `alert` 행을 바꾸거나 지우지 않는다. 알림은 전송 상태와 무관하게 알림함에 나온다 |
+| M4-10 | 알림함은 `created_at DESC, id DESC` 50건씩, 이전 관심 회사 배지 포함, 회사/카테고리/제목/접수일(KST)/정정 배지/대량보유 제출인/DART 링크/상세 링크, 빈 상태(AC9', AC11') |
+| M4-11 | 방문자에게 읽음 상태(텍스트, 버튼, 필터, 배지, HTML의 `readAt`)가 없고 `/?unread=1`은 `/`로 리다이렉트 |
+| M4-12 | 관리자: "안 읽음" 표시, "안 읽음만" 필터(`?unread=1`), 항목별 "읽음", "모두 읽음"(`id ≤ latestAlertId`, 건수 ResultDialog), 새로고침 후 유지 |
+| M4-13 | 공시 상세는 알림 있음/없음 모두 동작하고 정정 원공시 링크, 알림 상태, (관리자) 읽음 상태를 보이며 요약 섹션이 없다. 형식 오류/없는 번호는 404 |
+| M4-14 | 관리자가 읽지 않은 알림의 상세를 열면 읽음 POST 정확히 1회. 이미 읽음이면 0회. 방문자는 0회이고 DB 불변 |
+| M4-15 | 헤더 배지(관리자 전용)는 개수를 텍스트 + `aria-label`로 보이고 60초 안에 갱신되며 읽음 동작 직후 갱신. 0이거나 방문자면 숨김 |
+| M4-16 | 관리자 API 3개: GET 개수(200/401, GET은 `admin.mutation` 불포함), POST 읽음(204 멱등/404/400), POST 모두 읽음(200 `{updated}`), 401 → 403 → 429 순서 |
+| M4-17 | 상태 페이지가 Slack 사용/미사용/"워커 보고 없음", 상태별 건수, 최근 결과 불명/실패 항목(라벨, 상세 링크)을 보여준다 |
+| M4-18 | 375/1280px에서 가로 스크롤 없음, 키보드 조작, 텍스트 배지, XSS 픽스처 리터럴(AC28, AC29, AC31) |
+| M4-19 | 피드의 각 항목이 상세 페이지로 링크 |
+| M4-20 | 회귀 없음, `db:generate` 변경 없음 |
+
+기존 AC 상태(2026-12-05): AC8(알림 생성 + 이제 Slack 아웃박스), AC9'/AC11'(알림함), AC28/AC29/AC31(알림함, 상세, 상태 페이지 범위), AC33은 충족이다. **AC26은 수정됨**: 읽지 않은 알림 수와 읽음 처리는 관리자에게만 보이며 개수는 이전 관심 회사 알림을 포함한 전체다([ADR-041](../DECISIONS.md)). **AC33 해석**: "≤ 3회 재시도"는 총 POST ≤ `1 + SLACK_MAX_RETRIES`(기본 4)로 구현했고 429도 예산에 포함한다. `failed`는 종결 상태이며 재시도 가능한 실패는 `pending`으로 돌아간다([ADR-040](../DECISIONS.md)).
+
+### 구현 계획
+
+플래그: `Security review: required`(사용자 상시 규칙, 새 외부 연동과 관리자 라우트), `DB review: required`(새 쿼리, `FOR UPDATE` 상태 기계, 아웃박스 쓰기), `QA: required`. 소유권: backend-developer(계약, 워커, 쿼리, 라우트), frontend-developer(페이지/컴포넌트), test-engineer(테스트), documentation-manager(문서). 순서: 계약 → 워커 → 웹 쿼리/라우트 → 프런트엔드 → 테스트 → QA → 리뷰 → 문서. 사용자 승인이 필요한 사항(마이그레이션, 새 의존성, 파괴적 API 변경)은 없었다. 플래너 기본값(그대로 채택): 읽지 않음 개수는 전체, 429는 예산 포함, 영구 4xx는 재시도 안 함, Slack 비활성은 상태 페이지에만 표시, 개별 "읽음"은 성공 다이얼로그 없음.
+
+### 구현 내역
+
+- 계약/공유: `src/server/contracts.ts`(`AlertsQuery`에서 `former` 삭제, `AlertsPage`의 `unreadCount`/`latestAlertId`, `MarkAllRead*`, `DeliveryStatus`와 한국어 라벨, `SLACK_ERROR_LABELS`/`slackErrorLabel`, `SlackStatusDTO`, `StatusDTO.slack`), `src/lib/dart-viewer.ts`(워커와 웹이 공유하는 순수 `dartViewerUrl`, `feed.ts`가 재수출), `src/db/schema/ops.ts`(`SYSTEM_STATE_KEYS.slackNotify`, `parseSlackNotifyStateValue`).
+- 워커: `src/core/notifications/{types,pacer,slack-format,slack-sender,slack-delivery,outbox,state}.ts`(신규), `src/core/ingestion/persist.ts`(`CreatedAlert.createdAt`), `src/worker/handlers.ts`(`notify.slack` 항상 등록, 훅을 `poll.run`에만 연결), `src/worker/main.ts`(Slack 의존성 구성, 부팅 시 `slack_notify` 보고, `worker.started {slackEnabled}`), `src/worker/scheduler.ts`(tick의 정리 스윕), `eslint.config.mjs`(웹 코드의 `core/notifications` 금지, `src/proxy.ts` 전용 `./` 규칙).
+- 웹 쿼리/라우트: `src/server/queries/{alerts,filing}.ts`(신규), `src/server/alerts.ts`(읽음 변경, UI 임포트 불가), `src/server/queries/{feed,status}.ts`(공유 행 매퍼, `readSlackStatus`), `src/server/http.ts`(`alertIdParamSchema`, `markAllReadBodySchema`, `parseOptionalJsonBody`), `src/app/api/admin/alerts/{unread-count,[id]/read,read-all}/route.ts`. 상세는 [API 명세](../API.md).
+- 프런트엔드: `src/lib/alerts-query.ts`, `src/app/page.tsx`(알림함, `ComingSoon` 삭제), `src/app/filings/[rceptNo]/page.tsx`, `src/components/{AlertList,FilingDetail,MarkReadButton,MarkAllReadButton,MarkReadOnView,UnreadBadge,SlackDeliveryStatus,read-state-events}`, `layout.tsx`/`AppHeader`/`NavLinks`(관리자 배지), `src/app/status/page.tsx`, `FeedList`(상세 링크).
+- 테스트: [테스트 전략](../TESTING.md)의 "M4" 표.
+- 계획 대비 편차(경미): (1) 재시도 소진 시 `last_error`를 `retries_exhausted`로 덮어씀(마지막 코드는 경고 로그에만), (2) 이미 끝난 알림을 재처리하는 no-op 실행은 페이서 슬롯을 쓰지 않도록 비잠금 조회를 먼저 수행, (3) 잠금 후 중단 신호가 이미 켜진 경우 행을 `pending`(`attempts-1`)으로 되돌리고 일반 오류로 작업을 재시도(요청이 나가지 않았으므로 최대 1회 유지), (4) `deps.slack`이 없으면 비활성 기본값으로 `notify.slack`을 등록, (5) 읽음 변경 함수는 `queries/`가 아니라 `src/server/alerts.ts`, (6) 알 수 없는 오류는 `network:UNKNOWN`으로 기록.
+- 수정 사이클에서 추가: `src/proxy.ts` 전용 ESLint 블록(`./core/*`, `./worker*` 금지), `slack-sender.ts`의 본문 취소를 기다리지 않음(2xx 및 비 2xx), `MarkReadButton`의 `focusTargetIds` 후보 목록과 `AlertList`의 `removeReadItems`/`fallbackFocusId`.
+- 마이그레이션: 없음.
+
+### 검증 이력
+
+#### 1회차 (구현 후)
+
+- 백엔드 단독 점검에서 기대된 실패 4건(라우트 파일 수 14 → 17, 핸들러 레지스트리 모양 3건: side 레인에 `notify.slack` 포함)은 test-engineer가 기대값을 갱신했다(단언 약화 없음).
+- test-engineer(첫 보고): 단위 974, 통합 1336, E2E 378 통과, `Sufficient automated evidence`. 발견: F1(낮음) `src/proxy.ts`에서 `./core/...`, `./worker` 상대 임포트가 린트에 걸리지 않음, F2(정보) `parseRetryAfterMs('-5')`가 0(무해), F3(낮음) 2xx에서 `await res.body?.cancel()`이 끝나지 않을 수 있음(테스트용 `Response.clone()` tee에서 확인).
+- 브라우저 QA 1회전: `FAIL`(LOW 결함 D1 1건). "안 읽음만" 보기에서 개별 "읽음"을 누르면 사라질 항목에 포커스를 두려다 `document.activeElement`가 `BODY`가 됨. 나머지 시나리오(방문자/관리자 알림함, 상세, 정정 원공시 링크, 404, 자동 읽음, prefetch는 읽음 처리 안 함, 401 오류 경로, 배지 60초 폴링, 상태 페이지 Slack 섹션, XSS, 오버플로)는 통과.
+
+#### 2회차 (수정 후 재검증)
+
+- 수정: F1 → ESLint `src/proxy.ts` 블록, F3 → 본문 취소 fire-and-forget(`readCappedBody`의 `finally`도 동일), D1 → 포커스 후보 목록(다음 항목 → 이전 항목 → `#alerts-list-heading`). F2는 수용.
+- test-engineer(최종): 단위 989(+15: 린트 12, 송신기 3), 통합 1336, E2E 380(+2: D1 회귀, 데스크톱/모바일) 통과, `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `db:generate` 변경 없음. 판정 `Sufficient automated evidence`.
+- 브라우저 QA 재확인: 첫 시도는 `BLOCKED`(관리자 로그인 자격증명을 읽는 것이 샌드박스에서 거부됨, 우회하지 않고 보고), 재실행 `PASS`(R1–R11: D1 4가지 경우 모두 통과, 전체 보기/모두 읽음/자동 읽음 회귀 없음, 방문자 비노출, 상태 페이지, 오버플로 없음, 콘솔 오류 0). 권고 `Ready for acceptance`.
+- code-reviewer: `No blocking findings`(M4-1 ~ M4-20 모두 충족). 보안 에스컬레이션 질문 2건(공개 상태 페이지의 Slack 정보 노출 의도, 사용자 지정 웹훅 URL 마스킹)은 security-reviewer가 평가했다.
+- security-reviewer: `No security blockers`(발견 없음). 잔여 위험: 공개 `/status`가 Slack 사용 여부, 상태별 건수, 최근 실패 최대 10건의 고정 코드 라벨을 방문자에게 보임(비밀/URL 없음, D8과 일치, 수용), 일반 텍스트 `@here`는 이스케이프하지 않음(`link_names` 미설정이라 멘션되지 않음), 서식 문자와 bidi 제어문자는 이스케이프하지 않음(외관상), 다중 워커에서 페이서는 프로세스별, 사용자 지정 웹훅 호스트는 등록된 비밀 값 마스킹에 의존.
+- db-reviewer: `No DB blockers`. LOW 2건(아래 후속 작업). 아웃박스 원자성, 최대 1회 직렬화, 락 범위, 스윕과 활성 작업 배제, 읽음 갱신 멱등성을 확인했다. 실제 DB 스키마와 문서가 일치하고 마이그레이션은 없다.
+- 수정 사이클 1회(한도 5회 중), debugger 호출 없음, 같은 실패의 연속 재발 없음.
+
+### 커밋
+
+커밋 예정 (해시는 커밋 후 기록).
+
+### 후속 작업
+
+- DB 리뷰 LOW 1: `getAlerts`가 목록, `count(*)`, `max(id)`(`latestAlertId`), 읽지 않음 개수를 같은 스냅샷 없이 따로 실행한다. 밀리초 창에서 새 알림이 끼면 "모두 읽음"이 보지 않은 알림을 읽음 처리할 수 있다(알림은 사라지지 않고 읽음 표시만 됨). 수정안: 같은 문장에서 `max(id)`를 가져오거나 `REPEATABLE READ READ ONLY` 트랜잭션. 선택.
+- DB 리뷰 LOW 2: `notification_delivery`에 PK와 `(alert_id, channel)` 유니크뿐이다. 행이 많이 늘면 M6에서 `(updated_at) WHERE status IN ('pending','sending')` 부분 인덱스(+ 상태 목록용 인덱스)를 검토한다. 현재 규모에서는 무시할 수준.
+- 재시도 소진 시 `last_error`가 `retries_exhausted`로 덮어써져 429 폭주, 5xx, DNS 실패를 상태 페이지에서 구분할 수 없다(마지막 코드는 경고 로그에만).
+- 공개 상태 페이지의 방문자 노출 `lastError` 고정 코드와 Slack 사용 여부. 원하지 않으면 `recentIssues`를 관리자에게만 보이게 한다.
+- 자동화되지 않은 부분: 배지의 `visibilitychange` 중지/복귀 갱신, `MarkReadOnView`의 Strict Mode 이중 effect, 다중 워커 페이싱, 실제 워커 부팅(`main.ts`) + 로컬 가짜 HTTPS Slack 엔드포인트 통합(가짜 fetch만 사용해 검증, 실제 Slack 호출은 수행하지 않음).
+- LS1 E2E 불안정은 계속 관찰 중이다(M4 전체 E2E 2회에서는 재현되지 않음).
+- 운영 참고: `APP_BASE_URL` 기본값이 `http://localhost:3000`이라 Slack 상세 링크는 로컬에서만 열린다. 롤백은 코드 되돌리기뿐이다(마이그레이션 없음).
+- 다음: M5(문서 수집/추출, LLM 요약, 인용 원문 뷰어). 요약은 `composeAlertHooks`로 아웃박스 훅에 추가한다.
+
 ## 커밋
 
 M0: `9d828f0` (문서 `ab2acd6`).
@@ -466,13 +560,15 @@ M3: `8cd77c5`.
 
 하드닝 배치(2026-12-03): `38bdae0`.
 
+M4(2026-12-05): 커밋 예정.
+
 ## 후속 작업
 
 M2 이월(상세는 [프로젝트 현황](../PROJECT_STATUS.md)): 시장 배치 커서가 halt/5회 연속 실패 중단 시에도 전진, `market_sync` 상태를 Phase A 직후와 양보 체크포인트에 저장, 피드 폼 `autoComplete="off"`, 미해소 상장사 부분 인덱스, `jobs (dedupe_key,id)` 종료 상태 부분 인덱스(M5 무렵), 피드 건수 LATERAL `EXPLAIN`, 공개 페이지 요청 제한(노출 전), axe E2E(M6).
 
 M3 이월(수용된 LOW, 상세는 [프로젝트 현황](../PROJECT_STATUS.md)): 감사 로그 `from` 경쟁(단일 관리자), 연결 테스트 요청 제한은 dedupe뿐, AES와 `keyId` HMAC이 같은 키(이후 HKDF), side 레인 claim `maxLease` 10분 창, 문자열 연결 동적 import는 린트가 못 잡음(`core/llm`은 런타임 가드가 보완), 웹에 의도적으로 넣은 복호화 코드는 공유 키라 항상 동작(공개 배포 전 X25519 + 프로세스별 env/DB 역할 재검토, ADR-032), E2E 공유 `expectResultDialog` 포커스 안정화 경쟁 헬퍼, S5 스파이크(LS13) 미실행, `APP_ENCRYPTION_KEY` 없음 UI는 QA로만 검증.
 
-다음: M4 알림 자격/알림함/Slack. S5 실행(로컬 Ollama `qwen3:8b`, `llama3.1:8b`, `exaone3.5:7.8b`, `qwen2.5:7b`, 임베딩 `bge-m3` 사용 가능).
+대체됨 (2026-12-05, 위 "M4" 절): ~~다음: M4 알림 자격/알림함/Slack.~~ 현재 다음은 M5. S5 실행(로컬 Ollama `qwen3:8b`, `llama3.1:8b`, `exaone3.5:7.8b`, `qwen2.5:7b`, 임베딩 `bge-m3` 사용 가능).
 
 M1 이월이던 항목 중 M2에서 해결된 것: 백필 핸들러, `corp_cls` 업서트, 빈 `stock_code` NULL, 피드 LEFT JOIN, `clearExpiredDartHalt` 연결, 반개구간 쿼리, 콤보박스 마우스 클릭 E2E, 러너 `loop_error`/워커 SIGTERM 테스트.
 

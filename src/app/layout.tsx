@@ -2,11 +2,13 @@
 // - CSP nonce: proxy.ts 가 요청마다 nonce 를 만들고, Next 가 요청 CSP 헤더에서 읽어
 //   프레임워크 스크립트에 자동으로 붙인다. 이를 위해 모든 페이지는 동적 렌더링한다 (connection()).
 // - 이 레이아웃이 실패하면 전체 화면이 깨지므로, 배너/세션 조회 실패는 방문자·배너 없음으로 처리한다.
+// - 읽지 않은 알림 수는 관리자에게만 조회해 헤더 배지에 넘긴다 (실패하면 null → 배지 숨김, 이후 폴링이 다시 센다).
 import type { Metadata, Viewport } from 'next';
 import { connection } from 'next/server';
 import type { ReactNode } from 'react';
 import { getSession } from '@/server/auth/session';
 import type { Banner } from '@/server/contracts';
+import { getUnreadCount } from '@/server/queries/alerts';
 import { getBanners } from '@/server/queries/status';
 import { AppHeader, APP_NAME } from '@/components/AppHeader';
 import { Banners } from '@/components/Banners';
@@ -26,22 +28,31 @@ export const viewport: Viewport = {
 
 async function loadShellData(): Promise<{
   isAdmin: boolean;
+  unreadCount: number | null;
   banners: Banner[];
   bannerError: boolean;
 }> {
   const session = await getSession().catch(() => ({ isAdmin: false }));
+  const unreadCountPromise: Promise<number | null> = session.isAdmin
+    ? getUnreadCount().catch(() => null)
+    : Promise.resolve(null);
   try {
-    const banners = await getBanners();
-    return { isAdmin: session.isAdmin, banners, bannerError: false };
+    const [banners, unreadCount] = await Promise.all([getBanners(), unreadCountPromise]);
+    return { isAdmin: session.isAdmin, unreadCount, banners, bannerError: false };
   } catch {
-    return { isAdmin: session.isAdmin, banners: [], bannerError: true };
+    return {
+      isAdmin: session.isAdmin,
+      unreadCount: await unreadCountPromise,
+      banners: [],
+      bannerError: true,
+    };
   }
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   // 요청 시점 렌더링 (CSP nonce 적용 조건)
   await connection();
-  const { isAdmin, banners, bannerError } = await loadShellData();
+  const { isAdmin, unreadCount, banners, bannerError } = await loadShellData();
 
   return (
     <html lang="ko">
@@ -52,7 +63,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         >
           본문 바로가기
         </a>
-        <AppHeader isAdmin={isAdmin} />
+        <AppHeader isAdmin={isAdmin} unreadCount={unreadCount} />
         {bannerError ? (
           <div className="border-b border-slate-200 bg-white">
             <div className="mx-auto max-w-6xl px-4 py-3 sm:px-6">

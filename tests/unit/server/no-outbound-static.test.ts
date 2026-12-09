@@ -46,6 +46,35 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
     expect(offenders).toEqual([]);
   });
 
+  // M4: Slack 모듈(src/core/notifications)은 워커 전용이다. UI·공용 lib 까지 포함한 모든 웹 코드가 import 할 수 없다.
+  it('UI·lib 를 포함한 모든 웹 코드는 core/notifications 를 어떤 형태로도 import 하지 않는다 (정적·동적·상대 경로)', () => {
+    const pattern = /(['"`])[^'"`\n]*(?:core\/notifications|\.\.\/notifications)(?:\/[^'"`\n]*)?\1/;
+    const offenders = allWeb.filter((f) => pattern.test(stripComments(read(f)))).map(rel);
+    expect(offenders).toEqual([]);
+  });
+
+  it('M4 알림 라우트 3개가 수집 대상에 있다 (정적 검사가 새 라우트를 건너뛰지 않는다)', () => {
+    const routes = serverSide.filter((f) => f.endsWith('route.ts')).map(rel);
+    expect(routes).toEqual(
+      expect.arrayContaining([
+        'src/app/api/admin/alerts/unread-count/route.ts',
+        'src/app/api/admin/alerts/[id]/read/route.ts',
+        'src/app/api/admin/alerts/read-all/route.ts',
+      ]),
+    );
+  });
+
+  it('알림 읽음 변경(쓰기) 모듈 src/server/alerts.ts 는 UI(src/app 페이지·src/components)에서 import 하지 않는다', () => {
+    const uiFiles = [
+      ...listTs(path.join(ROOT, 'src/components')),
+      ...listTs(path.join(ROOT, 'src/app')).filter((f) => !f.includes(`${path.sep}api${path.sep}`)),
+    ];
+    const offenders = uiFiles
+      .filter((f) => /from\s+['"]@\/server\/alerts['"]/.test(stripComments(read(f))))
+      .map(rel);
+    expect(offenders).toEqual([]);
+  });
+
   it('src/app/api 와 src/server 는 fetch 를 호출하지 않는다', () => {
     const offenders = serverSide
       .filter((f) => /\bfetch\s*\(/.test(stripComments(read(f))))
@@ -65,7 +94,8 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
     // M2: POST /api/admin/master/market-sync 라우트가 추가되어 9 → 10
     // M3: /api/admin/llm/** 라우트 5개(settings, providers/[provider], api-key, test, models/refresh)가 추가되어 10 → 15
     // 관심 회사 전환: our-company / peers / peers/[corpCode] 3개 삭제, companies / companies/[corpCode] 2개 추가로 15 → 14
-    expect(routes.length).toBe(14);
+    // M4: /api/admin/alerts/** 라우트 3개(unread-count, [id]/read, read-all)가 추가되어 14 → 17
+    expect(routes.length).toBe(17);
     for (const f of routes) {
       const code = stripComments(read(f));
       expect(code, rel(f)).toContain('runRoute');

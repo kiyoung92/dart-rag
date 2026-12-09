@@ -1,6 +1,6 @@
 # 테스트 전략
 
-최종 수정: 2026-12-03
+최종 수정: 2026-12-05
 
 상태: M0 테스트 인프라 + M1 단위/통합/E2E 테스트 구현됨. 아래 검증 매트릭스의 M2 이후 테스트는 계획이며, 매트릭스의 파일명은 계획값으로 M1 실제 파일과 다를 수 있다(아래 M1 표 참고).
 
@@ -160,6 +160,30 @@ M2 결과(2026-12-02): 단위 489, 통합 737(2회 실행), E2E 142(2회 실행,
 
 하드닝 배치 결과(2026-12-03): 단위 827, 통합 1141(스킵 0), E2E 262(4회 중 3회 전체 통과 + 첫 회 1건 실패, 아래 "불안정 테스트"). `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `db:generate` 변경 없음.
 
+## 현재 테스트 파일 (M4, 2026-12-05)
+
+| 위치 | 내용 |
+| ---- | ---- |
+| `tests/unit/notifications/slack-format.test.ts` | 3줄 메시지 구성, `[정정]`, 상세 제목, 카테고리 라벨, `<!channel>`/`<@U1>`/`<url\|x>` 주입 이스케이프, 개행으로 구조 깨기 불가, URL 구분자 퍼센트 인코딩, 14자리 `rceptNo` 가드, 역할/요약 없음, `unfurl_*` false |
+| `tests/unit/notifications/slack-sender.test.ts` | `classifySlackResponse`/`classifySlackError` 분류 표(상태 코드, 요청 전 오류 코드 허용 목록, 알 수 없는 오류 → 모호), `parseRetryAfterMs`, 2xx/비 2xx 본문 취소가 끝나지 않거나 거부돼도 결과가 정확히 1회 나오는 테스트(F3) |
+| `tests/unit/notifications/pacer.test.ts` | 가짜 시계/슬립으로 1100ms 이상 간격, 동시 호출자 3명의 슬롯 비중첩, 중단 |
+| `tests/unit/lib/alerts-query.test.ts`, `tests/unit/db/slack-notify-state-parse.test.ts` | 알림함 URL 파싱/정규화(방문자 `unread` 제거), `slack_notify` 방어적 파서 |
+| `tests/unit/server/notifications-boundary-lint.test.ts` | ESLint API로 웹 코드의 `core/notifications` 임포트 금지 검증(`@/`, `../`, `src/proxy.ts`의 `./core/*`·`./worker*`, 동적 import, 양성 대조군, `./worker`가 하위 디렉터리에서는 오류가 아님) |
+| `tests/unit/server/no-outbound-static.test.ts`(수정) | 라우트 파일 14 → 17, 웹 코드/`lib`에서 `core/notifications` 임포트 금지, UI의 `@/server/alerts` 임포트 금지, 새 라우트가 스캔 대상에 포함 |
+| `tests/integration/notifications/outbox-hook.test.ts` | 새 알림 → 행 + 작업(같은 트랜잭션), 훅 오류 시 공시+알림 롤백 후 재처리, 재처리 4회에도 행/작업 1개, 웹훅 없음 → `skipped` + 작업 없음, 백필은 행 없음, M4 이전 알림은 tick/레인 실행 5회에도 행/작업/POST 0 |
+| `tests/integration/notifications/slack-delivery.test.ts` | 실제 `processNextJob` + 핸들러 + DB + 가짜 fetch/시계: 2xx `sent`(`attempts=1`, POST 1회), 5xx 백오프(30s → 60s → 120s)와 소진 시 `failed`/`retries_exhausted`(POST 4회), 429 `Retry-After`와 10분 상한, 영구 4xx, 302 미추종, `SLACK_MAX_RETRIES=0`, 타임아웃/`ECONNRESET`/중단/알 수 없는 오류 → `unknown`, `sending` 재진입, 펜싱, 정리 스윕, 페이싱, 비밀 비노출(URL이 로그/`jobs`/`notification_delivery`/`system_state`에 없음, `last_error` 고정 코드 정규식), 알림 행 불변(M4-9) |
+| `tests/integration/worker/scheduler-slack-sweep.test.ts` | DART halt 중에도 스윕이 돌고, 스윕이 실패해도 tick이 계속됨 |
+| `tests/integration/alerts/unread.test.ts` | `getAlerts`(정렬, 50건 페이지, 이전 관심 회사 포함, 방문자 `readAt`/`unreadCount` null과 `unreadOnly` 무시, `latestAlertId`), `getUnreadCount`, `markAlertRead` 멱등/최초 시각 유지, `markAllAlertsRead` `upToId` 경계 |
+| `tests/integration/alerts/routes.test.ts` | 3개 관리자 라우트(48개): 401 → 403 → 429 순서, GET 100회 후 `admin.mutation` 버킷 불변, 형식 오류 ID 12종과 2^53+1, 204/404/400/200, 빈 본문과 `{upToId}`, `no-store` |
+| `tests/integration/queries/{filing-detail,status-slack}.test.ts` | 공시 상세(알림 없는 공시, 정정 원공시 저장/미저장, 방문자 `readAt` null, 형식 오류 → null), 상태 `slack` 섹션(보고 없음/켜짐/꺼짐/손상, 6개 상태 건수, 최근 문제 최대 10건과 라벨, 배너 없음) |
+| `tests/integration/{workspace/backfill-handler,worker/llm-handlers}.test.ts`(수정) | 핸들러 레지스트리에 `notify.slack`이 항상 포함되어 side 레인이 `['notify.slack']`(기존 단언 약화 없음, 기대값 변경) |
+| `tests/e2e/alerts.spec.ts` | 방문자(읽음 UI/배지 없음, HTML과 RSC 페이로드에 읽음 시각 없음, `/?unread=1` 리다이렉트), 관리자(필터, 개별 읽음 POST 1회와 포커스, 모두 읽음 + 다이얼로그 + `upToId`, 새로고침 유지), 빈 상태/페이지네이션(120건), 헤더 배지 60초 폴링(`page.clock`, 401이면 폴링 중지), "안 읽음만"에서 읽음 후 포커스(다음 → 이전 → 제목, QA D1 회귀), XSS 리터럴, axe serious/critical 0 |
+| `tests/e2e/alert-detail.spec.ts` | 공시 상세(알림 있음/없음, 정정 원공시 링크, 요약 섹션 없음, 404 5종, XSS), 관리자 자동 읽음(POST 정확히 1회, 이미 읽음/알림 없음은 0회, 429는 조용히 무시), 방문자 POST 0회와 DB 불변 |
+| `tests/e2e/status.spec.ts`, `tests/e2e/feed.spec.ts`(수정) | 상태 페이지 Slack 섹션(시드된 전송 행), 피드 "상세" 링크(M4-19) |
+| `tests/support/slack.ts`, `tests/e2e/support/alerts-data.ts` | Slack 하네스(`createHandlers` + 시드 + `LAST_ERROR_CODE_RE`), E2E 알림/읽음/전송/보고 시드와 세션 만료 헬퍼 |
+
+M4 결과(2026-12-05, 최종 재검증): 단위 989(39개 파일), 통합 1336(58개 파일, 스킵 0), E2E 380(데스크톱 1280 + 모바일 375 + `no-encryption-key`, 0 실패, 재시도 0). `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `db:generate` 변경 없음. 계획 대비 편차(커버리지 동일): 라우트 테스트는 `integration/alerts/routes.test.ts`, 상태 테스트는 `integration/queries/status-slack.test.ts`, tick 스윕 테스트는 `integration/worker/scheduler-slack-sweep.test.ts`에 있다. 자동 테스트가 없는 부분: `UnreadBadge`의 `visibilitychange`(숨김 탭 중지/복귀 갱신, 컴포넌트 테스트 프레임워크 없음), `MarkReadOnView`의 Strict Mode 이중 effect(E2E는 프로덕션 빌드), 다중 워커 프로세스 페이싱, 실제 `main.ts` 워커 부팅 + 로컬 가짜 HTTPS Slack 엔드포인트 통합.
+
 ### 실행 방법
 
 1. `docker compose up -d` (Postgres `127.0.0.1:54339`)
@@ -195,6 +219,18 @@ M2 결과(2026-12-02): 단위 489, 통합 737(2회 실행), E2E 142(2회 실행,
 - 방문자: 목록과 알림 상태 텍스트는 보이고 버튼은 없다.
 - 홈/상태/피드/검색/`<meta name=description>`에 "우리 회사/경쟁사/자사" 문구 없음. 상태 배너 "관심 회사가 아직 없습니다. 설정 화면에서 관심 회사를 추가하세요."
 
+### M4 QA 시나리오 추가 (2026-12-05)
+
+시드는 테스트 DB(`dart_api_test`)만 쓴다. 워커는 띄우지 않고 Slack 호출도 없다.
+
+- 알림함(방문자): `/`에 최신순 50건, 이전 관심 회사 배지, 읽음 UI/배지 없음, `/?unread=1`은 `/`로 리다이렉트, 페이지 2는 나머지. 같은 화면을 관리자로 보면 "안 읽음" 텍스트 배지, "안 읽음만" 필터(`aria-current`), 항목별 "읽음", "모두 읽음"이 보인다.
+- 읽음 흐름(관리자, 키보드): 전체 보기에서 "읽음" 후 같은 항목의 "상세 보기"로 포커스, `?unread=1`에서 첫/중간/마지막 항목은 다음 → 이전 항목 링크, 마지막 하나는 `#alerts-list-heading`(BODY로 빠지지 않음), "모두 읽음"은 모달 다이얼로그에 건수, 닫으면 목록 제목으로 포커스. 목록을 연 뒤 SQL로 새 알림을 넣고 "모두 읽음"을 눌러도 그 알림은 읽지 않음으로 남는다.
+- 공시 상세: 알림 있음/없음("알림 대상 아님"), 정정 공시(원공시가 저장되어 있으면 내부 링크 + DART 링크, 없으면 "앱에 저장되지 않은 공시" + DART 링크), 존재하지 않는 번호/형식 오류는 404, 요약 섹션 없음. 관리자가 읽지 않은 알림의 상세를 열면 POST 정확히 1회와 배지 감소, 이미 읽음이면 POST 0회, 방문자는 POST 0회.
+- 배지: 다른 탭이나 SQL로 알림을 읽지 않음으로 바꾸고 새로고침 없이 약 60초 안에 배지가 나타난다. 세션을 DB에서 지우면 읽음 클릭이 ResultDialog "관리자 로그인이 필요합니다."로 끝난다.
+- 상태 페이지: 시드한 전송 행으로 "Slack 알림 사용 중", 상태별 건수, 최근 결과 불명/실패 항목의 한국어 사유와 상세 링크, 재전송하지 않는다는 안내. 웹훅 URL은 어떤 페이지 HTML에도 없다.
+- 레이아웃: 약 500px(Chrome 최소 너비)에서 `/`, `/?unread=1`, `/status`, 공시 상세에 가로 스크롤이 없다. 375px은 E2E 모바일 프로젝트가 검증한다.
+- 정리: 서버는 PID로 종료하고 시드 데이터를 되돌린다.
+
 ### 하드닝 배치 QA 시나리오 추가 (2026-12-03)
 
 - 요청 제한 429: 서버를 `ADMIN_MUTATION_RATE_LIMIT_PER_MIN=2`, `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR=1`로 띄우고 설정 화면에서 대량보유 알림 토글을 창 안에서 3번 변경 → 3번째가 ResultDialog "요청이 너무 많습니다. 잠시 후 다시 시도하세요."(제목 "대량보유 알림 설정", 태그 "오류"), 포커스가 "확인" 버튼으로 이동, Enter로 닫으면 포커스가 토글로 복귀, 토글 상태 불변, 창이 지난 뒤 다시 성공.
@@ -216,10 +252,12 @@ M2 결과(2026-12-02): 단위 489, 통합 737(2회 실행), E2E 142(2회 실행,
 ## 불안정 테스트
 
 - **`tests/e2e/llm-settings.spec.ts:171` LS1 (desktop)**: 하드닝 배치 E2E 첫 전체 실행에서 1회 실패했으나 이후 전체 3회(262/262)와 단독 25회 반복(`--workers=1`)에서 재현되지 않았다. 실패 단언 메시지를 캡처하지 못해 원인 불명(무거운 통합/빌드 직후의 느린 첫 서버 기동이 의심되나 미확인). 상태: **관찰 중**. 재발하면 `pnpm test:e2e 2>&1 | tee <file>`로 첫 단언 메시지와 trace를 확보한다. 참고: `--workers`를 올린 반복 실행은 공유 DB 경쟁으로 무효이므로 쓰지 않는다.
+- M4 새 테스트(7개 신규 통합 파일 3회 반복, 전체 E2E 2회 실행)에서는 불안정이 관찰되지 않았다. 타이머 의존 테스트는 실제 30ms `AbortSignal.timeout`(전송 타임아웃)과 Playwright 브라우저 시계(60초 폴링)를 쓴다.
 - 그 외 알려진 불안정 테스트 없음(M1·M2 통합/E2E 2회 이상 반복 실행 안정). M1 리뷰 2회전에서 테스트 격리 문제를 수정했다. M3: `llm-settings.spec.ts`의 하이드레이션 전 입력 경쟁은 `fillHydrated` 헬퍼로 해소했다. 잔여(수용): `tests/e2e/support/ui.ts`의 공유 `expectResultDialog`가 포커스 안정화 경쟁(focus-settle) 헬퍼를 공유한다.
 
 ## 브라우저 QA 이력과 한계
 
+- M4(2026-12-05): QA 1회전 `FAIL`(LOW 결함 D1 1건: "안 읽음만" 보기에서 개별 읽음 후 포커스가 `BODY`로 빠짐, 나머지 시나리오 통과) → 프런트엔드 수정(포커스 후보 목록) 후 재QA. 재QA의 첫 시도는 `BLOCKED`(관리자 로그인 자격증명을 읽는 것이 샌드박스에서 거부됨, 우회하지 않음), 재실행 `PASS`(R1–R11, 권고 `Ready for acceptance`). 한계: 재QA는 약 500px에서만 수행했고(데스크톱 1280은 1회전에서 확인) 배지 폴링, 401 오류 경로, 99+ 배지, `visibilitychange`, 50건 페이지네이션, XSS 픽스처는 1회전 결과이며 재실행하지 않았다(수정과 무관). 네트워크 추적은 첫 `read_network_requests` 호출부터 시작되어 개별/모두 읽음 POST는 DOM/포커스 상태로 확인했다. 실제 워커로 가짜 Slack 엔드포인트에 전송하는 시나리오는 수행하지 않았다.
 - 하드닝 배치(2026-12-03): QA `PASS`(한 번 `BLOCKED` 후 재실행). 시나리오 S1–S7: 429 다이얼로그와 키보드 동작, 창 이후 복구, CSRF 헤더 순서, 연결 테스트 제공자 버킷, 감사 행, 피드 필터 `autocomplete`, 개발 서버 loopback 바인딩, 회귀 스모크. 한계: Chrome 최소 창 너비 500px라 375px 미확인(500px에서 가로 스크롤 없음, 375px은 E2E), 피드 필터 편집은 `form_input`이라 Chrome 자체 폼 복원은 진짜로 검증하지 못했다. 관찰 O1(낮음): `APP_BASE_URL=http://localhost:3000`에서 `127.0.0.1:3000` 페이지로 변경 요청 시 403(기존 Origin 검사, 문서화된 설정과 일치).
 
 - 관심 회사 전환(2026-12-03): QA `PASS`(D1 포커스 수정과 토글 눌림 스타일 수정 후 재QA 포함). 한계: Chrome 창 최소 너비 500px로 실제 375px 브라우저 너비는 확인하지 못했고 375px은 E2E(모바일 프로젝트)가 검증한다.

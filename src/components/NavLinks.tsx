@@ -1,8 +1,10 @@
 'use client';
 
 // 주 메뉴 링크. 현재 위치는 aria-current 와 굵은 밑줄(색 외 표시)로 나타낸다.
+// 관리자에게만 "알림함" 옆에 읽지 않은 알림 배지를 표시한다 (방문자에게는 읽음 상태를 공개하지 않음, M4 D4).
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { UnreadBadge } from './UnreadBadge';
 
 const NAV_ITEMS = [
   { href: '/', label: '알림함' },
@@ -16,7 +18,14 @@ function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export function NavLinks() {
+export function NavLinks({
+  isAdmin = false,
+  unreadCount = null,
+}: {
+  isAdmin?: boolean;
+  /** 관리자의 읽지 않은 알림 수 (서버 값). 방문자이거나 조회에 실패하면 null */
+  unreadCount?: number | null;
+}) {
   const pathname = usePathname() ?? '';
   return (
     <ul className="flex flex-wrap items-center gap-1">
@@ -34,6 +43,7 @@ export function NavLinks() {
               }`}
             >
               {item.label}
+              {item.href === '/' && isAdmin ? <UnreadBadge initialCount={unreadCount} /> : null}
             </Link>
           </li>
         );

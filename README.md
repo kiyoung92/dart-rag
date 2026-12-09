@@ -124,7 +124,8 @@ The scheduler tick (`WORKER_TICK_SEC`) enqueues, unless a DART halt is active:
   `POLL_OFFPEAK_INTERVAL_MIN`). Each poll reads `list.json` per active, backfilled company for the last
   `POLL_LOOKBACK_DAYS` days (all pages), stores new filings idempotently, and creates an in-app alert row for
   alert categories (5% large-holding reports only for watched companies whose "대량보유 알림" toggle is on; new
-  companies start with it off). Slack delivery and LLM summaries come later.
+  companies start with it off). With `SLACK_WEBHOOK_URL` set it also queues one Slack message per new alert (see
+  "Slack notifications" below). LLM summaries come later.
 - `master.sync` when the last successful company-master sync is older than `MASTER_SYNC_INTERVAL_DAYS`.
 - `master.market_sync` (market `corp_cls` batch) when its last success is older than `MARKET_SYNC_INTERVAL_DAYS`
   (and right after a `master.sync` that changed data). Phase A reads market-wide `list.json` (`pblntf_ty=A`, last
@@ -135,6 +136,28 @@ The scheduler tick (`WORKER_TICK_SEC`) enqueues, unless a DART halt is active:
 
 Expired `rate_limited` / `maintenance` halts are cleared by the tick; a `config_error` halt stays until the key is
 fixed.
+
+### Slack notifications (M4)
+
+Set `SLACK_WEBHOOK_URL` (an https Slack Incoming Webhook; worker only, never read by the web process) and restart
+the worker. Without it Slack is off: new alerts still appear in the app, and their Slack delivery is recorded as
+skipped.
+
+- **One message per alert**, sent individually (no digest), including bursts after downtime. The worker spaces
+  messages at least 1.1 s apart to stay under Slack's webhook rate limit. A message has the company name, category,
+  an "[정정]" marker for amendments, the report title, the receipt date, a DART link and a link to the filing's page
+  in this app. That link is built from `APP_BASE_URL` (default `http://localhost:3000`, so it only opens locally
+  unless you set it to your real address). LLM summaries are never sent.
+- **At most once.** A message is never sent twice. Definite failures (HTTP 408/429/5xx, or a connection that failed
+  before the request was sent) are retried with backoff, at most `SLACK_MAX_RETRIES` times (default 3, so up to 4
+  POSTs); other 4xx responses (for example a revoked webhook) fail without retrying. If the outcome is unknown
+  (timeout or connection reset after the request was sent, or the worker stopped mid-send), the delivery is marked
+  as unknown and is **never resent**, because it may have arrived.
+- **Only alerts created after you upgrade to M4 are sent.** Alerts created earlier are not sent to Slack, and
+  backfilled filings never alert.
+- The status page shows whether Slack is enabled, delivery counts, and the latest unknown/failed deliveries (with a
+  short reason such as an HTTP status), so you can check them by hand. The webhook URL is never logged or stored.
+- No migration is needed for M4. Rolling back is a plain code revert.
 
 ### LLM settings (M3)
 

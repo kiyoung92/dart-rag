@@ -119,6 +119,53 @@ export const corpCodeBodySchema = z.object({ corpCode: corpCodeSchema }).strict(
 /** PATCH /api/admin/workspace/companies/{corpCode} 본문 (대량보유 알림 켜기/끄기) */
 export const largeHoldingAlertBodySchema = z.object({ largeHoldingAlert: z.boolean() }).strict();
 
+/** 알림 ID 경로 파라미터 (1 이상 정수, 최대 16자리이며 Number.MAX_SAFE_INTEGER 이하) */
+export const alertIdParamSchema = z
+  .string()
+  .regex(/^[1-9][0-9]{0,15}$/, '알림 ID 는 1 이상의 정수입니다.')
+  .transform((v) => Number(v))
+  .refine((n) => Number.isSafeInteger(n), '알림 ID 가 너무 큽니다.');
+
+/** POST /api/admin/alerts/read-all 본문 (생략 가능, 빈 본문은 {} 로 취급) */
+export const markAllReadBodySchema = z
+  .object({
+    upToId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  })
+  .strict();
+
+/**
+ * 생략 가능한 JSON 본문을 읽고 zod 로 검증한다. 본문이 비어 있으면 {} 를 검증한다.
+ * 본문이 있으면 parseJsonBody 와 같은 규칙(Content-Type, 크기, 파싱, 검증 → 실패 시 400)
+ */
+export async function parseOptionalJsonBody<S extends z.ZodType>(
+  req: NextRequest | Request,
+  schema: S,
+): Promise<z.infer<S>> {
+  const declared = Number(req.headers.get('content-length') ?? '0');
+  if (Number.isFinite(declared) && declared > MAX_JSON_BODY_BYTES) {
+    throw new HttpError(400, 'invalid_input', '요청 본문이 너무 큽니다.');
+  }
+  const text = await req.text();
+  if (text.length > MAX_JSON_BODY_BYTES) {
+    throw new HttpError(400, 'invalid_input', '요청 본문이 너무 큽니다.');
+  }
+  let json: unknown = {};
+  if (text.trim() !== '') {
+    const contentType = req.headers.get('content-type') ?? '';
+    if (!/^application\/json\b/i.test(contentType)) {
+      throw new HttpError(400, 'invalid_input', 'Content-Type 은 application/json 이어야 합니다.');
+    }
+    try {
+      json = JSON.parse(text);
+    } catch {
+      throw new HttpError(400, 'invalid_input', ERROR_MESSAGES.invalid_input);
+    }
+  }
+  const parsed = schema.safeParse(json);
+  if (!parsed.success) throw new HttpError(400, 'invalid_input', ERROR_MESSAGES.invalid_input);
+  return parsed.data;
+}
+
 /**
  * Route Handler 본문을 실행하고 예외를 표준 오류 응답으로 바꾼다.
  * 사용: export async function POST(req: NextRequest) { return runRoute(async (deps) => { ... }); }

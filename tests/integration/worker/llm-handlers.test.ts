@@ -60,15 +60,17 @@ const runnerDeps = (handlers: HandlerRegistry) => ({
 });
 
 describe('핸들러 등록', () => {
-  it('llm 의존성이 없으면 기존 4개 핸들러만 있고 side 레인은 시작할 큐가 없다 (기존 호출부 호환)', () => {
+  it('llm 의존성이 없으면 기존 4개 핸들러와 항상 등록되는 notify.slack 만 있고 side 레인에 LLM 큐는 없다 (기존 호출부 호환)', () => {
     const handlers = createHandlers({ db, client });
     expect(Object.keys(handlers).sort()).toEqual([
       'backfill.company',
       'master.market_sync',
       'master.sync',
+      'notify.slack',
       'poll.run',
     ]);
-    expect(queuesForLane('side', handlers)).toEqual([]);
+    // M4: notify.slack 은 Slack 설정과 무관하게 항상 side 레인에 등록된다
+    expect(queuesForLane('side', handlers)).toEqual(['notify.slack']);
   });
 
   it('llm 의존성이 있으면 두 LLM 작업이 side 레인에 등록되고 dart 레인은 그대로다', () => {
@@ -77,6 +79,7 @@ describe('핸들러 등록', () => {
     expect(queuesForLane('side', handlers).sort()).toEqual([
       'llm.connection_test',
       'llm.models_refresh',
+      'notify.slack',
     ]);
     expect(queuesForLane('dart', handlers).sort()).toEqual([
       'backfill.company',

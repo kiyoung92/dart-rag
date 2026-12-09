@@ -1,0 +1,104 @@
+// 읽기 모델: 알림함과 읽지 않은 알림 수 (M4, AC9', AC26).
+// - 모든 알림을 created_at DESC, id DESC 로 50건씩 (이전 관심 회사의 알림도 항상 포함, M4 D7)
+// - 읽음 상태는 관리자에게만 공개한다 (M4 D3/D4). includeReadState=false(방문자)이면
+//   readAt·unreadCount 를 서버에서 null 로 만들고 unreadOnly 필터도 무시한다 (RSC 페이로드에 읽음 상태가 실리지 않음)
+// - 읽지 않은 알림 수는 이전 관심 회사를 포함한 전체 미읽음 수다 (알림함 기본 목록·"모두 읽음" 과 같은 범위)
+// - 읽음 처리(쓰기)는 src/server/alerts.ts 에 있다
+// - 웹 프로세스는 DB 만 읽는다 (외부 호출 없음)
+
+import 'server-only';
+import { sql } from 'drizzle-orm';
+import type { DbOrTx } from '@/db/client';
+import { PAGE_SIZE, type AlertDTO, type AlertsPage, type AlertsQuery } from '../contracts';
+import { getServerDeps } from '../deps';
+import { FEED_ITEM_COLUMNS, filingJoins, toFeedItem, toIso, type FeedRow } from './feed';
+
+export interface ReadStateOptions {
+  /** 읽음 상태 포함 여부 (관리자만 true) */
+  includeReadState: boolean;
+}
+
+interface AlertRow extends FeedRow {
+  alert_id: number | string;
+  alert_created_at: Date | string;
+  alert_read_at: Date | string | null;
+}
+
+function toAlertDTO(r: AlertRow, viewerTemplate: string, includeReadState: boolean): AlertDTO {
+  const f = toFeedItem(r, viewerTemplate);
+  return {
+    id: Number(r.alert_id),
+    rceptNo: f.rceptNo,
+    corpCode: f.corpCode,
+    corpName: f.corpName,
+    isFormer: f.isFormer,
+    category: f.category,
+    categoryLabel: f.categoryLabel,
+    reportNm: f.reportNm,
+    reportNmDetail: f.reportNmDetail,
+    prefixes: f.prefixes,
+    isAmendment: f.isAmendment,
+    isSubsidiary: f.isSubsidiary,
+    originalRceptNo: f.originalRceptNo,
+    rceptDt: f.rceptDt,
+    flrNm: f.flrNm,
+    createdAt: toIso(r.alert_created_at) ?? new Date(0).toISOString(),
+    readAt: includeReadState ? toIso(r.alert_read_at) : null,
+    // 요약은 M5 에서 연결한다
+    summaryStatus: null,
+    dartViewerUrl: f.dartViewerUrl,
+  };
+}
+
+/** 읽지 않은 알림 전체 수 (alert_unread_idx 사용) */
+export async function getUnreadCount(db?: DbOrTx): Promise<number> {
+  const d = db ?? getServerDeps().db;
+  const res = await d.execute(sql`SELECT count(*)::int AS n FROM alert WHERE read_at IS NULL`);
+  return Number((res.rows[0] as { n?: unknown } | undefined)?.n ?? 0);
+}
+
+/** 알림함 (RSC 에서 호출). page 는 1부터 */
+export async function getAlerts(
+  q: AlertsQuery,
+  opts: ReadStateOptions,
+  db?: DbOrTx,
+): Promise<AlertsPage> {
+  const deps = getServerDeps();
+  const d = db ?? deps.db;
+  const env = deps.commonEnv();
+  const now = deps.clock.now();
+  const page = Number.isInteger(q.page) && q.page >= 1 ? q.page : 1;
+  const offset = (page - 1) * PAGE_SIZE;
+  const unreadOnly = opts.includeReadState && q.unreadOnly;
+  const where = unreadOnly ? sql`WHERE a.read_at IS NULL` : sql``;
+
+  const [rowsRes, countRes, latestRes, unreadCount] = await Promise.all([
+    d.execute(sql`
+      SELECT ${FEED_ITEM_COLUMNS},
+             a.id AS alert_id, a.created_at AS alert_created_at, a.read_at AS alert_read_at
+      FROM alert a
+      JOIN filing f ON f.rcept_no = a.rcept_no
+      ${filingJoins(now)}
+      ${where}
+      ORDER BY a.created_at DESC, a.id DESC
+      LIMIT ${PAGE_SIZE} OFFSET ${offset}
+    `),
+    d.execute(sql`SELECT count(*)::int AS n FROM alert a ${where}`),
+    d.execute(sql`SELECT max(id) AS id FROM alert`),
+    opts.includeReadState ? getUnreadCount(d) : Promise.resolve(null),
+  ]);
+
+  const items = (rowsRes.rows as unknown as AlertRow[]).map((r) =>
+    toAlertDTO(r, env.DART_VIEWER_URL_TEMPLATE, opts.includeReadState),
+  );
+  const total = Number((countRes.rows[0] as { n?: unknown } | undefined)?.n ?? 0);
+  const latest = (latestRes.rows[0] as { id?: unknown } | undefined)?.id;
+  return {
+    items,
+    page,
+    pageSize: PAGE_SIZE,
+    total,
+    unreadCount,
+    latestAlertId: latest === null || latest === undefined ? null : Number(latest),
+  };
+}

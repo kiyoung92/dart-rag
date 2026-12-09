@@ -63,12 +63,13 @@ function stubDeps() {
 }
 
 describe('backfill.company 핸들러 등록', () => {
-  it('핸들러 레지스트리와 dart 레인 큐 목록에 M2 큐가 모두 있다 (side 레인은 아직 비어 있음)', () => {
+  it('핸들러 레지스트리와 dart 레인 큐 목록에 M2 큐가 모두 있다 (side 레인에는 M4 의 notify.slack 만 있음)', () => {
     const { handlers, dartQueues } = stubDeps();
     expect(Object.keys(handlers).sort()).toEqual([
       'backfill.company',
       'master.market_sync',
       'master.sync',
+      'notify.slack',
       'poll.run',
     ]);
     expect([...dartQueues].sort()).toEqual([
@@ -77,7 +78,8 @@ describe('backfill.company 핸들러 등록', () => {
       'master.sync',
       'poll.run',
     ]);
-    expect(queuesForLane('side', handlers)).toEqual([]);
+    // M4: notify.slack 은 Slack 설정과 무관하게 항상 등록된다 (웹훅이 없으면 남은 pending 행을 skipped 로 정리)
+    expect(queuesForLane('side', handlers)).toEqual(['notify.slack']);
   });
 });
 

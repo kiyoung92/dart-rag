@@ -1,8 +1,8 @@
 # API 명세
 
-최종 수정: 2026-12-03
+최종 수정: 2026-12-05
 
-상태: 2026-12-03 하드닝 배치로 관리자 변경 요청에 요청 제한(429 `rate_limited`)을 추가했다([ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 워크스페이스 라우트 교체(라우트 파일 삭제 3 + 추가 2, 라우트 파일 15 → 14개, 연산은 삭제 3 + 추가 3, [ADR-033](DECISIONS.md)). M3까지 15개 라우트 구현(M3에서 `/api/admin/llm/*` 5개 라우트 파일, 7개 연산 추가). M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
+상태: 2026-12-05 M4로 관리자 알림 라우트 3개(`GET /api/admin/alerts/unread-count`, `POST /api/admin/alerts/{id}/read`, `POST /api/admin/alerts/read-all`)를 구현했다(라우트 파일 14 → 17개, 공개 `GET /api/alerts/unread-count` 계획은 폐기, [ADR-041](DECISIONS.md)). 2026-12-03 하드닝 배치로 관리자 변경 요청에 요청 제한(429 `rate_limited`)을 추가했다([ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 워크스페이스 라우트 교체(라우트 파일 삭제 3 + 추가 2, 라우트 파일 15 → 14개, 연산은 삭제 3 + 추가 3, [ADR-033](DECISIONS.md)). M3까지 15개 라우트 구현(M3에서 `/api/admin/llm/*` 5개 라우트 파일, 7개 연산 추가). M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
 
 ## 공통 규칙
 
@@ -53,11 +53,7 @@
 
 ### GET /api/alerts/unread-count
 
-- 인증: 없음
-- 요청: 없음
-- 응답: 200 `{count: number}`
-- 에러: 없음
-- 예시: (구현 후 기록)
+대체됨 (2026-12-05, [ADR-041](DECISIONS.md)): 읽음 상태는 관리자에게만 보이므로 공개 엔드포인트는 만들지 않았다(구현된 적 없음). 아래 `GET /api/admin/alerts/unread-count`를 사용한다.
 
 ### GET /api/admin/companies/search (구현됨, M1)
 
@@ -181,21 +177,34 @@
 - 에러: 409 `already_running`, 423 `dart_halted`
 - 예시: (구현 후 기록)
 
-### POST /api/admin/alerts/{id}/read
+### GET /api/admin/alerts/unread-count (구현됨, M4)
 
-- 인증: 관리자
+- 인증: 관리자 (GET이므로 `X-Requested-With` 불필요, 교차 출처는 403)
 - 요청: 없음
-- 응답: 204
-- 에러: 404
-- 예시: (구현 후 기록)
+- 응답: 200 `{count: number}` — 읽지 않은 알림 전체(이전 관심 회사 알림 포함, 인박스 기본 보기와 같은 범위). 헤더 배지가 60초마다 폴링한다.
+- 에러: 401 `unauthorized`, 403 `forbidden`
+- 요청 제한: GET이므로 `admin.mutation` 횟수에 포함하지 않는다(폴링이 변경 한도를 소진하지 않는다).
+- 예시: 관리자 세션 쿠키로 `curl $APP_BASE_URL/api/admin/alerts/unread-count` → `{"count":3}`
 
-### POST /api/admin/alerts/read-all
+### POST /api/admin/alerts/{id}/read (구현됨, M4)
 
-- 인증: 관리자
-- 요청: 없음
-- 응답: 204
-- 에러: 없음
-- 예시: (구현 후 기록)
+- 인증: 관리자 + `X-Requested-With: fetch`
+- 요청: 경로 `id`는 `^[1-9][0-9]{0,15}$`이며 안전한 정수여야 한다. 본문 없음.
+- 응답: 204. 멱등이다: 이미 읽은 알림도 204이고 최초 `read_at`을 유지한다(`COALESCE(read_at, now)`).
+- 에러: 400 `invalid_input`(형식 오류 ID), 401 `unauthorized`, 403 `forbidden`, 404 `not_found`(없는 알림), 429 `rate_limited`
+- 요청 제한: `admin.mutation` 1회 소비. 판정 순서는 401 → 403 → 429 → 입력 검증(400)/404이므로 400도 1회를 소비한다(기존 관례).
+- 로그: `alerts.marked_read {alertId}`. 감사 행은 남기지 않는다(설정 변경이 아니므로, [ADR-041](DECISIONS.md)).
+- 예시: `curl -X POST -H 'X-Requested-With: fetch' $APP_BASE_URL/api/admin/alerts/12/read`(관리자 세션 쿠키 필요)
+
+### POST /api/admin/alerts/read-all (구현됨, M4)
+
+- 인증: 관리자 + `X-Requested-With: fetch`
+- 요청: 빈 본문, 또는 JSON `{upToId?: number}`(strict, 1 이상의 안전한 정수, 추가 키는 400). 본문이 있으면 `Content-Type: application/json`이 필요하다. 앱의 "모두 읽음" 버튼은 항상 `{upToId: latestAlertId}`를 보낸다(사용자가 본 이후 도착한 알림을 읽음 처리하지 않기 위해).
+- 응답: 200 `{updated: number}`(계획의 204에서 변경: 완료 모달이 건수를 표시해야 한다. 구현된 적 없는 계약이라 파괴적 변경이 아니다)
+- 에러: 400 `invalid_input`, 401 `unauthorized`, 403 `forbidden`, 429 `rate_limited`
+- 요청 제한: `admin.mutation` 1회 소비. 판정 순서 401 → 403 → 429 → 400.
+- 동작: `UPDATE alert SET read_at = now WHERE read_at IS NULL [AND id <= upToId]` 한 문장. 로그 `alerts.marked_all_read {count}`.
+- 예시: `curl -X POST -H 'X-Requested-With: fetch' -H 'Content-Type: application/json' --data '{"upToId":60}' $APP_BASE_URL/api/admin/alerts/read-all`
 
 ### POST /api/admin/system/clear-halt
 
@@ -210,11 +219,13 @@
 - `FeedItemDTO` = `{rceptNo, corpCode, corpName, isFormer: boolean, category, categoryLabel, isAlertCategory, reportNm, isAmendment, originalRceptNo|null, rceptDt, flrNm, hasAlert, isBackfill, dartViewerUrl}`(M2 구현: `reportNmDetail`, 시장 `corpCls` 등 추가 필드는 `src/server/contracts.ts`가 기준). `dartViewerUrl` = `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>`(G11 확인)
 - 피드 필터 `former=1`은 종료된 관심 회사("이전 관심 회사") 포함(ADR-030 의미 유지, 역할 필터는 ADR-033으로 삭제). `FeedCompanyDTO.role`도 `isFormer`로 바뀌었다. `AlertDTO.roleAtDetection`, `FilingDetailDTO.alert.roleAtDetection`, `CompanyStatusDTO.role`은 삭제되었다. `getFeed`는 빈 상태용 회사별 `lastSuccessAt`도 반환(AC13). 쿼리 구현 `src/server/queries/feed.ts`, URL 파싱 `src/lib/feed-query.ts`, 카테고리 라벨 `src/lib/categories.ts`
 - `getFeed(q) → {items, page, pageSize: 50, total}`
-- `getAlerts({page, unreadOnly, former}) → {items: AlertDTO[], total, unreadCount}`
-- `getFilingDetail(rceptNo) → {filing, alert|null, summary|null, original|null}` — 요약은 `{status, label, bullets:[{text, citations:[{id, fileName, paraId, quote}]}], provider, modelUsed, promptVersion, generatedAt}`
+- `getAlerts({page, unreadOnly}, {includeReadState}) → {items: AlertDTO[], page, pageSize: 50, total, unreadCount: number|null, latestAlertId: number|null}`(M4 구현, `src/server/queries/alerts.ts`). 정렬 `created_at DESC, id DESC`, 이전 관심 회사 알림을 항상 포함하고(`isFormer`, `former` 필드는 삭제됨) `unreadOnly`는 `includeReadState`(관리자)일 때만 적용한다. 방문자(`includeReadState=false`)에게는 서버에서 `readAt`과 `unreadCount`를 `null`로 만들며 `?unread=1`은 정규 URL `/`로 리다이렉트된다. `summaryStatus`는 M5 전까지 `null`. URL 파싱은 `src/lib/alerts-query.ts`(`parseAlertsQuery`, `serializeAlertsQuery`, `alertsHref`).
+- `getUnreadCount() → number`(M4, 같은 파일, 읽지 않은 알림 전체).
+- 읽음 변경 함수 `markAlertRead`, `markAllAlertsRead`는 `src/server/alerts.ts`에 있다(`queries/` 밖이라 UI가 임포트할 수 없다. UI는 위 라우트를 `api-client`로 호출한다).
+- `getFilingDetail(rceptNo, {includeReadState}) → {filing, alert|null, summary|null, original|null}`(M4 구현, `src/server/queries/filing.ts`). 저장된 모든 공시에 동작하고(알림 대상이 아니어도) 형식 오류나 없는 `rceptNo`는 `null`(페이지는 404). `alert`는 `{id, createdAt, readAt}`이며 방문자에게 `readAt`은 `null`. `original`은 원공시가 저장된 경우에만 `{rceptNo, reportNm, rceptDt}`. `summary`는 M5 전까지 항상 `null`(사용자 결정 D6). 요약 형태(M5 예정)는 `{status, label, bullets:[{text, citations:[{id, fileName, paraId, quote}]}], provider, modelUsed, promptVersion, generatedAt}`
 - `getSource(rceptNo, citationId?) → {files:[{fileName, paragraphs}], highlight|null, status}`
 - `getWorkspace() → {companies: Member[], history: Member[], isConfigured, companyLimit}` (`isConfigured` = 활성 회사 ≥1, `companyLimit` = 11, 활성 회사는 `effective_from, id` 순). `Member` = `{memberId, corpCode, corpName, stockCode, corpCls, largeHoldingAlert, effectiveFrom, effectiveTo, backfillStatus, backfillCompletedAt}`. 계약 상수(`src/server/contracts.ts`): `WATCHLIST_LIMIT=11`, `FORMER_WATCH_LABEL='이전 관심 회사'`, `LARGE_HOLDING_ALERT_LABELS={on:'대량보유 알림 켜짐', off:'대량보유 알림 꺼짐'}`, 요청 타입 `LargeHoldingAlertRequest`. 삭제: `Role`, `FeedRole`, `ROLE_LABELS`, `FEED_ROLE_LABELS`, `PEER_LIMIT`.
-- `getStatus()` → 회사별 폴링 상태, 오늘 DART 호출 수, soft cap, halt, LLM 호출 수/상한/제공자, 마스터 마지막 동기화, 시장 구분 마지막 갱신(`marketLastSyncAt`)과 미확인 상장사 수(`marketUnknownListedCount`)와 오류 코드(`MARKET_SYNC_ERROR_CODES`), 회사별 `lastErrorClass`, Slack 활성 여부, 배너 목록
+- `getStatus()` → 회사별 폴링 상태, 오늘 DART 호출 수, soft cap, halt, LLM 호출 수/상한/제공자, 마스터 마지막 동기화, 시장 구분 마지막 갱신(`marketLastSyncAt`)과 미확인 상장사 수(`marketUnknownListedCount`)와 오류 코드(`MARKET_SYNC_ERROR_CODES`), 회사별 `lastErrorClass`, Slack 활성 여부, 배너 목록. M4: `StatusDTO.slack = {enabled: boolean|null, reportedAt: string|null, counts: Record<DeliveryStatus, number>, recentIssues: [{alertId, rceptNo, corpName, reportNm, status: 'unknown'|'failed', lastError, lastErrorLabel, updatedAt}]}`(최대 10건, 최신순). `enabled`가 `null`이면 워커가 한 번도 보고하지 않은 것이다("워커 보고 없음"). `slackEnabled`는 `slack.enabled`와 같다. 상태 페이지는 공개라서 이 섹션도 방문자에게 보인다(수용, 프로젝트 현황의 이월 항목 참고)
 
 ## 변경 이력
 
@@ -226,3 +237,4 @@
 | 2026-12-02 | M3: `/api/admin/llm/*` 7개 연산 추가(설정 GET/PUT, 모델 PUT, API 키 PUT/DELETE, 연결 테스트 POST, 모델 목록 새로고침 POST). `ApiErrorCode`에 `model_not_available`(409), `encryption_not_configured`(412) 추가. `getStatus`의 `llmProvider`는 유효 제공자(DB > env), `llmProviderSource` 추가 |
 | 2026-12-03 | 관심 회사 전환(ADR-033, 파괴적 변경): `POST /api/admin/workspace/companies`, `DELETE`/`PATCH /api/admin/workspace/companies/{corpCode}` 추가. `PUT .../our-company`, `POST .../peers`, `DELETE .../peers/{corpCode}` 삭제(404). 역할 오류 코드 6개 삭제, `already_watched`/`watchlist_limit_reached`/`not_watched` 추가. 검색 응답 `membership` → `isWatched`. `WorkspaceDTO` `{our, peers, history, isConfigured, peerLimit}` → `{companies, history, isConfigured, companyLimit}`, `Member.role` → `largeHoldingAlert`, 피드/회사 DTO `role` → `isFormer`, 피드 `role` 파라미터 삭제(무시), `roleAtDetection`/`CompanyStatusDTO.role` 삭제, 데모 시드 `resolved`에서 `role` 삭제 |
 | 2026-12-03 | 하드닝 배치: 관리자 변경 요청 요청 제한 추가(순수 추가). `ApiErrorCode`에 `rate_limited`(429) 추가, `Retry-After` 헤더, 판정 순서 401 → 403 → 429, 연결 테스트 제공자별 버킷. 신규 env `ADMIN_MUTATION_RATE_LIMIT_PER_MIN`, `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR`. 로그인 예시를 `$HOME/login.json`(레포 밖)로 변경 |
+| 2026-12-05 | M4: 관리자 알림 라우트 3개 추가(`GET unread-count` 200 `{count}`, `POST {id}/read` 204, `POST read-all` 200 `{updated}`). 공개 `GET /api/alerts/unread-count` 계획 폐기(구현된 적 없음, ADR-041). 읽기 모델 변경: `AlertsQuery`에서 `former` 삭제, `AlertsPage`에 `latestAlertId`와 nullable `unreadCount`, `StatusDTO.slack` 추가, `getFilingDetail`/`getAlerts`에 `includeReadState`. 라우트 파일 14 → 17. 신규 `ApiErrorCode` 없음 |

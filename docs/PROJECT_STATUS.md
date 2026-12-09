@@ -1,12 +1,13 @@
 # 프로젝트 현황
 
-최종 수정: 2026-12-03
+최종 수정: 2026-12-05
 
 ## 현재 목표
 
+- **2026-12-05: M4(알림함, Slack 전송, 공시 상세, 읽음 처리) 구현·검증·리뷰 완료, 커밋 예정([ADR-040](DECISIONS.md), [ADR-041](DECISIONS.md)).** 알림함 `/`(최신순 50건, 이전 관심 회사 포함, 관리자 전용 읽음 상태/"안 읽음만"/"모두 읽음"/헤더 배지 60초 폴링), `/filings/[rceptNo]`(저장된 모든 공시), 관리자 API 3개, Slack 개별 전송(트랜잭션 아웃박스, 최대 1회 상태 기계, 페이싱, 정리 스윕), 상태 페이지 Slack 섹션. **마이그레이션 없음, 새 의존성 없음**(롤백은 코드 되돌리기뿐). 다음은 M5. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "M4" 절.
 - **2026-12-03: M4 이전 하드닝 배치 구현·검증·리뷰 완료, `38bdae0`([ADR-034](DECISIONS.md) ~ [ADR-039](DECISIONS.md)).** 마이그레이션 `0005_audit_rate_limit`(`admin_audit_log`, `rate_limit_bucket`), DB 기반 요청 제한(429 `rate_limited`), 재추가 catch-up 백필 창, OpenDART https/응답·ZIP 상한, `pnpm dev` loopback 바인딩, 선택형 pre-commit 훅. 업그레이드는 새 코드 시작 **전에** `pnpm db:migrate`. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "하드닝 배치" 절.
 - **2026-12-03: 관심 회사 단일 목록 전환 구현·검증 완료(`e80468a`, [ADR-033](DECISIONS.md)).** "우리 회사/경쟁사" 모델 제거, 마이그레이션 `0004_watchlist`. 업그레이드는 반드시 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작 순서.
-- **M0, M1, M2 완료. M3(LLM 설정 UI) 구현·검증 완료(`8cd77c5`).** 다음은 M4(알림 자격/알림함, Slack). 스파이크 결과: [스파이크 결과](research/2026-12-02-opendart-spikes.md).
+- **M0, M1, M2 완료. M3(LLM 설정 UI) 구현·검증 완료(`8cd77c5`).** M4는 위 항목 참고. 스파이크 결과: [스파이크 결과](research/2026-12-02-opendart-spikes.md).
 - 활성 기능 기록: [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 - 마일스톤 번호는 2026-12-02에 재배정되었다([ADR-026](DECISIONS.md)).
 
@@ -18,8 +19,8 @@
 | M1       | 전체 Phase 1 DB 스키마(`0002`), OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, `contracts.ts`, 설정 UI                              | 완료 (`d39520a`)             |
 | M2       | 분류, 폴링, 백필, 영속화(알림 행만), 피드, 전체 상장사 시장(`corp_cls`) 일괄 갱신, 결과 모달(ResultDialog)                                      | 완료·검증됨, bb10205       |
 | M3       | LLM 설정 UI(Ollama 텍스트 모델 선택, Claude/OpenAI 선택, API 키 UI 등록·암호화 저장, 워커 연결 테스트)                                          | 완료·검증됨 (`8cd77c5`)      |
-| M4       | 알림 자격/알림함, Slack, 공시 상세, 읽음 처리 (구 M3)                                                                                           | 계획 (다음)                  |
-| M5       | 문서 수집/추출, LLM 요약, 인용 원문 뷰어 (구 M4)                                                                                                | 계획                         |
+| M4       | 알림 자격/알림함, Slack, 공시 상세, 읽음 처리 (구 M3)                                                                                           | 완료·검증됨, 커밋 예정       |
+| M5       | 문서 수집/추출, LLM 요약, 인용 원문 뷰어 (구 M4)                                                                                                | 계획 (다음)                  |
 | M6       | 상태 페이지, 배너, 하드닝, 접근성(axe E2E), 전체 E2E (구 M5)                                                                                    | 계획                         |
 
 후속 단계 로드맵:
@@ -32,6 +33,7 @@
 
 ## 최근 완료
 
+- 2026-12-05: M4 구현·검증·리뷰 완료(커밋 예정). 사용자 결정 D1–D8(2026-12-04) 반영. 검증: 단위 989, 통합 1336, E2E 380 통과, `typecheck`/`lint`/`format:check`/`build`/`build:worker` 통과, `db:generate` 변경 없음. 브라우저 QA `PASS`(1회전 LOW 결함 D1 수정 후 재QA), code `No blocking findings`, security `No security blockers`, db `No DB blockers`. ADR-040, ADR-041 추가. AC26 수정(읽음 상태와 배지는 관리자 전용, 개수는 전체), AC33 해석(총 POST ≤ `1 + SLACK_MAX_RETRIES`, `failed` 종결).
 - 2026-12-03: 하드닝 배치 구현·검증·리뷰 완료(`38bdae0`). 감사 로그 `admin_audit_log`, DB 기반 요청 제한(관리자 변경 60/분, 연결 테스트 10/시간 제공자별, 429 `rate_limited`, fail closed), 재추가 catch-up 백필, `OPENDART_BASE_URL` https/loopback과 응답·ZIP 상한, `pnpm dev` loopback 바인딩, 선택형 pre-commit 훅, 0004/0005 수동 롤백 SQL 테스트 검증, `APP_ENCRYPTION_KEY` 없는 서버 E2E(포트 3101). 이전 이월 항목 다수 해소(아래 "하드닝 배치에서 이월").
 - 2026-12-01: Phase 1 요구사항 및 기술 계획 사용자 승인(ADR-010 포함 모두 승인 확인). 문서 세트 초기 작성.
 - 2026-12-02: M0 완료 및 검증. 리뷰 결과(수정 1회전 후): code-reviewer `No blocking findings`, security-reviewer `No security blockers`, db-reviewer `No DB blockers`. 커밋 해시: `9d828f0`.
@@ -46,12 +48,25 @@
 
 ## 다음 할 일
 
-0. 개발 DB(`dart_api`)는 `pg_dump`($HOME 경로) 후 `pnpm db:migrate`로 `0005`를 적용한 다음 새 코드를 시작한다.
-1. M4 계획 수립: 알림 자격/알림함, Slack, 공시 상세, 읽음 처리. 알림 역할 라벨은 더 이상 없다(ADR-033, AC9 수정).
+0. 개발 DB(`dart_api`)는 `pg_dump`($HOME 경로) 후 `pnpm db:migrate`로 `0005`를 적용한 다음 새 코드를 시작한다. M4 자체는 마이그레이션이 없다.
+1. M4 커밋(메인 세션, 해시 기록 후 문서의 "커밋 예정" 갱신). 이후 M5 계획 수립: 문서 수집/추출, LLM 요약, 인용 원문 뷰어. 요약은 `composeAlertHooks`로 아웃박스 훅에 추가한다.
 2. S5(G16) 실행: 로컬 Ollama에 `qwen3:8b`, `llama3.1:8b`, `exaone3.5:7.8b`, `qwen2.5:7b`(+ 임베딩 `bge-m3`)가 있어 이제 실행 가능. 사용자 수동 확인: G3, 상업적 사용 FAQ(G10 잔여).
 3. M5 구현 시 요약 파이프라인은 ADR-020 규약을 따르고, LLM 설정은 M3의 `resolveProviderConfig`(DB > env 우선순위)를 재사용한다.
 
 ## 이월 항목
+
+### M4에서 이월 (수용/관찰)
+
+- **DB 리뷰 LOW 1(스냅샷 일관성)**: `getAlerts`의 목록, `count(*)`, `max(id)`(`latestAlertId`), 읽지 않음 개수가 같은 스냅샷이 아니다. 밀리초 창에서 새 알림이 끼면 "모두 읽음"이 보지 않은 알림을 읽음 처리할 수 있다(알림은 사라지지 않음). 수정안: 같은 문장에서 `max(id)` 조회 또는 `REPEATABLE READ READ ONLY` 트랜잭션.
+- **DB 리뷰 LOW 2(M6)**: `notification_delivery`에 PK와 `(alert_id, channel)` 유니크뿐이다. 행이 많이 늘면 `(updated_at) WHERE status IN ('pending','sending')` 부분 인덱스(+ 상태 목록용)를 검토한다.
+- **`retries_exhausted`가 마지막 오류 코드를 덮어씀**: 재시도 소진 시 `last_error`가 `retries_exhausted`가 되어 429 폭주, 5xx, DNS 실패를 구분할 수 없다(마지막 코드는 경고 로그 `slack.delivery_last_error`에만).
+- **공개 상태 페이지의 `lastError` 노출**: 방문자도 Slack 사용 여부, 상태별 건수, 최근 실패 최대 10건의 고정 코드 라벨(예: `http_404:no_service`)을 본다(비밀/URL 없음, 보안 리뷰 수용). 원하지 않으면 `recentIssues`를 관리자 전용으로 바꾼다.
+- **배지 `visibilitychange`는 자동 테스트가 없음**: 숨김 탭 중지와 복귀 시 즉시 갱신(컴포넌트 테스트 프레임워크 없음, 1회전 QA는 폴링만 확인). `MarkReadOnView`의 Strict Mode 이중 effect와 다중 워커 페이싱도 자동 테스트가 없다.
+- **실제 워커 부팅 + 가짜 Slack 엔드포인트 통합 미검증**: 검증은 실제 `processNextJob` + 핸들러 + DB + 주입된 가짜 fetch였다. `main.ts` 부팅과 실제 Slack 호출은 수행하지 않았다.
+- **LS1 E2E 불안정은 계속 관찰 중**(M4 전체 E2E 2회에서는 재현되지 않음).
+- 수용: 일반 텍스트 `@here`, 서식 문자(`*`, `_`), bidi 제어문자는 Slack 메시지에서 이스케이프하지 않는다(멘션/링크 주입은 차단). 다중 워커 프로세스에서는 페이서가 프로세스별이다. `APP_BASE_URL` 기본값이라 Slack 상세 링크는 로컬에서만 열린다.
+- 해소됨(이 배치): Slack 전송/요약 enqueue 이음새 `onAlertCreated` 미연결(M4에서 Slack 아웃박스 훅을 연결, 요약은 M5).
+- README 상단의 "Status" 줄과 "Admin API" 표는 M4 이전 상태 그대로다(M6에서 README 마무리, 관리자 알림 라우트 3개는 [API 명세](API.md) 참고).
 
 ### 하드닝 배치에서 이월 (수용/관찰)
 
@@ -91,7 +106,7 @@
 - 피드 건수 LATERAL 쿼리의 대량 데이터 `EXPLAIN` 확인.
 - 공개 페이지(피드 등) 요청 제한 없음 — 외부 노출 전 추가(관리자 변경 요청 제한은 ADR-035로 추가됨).
 - axe E2E(`@axe-core/playwright`): M6.
-- Slack 전송/요약 enqueue 이음새 `onAlertCreated`는 M2에서 호출되지 않는다(M4/M5에서 연결).
+- (해소됨, M4) Slack 전송 이음새 `onAlertCreated`는 M4에서 연결되었다. 요약 enqueue는 M5.
 
 ### 이후 마일스톤
 
@@ -120,6 +135,10 @@
 
 | 날짜       | 명령                                                 | 결과                                                                                 |
 | ---------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 2026-12-05 | M4: `pnpm test`, `pnpm test:integration`, `pnpm test:e2e` | 단위 989, 통합 1336(스킵 0), E2E 380(데스크톱/모바일/`no-encryption-key`, 실패 0) 통과 |
+| 2026-12-05 | M4: `typecheck`, `lint`, `format:check`, `build`, `build:worker`, `db:generate` | 통과, `db:generate` 변경 없음 |
+| 2026-12-05 | M4: 브라우저 QA | 1회전 `FAIL`(LOW D1) → 수정 후 재QA 첫 시도 `BLOCKED`(로그인 자격증명 읽기 거부) → 재실행 `PASS` |
+| 2026-12-05 | M4: 리뷰 | code `No blocking findings`, security `No security blockers`(발견 없음), db `No DB blockers`(LOW 2건 이월). 수정 사이클 1회, debugger 없음 |
 | 2026-12-03 | 하드닝 배치: `pnpm test`, `pnpm test:integration` | 단위 827, 통합 1141(스킵 0) 통과 |
 | 2026-12-03 | 하드닝 배치: `pnpm test:e2e` | 4회 중 3회 262/262 통과, 첫 회 1건 실패(LS1, 재현 불가) |
 | 2026-12-03 | 하드닝 배치: `typecheck`, `lint`, `format:check`, `build`, `build:worker`, `db:generate` | 통과, `db:generate` 변경 없음 |
