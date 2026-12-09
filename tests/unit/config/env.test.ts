@@ -219,6 +219,35 @@ describe('워커 스키마: 필수 키', () => {
     expect(env.OPENDART_BASE_URL).toBe('https://opendart.fss.or.kr/api');
   });
 
+  // M5: 요약 생성 기본값 (§15) — LLM_TIMEOUT_MS 300 s, ANTHROPIC_SERVER_FALLBACKS 끔, 원문 상한 50 MB
+  it('M5 기본값: LLM_TIMEOUT_MS 300000, ANTHROPIC_SERVER_FALLBACKS false, DOCUMENT_MAX_ZIP_MB 50, LLM_DAILY_CAP 50, LLM_MAX_INPUT_CHARS 30000', () => {
+    const env = parseWorkerEnv(baseWorker);
+    expect(env.LLM_TIMEOUT_MS).toBe(300_000);
+    expect(env.ANTHROPIC_SERVER_FALLBACKS).toBe(false);
+    expect(env.DOCUMENT_MAX_ZIP_MB).toBe(50);
+    expect(env.LLM_DAILY_CAP).toBe(50);
+    expect(env.LLM_MAX_INPUT_CHARS).toBe(30_000);
+    expect(env.LLM_MAX_OUTPUT_TOKENS).toBe(2000);
+    expect(env.OLLAMA_NUM_CTX).toBe(32_768);
+    expect(env.WORKER_SIDE_CONCURRENCY).toBe(2);
+  });
+
+  it('M5: 명시한 값이 기본값보다 우선한다 (LLM_TIMEOUT_MS, ANTHROPIC_SERVER_FALLBACKS, DOCUMENT_MAX_ZIP_MB)', () => {
+    const env = parseWorkerEnv({
+      ...baseWorker,
+      LLM_TIMEOUT_MS: '120000',
+      ANTHROPIC_SERVER_FALLBACKS: 'true',
+      DOCUMENT_MAX_ZIP_MB: '10',
+    });
+    expect(env).toMatchObject({
+      LLM_TIMEOUT_MS: 120_000,
+      ANTHROPIC_SERVER_FALLBACKS: true,
+      DOCUMENT_MAX_ZIP_MB: 10,
+    });
+    // 빈 값은 기본값
+    expect(parseWorkerEnv({ ...baseWorker, LLM_TIMEOUT_MS: '' }).LLM_TIMEOUT_MS).toBe(300_000);
+  });
+
   it('작업 보존 기간 기본값은 성공 14일 / 실패 60일', () => {
     const env = parseWorkerEnv(baseWorker);
     expect(env.JOB_RETENTION_SUCCEEDED_DAYS).toBe(14);

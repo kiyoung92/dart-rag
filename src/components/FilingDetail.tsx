@@ -1,7 +1,7 @@
 // 공시 상세 (M4 D5, D6). 저장된 모든 공시(알림 여부 무관)에 대해 표시한다.
 // - 회사·공시 구분·제목·접수일·제출인·정정 여부와 추정 원본 링크·DART 원문 링크·알림 상태를 보여 준다.
 // - 읽음 상태는 관리자(isAdmin)에게만 표시한다. 방문자 데이터에는 readAt 이 항상 null 이다.
-// - 요약 섹션은 M5 전까지 표시하지 않는다 (D6).
+// - AI 요약 섹션은 filing_summary 행이 있을 때만 머리말과 "공시 정보" 사이에 표시한다 (M5, P3·P6). D6 을 대체한다.
 // - 외부 텍스트는 React 텍스트 노드로만 렌더링한다 (HTML 해석 없음). 배지는 항상 텍스트를 포함한다.
 import Link from 'next/link';
 import type { ReactNode } from 'react';
@@ -11,6 +11,7 @@ import { formatBusinessDate, formatKstDateTime, toIsoAttribute } from '@/lib/kst
 import { MarketBadge } from './CompanyMeta';
 import { originalViewerUrl } from './FeedList';
 import { FormerBadge } from './FormerBadge';
+import { SummarySection } from './SummarySection';
 import { Badge } from './ui/Badge';
 
 const linkClass =
@@ -30,7 +31,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function FilingDetail({ detail, isAdmin }: { detail: FilingDetailDTO; isAdmin: boolean }) {
-  const { filing, alert, original } = detail;
+  const { filing, alert, original, summary } = detail;
   const originalDartUrl = originalViewerUrl(filing);
 
   return (
@@ -83,6 +84,14 @@ export function FilingDetail({ detail, isAdmin }: { detail: FilingDetailDTO; isA
           </a>
         </p>
       </div>
+
+      {summary ? (
+        <SummarySection
+          summary={summary}
+          rceptNo={filing.rceptNo}
+          dartViewerUrl={filing.dartViewerUrl}
+        />
+      ) : null}
 
       <section aria-labelledby="filing-info-heading" className="mb-6">
         <h2 id="filing-info-heading" className="mb-2 text-lg font-semibold">

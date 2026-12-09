@@ -1,5 +1,5 @@
 // M4 E2E: 공시 상세 /filings/{rcept_no} (M4-13, M4-14, M4-18) — 저장된 모든 공시, 정정·원본 링크, 알림 상태,
-// 관리자 자동 읽음(요청 1회) / 방문자 무변경, 요약 섹션 없음, 404, 1280 / 375 레이아웃.
+// 관리자 자동 읽음(요청 1회) / 방문자 무변경, 요약 행이 없으면 요약 섹션 없음(M5 P3), 404, 1280 / 375 레이아웃.
 // 데이터는 테스트 DB 에 직접 시드한다 (실제 OpenDART·Slack 호출 없음).
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
@@ -160,7 +160,9 @@ test.describe('방문자 (M4-13, M4-14)', () => {
     expect(await unreadCountInDb(db)).toBe(4); // orig, amend, former, xss (읽은 알림 1건 제외)
   });
 
-  test('읽음 상태 행·배지·요약 섹션이 없다', async ({ page }) => {
+  test('읽음 상태 행·배지가 없고, 요약 행이 없는 공시에는 요약 섹션도 없다 (M5 P3)', async ({
+    page,
+  }) => {
     for (const no of [ids.orig, ids.read]) {
       await page.goto(`/filings/${no}`);
       await expect(detail(page)).toBeVisible();
@@ -168,7 +170,8 @@ test.describe('방문자 (M4-13, M4-14)', () => {
       await expect(page.getByText('읽음 상태')).toHaveCount(0);
       await expect(page.getByText('안 읽음', { exact: true })).toHaveCount(0);
       await expect(badge(page)).toHaveCount(0);
-      // D6: 요약 섹션은 M5 전까지 숨긴다
+      // M5 P3: filing_summary 행이 없으면 요약 섹션을 그리지 않는다 (M4 의 "M5 전까지 숨김"을 대체)
+      await expect(page.getByTestId('summary-section')).toHaveCount(0);
       await expect(page.getByRole('heading', { name: /요약|AI|summary/i })).toHaveCount(0);
       await expect(detail(page)).not.toContainText('요약');
     }

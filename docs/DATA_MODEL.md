@@ -1,6 +1,6 @@
 # 데이터 모델
 
-최종 수정: 2026-12-05
+최종 수정: 2026-12-10
 
 상태: 2026-12-03 하드닝 배치로 마이그레이션 `0005_audit_rate_limit` 추가(`admin_audit_log`, `rate_limit_bucket`, [ADR-034](DECISIONS.md), [ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 마이그레이션 `0004_watchlist` 추가(`workspace_member.large_holding_alert` 추가, `role`/`role_at_detection` 삭제, [ADR-033](DECISIONS.md)). M3에서 마이그레이션 `0003_llm_settings` 추가(`llm_settings`, `llm_provider_config` 2개 테이블 + `system_state` 키 `llm_ollama_models`). M2는 마이그레이션 없음. M1에서 전체 Phase 1 스키마(`drizzle/0002_phase1_schema.sql`, 20개 테이블 + M0의 `jobs`) 구현 완료. 아래 제약/인덱스는 구현 기준이며 계획과의 차이는 [ADR-019](DECISIONS.md)에 기록했다. 모든 테이블은 M1에서 일괄 생성한다(ADR-010; M3의 LLM 설정 테이블 2개 제외). 모든 타임스탬프는 UTC `timestamptz`, 영업일 날짜는 KST 기준 `date`. LLM 설정 테이블은 ER 다이어그램에 관계가 없다(독립 테이블).
 
@@ -64,6 +64,14 @@ erDiagram
 - `citation`(제네릭): `id`, `owner_type`(`summary_bullet`; 이후 `qa_answer`), `owner_id`, `rcept_no`, `file_name`, `para_id`, `char_start`, `char_end`(문단 기준 상대), `quote`. 체크: `owner_type IN ('summary_bullet','qa_answer')`, `char_start >= 0 AND char_end >= char_start`. 인덱스 `citation_owner_idx`. 제네릭 소유자라 FK가 없으므로 재생성 시 인용을 명시적으로 삭제해야 한다(M4).
 - `llm_call`: `id`, `called_at`, `kst_date`, `purpose`, `rcept_no`, `provider`, `model`, `status`, `input_tokens`, `output_tokens`, `error_class`. 부분 유니크 `llm_call_filing_summary_uq` `(rcept_no) WHERE purpose='filing_summary'`로 DB에서 rcept_no당 호출 ≤1 강제(AC22). 체크: `llm_call_filing_summary_rcept_chk`(`purpose <> 'filing_summary' OR rcept_no IS NOT NULL`), `llm_call_status_chk`(`pending/succeeded/failed`). `purpose`에는 닫힌 CHECK가 없다(Phase 2 확장). 인덱스 `llm_call_kst_date_purpose_idx`. M4 규약은 [ADR-020](DECISIONS.md).
 
+### M5 사용 규약 (스키마 변경 없음, [ADR-042](DECISIONS.md) ~ [ADR-044](DECISIONS.md))
+
+- `filing_document`: 알림 훅이 `pending`으로 만들고 `document.fetch`가 `fetched`/`not_found`/`extract_failed`/`deferred_cap`으로 바꾼다. 014 재시도는 `not_found_attempts`가 기준이다(`pending` + `error='dart_014'`). 소프트 상한이면 `deferred_cap`(`error='soft_cap'`), halt면 `pending`(`error='halted'`). `error`는 고정 코드(`dart_013`, `dart_014`, `dart_<status>`, `fetch_failed`, `invalid_response`, `too_large`, `zip_corrupt`, `too_many_entries`, `unzipped_too_large`, `unsafe_entry_name`, `no_entries`, `no_paragraphs`, `too_many_paragraphs`, `abandoned`)만 쓴다. 성공 시 `zip_sha256`, `zip_size`, `zip_bytes`, `extractor_version`을 저장하고 `zip_bytes`는 영구 보관한다.
+- `document_file`/`document_paragraph`: 성공 트랜잭션에서 기존 파일 행을 지우고(문단은 CASCADE) 다시 넣는다(멱등). `para_id`는 파일별 `p00000`부터, 파일 텍스트는 정규화된 문단을 `\n`으로 이은 것이며 `char_start/char_end`는 그 안의 오프셋이다. `section_path`는 v1에서 빈 배열이다. 파일 순서 `seq`는 해제 크기 내림차순 → 이름 오름차순.
+- `filing_summary`: 알림 훅이 `queued`(제공자 `none`이면 `disabled`, `completed_at` 설정)로 만들고 상태가 `queued → waiting_source/generating → ready | validation_failed | no_source | failed | cap_exceeded`로 바뀐다. `error_class`는 고정 어휘(`src/core/summaries/codes.ts`)만 쓴다. `output_raw`(jsonb)는 `{v:1, text(≤65,536자), validation:{droppedCitations, droppedBullets, failure}}` 봉투이며 웹 쿼리는 `validation`의 두 정수만 읽고 `text`는 선택하지 않는다. M5 이전 알림과 `none` 상태에서 만들어진 알림은 행이 없을 수 있다(P3).
+- `summary_bullet`/`citation`: `ready`일 때만 저장. 저장 전 방어적으로 기존 `citation`(`owner_type='summary_bullet'`)과 `summary_bullet`을 명시적으로 지운다(ADR-020의 명시적 삭제 규칙, 재생성은 없지만 안전장치). 인용은 입력 순서상 첫 출현 문단에 매핑한다.
+- `llm_call`: `purpose='filing_summary'` 행을 제공자 호출 **전** `pending`으로 삽입(부분 유니크로 `rcept_no`당 1건), 응답이 오면 `succeeded`(검증 실패여도), 전송 오류면 `failed`, 스윕이 멈춘 `pending`을 `failed/lease_expired`로 바꾼다. `llm_call.model`은 요청한 모델이고 실제 모델은 `filing_summary.model_used`에만 있다. 오늘(KST) 행 수가 `LLM_DAILY_CAP` 이상이면 새 호출을 만들지 않는다(`pg_advisory_xact_lock`으로 직렬화).
+
 ### 운영
 
 - `api_call_ledger`: `id bigserial`, `called_at`, `kst_date`, `endpoint`, `purpose`(코드에서 검증하는 TS 유니온: `poll`,`backfill`,`document`,`master`,`market_sync`(M2 추가, 소프트 상한이 차단),`spike`; DB CHECK 없음, ADR-019), `corp_code`, `rcept_no`, `http_status`, `dart_status`, `duration_ms`, `error_class`. HTTP 시도마다 1행(재시도 포함). 인덱스 `api_call_ledger_kst_date_purpose_idx` `(kst_date, purpose)`, `api_call_ledger_called_idx` `(called_at DESC)`. 키는 저장하지 않는다.
@@ -109,6 +117,7 @@ Phase 2: `document_chunk`(+ `embedding vector`), `qa_question`, `qa_answer`. Pha
 | 2026-12-03 | `drizzle/0004_watchlist.sql` (+ `drizzle/meta/0004_snapshot.json`, 저널 항목 1개) | `workspace_member.large_holding_alert boolean NOT NULL DEFAULT false` 추가 → `UPDATE ... SET large_holding_alert = true WHERE role='our'`(종료된 이력 포함, `peer`는 기본값 false) → `workspace_member_active_our_uq`, `workspace_member_role_chk`, `workspace_member.role`, `alert_role_chk`, `alert.role_at_detection` 삭제. 모든 행 보존. 한 트랜잭션(drizzle `migrate()`). 테이블이 작아 잠금 부담 낮음 | 전진 전용. 1차 롤백: 마이그레이션 전 `pg_dump` 복원 + 이전 커밋(업그레이드 순서: 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작). 로컬 대안: `docker compose down -v` 후 재마이그레이션. 수동 롤백 SQL은 아래(손실 있음, 통합 테스트로 검증됨) |
 | 2026-12-03 | `drizzle/0005_audit_rate_limit.sql` (+ `drizzle/meta/0005_snapshot.json`, 저널 항목 1개, `when` = `1796237186700`) | 신규 테이블 `admin_audit_log`(+ 인덱스 `admin_audit_log_occurred_idx`), `rate_limit_bucket`(PK + CHECK 2개). 순수 추가(기존 테이블 변경, 데이터 이전, FK 없음). 빈 테이블이라 기존 테이블 잠금 없음. 한 트랜잭션(drizzle `migrate()`). **새 코드는 이전 스키마와 호환되지 않는다**: 테이블이 없으면 관리자 변경 요청이 500(fail closed)이고 워커가 `scheduler.rate_limit_purge_failed`를 경고하므로 반드시 새 코드 시작 전에 `pnpm db:migrate` 실행 | 전진 전용. 1차 롤백: `pg_dump` 복원 + 이전 커밋. 수동 롤백 SQL은 아래(감사 행과 카운터 손실, 통합 테스트로 검증됨, 0004보다 먼저 실행) |
 | 2026-12-05 | (M4) 없음 | M4는 스키마 변경이 없다(`pnpm db:generate` 변경 없음). 코드 수준 추가: `system_state` 키 `slack_notify`, `notification_delivery.last_error` 고정 코드 어휘, `failed` 종결 의미, `alert.read_at` 사용 시작 | 해당 없음(코드 되돌리기만, 남은 `notification_delivery` 행, `read_at` 값, `slack_notify` 키는 이전 코드에 무해. 선택 정리: `DELETE FROM jobs WHERE queue='notify.slack' AND status IN ('queued','running'); DELETE FROM system_state WHERE key='slack_notify';`) |
+| 2026-12-10 | (M5) 없음 | M5는 스키마 변경이 없다(`pnpm db:generate` "No schema changes"). 모든 컬럼과 인덱스는 `0002`에 이미 있다. 코드 수준 사용 규약은 위 "M5 사용 규약" 참고. `jobs (dedupe_key, id)` 종료 상태 부분 인덱스는 M6로 미룸([프로젝트 현황](PROJECT_STATUS.md)) | 해당 없음 |
 
 ### 0004 수동 롤백 SQL (손실 있음, 통합 테스트로 검증됨)
 

@@ -402,16 +402,35 @@ export interface CitationDTO {
   quote: string;
 }
 
+/**
+ * 공시 상세의 요약 (M5). filing_summary 행이 없으면 FilingDetailDTO.summary 는 null 이고 요약 섹션을 그리지 않는다 (P3).
+ * 방문자와 관리자가 같은 내용을 본다 (P9). output_raw 원문은 담지 않는다 (M5-17).
+ */
 export interface SummaryDTO {
   status: SummaryStatus;
   /** SUMMARY_STATUS_LABELS[status] */
   label: string;
+  /** status 가 ready 일 때만 채운다 (seq 순). 그 밖에는 빈 배열 */
   bullets: Array<{ text: string; citations: CitationDTO[] }>;
   provider: string | null;
   modelUsed: string | null;
   promptVersion: string | null;
+  /** ready 일 때 completed_at (ISO), 그 밖에는 null */
   generatedAt: string | null;
+  /** 원문이 길어 앞부분만 요약에 썼는지 (true 일 때 SUMMARY_TRUNCATED_NOTICE 표시, P8) */
+  truncated: boolean;
+  /** 인용 검증에 실패한 인용·글머리표를 버렸는지 (true 일 때 SUMMARY_PARTIAL_NOTICE 표시, P5) */
+  partial: boolean;
+  /** 원문 수집 상태 (filing_document 행이 없으면 null) */
+  sourceStatus: SourceStatus | null;
 }
+
+/** 일부 인용·글머리표를 버린 요약에 표시하는 안내 (P5) */
+export const SUMMARY_PARTIAL_NOTICE = '일부 항목은 인용 검증에 실패해 제외되었습니다';
+/** 원문 앞부분만 요약한 경우의 안내 (P8) */
+export const SUMMARY_TRUNCATED_NOTICE = '원문이 길어 앞부분만 요약에 사용했습니다';
+/** 요약·원문 뷰어의 출처 표시 (P9) */
+export const SOURCE_ATTRIBUTION = '출처: 금융감독원 DART';
 
 export interface FilingDetailDTO {
   filing: FeedItemDTO;
@@ -424,15 +443,45 @@ export type ParagraphKind = 'heading' | 'para' | 'table_row';
 
 export type SourceStatus = 'pending' | 'fetched' | 'not_found' | 'extract_failed' | 'deferred_cap';
 
+/** 원문 수집 상태별 화면 문구 */
+export const SOURCE_STATUS_LABELS: Record<SourceStatus, string> = {
+  pending: '원문 수집 대기 중',
+  fetched: '원문',
+  not_found: '원문 없음',
+  extract_failed: '원문을 읽을 수 없음',
+  deferred_cap: '원문 수집 대기 중 (일일 호출 한도)',
+};
+
+/** 원문 뷰어에서 원문이 아직 없을 때(filing_document 행 없음 포함)의 문구 */
+export const SOURCE_NOT_FETCHED_LABEL = '원문이 아직 수집되지 않았습니다';
+
+/**
+ * 원문 뷰어 /filings/{rceptNo}/source?cite={citationId}&file={fileName} (M5, 공개 — P9).
+ * 인용된 파일(또는 선택한 파일, 없으면 첫 파일)의 문단 전체를 담는다 (P7). 파일이 둘 이상이면 files 로 전환한다.
+ */
 export interface SourceDTO {
   rceptNo: string;
+  corpName: string;
+  reportNm: string;
+  /** 원문 수집 상태 (filing_document 행이 없으면 null) */
   status: SourceStatus | null;
-  files: Array<{
+  /** 파일 전환용 목록 (seq 순). 원문이 수집되지 않았으면 빈 배열 */
+  files: Array<{ fileName: string; seq: number; paragraphCount: number }>;
+  /** 문단을 담은 파일 (없으면 null) */
+  selectedFile: string | null;
+  /** selectedFile 의 문단 전체 (seq 순). status 가 fetched 가 아니면 빈 배열 */
+  paragraphs: Array<{ paraId: string; kind: ParagraphKind; text: string }>;
+  /**
+   * 인용 하이라이트 (문단 기준 상대 오프셋, text.slice(charStart, charEnd) 가 인용).
+   * cite 가 이 공시의 요약 인용이 아니거나 범위가 맞지 않으면 null
+   */
+  highlight: {
     fileName: string;
-    paragraphs: Array<{ paraId: string; kind: ParagraphKind; text: string }>;
-  }>;
-  /** 인용 하이라이트 (문단 기준 상대 오프셋) */
-  highlight: { fileName: string; paraId: string; charStart: number; charEnd: number } | null;
+    paraId: string;
+    charStart: number;
+    charEnd: number;
+    citationId: number;
+  } | null;
   dartViewerUrl: string;
 }
 

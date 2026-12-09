@@ -7,6 +7,7 @@ import {
   DartHttpError,
   DartInvalidResponseError,
   DartNotFoundError,
+  DartResponseTooLargeError,
 } from '@/core/opendart/types';
 import { clearRegisteredSecrets } from '@/core/shared/logger';
 import { systemState } from '@/db/schema/ops';
@@ -399,17 +400,21 @@ describe('H15: 응답 본문 상한 (Content-Length 선언 / 스트리밍)', () 
   async function expectTooLarge(
     h: ReturnType<typeof createDartHarness>,
     call: () => Promise<unknown>,
+    // M5: document.xml 의 상한 초과는 response_too_large (DartInvalidResponseError 의 하위 클래스)
+    errorClass: 'invalid_response' | 'response_too_large' = 'invalid_response',
   ) {
     const err = await call().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DartInvalidResponseError);
-    expect(err).toMatchObject({ retryable: false, errorClass: 'invalid_response' });
+    if (errorClass === 'response_too_large') expect(err).toBeInstanceOf(DartResponseTooLargeError);
+    else expect(err).not.toBeInstanceOf(DartResponseTooLargeError);
+    expect(err).toMatchObject({ retryable: false, errorClass });
     expect((err as Error).message).toBe('OpenDART 응답이 너무 큽니다.');
     expect((err as Error).message).not.toMatch(KEY_PATTERN);
     expect(h.fetch.calls).toHaveLength(1); // 재시도 없음
     expect(h.sleep.calls).toHaveLength(0); // 백오프 대기도 없음
     const ledger = await ledgerRows(db);
     expect(ledger).toHaveLength(1);
-    expect(ledger[0]).toMatchObject({ httpStatus: 200, errorClass: 'invalid_response' });
+    expect(ledger[0]).toMatchObject({ httpStatus: 200, errorClass });
     expect(await currentHalt(db)).toBeNull(); // halt 를 걸지 않는다
   }
 
@@ -466,12 +471,17 @@ describe('H15: 응답 본문 상한 (Content-Length 선언 / 스트리밍)', () 
   });
 
   it('corpCode.xml / document.xml 은 100 MiB 상한: 선언이 100 MiB 를 넘으면 거부', async () => {
-    for (const [match, call] of [
-      ['/corpCode.xml', (h: ReturnType<typeof createDartHarness>) => h.client.downloadCorpCode()],
+    for (const [match, call, errorClass] of [
+      [
+        '/corpCode.xml',
+        (h: ReturnType<typeof createDartHarness>) => h.client.downloadCorpCode(),
+        'invalid_response',
+      ],
       [
         '/document.xml',
         (h: ReturnType<typeof createDartHarness>) =>
           h.client.downloadDocument('20260302000001', { purpose: 'document' as never }),
+        'response_too_large',
       ],
     ] as const) {
       await truncateAll(db);
@@ -482,8 +492,97 @@ describe('H15: 응답 본문 상한 (Content-Length 선언 / 스트리밍)', () 
         headers: { 'content-type': 'application/zip' },
       });
       const h = createDartHarness({ db, routes: [{ match, respond: () => response }] });
-      await expectTooLarge(h, () => call(h));
+      await expectTooLarge(h, () => call(h), errorClass);
     }
+  });
+
+  // M5-9: 워커는 DOCUMENT_MAX_ZIP_MB 를 documentMaxBytes 로 넘긴다. 고정 상한(100 MiB)보다 작을 때만 적용된다
+  it('documentMaxBytes: 선언 크기가 상한을 넘으면 본문을 읽지 않고 response_too_large 로 거부한다 (재시도·halt 없음)', async () => {
+    const { response, state } = countingResponse({
+      chunkBytes: 1024,
+      chunks: 5,
+      declared: 5 * MIB + 1,
+      headers: { 'content-type': 'application/zip' },
+    });
+    const h = createDartHarness({
+      db,
+      routes: [{ match: '/document.xml', respond: () => response }],
+      overrides: { documentMaxBytes: 5 * MIB },
+    });
+    await expectTooLarge(
+      h,
+      () => h.client.downloadDocument('20260302000001', { purpose: 'document' as never }),
+      'response_too_large',
+    );
+    expect(state.pulled).toBeLessThanOrEqual(1);
+    expect(state.cancelled).toBe(true);
+  });
+
+  it('documentMaxBytes: 선언이 거짓이어도 스트리밍 바이트가 상한을 넘는 순간 중단한다', async () => {
+    const { response, state } = countingResponse({
+      chunkBytes: MIB,
+      chunks: 1000,
+      declared: 100,
+      headers: { 'content-type': 'application/zip' },
+    });
+    const h = createDartHarness({
+      db,
+      routes: [{ match: '/document.xml', respond: () => response }],
+      overrides: { documentMaxBytes: 3 * MIB },
+    });
+    await expectTooLarge(
+      h,
+      () => h.client.downloadDocument('20260302000001', { purpose: 'document' as never }),
+      'response_too_large',
+    );
+    expect(state.cancelled).toBe(true);
+    expect(state.pulled).toBeLessThanOrEqual(3 + 3);
+  });
+
+  it('documentMaxBytes: 상한 이하의 ZIP 은 통과하고, 같은 크기가 다른 엔드포인트(corpCode.xml)에는 영향이 없다', async () => {
+    const big = new Uint8Array(2 * MIB);
+    big.set([0x50, 0x4b, 0x03, 0x04]);
+    const h = createDartHarness({
+      db,
+      routes: [
+        { match: '/document.xml', respond: () => new Response(big, { status: 200 }) },
+        { match: '/corpCode.xml', respond: () => new Response(big, { status: 200 }) },
+      ],
+      overrides: { documentMaxBytes: 1 * MIB },
+    });
+    // corpCode.xml 은 documentMaxBytes 와 무관하게 100 MiB 상한
+    expect((await h.client.downloadCorpCode()).byteLength).toBe(2 * MIB);
+    await expect(
+      h.client.downloadDocument('20260302000001', { purpose: 'document' as never }),
+    ).rejects.toBeInstanceOf(DartResponseTooLargeError);
+    const ok = createDartHarness({
+      db,
+      routes: [{ match: '/document.xml', respond: () => new Response(big, { status: 200 }) }],
+      overrides: { documentMaxBytes: 3 * MIB },
+    });
+    expect(
+      (await ok.client.downloadDocument('20260302000001', { purpose: 'document' as never }))
+        .byteLength,
+    ).toBe(2 * MIB);
+  });
+
+  it('documentMaxBytes 가 고정 상한(100 MiB)보다 크면 고정 상한이 적용된다', async () => {
+    const { response } = countingResponse({
+      chunkBytes: 10,
+      chunks: 1,
+      declared: 100 * MIB + 1,
+      headers: { 'content-type': 'application/zip' },
+    });
+    const h = createDartHarness({
+      db,
+      routes: [{ match: '/document.xml', respond: () => response }],
+      overrides: { documentMaxBytes: 500 * MIB },
+    });
+    await expectTooLarge(
+      h,
+      () => h.client.downloadDocument('20260302000001', { purpose: 'document' as never }),
+      'response_too_large',
+    );
   });
 
   it('엔드포인트별 상한이 다르다: 같은 11 MiB 본문이 list.json 은 거부, corpCode.xml 은 통과', async () => {

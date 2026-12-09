@@ -155,9 +155,17 @@ export class DartNetworkError extends DartError {
 
 /** 예상하지 못한 응답 형식 (ZIP 기대인데 JSON 아님 등) */
 export class DartInvalidResponseError extends DartError {
-  readonly errorClass = 'invalid_response';
+  readonly errorClass: string = 'invalid_response';
   constructor(message: string) {
     super(message, false);
+  }
+}
+
+/** 응답 본문이 크기 상한을 넘음 (원문은 DOCUMENT_MAX_ZIP_MB). 재시도하지 않으며 본문은 풀지 않는다 */
+export class DartResponseTooLargeError extends DartInvalidResponseError {
+  override readonly errorClass = 'response_too_large';
+  constructor() {
+    super('OpenDART 응답이 너무 큽니다.');
   }
 }
 

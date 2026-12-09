@@ -3,8 +3,9 @@
 //
 // 레인
 //   - dart (동시성 1): OpenDART 를 호출하는 모든 작업. 호출을 직렬화해 halt/한도 판단을 단순화한다.
-//   - side (동시성 WORKER_SIDE_CONCURRENCY): Slack 전송, 요약 생성, LLM 설정 작업(모델 목록 새로고침·연결 테스트).
-//     알림 커밋 이후 별도 레인에서 실행되므로 요약이 알림을 막지 않는다 (AC19).
+//   - side (동시성 WORKER_SIDE_CONCURRENCY): Slack 전송, LLM 설정 작업(모델 목록 새로고침·연결 테스트).
+//   - llm (동시성 1, M5): 요약 생성. 워커 프로세스당 한 번에 1건만 실행해 로컬 모델을 중복 로드하지 않고
+//     Slack 전송 슬롯을 점유하지 않는다. 알림 커밋 이후 별도 레인에서 실행되므로 요약이 알림을 막지 않는다 (AC19).
 //   - 'fin.' 으로 시작하는 큐는 Phase 3 Python 워커 전용으로 예약되어 있다. TS 워커는 클레임하지 않는다.
 
 import { z } from 'zod';
@@ -64,7 +65,7 @@ export type QueuePayloadInput<Q extends QueueName> = z.input<(typeof queuePayloa
 
 export const QUEUE_NAMES = Object.keys(queuePayloadSchemas) as QueueName[];
 
-export type LaneName = 'dart' | 'side';
+export type LaneName = 'dart' | 'side' | 'llm';
 
 export interface QueueDefinition<Q extends QueueName> {
   lane: LaneName;
@@ -130,12 +131,16 @@ export const queueDefinitions: { [Q in QueueName]: QueueDefinition<Q> } = {
   },
   'document.fetch': {
     lane: 'dart',
-    // 014(원문 없음) 지연 재시도는 핸들러가 DOCUMENT_NOT_FOUND_RETRY_MIN 일정으로 새 run_after 를 잡는다
+    // 014(원문 없음) 지연 재시도는 같은 작업이 RetryJobError(DOCUMENT_NOT_FOUND_RETRY_MIN 일정)로 다시 대기한다.
+    // 등록하는 쪽(알림 훅·스케줄러 재등록)은 항상 documentFetchMaxAttempts(일정)로 max_attempts 를 덮어쓴다.
+    // 아래 값은 덮어쓰지 않은 등록에 대한 안전한 기본값이다
     maxAttempts: 5,
     leaseMs: 5 * MIN,
     backoffBaseMs: 5 * MIN,
     backoffMaxMs: 4 * 60 * MIN,
     dedupeKey: (p) => `document:${p.rceptNo}`,
+    // 정기 폴링(10) 다음, 백필(0)·시장 구분 갱신(-10)보다 먼저 (요약이 백필에 밀리지 않도록)
+    priority: 5,
   },
   'notify.slack': {
     lane: 'side',
@@ -147,7 +152,7 @@ export const queueDefinitions: { [Q in QueueName]: QueueDefinition<Q> } = {
     dedupeKey: (p) => `notify.slack:${p.alertId}`,
   },
   'summary.generate': {
-    lane: 'side',
+    lane: 'llm',
     // AC22: LLM 호출은 rcept_no 당 최대 1회 → 큐 재시도 없음
     maxAttempts: 1,
     leaseMs: 5 * MIN,

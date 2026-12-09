@@ -252,6 +252,7 @@ export const workerEnvSchema = commonEnvSchema
 
     // 원문: 접수 24시간 미만 공시의 014 재시도 간격(분) — 10분, 30분, 2시간, 6시간, 24시간 (ADR-015)
     DOCUMENT_NOT_FOUND_RETRY_MIN: intList('10,30,120,360,1440'),
+    // 원문 응답 크기 상한이자 압축 해제 총량 상한 (MB)
     DOCUMENT_MAX_ZIP_MB: int(50, 1, 500),
 
     // Slack (비어 있으면 비활성)
@@ -263,7 +264,8 @@ export const workerEnvSchema = commonEnvSchema
     APP_ENCRYPTION_KEY: encryptionKey,
     LLM_MAX_INPUT_CHARS: int(30000, 1000),
     LLM_MAX_OUTPUT_TOKENS: int(2000, 100),
-    LLM_TIMEOUT_MS: int(120000, 1000),
+    // 요약 생성 1회 시간 제한. 로컬 모델 콜드 로드를 고려해 5분 (시간 초과는 재시도 없는 failed, ADR-009)
+    LLM_TIMEOUT_MS: int(300000, 1000),
 
     // Anthropic
     ANTHROPIC_API_KEY: optionalString,
@@ -272,7 +274,8 @@ export const workerEnvSchema = commonEnvSchema
       emptyToUndefined,
       z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('medium'),
     ),
-    ANTHROPIC_SERVER_FALLBACKS: bool(true),
+    // 서버 측 폴백(beta) 요청 형식은 실호출로 검증되지 않아 기본 끔 (거부되면 요약이 영구 실패)
+    ANTHROPIC_SERVER_FALLBACKS: bool(false),
 
     // OpenAI
     OPENAI_API_KEY: optionalString,
