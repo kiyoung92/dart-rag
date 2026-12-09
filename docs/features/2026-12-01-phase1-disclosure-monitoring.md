@@ -184,7 +184,7 @@ AC별 검증 방법(테스트 파일 매핑)은 [테스트 전략](../TESTING.md
 - API/데이터 변경: 공개 API 없음. 데이터는 `jobs` 테이블만 추가.
 - `docs/`는 `.prettierignore`에 등록(과거 prettier가 문서를 재포맷함).
 
-### M1 (완료, 2026-12-02, 커밋 예정)
+### M1 (완료, 2026-12-02, `05cd709`)
 
 - 스키마: `drizzle/0002_phase1_schema.sql`(20개 테이블, 체크/부분 유니크/trigram 인덱스). 리뷰 수정 때문에 미커밋 상태에서 제자리 재생성했고 0000/0001은 변경 없음. 계획 대비 편차는 [ADR-019](../DECISIONS.md), [ADR-020](../DECISIONS.md).
 - `src/server/contracts.ts`: Phase 1 전체 DTO와 `ApiErrorCode`(`conflict` 포함), `DartHaltDTO.dartMessage`.
@@ -230,7 +230,7 @@ M1 이월(M2 이후로 넘긴) 항목은 [프로젝트 현황](../PROJECT_STATUS
 
 M0: `a83254e` (문서 `1cc2718`).
 
-M1: 커밋 예정 (해시는 커밋 후 기록).
+M1: `05cd709` (해시는 커밋 후 기록).
 
 ## 후속 작업
 
