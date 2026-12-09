@@ -2,7 +2,7 @@
 
 최종 수정: 2026-12-03
 
-상태: 2026-12-03 관심 회사 전환으로 워크스페이스 라우트 교체(라우트 파일 삭제 3 + 추가 2, 라우트 파일 15 → 14개, 연산은 삭제 3 + 추가 3, [ADR-033](DECISIONS.md)). M3까지 15개 라우트 구현(M3에서 `/api/admin/llm/*` 5개 라우트 파일, 7개 연산 추가). M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
+상태: 2026-12-03 하드닝 배치로 관리자 변경 요청에 요청 제한(429 `rate_limited`)을 추가했다([ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 워크스페이스 라우트 교체(라우트 파일 삭제 3 + 추가 2, 라우트 파일 15 → 14개, 연산은 삭제 3 + 추가 3, [ADR-033](DECISIONS.md)). M3까지 15개 라우트 구현(M3에서 `/api/admin/llm/*` 5개 라우트 파일, 7개 연산 추가). M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
 
 ## 공통 규칙
 
@@ -10,7 +10,15 @@
 - 인증: 관리자 세션 쿠키(HttpOnly, SameSite=Strict). 인증이 필요한 라우트에서 세션이 없거나 무효이면 401.
 - CSRF(구현됨, ADR-024): `Sec-Fetch-Site`가 `same-origin`이 아니거나(GET은 `none`도 허용) `Origin`이 `APP_BASE_URL`/요청 origin과 다르면 403 `forbidden`. **GET/HEAD가 아닌 모든 요청(로그인/로그아웃 포함)은 `X-Requested-With: fetch` 헤더가 필수이며 없으면 403 `forbidden`.** curl 등 비브라우저 클라이언트도 이 헤더를 붙여야 한다. 앱의 `src/components/api-client.ts`는 모든 요청에 자동으로 붙인다.
 - 모든 응답은 `Cache-Control: no-store`. 본문은 `application/json`, 최대 16 KiB, zod 검증 실패는 400 `invalid_input`. 알 수 없는 오류는 500 `internal_error`(상세는 로그에만), 설정 오류는 500 `config_error`.
-- 오류 코드(`ApiErrorCode`, `src/server/contracts.ts`): `invalid_input`, `unauthorized`, `forbidden`, `invalid_credentials`, `too_many_attempts`, `server_busy`, `conflict` 등 + 라우트별 코드. 2026-12-03: 워크스페이스 역할 오류 코드 6개(`is_current_peer`, `already_our_company`, `duplicate_peer`, `is_our_company`, `peer_limit_reached`, `not_a_peer`) 삭제, `already_watched`(409), `watchlist_limit_reached`(409), `not_watched`(404) 추가. M3 추가: `model_not_available`(409), `encryption_not_configured`(412).
+- 오류 코드(`ApiErrorCode`, `src/server/contracts.ts`): `invalid_input`, `unauthorized`, `forbidden`, `invalid_credentials`, `too_many_attempts`, `server_busy`, `conflict` 등 + 라우트별 코드. 2026-12-03: 워크스페이스 역할 오류 코드 6개(`is_current_peer`, `already_our_company`, `duplicate_peer`, `is_our_company`, `peer_limit_reached`, `not_a_peer`) 삭제, `already_watched`(409), `watchlist_limit_reached`(409), `not_watched`(404) 추가. M3 추가: `model_not_available`(409), `encryption_not_configured`(412). 2026-12-03 추가: `rate_limited`(429, 아래 "요청 제한").
+- 요청 제한(2026-12-03, [ADR-035](DECISIONS.md)): 관리자 변경(GET/HEAD가 아닌) 요청은 DB 기반 고정 창 카운터로 제한한다. 모든 `requireAdmin` 보호 변경 라우트에 적용된다.
+  - 전역 버킷 `admin.mutation`: 세션과 무관하게 1분당 `ADMIN_MUTATION_RATE_LIMIT_PER_MIN`회(기본 60, 1–100000).
+  - 연결 테스트 `POST /api/admin/llm/providers/{provider}/test`는 위에 더해 제공자별 버킷 `llm.connection_test:<provider>`로 1시간당 `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR`회(기본 10, 제공자마다 따로).
+  - 초과 시 429 `rate_limited`, 본문 `{"error":{"code":"rate_limited","message":"요청이 너무 많습니다. 잠시 후 다시 시도하세요."}}`, 헤더 `Retry-After: <초, ≥1>`(창이 끝날 때까지 남은 시간)와 `Cache-Control: no-store`. 로그 `http.rate_limited {bucket, retryAfterSec}`(IP/세션 없음).
+  - 판정 순서: 401 → 403(교차 출처/`X-Requested-With` 누락) → 429(`admin.mutation`) → 라우트 검사(예: 제공자 404) → 429(`llm.connection_test:<p>`) → 409/202. 401, 403, GET/HEAD는 횟수에 포함하지 않는다. 연결 테스트의 409 `already_running`은 제공자 버킷에 포함된다. 429이면 작업이 enqueue되지 않는다.
+  - 창은 고정 창이라 경계에서 최대 2배 버스트가 가능하다(수용). 로그인/로그아웃은 대상이 아니다(로그인은 별도 throttle, ADR-023).
+  - fail closed: 카운터 문장이 실패하면(DB 중단, 테이블 없음) 500 `internal_error`이고 핸들러는 실행되지 않는다. `0005` 마이그레이션을 먼저 적용해야 한다.
+  - 비상 해제: `DELETE FROM rate_limit_bucket;`(README "Request limits").
 - 페이지네이션: 읽기 모델(RSC)에서 오프셋 방식, 페이지당 50건. 피드 URL 파라미터: `company`(반복), `category`(반복), `amend=1`, `from`, `to`(YYYY-MM-DD KST), `alertOnly=1`, `former=1`, `page`. 알 수 없는 `role` 파라미터(과거 `our|peer`)는 무시되고 정규 URL 리다이렉트로 제거된다(2026-12-03). `parseFeedQuery`/`serializeFeedQuery`는 `src/lib/feed-query.ts`.
 - 버전 관리: 없음(Phase 1).
 - 읽기 모델은 HTTP API가 아니라 `src/server/queries/*` 서버 함수이며 DTO는 `src/server/contracts.ts`에 정의한다: `getFeed`, `getAlerts`, `getFilingDetail`, `getSource`, `getWorkspace`, `getStatus`, `getBanners`, `getUnreadCount`, `getSession`.
@@ -24,7 +32,8 @@
 - 응답: 204 + Set-Cookie (세션 쿠키, `APP_BASE_URL`이 https이면 Secure)
 - 에러: 400 `invalid_input`, 401 `invalid_credentials`, 403 `forbidden`(교차 출처 또는 헤더 누락), 429 `too_many_attempts`(+ `Retry-After: 900`), 503 `server_busy`(scrypt 동시 검증 2건 초과, `Retry-After: 5`)
 - 제한: `TRUSTED_PROXY_HOPS=0`(기본)이면 IP별 제한 없음, 전역 15분 100회 실패 상한만 적용. ≥1이면 `X-Forwarded-For` 오른쪽에서 N번째 항목 기준 IP별 15분 5회 + 전역 100회([ADR-023](DECISIONS.md)). 해제: `pnpm auth:clear-throttle [--all]`.
-- 예시: `curl -X POST -H 'Content-Type: application/json' -H 'X-Requested-With: fetch' -d '{"username":"...","password":"..."}' $APP_BASE_URL/api/auth/login`
+- 예시: `curl -X POST -H 'Content-Type: application/json' -H 'X-Requested-With: fetch' --data-binary @"$HOME/login.json" $APP_BASE_URL/api/auth/login` (레포 폴더 밖의 `$HOME/login.json`에 `{"username":"...","password":"..."}`를 담는다)
+- 주의: 비밀번호를 명령행 인자로 넘기지 않는다(셸 히스토리와 프로세스 목록에 남는다). `login.json`은 레포 밖에 권한 600(`chmod 600 "$HOME/login.json"`)으로 만들고 사용 후 삭제한다.
 
 ### POST /api/auth/logout (구현됨, M1)
 
@@ -153,7 +162,7 @@
 - 인증: 관리자(세션 없으면 401, 교차 출처 403). 변경(비 GET) 요청은 `X-Requested-With: fetch` 필수. 응답은 `Cache-Control: no-store`.
 - 요청: 없음. `llm.connection_test` 작업을 enqueue한다(제공자 행 보장과 enqueue를 한 트랜잭션으로). 웹은 외부 호출을 하지 않는다. 워커가 제공자당 최소 호출 1회를 수행한다(Ollama 60초, 클라우드 30초 타임아웃).
 - 응답: 202 `{"jobId": number}`. 결과는 `GET /api/admin/llm/settings`의 `lastTest`로 폴링한다.
-- 에러: 401, 403, 404 `not_found`, 409 `already_running`(같은 제공자의 테스트가 진행 중)
+- 에러: 401, 403, 404 `not_found`, 409 `already_running`(같은 제공자의 테스트가 진행 중), 429 `rate_limited`(전역 `admin.mutation` 또는 제공자별 `llm.connection_test:<provider>` 버킷 초과, `Retry-After` 포함)
 - 예시: 위와 같은 헤더로 POST
 
 ### POST /api/admin/llm/models/refresh (구현됨, M3)
@@ -216,3 +225,4 @@
 | 2026-12-02 | M2: `POST /api/admin/master/market-sync` 추가(202/409). 피드 읽기 모델 구현, `getStatus`에 시장 구분 필드 추가 |
 | 2026-12-02 | M3: `/api/admin/llm/*` 7개 연산 추가(설정 GET/PUT, 모델 PUT, API 키 PUT/DELETE, 연결 테스트 POST, 모델 목록 새로고침 POST). `ApiErrorCode`에 `model_not_available`(409), `encryption_not_configured`(412) 추가. `getStatus`의 `llmProvider`는 유효 제공자(DB > env), `llmProviderSource` 추가 |
 | 2026-12-03 | 관심 회사 전환(ADR-033, 파괴적 변경): `POST /api/admin/workspace/companies`, `DELETE`/`PATCH /api/admin/workspace/companies/{corpCode}` 추가. `PUT .../our-company`, `POST .../peers`, `DELETE .../peers/{corpCode}` 삭제(404). 역할 오류 코드 6개 삭제, `already_watched`/`watchlist_limit_reached`/`not_watched` 추가. 검색 응답 `membership` → `isWatched`. `WorkspaceDTO` `{our, peers, history, isConfigured, peerLimit}` → `{companies, history, isConfigured, companyLimit}`, `Member.role` → `largeHoldingAlert`, 피드/회사 DTO `role` → `isFormer`, 피드 `role` 파라미터 삭제(무시), `roleAtDetection`/`CompanyStatusDTO.role` 삭제, 데모 시드 `resolved`에서 `role` 삭제 |
+| 2026-12-03 | 하드닝 배치: 관리자 변경 요청 요청 제한 추가(순수 추가). `ApiErrorCode`에 `rate_limited`(429) 추가, `Retry-After` 헤더, 판정 순서 401 → 403 → 429, 연결 테스트 제공자별 버킷. 신규 env `ADMIN_MUTATION_RATE_LIMIT_PER_MIN`, `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR`. 로그인 예시를 `$HOME/login.json`(레포 밖)로 변경 |

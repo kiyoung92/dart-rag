@@ -47,7 +47,8 @@ export function FeedFilters({
       <h2 id="feed-filter-heading" className="mb-3 text-lg font-semibold">
         필터
       </h2>
-      <form method="get" action="/feed" role="search" aria-label="공시 필터">
+      {/* 뒤로 가기 시 브라우저가 제출하지 않은 입력값을 복원하지 않도록 autoComplete 를 끈다 (URL 값이 기준) */}
+      <form method="get" action="/feed" role="search" aria-label="공시 필터" autoComplete="off">
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
           {/* 회사 (복수 선택) */}
           <details

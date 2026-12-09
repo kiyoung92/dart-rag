@@ -82,6 +82,7 @@ export type ApiErrorCode =
   | 'config_error'
   | 'model_not_available'
   | 'encryption_not_configured'
+  | 'rate_limited'
   | 'internal_error';
 
 /** 오류 응답 본문. message 는 한국어이며 화면에 그대로 표시할 수 있다. */

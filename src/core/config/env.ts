@@ -49,6 +49,34 @@ const url = (def?: string) => {
   return z.preprocess(emptyToUndefined, def === undefined ? base : base.default(def));
 };
 
+/** http 를 허용하는 루프백 호스트 (로컬 테스트용 가짜 서버) */
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * https URL 만 허용하되, 루프백 호스트는 http 도 허용한다.
+ * 외부 API(OpenDART)로 인증키가 평문 전송되는 것을 막는다.
+ */
+const httpsOrLoopbackUrl = (def: string) =>
+  z.preprocess(
+    emptyToUndefined,
+    z
+      .url({ protocol: /^https?$/ })
+      .default(def)
+      .refine(
+        (v) => {
+          // url() 실패 뒤에도 refine 이 실행되므로 파싱 불가 값은 예외 대신 false 로 처리한다
+          if (!URL.canParse(v)) return false;
+          const u = new URL(v);
+          return (
+            u.protocol === 'https:' || (u.protocol === 'http:' && LOOPBACK_HOSTS.has(u.hostname))
+          );
+        },
+        {
+          message: 'https URL 이어야 합니다 (로컬 테스트용 localhost/127.0.0.1/[::1]만 http 허용).',
+        },
+      ),
+  );
+
 const postgresUrl = z.preprocess(
   emptyToUndefined,
   z.string().regex(/^postgres(ql)?:\/\//, 'postgres:// 형식의 접속 문자열이어야 합니다.'),
@@ -199,6 +227,10 @@ export const webEnvSchema = commonEnvSchema.extend({
   TRUSTED_PROXY_HOPS: int(0, 0, 10),
   // LLM API 키 암호화 키 (웹은 암호화만 한다)
   APP_ENCRYPTION_KEY: encryptionKey,
+  // 관리자 변경 요청(GET/HEAD 제외) 전역 상한: 60초 고정 윈도우당 횟수 (DB 기반, 프로세스 간 공유)
+  ADMIN_MUTATION_RATE_LIMIT_PER_MIN: int(60, 1, 100000),
+  // LLM 연결 테스트 상한: 제공자별 1시간 고정 윈도우당 횟수
+  LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR: int(10, 1, 100000),
 });
 
 /** 워커 프로세스 전용 (외부 호출에 필요한 모든 비밀값) */
@@ -209,7 +241,8 @@ export const workerEnvSchema = commonEnvSchema
       emptyToUndefined,
       z.string().regex(/^[A-Za-z0-9]{40}$/, 'OpenDART 인증키는 40자 영숫자여야 합니다.'),
     ),
-    OPENDART_BASE_URL: url('https://opendart.fss.or.kr/api'),
+    // 인증키가 쿼리로 전송되므로 https 만 허용 (루프백만 http 예외)
+    OPENDART_BASE_URL: httpsOrLoopbackUrl('https://opendart.fss.or.kr/api'),
     DART_HTTP_TIMEOUT_MS: int(15000, 1000),
     DART_MAX_RETRIES: int(3, 0, 10),
     DART_RETRY_BASE_MS: int(1000, 0),

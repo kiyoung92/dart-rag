@@ -386,3 +386,86 @@
 - 검토한 대안: 신규 회사 기본 켜짐(대형주 5% 보고가 잦아 M4 알림/Slack 과다), 모든 행 꺼짐으로 이전(현재 주력 회사의 5% 알림이 조용히 사라짐), 역할 컬럼을 nullable로 유지(죽은 데이터가 남고 후속 contract 마이그레이션 필요), 회사 코드별 별도 설정 테이블(테이블/고아 행/조인 증가), 상한 초과 시 자동 정리(데이터 손실).
 - 선택 이유: 공개 저장소 사용성(누구나 사용), 모델 단순화, 현재 동작 보존(`our`의 5% 알림 유지), 최소 변경.
 - 영향: M4 알림/Slack 설계에서 알림 역할 라벨이 사라진다(`CreatedAlert`에 role 없음, AC9 수정). 이전 설계의 `is_current_peer` 등 오류 코드와 `FeedRole`/`ROLE_LABELS`/`PEER_LIMIT` 제거. 이전 코드와 새 스키마는 서로 호환되지 않으므로 업그레이드는 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작 순서다(README "Upgrading to the watchlist model"). 롤백 SQL(수동, 손실 있음)은 [데이터 모델](DATA_MODEL.md). 한 번 삭제된 `alert.role_at_detection` 원본 값은 복구할 수 없다. 이월: 관리자 변경 라우트 요청 제한 없음, 설정 변경 감사 이력 없음.
+
+## ADR-034: 관리자 감사 로그 테이블 `admin_audit_log`
+
+- 날짜: 2026-12-03
+- 상태: 유효
+- 배경: 대량보유 알림 설정 변경은 로그 한 줄(`workspace.large_holding_alert_set`)만 남아 변경 이력을 조회하거나 보존할 수 없었다(관심 회사 전환에서 이월). 사용자가 추가 마이그레이션을 승인했다(하드닝 배치 D1).
+- 결정:
+  - 마이그레이션 `0005_audit_rate_limit`에서 순수 추가 테이블 `admin_audit_log`(`id`, `occurred_at`, `actor`, `action`, `target`, `detail jsonb`)를 만든다. FK는 두지 않는다(멤버십 이력보다 오래 남기기 위함).
+  - `recordAdminAudit`가 변경과 **같은 트랜잭션**에서 쓴다. `setLargeHoldingAlert`는 워크스페이스 advisory lock 안에서 값이 실제로 바뀔 때만 1행을 쓴다(`detail = {memberId, from, to}`). 동일 값, 404, 롤백이면 쓰지 않는다.
+  - 비밀값, IP, 세션 정보는 저장하지 않는다. 읽기 화면은 만들지 않는다.
+  - `llm.active_provider_changed`를 이 테이블로 옮기는 작업은 이번에 하지 않는다(계획자 권고, 보류).
+- 검토한 대안: 로그만 유지(조회/보존 불가), 멤버십 행에 변경 이력 컬럼 추가(재추가 시 새 행이라 이력이 끊김), 모든 관리자 동작을 한 번에 이전(범위 과대).
+- 선택 이유: 같은 트랜잭션 쓰기로 "변경됨 ⇔ 기록됨"이 보장되고 순수 추가라 롤백과 업그레이드가 단순하다.
+- 영향: [데이터 모델](DATA_MODEL.md) `admin_audit_log`. 이후 관리자 동작을 `ADMIN_AUDIT_ACTIONS`에 추가해 같은 테이블을 재사용한다. 롤백 시 감사 행이 사라진다.
+
+## ADR-035: DB 기반 고정 창 요청 제한, fail closed, 마이그레이션 선행
+
+- 날짜: 2026-12-03
+- 상태: 유효
+- 배경: 관리자 변경 라우트와 LLM 연결 테스트에 요청 제한이 없었다(관심 회사 전환·M3에서 이월). 사용자가 인메모리가 아닌 **DB 기반**을 선택했고(D2 = b), 기본값 60회/분과 10회/시간(제공자별)과 additive `rate_limited` 429를 수용했다(D3).
+- 결정:
+  - `rate_limit_bucket`(`0005`)에 버킷당 1행(`bucket`, `window_start`, `window_end`, `count`)을 둔다. `consumeRateLimit`은 단일 `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`으로 원자적으로 증가시킨다. 창이 끝났으면 그 자리에서 재시작하고, 아니면 `LEAST(count + 1, limit + 1)`로 상한을 둔다. 시간은 앱 시계 기준이다.
+  - 버킷: 전역 `admin.mutation`(세션 무관, 기본 60/분, `ADMIN_MUTATION_RATE_LIMIT_PER_MIN`)과 `llm.connection_test:<provider>`(기본 10/시간, `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR`). 버킷 키는 닫힌 TS 유니온이라 요청 입력으로 행이 생기지 않는다.
+  - `requireAdmin`에서 401 → 403 → (GET/HEAD 제외) 429 순으로 판정한다. 연결 테스트 라우트는 제공자 404 뒤, enqueue 앞에서 제공자 버킷을 추가로 소비한다. 429는 `Retry-After`(≥1초)와 `Cache-Control: no-store`를 가진다.
+  - **fail closed**: 카운터 문장이 실패하면 오류를 변환하지 않고 전파해 500이 되며 핸들러는 실행되지 않는다.
+  - 워커 스케줄러 tick이 만료 행(`window_end <= now`)을 별도 try/catch로 삭제한다. 실패해도 폴링은 계속된다.
+  - **마이그레이션 선행**: 새 코드는 `rate_limit_bucket`이 없으면 관리자 변경이 500이므로 새 코드 시작 전에 `pnpm db:migrate`를 실행한다(README "Upgrading to migration `0005_audit_rate_limit`").
+  - 비상 해제: `DELETE FROM rate_limit_bucket;`.
+- 검토한 대안: 프로세스 메모리 제한(재시작/다중 프로세스에서 무력, 사용자가 기각), 세션별 버킷(단일 관리자라 이점 적음), 슬라이딩 창/토큰 버킷(구현 복잡도 대비 이점 작음), 실패 시 허용(fail open, 제한 우회 가능).
+- 선택 이유: 단일 DB가 이미 진실의 원천이고 웹과 워커 프로세스 사이에서 상태가 공유된다. 단일 문장이라 락 보유 시간이 짧다.
+- 영향: 고정 창이라 경계에서 최대 2배 버스트가 가능하다(수용). 전역 버킷이라 유효한 관리자 세션 보유자가 최대 60초간 소진시킬 수 있다(수용, 비상 해제 문서화). 웹과 워커가 서로 다른 호스트면 시계 차이로 만료 삭제가 조금 이를 수 있다(현재 같은 호스트). 공개 페이지(피드 등)의 요청 제한은 여전히 없다. API 계약은 [API 명세](API.md), 스키마는 [데이터 모델](DATA_MODEL.md).
+
+## ADR-036: 재추가 시 catch-up 백필 창
+
+- 날짜: 2026-12-03
+- 상태: 유효
+- 배경: 관심 회사를 제외했다가 다시 추가하면 새 `workspace_member` 행이 생겨 매번 `BACKFILL_DAYS`(기본 90일) 전체 백필이 다시 돌았다(dedupe 키가 멤버십별). 사용자가 catch-up 창을 승인했다(D4 = a).
+- 결정:
+  - 창은 큐잉 시점이 아니라 `runBackfill`이 `running`을 claim한 직후 **실행 시점**에 `resolveBackfillWindow`로 정한다. 대기 중인 작업과 스케줄러 재개도 같은 규칙을 따른다. 페이로드와 상태는 바꾸지 않는다.
+  - catch-up 조건(모두 만족): `company_poll_state.last_success_at`이 null이 아님, 같은 `corp_code`의 이전 멤버십이 있고 `id <> memberId`, `effective_to IS NOT NULL`, `backfill_status = 'done'`, `backfill_completed_at <= last_success_at`. 이때 `days = max(0, kstDaysBetween(last_success_at의 KST 날짜, 오늘)) + catchUpOverlapDays`이고 `days < BACKFILL_DAYS`이면 catch-up이다. 그 외는 전체 창(`backfill.full`).
+  - `catchUpOverlapDays`는 워커가 `POLL_LOOKBACK_DAYS`(기본 7)로 넘긴다. 결과 `list.json` 창은 `bgn_de = KST(last_success_at) − catchUpOverlapDays`, `end_de = 오늘(KST)`.
+  - `markCompanySuccess`는 목록 조회와 저장이 모두 성공한 뒤에만 `last_success_at`을 갱신하므로, 실패하거나 중단된 시도는 값을 바꾸지 않아 재시도가 같은 창을 다시 계산한다.
+  - 로그: `backfill.catch_up {days, lastSuccessAt}` 또는 `backfill.full {days}`.
+- 검토한 대안: 항상 전체 백필(호출량 낭비, 기존 동작), 멤버십 행에 마지막 커버 시각을 복사(스키마 변경), 큐잉 시점에 창 결정(대기 중 작업이 낡은 창을 사용).
+- 선택 이유: 이미 존재하는 `last_success_at`만으로 "어디까지 확인했는가"를 판단할 수 있고 스키마 변경이 없다. 보수적 조건이라 모호하면 전체 백필로 돌아간다.
+- 영향: 재추가가 OpenDART 호출을 줄인다. 폴링 사이에 제외된 멤버십(`backfill_completed_at > last_success_at`)은 전체 백필을 받는다(보수적, 의도). KST 자정을 넘기는 경계에서는 시작일이 하루 밀릴 수 있으나 `POLL_LOOKBACK_DAYS >= 1`이라 마지막 성공일은 여전히 포함된다. 재추가마다 새 백필 작업이 큐잉되는 점 자체는 그대로다(요청 제한이 완화).
+
+## ADR-037: OpenDART 기준 URL은 https 또는 loopback, 응답 본문/ZIP 상한
+
+- 날짜: 2026-12-03
+- 상태: 유효
+- 배경: 하드닝 배치의 사용자 승인 항목. `OPENDART_BASE_URL`에 평문 http를 허용하면 API 키가 평문으로 나갈 수 있고, 응답 본문과 ZIP 크기에 상한이 없어 메모리 소모 위험이 있었다.
+- 결정:
+  - `OPENDART_BASE_URL`은 `https:`여야 하고 `http:`는 호스트명이 정확히 `localhost`, `127.0.0.1`, `[::1]`일 때만 허용한다(로컬 가짜 서버 테스트용). `URL.canParse`로 파싱 실패를 거부 메시지로 바꾼다. 기본값은 그대로다. 오류 메시지에 값은 넣지 않는다.
+  - OpenDART 응답 본문은 `readCappedBytes`로 읽는다: `Content-Length` 사전 검사 후 스트림 바이트 수를 센다(압축 해제 후 기준이라 gzip 폭탄도 막는다). 초과하면 리더를 취소하고 비재시도 `invalid_response`(`DartInvalidResponseError`)로 처리한다. 원장 행은 기존 경로로 그대로 기록된다. 상한: JSON 10 MiB, ZIP 100 MiB(`DART_RESPONSE_MAX_BYTES`).
+  - 회사 코드 ZIP은 항목 수 64개 이하, 선언된 `.xml` 누적 크기 200 MiB 이하만 해제한다(`MAX_CORP_CODE_ZIP_ENTRIES`).
+- 검토한 대안: http 전면 금지(로컬 테스트 서버 불가), 호스트 허용 목록(OpenDART 외 환경 불가), 상한 없음(기존).
+- 선택 이유: 키 유출 경로를 막으면서 테스트 가능성을 유지한다. 상한은 정상 응답보다 충분히 크다.
+- 영향: 기존 `.env`에 http 기준 URL이 있으면 워커가 부팅 시 검증 오류로 중단한다. 최대 메모리는 본문 상한의 약 2배(청크 복사). 상한을 넘는 정상 응답이 생기면 상수를 조정해야 한다.
+
+## ADR-038: 개발 서버는 loopback에만 바인딩
+
+- 날짜: 2026-12-03
+- 상태: 유효
+- 배경: 전체 프로젝트 보안 점검(`No security blockers`)의 F1(MEDIUM). `next dev` 기본 바인딩은 모든 인터페이스라 로컬 개발 서버가 LAN에 노출된다. 프로덕션 `pnpm start`는 이미 `next start -H 127.0.0.1`이다.
+- 결정: `pnpm dev`를 `next dev -H 127.0.0.1`로 바꾼다. LAN 노출은 명시적 옵트인이며 README에 경고와 함께 방법을 둔다. `next.config.ts`에 `agentRules: false`를 두어 `next dev`가 저장소 루트에 `AGENTS.md`를 자동 생성하지 않게 한다(Next 16.4.6에서 유효한 옵션 확인).
+- 검토한 대안: 기본 바인딩 유지(노출), 방화벽 안내만(강제 아님).
+- 선택 이유: 비밀번호가 있는 관리자 UI를 기본값으로 LAN에 열지 않는다.
+- 영향: `http://localhost:3000`과 `http://127.0.0.1:3000` 모두 열린다. 단 `APP_BASE_URL`과 origin이 다른 주소(예: `APP_BASE_URL=http://localhost:3000`일 때 `127.0.0.1:3000`)에서 변경 요청은 기존 Origin 검사로 403이 된다(QA 관찰 O1, 문서화된 설정과 일치하므로 결함으로 보지 않음).
+
+## ADR-039: 선택형(opt-in) pre-commit 비밀 스캔 훅
+
+- 날짜: 2026-12-03
+- 상태: 유효
+- 배경: 저장소가 공개로 전환된다(공개 저장소 준비). 실수로 비밀값을 커밋하는 것을 막을 보조 수단이 필요했다. 사용자가 추적되는 선택형 훅을 승인했다(D5 = B, 새 의존성 없음).
+- 결정:
+  - `.githooks/pre-commit`(POSIX sh, 실행 권한)를 추적한다. 활성화는 `git config core.hooksPath .githooks`(자동 설치 스크립트 없음).
+  - 항상 차단: 스테이지된 `.env`/`.env.*`(`.env.example` 제외), 루트의 `*.sql`/`*.sql.gz`, `*.dump`, `*.pem`, `*.key`.
+  - 내용 검사: `gitleaks`가 PATH에 있으면 `gitleaks protect --staged --redact --no-banner`, 없으면 내장 ERE 패턴(Anthropic/OpenAI 키, 실제 형태의 Slack 웹훅, PEM 개인 키 헤더, scrypt 해시 리터럴, 비밀 env 대입 줄)으로 추가된 줄을 검사한다. `example`이 들어간 줄은 건너뛴다. 출력은 파일 이름과 규칙 이름만이며 값은 절대 출력하지 않는다.
+  - 전체 점검 F2/F3도 이 배치에서 해소했다: `.gitignore`에 루트 덤프/키 패턴(`/*.sql`, `/*.sql.gz`, `*.dump`, `backup-*.sql`, `*.pem`, `*.key`, `.claude/settings.local.json`)을 추가하고, README의 `pg_dump` 출력은 `$HOME`에 권한 600으로 두며, `docs/API.md` 로그인 예시는 레포 밖 `$HOME/login.json`을 쓴다.
+- 검토한 대안: husky 등 의존성 도입(새 프로덕션/개발 의존성), CI만(커밋 전 차단 불가), 훅 없음.
+- 선택 이유: 의존성 없이 옵트인으로 가장 흔한 실수를 막는다. 권고용이라 `--no-verify`로 우회할 수 있다.
+- 영향: 내장 패턴은 **연결 문자열의 비밀번호를 탐지하지 않는다**(테스트 픽스처의 `postgres://dart:pw@…` 오탐 때문에 의도적으로 제외, gitleaks가 설치된 경우에만 탐지). 줄에 `example`이 있으면 통과하므로 실제 비밀이 그 줄에 섞이면 놓칠 수 있다. gitleaks 분기는 미설치로 미검증이며 신규 gitleaks에서 `protect`가 제거되면 훅이 실패한다(fail closed). 훅은 `set -f`가 없어 파일 이름의 glob 문자는 검사를 놓칠 수 있다(수용).

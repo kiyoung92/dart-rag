@@ -22,6 +22,8 @@ throwawayUrl.pathname = `/${THROWAWAY_DB}`;
 let admin: pg.Pool;
 let pool: pg.Pool;
 let folder0003: string;
+/** 0000~0004 만 담은 폴더. 0005 이후가 생겨도 이 테스트는 0004 가 마지막인 상태를 검증한다 */
+let folder0004: string;
 
 const T0 = '2026-01-01T00:00:00.000Z';
 const T1 = '2026-02-01T00:00:00.000Z';
@@ -32,20 +34,22 @@ async function dropThrowawayDb() {
   await admin.query(`DROP DATABASE IF EXISTS ${THROWAWAY_DB} WITH (FORCE)`);
 }
 
-/** 0000~0003 만 담은 임시 마이그레이션 폴더 (실제 파일을 복사하고 저널만 잘라 낸다) */
-async function buildFolderUpTo0003(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'dart-api-m0003-'));
+/** 0000~(maxIdx) 만 담은 임시 마이그레이션 폴더 (실제 파일을 복사하고 저널만 잘라 낸다) */
+async function buildFolderUpTo(maxIdx: 3 | 4): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), `dart-api-m000${maxIdx}-`));
   await mkdir(path.join(dir, 'meta'));
   const journal = JSON.parse(
     await readFile(path.join(MIGRATIONS_FOLDER, 'meta', '_journal.json'), 'utf8'),
   ) as { entries: Array<{ idx: number; tag: string }> };
-  const kept = journal.entries.filter((e) => e.idx <= 3);
-  expect(kept.map((e) => e.tag)).toEqual([
+  const kept = journal.entries.filter((e) => e.idx <= maxIdx);
+  const expectedTags = [
     '0000_extensions',
     '0001_jobs_queue',
     '0002_phase1_schema',
     '0003_llm_settings',
-  ]);
+    ...(maxIdx === 4 ? ['0004_watchlist'] : []),
+  ];
+  expect(kept.map((e) => e.tag)).toEqual(expectedTags);
   await writeFile(
     path.join(dir, 'meta', '_journal.json'),
     JSON.stringify({ ...journal, entries: kept }, null, 2),
@@ -69,7 +73,8 @@ const q = async <T = Record<string, unknown>>(text: string, params: unknown[] = 
 beforeAll(async () => {
   assertTestDatabase(throwawayUrl.toString());
   admin = createPool(adminUrl.toString(), { max: 1, applicationName: 'dart-api-m0004-admin' });
-  folder0003 = await buildFolderUpTo0003();
+  folder0003 = await buildFolderUpTo(3);
+  folder0004 = await buildFolderUpTo(4);
 });
 
 afterAll(async () => {
@@ -77,6 +82,7 @@ afterAll(async () => {
   await dropThrowawayDb().catch(() => undefined);
   await admin?.end();
   if (folder0003) await rm(folder0003, { recursive: true, force: true });
+  if (folder0004) await rm(folder0004, { recursive: true, force: true });
 });
 
 /** 0003 스키마에 예전 모델 데이터를 넣는다 (우리 회사 1 + 경쟁사 10 + 종료된 이력 + 알림) */
@@ -161,7 +167,7 @@ describe('migration 0004 (watchlist): our/peer 데이터가 있는 0003 DB', () 
     expect(membersBefore).toHaveLength(15);
     expect(rolesBefore.filter((r) => r.role === 'our')).toHaveLength(3); // 활성 1 + 종료 2
 
-    await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
+    await runMigrations(throwawayUrl.toString(), folder0004);
   });
 
   it('모든 workspace_member 행이 같은 id·값으로 남는다 (종료된 이력 포함, 행 손실 없음)', async () => {
@@ -332,7 +338,7 @@ describe('migration 0004 (watchlist): our/peer 데이터가 있는 0003 DB', () 
       );
     expect(await count()).toBe(5);
     const snapshot = await q(MEMBER_SNAPSHOT);
-    await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
+    await runMigrations(throwawayUrl.toString(), folder0004);
     expect(await count()).toBe(5);
     expect(await q(MEMBER_SNAPSHOT)).toEqual(snapshot);
   });
@@ -360,7 +366,7 @@ describe('migration 0004 (watchlist): our/peer 데이터가 있는 0003 DB', () 
 describe('migration 0004 (watchlist): 경계 상황', () => {
   it('빈 0003 DB 에도 적용된다 (행 없음)', async () => {
     await recreateDbAt0003();
-    await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
+    await runMigrations(throwawayUrl.toString(), folder0004);
     expect(await q(`SELECT * FROM workspace_member`)).toEqual([]);
     expect(await q(`SELECT * FROM alert`)).toEqual([]);
     const cols = (
@@ -382,7 +388,7 @@ describe('migration 0004 (watchlist): 경계 상황', () => {
        SELECT lpad(g::text, 8, '0'), 'peer', $1, 'admin' FROM generate_series(1, 3) g`,
       [T0],
     );
-    await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
+    await runMigrations(throwawayUrl.toString(), folder0004);
     const rows = await q<{ large_holding_alert: boolean }>(
       `SELECT large_holding_alert FROM workspace_member`,
     );
@@ -398,7 +404,7 @@ describe('migration 0004 (watchlist): 경계 상황', () => {
        VALUES ($1, 'our', $2, $3, 'admin')`,
       [code(1), T0, T1],
     );
-    await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
+    await runMigrations(throwawayUrl.toString(), folder0004);
     const rows = await q<{ large_holding_alert: boolean; effective_to: Date | null }>(
       `SELECT large_holding_alert, effective_to FROM workspace_member`,
     );
@@ -411,7 +417,7 @@ describe('migration 0004 (watchlist): 경계 상황', () => {
     await recreateDbAt0003();
     // 0004 의 마지막 DROP 이 실패하도록 alert 를 참조하는 뷰를 만들어 둔다 (컬럼 의존성)
     await q(`CREATE VIEW test_alert_role_view AS SELECT id, role_at_detection FROM alert`);
-    await expect(runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER)).rejects.toThrow();
+    await expect(runMigrations(throwawayUrl.toString(), folder0004)).rejects.toThrow();
     const cols = (
       await q<{ column_name: string }>(
         `SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='workspace_member'`,
@@ -432,7 +438,7 @@ describe('migration 0004 (watchlist): 경계 상황', () => {
     ).toBe(4);
     // 뷰를 지우면 다시 적용 가능
     await q(`DROP VIEW test_alert_role_view`);
-    await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
+    await runMigrations(throwawayUrl.toString(), folder0004);
     expect(
       Number(
         (await q<{ n: string }>(`SELECT count(*) AS n FROM drizzle.__drizzle_migrations`))[0]!.n,

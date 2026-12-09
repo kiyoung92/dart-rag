@@ -548,3 +548,187 @@ describe('workspace_member / alert (0004)', () => {
     ).toEqual({ n: 3 });
   });
 });
+
+// H4 (0005, ADR-034): admin_audit_log / rate_limit_bucket 의 컬럼·기본값·인덱스·제약
+describe('admin_audit_log / rate_limit_bucket (0005)', () => {
+  const T = '2026-03-02T00:00:00.000Z';
+  const T_END = '2026-03-02T00:01:00.000Z';
+  const columnsOf = async (table: string) =>
+    (
+      await db.execute(
+        sql`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ${table} ORDER BY ordinal_position`,
+      )
+    ).rows as Array<{
+      column_name: string;
+      data_type: string;
+      is_nullable: string;
+      column_default: string | null;
+    }>;
+  const indexDefs = async (table: string) =>
+    (await db.execute(sql`SELECT indexname, indexdef FROM pg_indexes WHERE tablename = ${table}`))
+      .rows as Array<{ indexname: string; indexdef: string }>;
+  const constraintDefs = async (table: string) =>
+    (
+      await db.execute(
+        sql`SELECT conname, contype, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = ${table}::regclass`,
+      )
+    ).rows as Array<{ conname: string; contype: string; def: string }>;
+  const insertBucket = (bucket: string, count: number, start = T, end = T_END) =>
+    db.execute(
+      sql`INSERT INTO rate_limit_bucket (bucket, window_start, window_end, count) VALUES (${bucket}, ${start}::timestamptz, ${end}::timestamptz, ${count})`,
+    );
+
+  it('admin_audit_log: 컬럼 6개, id bigserial PK, detail jsonb 기본값 {}, target 만 NULL 허용', async () => {
+    const cols = await columnsOf('admin_audit_log');
+    expect(cols.map((c) => c.column_name)).toEqual([
+      'id',
+      'occurred_at',
+      'actor',
+      'action',
+      'target',
+      'detail',
+    ]);
+    const by = Object.fromEntries(cols.map((c) => [c.column_name, c]));
+    expect(by.id).toMatchObject({ data_type: 'bigint', is_nullable: 'NO' });
+    expect(by.id!.column_default).toMatch(/nextval/);
+    expect(by.occurred_at).toMatchObject({
+      data_type: 'timestamp with time zone',
+      is_nullable: 'NO',
+    });
+    expect(by.actor).toMatchObject({ data_type: 'text', is_nullable: 'NO' });
+    expect(by.action).toMatchObject({ data_type: 'text', is_nullable: 'NO' });
+    expect(by.target).toMatchObject({ data_type: 'text', is_nullable: 'YES' });
+    expect(by.detail).toMatchObject({ data_type: 'jsonb', is_nullable: 'NO' });
+    expect(by.detail!.column_default).toContain("'{}'::jsonb");
+    const cons = await constraintDefs('admin_audit_log');
+    expect(cons.map((c) => c.contype)).toEqual(['p']); // PK 만 (action CHECK·FK 없음)
+  });
+
+  it('admin_audit_log: occurred_at DESC 인덱스가 있다', async () => {
+    const idx = await indexDefs('admin_audit_log');
+    const occurred = idx.find((i) => i.indexname === 'admin_audit_log_occurred_idx');
+    expect(occurred).toBeDefined();
+    expect(occurred!.indexdef).toMatch(/occurred_at DESC/);
+  });
+
+  it('admin_audit_log: detail 생략 시 {}, target 생략 시 NULL 로 저장되고 NOT NULL 컬럼은 NULL 을 거부한다', async () => {
+    await db.execute(
+      sql`INSERT INTO admin_audit_log (occurred_at, actor, action) VALUES (${T}::timestamptz, 'admin', 'x')`,
+    );
+    const [row] = (await db.execute(sql`SELECT target, detail FROM admin_audit_log`)).rows;
+    expect(row).toEqual({ target: null, detail: {} });
+    await expectPg(
+      db.execute(
+        sql`INSERT INTO admin_audit_log (occurred_at, actor, action) VALUES (NULL, 'a', 'x')`,
+      ),
+      '23502',
+    );
+    await expectPg(
+      db.execute(
+        sql`INSERT INTO admin_audit_log (occurred_at, actor, action) VALUES (${T}::timestamptz, NULL, 'x')`,
+      ),
+      '23502',
+    );
+    await expectPg(
+      db.execute(
+        sql`INSERT INTO admin_audit_log (occurred_at, actor, action) VALUES (${T}::timestamptz, 'a', NULL)`,
+      ),
+      '23502',
+    );
+    await expectPg(
+      db.execute(
+        sql`INSERT INTO admin_audit_log (occurred_at, actor, action, detail) VALUES (${T}::timestamptz, 'a', 'x', NULL)`,
+      ),
+      '23502',
+    );
+  });
+
+  it('admin_audit_log: id 는 자동 증가하고 truncateAll 은 RESTART IDENTITY 로 1부터 다시 센다', async () => {
+    const ins = () =>
+      db.execute(
+        sql`INSERT INTO admin_audit_log (occurred_at, actor, action) VALUES (${T}::timestamptz, 'a', 'x') RETURNING id`,
+      );
+    const a = Number(((await ins()).rows[0] as { id: string }).id);
+    const b = Number(((await ins()).rows[0] as { id: string }).id);
+    expect(b).toBe(a + 1);
+    await truncateAll(db);
+    expect(Number(((await ins()).rows[0] as { id: string }).id)).toBe(1);
+  });
+
+  it('rate_limit_bucket: 컬럼과 PK(bucket), 보조 인덱스 없음, CHECK 이름이 계획대로다', async () => {
+    const cols = await columnsOf('rate_limit_bucket');
+    expect(cols.map((c) => [c.column_name, c.data_type, c.is_nullable])).toEqual([
+      ['bucket', 'text', 'NO'],
+      ['window_start', 'timestamp with time zone', 'NO'],
+      ['window_end', 'timestamp with time zone', 'NO'],
+      ['count', 'integer', 'NO'],
+    ]);
+    const cons = await constraintDefs('rate_limit_bucket');
+    expect(cons.map((c) => c.conname).sort()).toEqual(
+      [
+        'rate_limit_bucket_count_chk',
+        'rate_limit_bucket_pkey',
+        'rate_limit_bucket_window_chk',
+      ].sort(),
+    );
+    expect(cons.find((c) => c.conname === 'rate_limit_bucket_pkey')).toMatchObject({
+      contype: 'p',
+      def: 'PRIMARY KEY (bucket)',
+    });
+    expect((await indexDefs('rate_limit_bucket')).map((i) => i.indexname)).toEqual([
+      'rate_limit_bucket_pkey',
+    ]);
+  });
+
+  it('rate_limit_bucket: count >= 1 (0·음수는 rate_limit_bucket_count_chk 로 거부, 1 은 허용)', async () => {
+    await expectPg(insertBucket('admin.mutation', 0), '23514', 'rate_limit_bucket_count_chk');
+    await expectPg(insertBucket('admin.mutation', -3), '23514', 'rate_limit_bucket_count_chk');
+    await insertBucket('admin.mutation', 1);
+    expect((await db.execute(sql`SELECT count FROM rate_limit_bucket`)).rows).toEqual([
+      { count: 1 },
+    ]);
+  });
+
+  it('rate_limit_bucket: window_end > window_start (같거나 이르면 rate_limit_bucket_window_chk 로 거부)', async () => {
+    await expectPg(insertBucket('b1', 1, T, T), '23514', 'rate_limit_bucket_window_chk');
+    await expectPg(insertBucket('b2', 1, T_END, T), '23514', 'rate_limit_bucket_window_chk');
+    await insertBucket('b3', 1, T, '2026-03-02T00:00:00.001Z'); // 1ms 차이는 허용
+  });
+
+  it('rate_limit_bucket: 같은 bucket 의 두 번째 행은 PK 로 거부된다. NULL bucket 도 거부', async () => {
+    await insertBucket('admin.mutation', 1);
+    await expectPg(insertBucket('admin.mutation', 1), '23505', 'rate_limit_bucket_pkey');
+    await expectPg(
+      db.execute(
+        sql`INSERT INTO rate_limit_bucket (bucket, window_start, window_end, count) VALUES (NULL, ${T}::timestamptz, ${T_END}::timestamptz, 1)`,
+      ),
+      '23502',
+    );
+  });
+
+  it('0005 는 기존 테이블을 바꾸지 않았다: workspace_member / alert 컬럼은 0004 상태 그대로', async () => {
+    expect((await columnsOf('workspace_member')).map((c) => c.column_name).sort()).toEqual(
+      [
+        'backfill_completed_at',
+        'backfill_status',
+        'corp_code',
+        'created_at',
+        'created_by',
+        'effective_from',
+        'effective_to',
+        'id',
+        'large_holding_alert',
+      ].sort(),
+    );
+  });
+
+  it('truncateAll 이 새 테이블도 비운다 (테스트 격리)', async () => {
+    await insertBucket('admin.mutation', 2);
+    await db.execute(
+      sql`INSERT INTO admin_audit_log (occurred_at, actor, action) VALUES (${T}::timestamptz, 'a', 'x')`,
+    );
+    await truncateAll(db);
+    expect((await db.execute(sql`SELECT 1 FROM rate_limit_bucket`)).rows).toHaveLength(0);
+    expect((await db.execute(sql`SELECT 1 FROM admin_audit_log`)).rows).toHaveLength(0);
+  });
+});

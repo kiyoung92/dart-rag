@@ -103,8 +103,18 @@ describe('AC5: 관심 회사 제외와 재추가', () => {
     h.clock.advance(60_000);
     const alertsBefore = await db.select().from(alert);
     const filingsBefore = await db.select().from(filing);
+    const listCallsBefore = h.listCalls().length;
     await addCompany(db, code(2), ctx());
     await drain();
+    // 따라잡기 (ADR-034): 이전 백필이 done 이고 이후 폴링이 성공했으므로 90일이 아니라
+    // KST(last_success_at) − 7일 ~ 오늘(2026-03-03) 만 조회한다
+    const reAddCalls = h.listCalls().slice(listCallsBefore);
+    expect(reAddCalls).toHaveLength(1);
+    expect(reAddCalls[0]).toMatchObject({
+      corpCode: code(2),
+      bgnDe: '20260224',
+      endDe: '20260303',
+    });
     expect(await db.select().from(alert)).toEqual(alertsBefore);
     expect(await db.select().from(filing)).toEqual(filingsBefore);
     // 재추가 후 정기 폴링에서도 같은 공시는 재알림 없음

@@ -3,12 +3,18 @@ import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import {
   CorpCodeParseError,
+  MAX_CORP_CODE_XML_BYTES,
+  MAX_CORP_CODE_ZIP_ENTRIES,
   decodeXmlBytes,
   normalizeStockCode,
   parseCorpCodeXml,
   parseCorpCodeZip,
 } from '@/core/master/parse-corp-code';
-import { buildCorpCodeXml, buildCorpCodeZip } from '../../support/corp-zip';
+import {
+  buildCorpCodeXml,
+  buildCorpCodeZip,
+  buildZipWithDeclaredSizes,
+} from '../../support/corp-zip';
 
 describe('normalizeStockCode', () => {
   it.each([
@@ -132,6 +138,86 @@ describe('parseCorpCodeZip', () => {
   it('회사 행이 0개면 CorpCodeParseError', () => {
     const zip = zipSync({ 'CORPCODE.xml': strToU8('<result></result>') });
     expect(() => parseCorpCodeZip(zip)).toThrow(CorpCodeParseError);
+  });
+});
+
+// H16 (ADR-034): 엔트리 수와 .xml 선언 크기 합계 상한
+describe('parseCorpCodeZip: 엔트리 수·크기 상한 (H16)', () => {
+  const MIB = 1024 * 1024;
+  const xmlEntry = (name = 'CORPCODE.xml') => ({
+    name,
+    content: buildCorpCodeXml([{ corpCode: '00000001', corpName: '가' }]),
+  });
+  const filler = (n: number, prefix = 'f') =>
+    Array.from({ length: n }, (_, i) => ({ name: `${prefix}${i}.txt`, content: 'x' }));
+
+  it('상한 상수: 엔트리 64개, XML 200 MiB', () => {
+    expect(MAX_CORP_CODE_ZIP_ENTRIES).toBe(64);
+    expect(MAX_CORP_CODE_XML_BYTES).toBe(200 * MIB);
+  });
+
+  it('엔트리가 정확히 64개면 통과한다 (XML 1 + 기타 63)', () => {
+    const zip = buildZipWithDeclaredSizes([xmlEntry(), ...filler(63)]);
+    const r = parseCorpCodeZip(zip);
+    expect(r.records).toHaveLength(1);
+  });
+
+  it('엔트리가 65개면 거부한다 (XML 이 아닌 엔트리도 센다)', () => {
+    const zip = buildZipWithDeclaredSizes([xmlEntry(), ...filler(64)]);
+    expect(() => parseCorpCodeZip(zip)).toThrow(CorpCodeParseError);
+    expect(() => parseCorpCodeZip(zip)).toThrow('엔트리 수가 허용 범위를 초과');
+  });
+
+  it('XML 엔트리가 뒤쪽(65번째)에 있어도 거부한다', () => {
+    const zip = buildZipWithDeclaredSizes([...filler(64), xmlEntry()]);
+    expect(() => parseCorpCodeZip(zip)).toThrow('엔트리 수가 허용 범위를 초과');
+  });
+
+  it('XML 엔트리만 65개여도 거부한다', () => {
+    const zip = buildZipWithDeclaredSizes(
+      Array.from({ length: 65 }, (_, i) => xmlEntry(`c${i}.xml`)),
+    );
+    expect(() => parseCorpCodeZip(zip)).toThrow('엔트리 수가 허용 범위를 초과');
+  });
+
+  it('.xml 엔트리 선언 크기의 합이 200 MiB 를 넘으면 거부한다 (각각은 상한 이하)', () => {
+    const zip = buildZipWithDeclaredSizes([
+      { ...xmlEntry('a.xml'), declaredSize: 100 * MIB },
+      { ...xmlEntry('b.xml'), declaredSize: 100 * MIB + 1 },
+    ]);
+    expect(() => parseCorpCodeZip(zip)).toThrow(CorpCodeParseError);
+    expect(() => parseCorpCodeZip(zip)).toThrow('허용 크기를 초과');
+  });
+
+  it('엔트리 하나가 200 MiB 를 넘어도 거부한다 (기존 단일 엔트리 동작)', () => {
+    const zip = buildZipWithDeclaredSizes([{ ...xmlEntry(), declaredSize: 200 * MIB + 1 }]);
+    expect(() => parseCorpCodeZip(zip)).toThrow('허용 크기를 초과');
+  });
+
+  it('XML 이 아닌 엔트리의 선언 크기는 합계에 넣지 않는다', () => {
+    const zip = buildZipWithDeclaredSizes([
+      { name: 'big.bin', content: 'x', declaredSize: 900 * MIB },
+      xmlEntry(),
+    ]);
+    expect(parseCorpCodeZip(zip).records).toHaveLength(1);
+  });
+
+  it('합계가 정확히 200 MiB 이면 크기 검사는 통과한다 (거부 사유가 크기·개수가 아님)', () => {
+    const zip = buildZipWithDeclaredSizes([
+      { ...xmlEntry('a.xml'), declaredSize: 100 * MIB },
+      { ...xmlEntry('b.xml'), declaredSize: 100 * MIB },
+    ]);
+    try {
+      parseCorpCodeZip(zip);
+    } catch (err) {
+      // 선언만 부풀린 가짜 ZIP 이라 해제 단계에서 실패할 수는 있으나, 크기·개수 상한 때문은 아니다
+      expect((err as Error).message).not.toMatch(/허용 크기를 초과|엔트리 수가 허용 범위를 초과/);
+    }
+  });
+
+  it('정상 단일 엔트리 ZIP 은 그대로 읽는다', () => {
+    const r = parseCorpCodeZip(buildCorpCodeZip([{ corpCode: '00000002', corpName: '나' }]));
+    expect(r.records.map((x) => x.corpCode)).toEqual(['00000002']);
   });
 });
 

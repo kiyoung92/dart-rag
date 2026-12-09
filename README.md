@@ -87,9 +87,13 @@ docker compose exec -T db psql -U dart -d dart_api < docker/initdb/01-create-tes
 Run the two processes (separate terminals):
 
 ```bash
-pnpm dev          # web on http://localhost:3000
+pnpm dev          # web on http://localhost:3000 (bound to 127.0.0.1 only)
 pnpm dev:worker   # worker (scheduler + job runner)
 ```
+
+`pnpm dev` listens on loopback only. To reach the dev server from another device on your LAN, opt in explicitly with
+`pnpm exec next dev -H 0.0.0.0` — this exposes the dev overlay and the login endpoint to the network, so do it only on a
+trusted network and only while you need it.
 
 Then, in the browser (or with the API routes below):
 
@@ -108,7 +112,9 @@ Then, in the browser (or with the API routes below):
 
 Adding a company enqueues a `backfill.company` job: the worker loads the last `BACKFILL_DAYS` (90) days of filings
 for that company with `is_backfill=true` and never raises alerts for them. Only after its backfill is `done` is a
-company included in regular polling.
+company included in regular polling. Re-adding a company that was watched before (and whose earlier backfill finished
+before its last successful fetch) only catches up: the window starts at the last successful fetch minus
+`POLL_LOOKBACK_DAYS` instead of the full `BACKFILL_DAYS`.
 
 ### What the worker schedules (M2)
 
@@ -157,6 +163,10 @@ cross-origin `Origin` / `Sec-Fetch-Site`). Every non-GET/HEAD request to the adm
 web UI does this automatically; with curl add `-H 'X-Requested-With: fetch'`. Errors are
 `{"error":{"code","message"}}` with Korean messages.
 
+Request caps (see [Request limits](#request-limits)): every non-GET/HEAD admin request also counts against one global
+budget (`ADMIN_MUTATION_RATE_LIMIT_PER_MIN`, default 60 per 60 s window) and returns 429 `rate_limited` with a
+`Retry-After` header (seconds) when it is used up. Order of checks: 401 → 403 → 429. GET routes are not limited.
+
 | Method & path                                                           | Success                                 | Errors                                                                               |
 | ----------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------ |
 | `POST /api/auth/login`                                                  | 204 + cookie                            | 400 `invalid_input`, 401 `invalid_credentials`, 429 `too_many_attempts`, 503         |
@@ -174,7 +184,7 @@ web UI does this automatically; with curl add `-H 'X-Requested-With: fetch'`. Er
 | `PUT /api/admin/llm/providers/{provider}`                               | 200 LLM settings                        | 400, 404 `not_found`, 409 `model_not_available`                                      |
 | `PUT /api/admin/llm/providers/{p}/api-key`                              | 200 LLM settings (last 4 chars only)    | 400 (incl. `ollama`), 404, 412 `encryption_not_configured`                           |
 | `DELETE /api/admin/llm/providers/{p}/api-key`                           | 200 LLM settings                        | 400 (`ollama`), 404                                                                  |
-| `POST /api/admin/llm/providers/{p}/test`                                | 202 `{jobId}`                           | 404, 409 `already_running`                                                           |
+| `POST /api/admin/llm/providers/{p}/test`                                | 202 `{jobId}`                           | 404, 409 `already_running`, 429 `rate_limited` (per provider)                        |
 | `POST /api/admin/llm/models/refresh`                                    | 202 `{jobId}`                           | 409 `already_running`                                                                |
 
 DTO types live in `src/server/contracts.ts`.
@@ -191,12 +201,27 @@ columns from `workspace_member` and `alert`. All member history and alerts are k
 not work against each other's schema, so upgrade in this order:
 
 1. Stop the web app and the worker.
-2. Back up the database:
-   `docker compose exec -T db pg_dump -U dart -d dart_api > backup-before-0004.sql`
+2. Back up the database **outside the repository**:
+   `docker compose exec -T db pg_dump -U dart -d dart_api > "$HOME/dart-api-backup-before-0004.sql"` and
+   `chmod 600 "$HOME/dart-api-backup-before-0004.sql"`. Dumps contain your data (and encrypted LLM keys); keep them
+   private and never commit them.
 3. `pnpm db:migrate`
 4. Start the new build (web and worker).
 
 The migration is forward-only; to roll back, restore the backup and check out the previous commit.
+
+### Upgrading to migration `0005_audit_rate_limit`
+
+Migration `0005` only adds two new, empty tables: `admin_audit_log` (records real changes of the 5% large-holding
+alert setting) and `rate_limit_bucket` (the request caps below). Old code ignores both tables, but the new code
+**requires** `rate_limit_bucket`: without it every admin mutation fails with 500 (the limiter fails closed). So
+migrate **before** starting the new code:
+
+1. Stop the web app and the worker.
+2. Back up the database outside the repository (as above, e.g. `"$HOME/dart-api-backup-before-0005.sql"`,
+   `chmod 600`).
+3. `pnpm db:migrate`
+4. Start the new build (web and worker).
 
 ## Scripts
 
@@ -264,6 +289,41 @@ pnpm auth:clear-throttle -- --all # delete all failed attempts
 Throttled attempts are logged as `auth.login_throttled` with `scope: "ip" | "global"`. The worker's scheduler tick
 also purges expired admin sessions and login attempts older than one day.
 
+## Request limits
+
+Request caps live in the database (`rate_limit_bucket`, one row per bucket), so they survive restarts and are shared by
+every web process using the same database. They are fixed windows; a burst at a window boundary can briefly allow up to
+twice the limit.
+
+| Bucket                           | Applies to                               | Limit (env, default)                                   |
+| -------------------------------- | ---------------------------------------- | ------------------------------------------------------ |
+| `admin.mutation` (global)        | every non-GET/HEAD admin API request     | `ADMIN_MUTATION_RATE_LIMIT_PER_MIN` (60 per 60 s)      |
+| `llm.connection_test:<provider>` | `POST /api/admin/llm/providers/{p}/test` | `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR` (10 per 1 h) |
+
+Over the cap the API returns 429 `rate_limited` with `Retry-After`. Unauthenticated (401) and cross-origin (403)
+requests are not counted; allowed requests that later fail (400, 404, 409, …) are. The worker's scheduler tick deletes
+expired bucket rows. Break-glass, if you need to lift a cap immediately:
+
+```bash
+docker compose exec -T db psql -U dart -d dart_api -c 'DELETE FROM rate_limit_bucket;'
+```
+
+## Pre-commit secret scan (opt-in)
+
+The repository ships a tracked hook, `.githooks/pre-commit`, that refuses commits containing credentials: `.env`
+files (except `.env.example`), root-level SQL dumps, `*.dump`, `*.pem`, `*.key`, and staged lines that look like API
+keys, private keys, Slack webhooks, scrypt hashes or secret `.env` assignments. It runs
+[gitleaks](https://github.com/gitleaks/gitleaks) (`gitleaks protect --staged`) when it is installed and falls back to
+built-in patterns otherwise. The built-in patterns do not detect passwords inside connection strings; install gitleaks
+for broader coverage. Enable it once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+It is advisory: `git commit --no-verify` skips it. The repository's placeholder values (`example-…`, `EXAMPLE`) are
+allowed.
+
 ## Security notes
 
 - Secrets live only in `.env` (git-ignored). `OPENDART_API_KEY`, LLM keys and the Slack webhook are read only by
@@ -286,6 +346,9 @@ also purges expired admin sessions and login attempts older than one day.
 - `src/instrumentation.ts` validates the web env when `next start` / `next dev` boots, so a bad
   `ADMIN_PASSWORD_HASH` or `SESSION_SECRET` fails at startup (key names only, never values). `next build` does not
   need the runtime env.
+- `OPENDART_BASE_URL` must be https (http only for localhost/127.0.0.1/[::1]). OpenDART response bodies are read with
+  a size cap (10 MiB for JSON, 100 MiB for ZIP downloads); `corpCode.xml` archives are limited to 64 entries and
+  200 MiB of declared XML in total.
 - Every OpenDART HTTP attempt is recorded in `api_call_ledger` (never the key). Status `020`, `800` and
   `010/011/012/901` halt all calls (`system_state.dart_halt`); a key change clears a `config_error` halt on worker
   start.

@@ -2,6 +2,7 @@
 // - 가짜 OpenDART(list.json / company.json) 라우팅, 구성원·회사 시드, 작업 큐 소진(drain)
 import { asc, sql } from 'drizzle-orm';
 import type { Db } from '@/db/client';
+import { companyPollState } from '@/db/schema/filings';
 import { corp, corpMasterSync, type CorpCls } from '@/db/schema/master';
 import { workspaceMember, type BackfillStatus } from '@/db/schema/workspace';
 import { processNextJob, queuesForLane } from '@/core/jobs/runner';
@@ -164,6 +165,8 @@ export async function seedMember(
     from?: string;
     to?: string | null;
     backfill?: BackfillStatus;
+    /** backfill_completed_at (기본: 설정 안 함) */
+    completedAt?: string;
   },
 ): Promise<number> {
   const [row] = await db
@@ -174,10 +177,22 @@ export async function seedMember(
       effectiveFrom: new Date(o.from ?? '2026-01-01T00:00:00Z'),
       effectiveTo: o.to ? new Date(o.to) : null,
       backfillStatus: o.backfill ?? 'done',
+      backfillCompletedAt: o.completedAt ? new Date(o.completedAt) : null,
       createdBy: 'test',
     })
     .returning({ id: workspaceMember.id });
   return row!.id;
+}
+
+/** company_poll_state 시드 (목록 조회 마지막 성공 시각) */
+export async function seedPollState(
+  db: Db,
+  n: number,
+  lastSuccessAt: string | null,
+): Promise<void> {
+  await db
+    .insert(companyPollState)
+    .values({ corpCode: code(n), lastSuccessAt: lastSuccessAt ? new Date(lastSuccessAt) : null });
 }
 
 /** 마스터 동기화·시장 구분 갱신이 최근에 성공한 것으로 만든다 (tick 이 해당 작업을 등록하지 않도록) */

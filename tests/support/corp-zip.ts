@@ -71,3 +71,33 @@ export function demoMasterRows(): CorpFixtureRow[] {
   ];
   return rows;
 }
+
+/**
+ * 압축 해제 전 크기(선언값)만 부풀린 ZIP 을 만든다 (압축 폭탄 흉내, 메모리 없이 상한 검사 검증용).
+ * 중앙 디렉터리의 uncompressed size 필드(헤더 오프셋 24)만 바꾸므로 실제 데이터는 작다.
+ * declaredSize 를 생략한 엔트리는 원래 크기를 유지한다.
+ */
+export function buildZipWithDeclaredSizes(
+  entries: ReadonlyArray<{ name: string; content?: string; declaredSize?: number }>,
+): Uint8Array {
+  const files = Object.fromEntries(entries.map((e) => [e.name, strToU8(e.content ?? '<result/>')]));
+  const zip = zipSync(files, { level: 0, mtime: new Date('2024-01-02T00:00:00Z') });
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  let pos = 0;
+  let idx = 0;
+  // 중앙 디렉터리 헤더(PK\x01\x02)를 순서대로 찾는다
+  while (pos + 46 <= zip.length && idx < entries.length) {
+    if (view.getUint32(pos, true) === 0x02014b50) {
+      const declared = entries[idx]!.declaredSize;
+      if (declared !== undefined) view.setUint32(pos + 24, declared, true);
+      const nameLen = view.getUint16(pos + 28, true);
+      const extraLen = view.getUint16(pos + 30, true);
+      const commentLen = view.getUint16(pos + 32, true);
+      pos += 46 + nameLen + extraLen + commentLen;
+      idx++;
+    } else {
+      pos++;
+    }
+  }
+  return zip;
+}

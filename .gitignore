@@ -23,3 +23,13 @@ coverage/
 # OS/에디터
 .DS_Store
 *.log
+
+# DB 덤프·개인 키·로컬 에이전트 설정 (저장소에 커밋하지 않음)
+# .sql 은 루트 기준으로만 막는다 (drizzle/*.sql, docker/initdb/*.sql 은 추적 대상)
+/*.sql
+/*.sql.gz
+*.dump
+backup-*.sql
+*.pem
+*.key
+.claude/settings.local.json
