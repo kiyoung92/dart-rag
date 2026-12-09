@@ -4,7 +4,8 @@
 
 ## 현재 목표
 
-- **2026-12-10: M5(문서 수집/추출, LLM 요약, 인용 원문 뷰어) 구현·검증·리뷰 완료, 커밋 예정 — GitHub PR 번호는 병합 후 기록**([ADR-042](DECISIONS.md) ~ [ADR-046](DECISIONS.md)). 알림이 생기면 문서를 수집·추출하고 로컬/클라우드 LLM이 인용이 검증된 요약을 한 번에 하나씩 만든다. 상세 페이지의 요약 섹션, 알림함의 요약 상태 문구, 공개 원문 뷰어(`/filings/{rceptNo}/source`, 스크롤+`<mark>`+포커스). **마이그레이션 없음, 새 의존성 없음**. 기본값 변경: `LLM_TIMEOUT_MS` 300000, `ANTHROPIC_SERVER_FALLBACKS` false. 전달은 GitHub flow(`kiyoung92/dart-rag`)로 진행한다: feature → develop 스쿼시, develop → main 병합 커밋. 다음은 M6. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "M5" 절.
+- 커밋 해시 안내: M0–M4와 하드닝 배치 등 2026-12-09 이전 항목의 커밋 해시(`9d828f0` ~ `42d53d4`)는 공개 전 로컬 이력 기준이다. 공개 저장소 `kiyoung92/dart-rag`에서는 같은 변경이 PR #1–#38(커밋마다 feature → develop squash, develop → main 병합 커밋)로 다시 올라가 해시가 다르다. 이후 작업은 이슈와 PR 번호로 기록한다(작업 전 이슈 등록, feature PR은 `Refs #N`, release PR은 `Closes #N`).
+- **2026-12-10: M5(문서 수집/추출, LLM 요약, 인용 원문 뷰어) 구현·검증·리뷰 완료, GitHub PR #41(develop squash `b694f6d`), #42(main 병합 `993444e`), 이슈 #43**([ADR-042](DECISIONS.md) ~ [ADR-046](DECISIONS.md)). 알림이 생기면 문서를 수집·추출하고 로컬/클라우드 LLM이 인용이 검증된 요약을 한 번에 하나씩 만든다. 상세 페이지의 요약 섹션, 알림함의 요약 상태 문구, 공개 원문 뷰어(`/filings/{rceptNo}/source`, 스크롤+`<mark>`+포커스). **마이그레이션 없음, 새 의존성 없음**. 기본값 변경: `LLM_TIMEOUT_MS` 300000, `ANTHROPIC_SERVER_FALLBACKS` false. 전달은 GitHub flow(`kiyoung92/dart-rag`)로 진행한다: feature → develop 스쿼시, develop → main 병합 커밋. 다음은 M6. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "M5" 절.
 - **2026-12-05: M4(알림함, Slack 전송, 공시 상세, 읽음 처리) 구현·검증·리뷰 완료, `2b83b9b`([ADR-040](DECISIONS.md), [ADR-041](DECISIONS.md)).** 알림함 `/`(최신순 50건, 이전 관심 회사 포함, 관리자 전용 읽음 상태/"안 읽음만"/"모두 읽음"/헤더 배지 60초 폴링), `/filings/[rceptNo]`(저장된 모든 공시), 관리자 API 3개, Slack 개별 전송(트랜잭션 아웃박스, 최대 1회 상태 기계, 페이싱, 정리 스윕), 상태 페이지 Slack 섹션. **마이그레이션 없음, 새 의존성 없음**(롤백은 코드 되돌리기뿐). 다음은 M5. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "M4" 절.
 - **2026-12-03: M4 이전 하드닝 배치 구현·검증·리뷰 완료, `38bdae0`([ADR-034](DECISIONS.md) ~ [ADR-039](DECISIONS.md)).** 마이그레이션 `0005_audit_rate_limit`(`admin_audit_log`, `rate_limit_bucket`), DB 기반 요청 제한(429 `rate_limited`), 재추가 catch-up 백필 창, OpenDART https/응답·ZIP 상한, `pnpm dev` loopback 바인딩, 선택형 pre-commit 훅. 업그레이드는 새 코드 시작 **전에** `pnpm db:migrate`. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "하드닝 배치" 절.
 - **2026-12-03: 관심 회사 단일 목록 전환 구현·검증 완료(`e80468a`, [ADR-033](DECISIONS.md)).** "우리 회사/경쟁사" 모델 제거, 마이그레이션 `0004_watchlist`. 업그레이드는 반드시 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작 순서.
@@ -21,7 +22,7 @@
 | M2       | 분류, 폴링, 백필, 영속화(알림 행만), 피드, 전체 상장사 시장(`corp_cls`) 일괄 갱신, 결과 모달(ResultDialog)                                      | 완료·검증됨, bb10205       |
 | M3       | LLM 설정 UI(Ollama 텍스트 모델 선택, Claude/OpenAI 선택, API 키 UI 등록·암호화 저장, 워커 연결 테스트)                                          | 완료·검증됨 (`8cd77c5`)      |
 | M4       | 알림 자격/알림함, Slack, 공시 상세, 읽음 처리 (구 M3)                                                                                           | 완료·검증됨, `2b83b9b`       |
-| M5       | 문서 수집/추출, LLM 요약, 인용 원문 뷰어 (구 M4)                                                                                                | 완료·검증됨 (커밋 예정 — GitHub PR 번호는 병합 후 기록) |
+| M5       | 문서 수집/추출, LLM 요약, 인용 원문 뷰어 (구 M4)                                                                                                | 완료·검증됨 (GitHub PR #41(develop squash `b694f6d`), #42(main 병합 `993444e`), 이슈 #43) |
 | M6       | 상태 페이지, 배너, 하드닝, 접근성(axe E2E), 전체 E2E (구 M5)                                                                                    | 계획 (다음)                  |
 
 후속 단계 로드맵:
@@ -34,7 +35,7 @@
 
 ## 최근 완료
 
-- 2026-12-10: M5 구현·검증·리뷰 완료(커밋 예정 — GitHub PR 번호는 병합 후 기록). 사용자 결정 P1–P9(2026-12-09) 반영. 검증: 단위 1160, 통합 1507, E2E 446 통과, `typecheck`/`lint`/`format:check`/`build`/`build:worker` 통과, `db:generate` 변경 없음. 수정 사이클 1회(뷰어 axe `heading-order` → `sr-only` `<h2>`). 브라우저 QA `PASS`(실제 워커 + 로컬 Ollama 실행 포함), code `No blocking findings`, security `No security blockers`, db `No DB blockers`. ADR-042 ~ ADR-046 추가, S5 스파이크(LS13) 실행([결과](research/2026-12-09-s5-llm-spike.md)). AC22 문구 정정.
+- 2026-12-10: M5 구현·검증·리뷰 완료(GitHub PR #41(develop squash `b694f6d`), #42(main 병합 `993444e`), 이슈 #43). 사용자 결정 P1–P9(2026-12-09) 반영. 검증: 단위 1160, 통합 1507, E2E 446 통과, `typecheck`/`lint`/`format:check`/`build`/`build:worker` 통과, `db:generate` 변경 없음. 수정 사이클 1회(뷰어 axe `heading-order` → `sr-only` `<h2>`). 브라우저 QA `PASS`(실제 워커 + 로컬 Ollama 실행 포함), code `No blocking findings`, security `No security blockers`, db `No DB blockers`. ADR-042 ~ ADR-046 추가, S5 스파이크(LS13) 실행([결과](research/2026-12-09-s5-llm-spike.md)). AC22 문구 정정.
 - 2026-12-05: M4 구현·검증·리뷰 완료(`2b83b9b`). 사용자 결정 D1–D8(2026-12-04) 반영. 검증: 단위 989, 통합 1336, E2E 380 통과, `typecheck`/`lint`/`format:check`/`build`/`build:worker` 통과, `db:generate` 변경 없음. 브라우저 QA `PASS`(1회전 LOW 결함 D1 수정 후 재QA), code `No blocking findings`, security `No security blockers`, db `No DB blockers`. ADR-040, ADR-041 추가. AC26 수정(읽음 상태와 배지는 관리자 전용, 개수는 전체), AC33 해석(총 POST ≤ `1 + SLACK_MAX_RETRIES`, `failed` 종결).
 - 2026-12-03: 하드닝 배치 구현·검증·리뷰 완료(`38bdae0`). 감사 로그 `admin_audit_log`, DB 기반 요청 제한(관리자 변경 60/분, 연결 테스트 10/시간 제공자별, 429 `rate_limited`, fail closed), 재추가 catch-up 백필, `OPENDART_BASE_URL` https/loopback과 응답·ZIP 상한, `pnpm dev` loopback 바인딩, 선택형 pre-commit 훅, 0004/0005 수동 롤백 SQL 테스트 검증, `APP_ENCRYPTION_KEY` 없는 서버 E2E(포트 3101). 이전 이월 항목 다수 해소(아래 "하드닝 배치에서 이월").
 - 2026-12-01: Phase 1 요구사항 및 기술 계획 사용자 승인(ADR-010 포함 모두 승인 확인). 문서 세트 초기 작성.
