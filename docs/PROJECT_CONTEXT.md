@@ -1,0 +1,186 @@
+# 프로젝트 컨텍스트
+
+최종 수정: 2026-12-02
+
+## 새 세션 시작 가이드
+
+읽는 순서:
+
+1. 이 문서 (`docs/PROJECT_CONTEXT.md`)
+2. `docs/PROJECT_STATUS.md` — 현재 마일스톤과 미해결 항목
+3. `docs/DECISIONS.md` — 확정된 의사결정(ADR)
+4. 활성 기능 기록: [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
+5. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
+
+주의: M0(스캐폴딩)은 2026-12-02 기준 완료·검증되었다. M1 이후 구조와 기능은 아직 "계획"이며, `src/app`(UI)은 아직 없다.
+
+## 프로젝트 개요
+
+- 목적: OpenDART(금융감독원 전자공시) 오픈API 기반 웹 앱. FDE(Forward Deployed Engineer) 포트폴리오 프로젝트.
+- 대상 사용자(페르소나): 한국 상장사 IR 팀. 분석 대상은 "우리 회사 1곳 + 경쟁사(peer) 0~10곳".
+- 제외 범위: Innoforest 류의 스타트업 데이터(국민연금 고용, 투자 라운드, 특허 등).
+- 단계별 로드맵:
+  1. Phase 1 — 공시 모니터링 및 알림 (출처 인용이 있는 LLM 요약 포함)
+  2. Phase 2 — 사업보고서 Q&A (인용 포함)
+  3. Phase 3 — 경쟁사 재무 비교 (계정과목 정규화)
+  4. Phase 4 — 지분/주주 변동 추적
+- 핵심 설계 원칙: 로컬 우선(Docker Compose Postgres), 웹과 워커는 별도 프로세스, 외부 호출은 워커만 수행(신뢰 경계), LLM은 제공자 중립 인터페이스 + 우리 코드에서 인용문 검증.
+
+## 기술 스택
+
+(모두 승인된 Phase 1 계획 기준. 버전은 설치 시점 최신 안정판이며 `pnpm-lock.yaml`로 고정 예정)
+
+| 영역             | 선택                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------- |
+| 런타임           | Node 24 (`.nvmrc` = `24`, `engines.node >=24`). 로컬 확인: Node `v24.18.0`                        |
+| 패키지 매니저    | pnpm 11 (로컬 확인: `11.9.0`)                                                                     |
+| 저장소 형태      | 단일 패키지(모노레포 아님), 진입점 2개: Next.js 웹, `src/worker/main.ts`                          |
+| 웹               | Next.js App Router (16.x), React 19, 읽기는 RSC, 변경은 Route Handler(Server Action 미사용)       |
+| 스타일           | Tailwind CSS v4 (컴포넌트 라이브러리 없음)                                                        |
+| DB               | PostgreSQL 17 (`pgvector/pgvector:pg17` 이미지, Phase 1에서는 vector 확장 미생성), `pg_trgm` 사용 |
+| ORM/마이그레이션 | Drizzle ORM + `pg` + drizzle-kit, SQL 마이그레이션은 `drizzle/`에 커밋                            |
+| 작업 큐          | 자체 구현 Postgres `jobs` 테이블 (`FOR UPDATE SKIP LOCKED`)                                       |
+| HTTP             | 전역 `fetch`를 모든 클라이언트에 주입                                                             |
+| ZIP / 파싱       | `fflate`, `htmlparser2`                                                                           |
+| 검증             | `zod`                                                                                             |
+| LLM              | `@anthropic-ai/sdk`, `openai`, Ollama는 HTTP API 직접 호출                                        |
+| 인증             | node:crypto `scrypt` + DB 기반 불투명 세션 토큰                                                   |
+| 로깅             | 자체 JSON 로거(비밀값 마스킹 필수)                                                                |
+| 워커 빌드        | `tsx`(개발), `tsup`(번들)                                                                         |
+| 테스트           | Vitest, Playwright, `@axe-core/playwright`                                                        |
+| 린트/포맷        | ESLint 9 flat config + Prettier                                                                   |
+
+운영 의존성(승인됨): `next`, `react`, `react-dom`, `drizzle-orm`, `pg`, `zod`, `fflate`, `htmlparser2`, `@anthropic-ai/sdk`, `openai`, `server-only`.
+개발 의존성: `typescript`, `@types/node`, `@types/react`, `@types/react-dom`, `@types/pg`, `drizzle-kit`, `tsx`, `tsup`, `tailwindcss`, `@tailwindcss/postcss`, `eslint`, `eslint-config-next`, `typescript-eslint`, `prettier`, `vitest`, `@playwright/test`, `@axe-core/playwright`.
+
+Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001/ADR-007 참고).
+
+## 명령어
+
+M0 완료(2026-12-01) 기준. "검증됨"은 M0 검증에서 실제 실행되어 통과한 항목이다.
+
+| 용도                                 | 명령어                                                                            | 검증 여부                                                              |
+| ------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| 의존성 설치                          | `pnpm install`                                                                    | 검증됨                                                                 |
+| 로컬 DB 기동                         | `docker compose up -d` (Postgres `127.0.0.1:54339`, 환경 변수 `DART_DB_PORT`)     | 검증됨 (통합 테스트가 이 DB를 사용)                                    |
+| DB 마이그레이션                      | `pnpm db:migrate`                                                                 | 검증됨                                                                 |
+| 테스트 DB 마이그레이션               | `pnpm db:migrate:test`                                                            | 검증됨                                                                 |
+| 마이그레이션 생성                    | `pnpm db:generate`                                                                | 미검증                                                                 |
+| 관리자 비밀번호 해시 생성            | `pnpm hash-password` (대화형 프롬프트 권장)                                       | 검증됨                                                                 |
+| 웹 개발 서버                         | `pnpm dev` (http://localhost:3000)                                                | 미검증 (`src/app` 없음, M1 프론트엔드 이후)                            |
+| 워커 개발 실행                       | `pnpm dev:worker`                                                                 | 미검증                                                                 |
+| 웹 빌드                              | `pnpm build`                                                                      | 실패 확인: `src/app`이 생길 때(M1 프론트엔드)까지 `next build` 실패    |
+| 워커 빌드                            | `pnpm build:worker`                                                               | 검증됨                                                                 |
+| 프로덕션 실행                        | `pnpm start`, `pnpm start:worker`                                                 | 미검증                                                                 |
+| 린트                                 | `pnpm lint`                                                                       | 검증됨                                                                 |
+| 포맷                                 | `pnpm format` / `pnpm format:check`                                               | `format:check` 검증됨                                                  |
+| 타입체크                             | `pnpm typecheck`                                                                  | 검증됨                                                                 |
+| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (133/133)                                                       |
+| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (111/111, 연속 3회)                                             |
+| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (스펙 없음, exit 0. 스펙이 있을 때만 webServer 기동)            |
+| 스파이크(실제 API 사용, `.env` 필요) | `pnpm spike:corpcode`, `pnpm spike:list`, `pnpm spike:document`, `pnpm spike:llm` | 미실행 (`OPENDART_API_KEY`가 `.env`에 필요)                            |
+
+참고: `docs/`는 `.prettierignore`에 등록되었다(과거 prettier가 문서를 재포맷한 적이 있음).
+
+로컬 도구 확인됨: Node `v24.18.0`, pnpm `11.9.0`, Docker `28.5.1`.
+
+## 디렉터리 구조
+
+(계획. 단일 패키지)
+
+| 경로                                         | 역할                                                                                                                                                                                    |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/core/**`                                | 도메인 로직(서버 전용). 웹/워커 공용. `config`, `shared`, `opendart`, `master`, `workspace`, `classification`, `ingestion`, `alerts`, `notifications`, `documents`, `summaries`, `jobs` |
+| `src/db/**`                                  | Drizzle 스키마와 클라이언트                                                                                                                                                             |
+| `drizzle/`                                   | SQL 마이그레이션                                                                                                                                                                        |
+| `src/worker/**`                              | 워커 진입점, 스케줄러, 핸들러 레지스트리                                                                                                                                                |
+| `src/server/**`                              | 웹 전용 백엔드: 인증/세션, HTTP 헬퍼, 읽기 모델 쿼리(`queries/`), DTO(`contracts.ts`)                                                                                                   |
+| `src/lib/**`                                 | 양쪽에서 쓰는 동형 헬퍼 (피드 URL 쿼리, KST 표시 포맷)                                                                                                                                  |
+| `src/app/api/**`                             | Route Handler (백엔드 소유)                                                                                                                                                             |
+| `src/app/**` (api 제외), `src/components/**` | 프론트엔드 UI (한국어)                                                                                                                                                                  |
+| `scripts/`                                   | `migrate.ts`, `hash-password.ts`, `spikes/*`                                                                                                                                            |
+| `tests/`                                     | `unit/`, `integration/`, `e2e/`, `support/`, `fixtures/`                                                                                                                                |
+| `docker/initdb/`                             | 테스트 DB 생성 SQL                                                                                                                                                                      |
+| `spikes-output/`                             | 스파이크 결과물(git 제외, 키 마스킹)                                                                                                                                                    |
+
+모듈 경계는 ESLint `no-restricted-imports`로 강제할 계획이다. 상세 규칙은 [아키텍처](ARCHITECTURE.md) 참고.
+
+## 환경 변수
+
+이름과 용도만 기록한다(값 금지). 전체 목록은 `.env.example`(계획)에 둔다.
+
+- 공통: `DART_DB_PORT`(compose 호스트 포트, 기본 54339), `DATABASE_URL`, `TEST_DATABASE_URL`, `APP_BASE_URL`, `DART_VIEWER_URL_TEMPLATE`(G11 템플릿), `LOG_LEVEL`
+- 웹 전용: `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`(`pnpm hash-password` 출력), `SESSION_SECRET`(32바이트 이상), `SESSION_TTL_HOURS`
+- 워커 / OpenDART: `OPENDART_API_KEY`(워커 전용, 웹 env 스키마에는 없음), `OPENDART_BASE_URL`, `DART_DAILY_SOFT_CAP`, `DART_QUOTA_RESET_HOUR_KST`, `DART_HTTP_TIMEOUT_MS`, `DART_MAX_RETRIES`, `DART_RETRY_BASE_MS`
+- 폴링: `POLL_PEAK_DAYS`, `POLL_PEAK_START`, `POLL_PEAK_END`, `POLL_PEAK_INTERVAL_MIN`, `POLL_OFFPEAK_INTERVAL_MIN`, `POLL_LOOKBACK_DAYS`, `BACKFILL_DAYS`, `LIST_PAGE_COUNT`, `MASTER_SYNC_INTERVAL_DAYS`
+- 문서: `DOCUMENT_NOT_FOUND_RETRY_MIN`, `DOCUMENT_MAX_ZIP_MB`
+- Slack: `SLACK_WEBHOOK_URL`(비어 있으면 비활성), `SLACK_MAX_RETRIES`
+- LLM 공통: `LLM_PROVIDER`(`ollama|anthropic|openai|none`, `mock`은 테스트 전용), `LLM_DAILY_CAP`, `LLM_MAX_INPUT_CHARS`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_MS`
+- Anthropic: `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`(기본 `claude-opus-5-5`), `ANTHROPIC_EFFORT`, `ANTHROPIC_SERVER_FALLBACKS`
+- OpenAI: `OPENAI_API_KEY`, `OPENAI_MODEL`
+- Ollama: `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_NUM_CTX`
+- 워커 런타임: `JOB_RETENTION_SUCCEEDED_DAYS`, `JOB_RETENTION_FAILED_DAYS`, `WORKER_TICK_SEC`, `WORKER_SIDE_CONCURRENCY`
+- 테스트 전용: `ALLOW_MOCK_LLM`
+
+## 외부 연동 서비스
+
+| 서비스                                          | 경계                                                                               |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------- |
+| OpenDART (`https://opendart.fss.or.kr/api/...`) | 워커만 호출. 모든 호출은 `api_call_ledger`에 기록, 가드(halt + soft cap) 통과 필수 |
+| LLM (Ollama 로컬 / Anthropic / OpenAI)          | 워커만 호출. 제공자 중립 인터페이스, 인용문 검증은 자체 코드                       |
+| Slack Incoming Webhook                          | 워커만 호출. 선택(환경 변수), 요약문은 전송하지 않음, 최대 1회 전송                |
+| DART 뷰어 링크                                  | 외부 링크만 제공(호출 없음). URL 템플릿은 G11 확인 대기                            |
+
+## OpenDART 확인된 사실
+
+출처: 승인된 요구사항 입력(사용자 브리프). 실제 호출로 검증된 것은 아직 없다.
+
+- 호출: `GET https://opendart.fss.or.kr/api/...`, 인증키는 `crtfc_key` 쿼리 파라미터.
+- 상태 코드: `000`, `010`, `011`, `012`, `013`, `014`, `020`(일일 한도 약 20,000건 이상), `021`, `100`, `101`, `800`, `900`, `901`.
+- `list.json`: `corp_code` 생략 가능(생략 시 조회 기간 3개월 이내), `page_count` 최대 100.
+- `document.xml`은 ZIP을 반환한다.
+- `fnlttSinglAcntAll`은 2015년부터 제공.
+- DS005 = 주요사항보고서 36개 API. 최대주주·감사의견은 DS002에만 있다.
+
+## 미검증 항목 (G1–G16)
+
+G1–G16 전체가 미검증이며 G7만 결정되었다(아래 표). 각 항목은 M0 스파이크에서 검증하고 폴백을 둔다. 설계는 가정된 답에 의존하지 않는다.
+
+| ID  | 내용                                                                 | 검증 방법 / 폴백                                                                                            |
+| --- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| G1  | corpCode 파일 형식(ZIP 엔트리명, 인코딩, 요소명)                     | 스파이크 S1                                                                                                 |
+| G2  | document ZIP 내용물, 마크업과 인코딩                                 | 스파이크 S3. 추출기는 버전 관리(`EXTRACTOR_VERSION`)·관대한 파서. 실패 시 "원문 없음"                       |
+| G3  | 일일 한도 초기화 시각과 집계 기준                                    | 수동 확인(OpenDART FAQ/약관). `DART_QUOTA_RESET_HOUR_KST` 설정 + 5분 여유                                   |
+| G4  | `rm` 값, `report_nm` 접두어 목록(예: `[기재정정]`)                   | 스파이크 S2                                                                                                 |
+| G5  | 제3자 5% 보고서가 발행사 `corp_code`로 조회되는지                    | 스파이크 S2. 폴백: `pblntf_ty=D` corp_code 없는 추가 폴링                                                   |
+| G6  | 공시 색인 지연(문서 014 가능성)                                      | `document.fetch` 지연 재시도, `rcept_dt` 대비 `first_seen_at` 로깅                                          |
+| G7  | DS005 구조화 데이터 사용 여부                                        | 결정: Phase 1은 `report_nm` 분류만 사용, DS005는 Phase 3/4로 연기                                           |
+| G10 | 이용약관(원문 저장·표시, LLM 처리 허용 여부)                         | 사용자 수동 확인. 폴백: 원문 뷰어를 관리자 전용으로 토글                                                    |
+| G11 | DART 뷰어 URL 형식                                                   | 수동 확인(`https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>`), `DART_VIEWER_URL_TEMPLATE`로 템플릿화 |
+| G14 | 페이징 중 정렬 안정성                                                | 스파이크 S2. 겹치는 조회 기간 + 멱등 upsert + `total_count` 변동 시 1페이지 재조회                          |
+| G16 | 대형 공시의 LLM 컨텍스트/비용                                        | 스파이크 S5. `LLM_MAX_INPUT_CHARS` 절단, 일일 상한                                                          |
+| G8  | 최대주주 변동이 `list.json`에 거래소공시(`pblntf_ty` I)로 나타나는지 | 미해결 (Phase 4 전 확인)                                                                                    |
+| G9  | DS004/DS002 파라미터와 응답 형태                                     | 미해결 (Phase 4)                                                                                            |
+| G12 | 인증키 IP 제한 가능 여부(012)와 배포 IP에 대한 영향                  | 미해결                                                                                                      |
+| G13 | DART 공시/게시의 통상 시간대(폴링 튜닝용)                            | 미해결                                                                                                      |
+| G15 | 향후 호스트의 스케줄러 주기/타임아웃 제한                            | 미해결                                                                                                      |
+
+## 용어집
+
+| 용어              | 설명                                                                   |
+| ----------------- | ---------------------------------------------------------------------- |
+| OpenDART          | 금융감독원 전자공시 오픈API                                            |
+| `corp_code`       | OpenDART 고유 회사 코드(8자리)                                         |
+| `stock_code`      | 종목코드(6자리), 비상장사는 없음                                       |
+| `rcept_no`        | 접수번호(14자리), 공시 고유 키                                         |
+| `report_nm`       | 공시 보고서명                                                          |
+| IR                | Investor Relations                                                     |
+| 우리 회사 (`our`) | 워크스페이스의 기준 회사(최대 1곳)                                     |
+| 경쟁사 (`peer`)   | 비교 대상 회사(최대 10곳)                                              |
+| 백필(backfill)    | 회사 추가 시 과거 90일 공시를 알림 없이 적재                           |
+| 알림 카테고리     | 알림 대상으로 분류된 공시 종류(예: 유상증자, 감자, 대량보유 등)        |
+| 대량보유          | 주식등의대량보유상황보고서(5% 보고). 우리 회사 대상일 때만 알림        |
+| halt              | OpenDART 호출 중단 상태(`rate_limited`, `config_error`, `maintenance`) |
+| soft cap          | 일일 호출 소프트 상한(`DART_DAILY_SOFT_CAP`). 백필/문서 호출만 차단    |
+| 인용(citation)    | LLM 요약 불릿이 가리키는 원문 문단과 인용문                            |
+| 아웃박스          | 같은 트랜잭션에서 작업(job)을 enqueue하는 패턴                         |

@@ -1,0 +1,162 @@
+// 큐별 페이로드 계약 (외부 워커와 공유되는 문서 역할도 겸한다).
+// 각 큐: 페이로드 zod 스키마, 기본 max_attempts, 기본 dedupe_key 규칙, 실행 레인.
+//
+// 레인
+//   - dart (동시성 1): OpenDART 를 호출하는 모든 작업. 호출을 직렬화해 halt/한도 판단을 단순화한다.
+//   - side (동시성 WORKER_SIDE_CONCURRENCY): Slack 전송, 요약 생성. 알림 커밋 이후 별도 레인에서
+//     실행되므로 요약이 알림을 막지 않는다 (AC19).
+//   - 'fin.' 으로 시작하는 큐는 Phase 3 Python 워커 전용으로 예약되어 있다. TS 워커는 클레임하지 않는다.
+
+import { z } from 'zod';
+import type { DbOrTx } from '../../db/client';
+import { enqueue, type EnqueueOptions, type EnqueueResult } from './queue';
+
+const corpCode = z.string().regex(/^\d{8}$/, 'corp_code 는 8자리 숫자');
+const rceptNo = z.string().regex(/^\d{14}$/, 'rcept_no 는 14자리 숫자');
+
+export const queuePayloadSchemas = {
+  /** 회사 마스터(corpCode.xml) 동기화 */
+  'master.sync': z.object({
+    reason: z.enum(['scheduled', 'manual', 'empty']).default('scheduled'),
+  }),
+  /** 정기/수동 폴링 1회 */
+  'poll.run': z.object({
+    kind: z.enum(['scheduled', 'manual']),
+    /** 스케줄 슬롯 시작 시각 (ISO 8601, UTC). 수동 실행은 생략 */
+    slotStart: z.iso.datetime().optional(),
+  }),
+  /** 멤버 추가/재추가 시 90일 백필 (알림 생성 안 함, AC4) */
+  'backfill.company': z.object({
+    corpCode,
+    memberId: z.number().int().positive(),
+  }),
+  /** 공시 원문 ZIP 수집 및 문단 추출 */
+  'document.fetch': z.object({
+    rceptNo,
+  }),
+  /** Slack 알림 전송 (at-most-once 는 notification_delivery 상태로 보장, AC33) */
+  'notify.slack': z.object({
+    alertId: z.number().int().positive(),
+  }),
+  /** LLM 요약 생성 (rcept_no 당 최대 1회 호출, AC22) */
+  'summary.generate': z.object({
+    rceptNo,
+  }),
+} as const;
+
+export type QueueName = keyof typeof queuePayloadSchemas;
+export type QueuePayload<Q extends QueueName> = z.infer<(typeof queuePayloadSchemas)[Q]>;
+/** 등록 시 입력 타입 (기본값이 있는 필드는 생략 가능) */
+export type QueuePayloadInput<Q extends QueueName> = z.input<(typeof queuePayloadSchemas)[Q]>;
+
+export const QUEUE_NAMES = Object.keys(queuePayloadSchemas) as QueueName[];
+
+export type LaneName = 'dart' | 'side';
+
+export interface QueueDefinition<Q extends QueueName> {
+  lane: LaneName;
+  maxAttempts: number;
+  /** 리스 길이 (핸들러는 이보다 오래 걸리면 heartbeat 로 연장된다) */
+  leaseMs: number;
+  /** 재시도 백오프 기본값 (attempt 는 1부터) */
+  backoffBaseMs: number;
+  backoffMaxMs: number;
+  /** 활성 작업 중복 방지 키. null 이면 중복 허용 */
+  dedupeKey: (payload: QueuePayload<Q>) => string | null;
+}
+
+const MIN = 60_000;
+
+export const queueDefinitions: { [Q in QueueName]: QueueDefinition<Q> } = {
+  'master.sync': {
+    lane: 'dart',
+    maxAttempts: 3,
+    leaseMs: 10 * MIN,
+    backoffBaseMs: 5 * MIN,
+    backoffMaxMs: 60 * MIN,
+    dedupeKey: () => 'master.sync',
+  },
+  'poll.run': {
+    lane: 'dart',
+    // 폴링은 다음 슬롯이 곧 다시 실행되므로 재시도하지 않는다 (회사별 재시도는 클라이언트 내부에서 처리)
+    maxAttempts: 1,
+    leaseMs: 10 * MIN,
+    backoffBaseMs: MIN,
+    backoffMaxMs: 10 * MIN,
+    dedupeKey: () => 'poll',
+  },
+  'backfill.company': {
+    lane: 'dart',
+    maxAttempts: 5,
+    leaseMs: 10 * MIN,
+    backoffBaseMs: 5 * MIN,
+    backoffMaxMs: 6 * 60 * MIN,
+    // 멤버 단위로 중복 제거 (같은 회사라도 다른 멤버의 백필은 별도 작업)
+    dedupeKey: (p) => `backfill:${p.memberId}`,
+  },
+  'document.fetch': {
+    lane: 'dart',
+    // 014(원문 없음) 지연 재시도는 핸들러가 DOCUMENT_NOT_FOUND_RETRY_MIN 일정으로 새 run_after 를 잡는다
+    maxAttempts: 5,
+    leaseMs: 5 * MIN,
+    backoffBaseMs: 5 * MIN,
+    backoffMaxMs: 4 * 60 * MIN,
+    dedupeKey: (p) => `document:${p.rceptNo}`,
+  },
+  'notify.slack': {
+    lane: 'side',
+    // Slack 재시도 판단(최대 SLACK_MAX_RETRIES)은 notification_delivery 상태 기계가 한다
+    maxAttempts: 4,
+    leaseMs: 2 * MIN,
+    backoffBaseMs: 30_000,
+    backoffMaxMs: 10 * MIN,
+    dedupeKey: (p) => `notify.slack:${p.alertId}`,
+  },
+  'summary.generate': {
+    lane: 'side',
+    // AC22: LLM 호출은 rcept_no 당 최대 1회 → 큐 재시도 없음
+    maxAttempts: 1,
+    leaseMs: 5 * MIN,
+    backoffBaseMs: MIN,
+    backoffMaxMs: 10 * MIN,
+    dedupeKey: (p) => `summary:${p.rceptNo}`,
+  },
+};
+
+export function isQueueName(name: string): name is QueueName {
+  return Object.hasOwn(queuePayloadSchemas, name);
+}
+
+/** 큐 이름에 맞춰 페이로드를 검증한다 (실패 시 ZodError) */
+export function parsePayload<Q extends QueueName>(queue: Q, payload: unknown): QueuePayload<Q> {
+  return queuePayloadSchemas[queue].parse(payload) as QueuePayload<Q>;
+}
+
+export type EnqueueJobOptions = Pick<EnqueueOptions, 'now' | 'runAfter' | 'priority'> & {
+  /** 큐 기본값 대신 사용할 max_attempts */
+  maxAttempts?: number;
+  /** 큐 기본 dedupe 규칙 대신 사용할 키 (null 이면 중복 허용) */
+  dedupeKey?: string | null;
+};
+
+/**
+ * 타입 안전한 작업 등록. 페이로드를 검증하고 큐 기본값(max_attempts, dedupe_key)을 적용한다.
+ * 트랜잭션 핸들을 넘기면 비즈니스 쓰기와 함께 커밋된다.
+ */
+export async function enqueueJob<Q extends QueueName>(
+  db: DbOrTx,
+  queue: Q,
+  payload: QueuePayloadInput<Q>,
+  options: EnqueueJobOptions,
+): Promise<EnqueueResult> {
+  const parsed = parsePayload(queue, payload);
+  const def = queueDefinitions[queue];
+  const dedupeKey = options.dedupeKey !== undefined ? options.dedupeKey : def.dedupeKey(parsed);
+  return enqueue(db, queue, parsed, {
+    now: options.now,
+    runAfter: options.runAfter,
+    priority: options.priority,
+    maxAttempts: options.maxAttempts ?? def.maxAttempts,
+    dedupeKey,
+  });
+}

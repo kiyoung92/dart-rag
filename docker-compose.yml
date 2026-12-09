@@ -1,0 +1,24 @@
+# 로컬 개발용 Postgres (pgvector 이미지; Phase 1 에서는 vector 확장을 생성하지 않음)
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dart
+      POSTGRES_PASSWORD: dart
+      POSTGRES_DB: dart_api
+      POSTGRES_INITDB_ARGS: '--encoding=UTF8 --locale=C.UTF-8'
+    ports:
+      # 호스트 포트는 DART_DB_PORT 로 변경 가능 (기본 54339, 로컬 루프백에만 바인딩)
+      - '127.0.0.1:${DART_DB_PORT:-54339}:5432'
+    volumes:
+      - dart_api_pgdata:/var/lib/postgresql/data
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U dart -d dart_api']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  dart_api_pgdata:
