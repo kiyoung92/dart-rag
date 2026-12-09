@@ -9,30 +9,18 @@ import { and, eq, gte } from 'drizzle-orm';
 import type { DbOrTx } from '../../db/client';
 import { pollRun } from '../../db/schema/filings';
 import { kstDateTimeToUtc, kstParts, toKstDate } from '../shared/kst';
+import { pollIntervalMinAt, type PollScheduleConfig } from '../shared/poll-schedule';
 
-export interface PollScheduleConfig {
-  /** ISO 요일 (1=월 … 7=일) */
-  peakDays: readonly number[];
-  /** 자정 이후 분 (KST) */
-  peakStartMin: number;
-  peakEndMin: number;
-  peakIntervalMin: number;
-  offpeakIntervalMin: number;
-}
-
-/** 해당 시각이 피크 시간대인지 */
-export function isPeakAt(now: Date, cfg: PollScheduleConfig): boolean {
-  const p = kstParts(now);
-  const minute = p.hour * 60 + p.minute;
-  return (
-    cfg.peakDays.includes(p.isoWeekday) && minute >= cfg.peakStartMin && minute < cfg.peakEndMin
-  );
-}
-
-/** 해당 시각의 폴링 간격(분) */
-export function pollIntervalMinAt(now: Date, cfg: PollScheduleConfig): number {
-  return Math.max(1, isPeakAt(now, cfg) ? cfg.peakIntervalMin : cfg.offpeakIntervalMin);
-}
+// 순수 스케줄 계산은 웹(상태 배너)도 쓰므로 src/core/shared/poll-schedule.ts 에 두고 여기서 다시 내보낸다 (M6).
+// 웹 코드는 core/ingestion 을 import 할 수 없다 (tests/unit/server/no-outbound-static.test.ts).
+export {
+  POLL_STALE_GRACE_MIN,
+  isPeakAt,
+  pollIntervalMinAt,
+  pollScheduleConfigFromCommonEnv,
+  pollStaleThresholdMs,
+  type PollScheduleConfig,
+} from '../shared/poll-schedule';
 
 /** now 가 속한 폴링 슬롯의 시작 시각 (UTC Date) */
 export function pollSlotStart(now: Date, cfg: PollScheduleConfig): Date {

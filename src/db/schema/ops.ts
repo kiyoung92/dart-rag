@@ -74,6 +74,13 @@ export const jobs = pgTable(
     index('jobs_running_lease_idx')
       .on(t.lockedUntil)
       .where(sql`${t.status} = 'running'`),
+    // 백필 재개 판단(src/worker/scheduler.ts)의 최근 완료 작업 조회
+    // (WHERE dedupe_key = $k AND status IN ('succeeded','failed','dead') ORDER BY id DESC LIMIT n)용 부분 인덱스 (M6, 0006).
+    // 조건식은 쿼리의 status 목록과 같아야 플래너가 이 인덱스를 고른다.
+    // ORDER BY id DESC 의 기본 NULLS FIRST 와 맞춰야 정렬 없이 인덱스 순서로 읽는다
+    index('jobs_dedupe_key_terminal_idx')
+      .on(t.dedupeKey, t.id.desc().nullsFirst())
+      .where(sql`${t.status} in ('succeeded', 'failed', 'dead') and ${t.dedupeKey} is not null`),
   ],
 );
 
@@ -300,7 +307,12 @@ export function parseSlackNotifyStateValue(value: unknown): SlackNotifyStateValu
 
 // action 은 DB CHECK 로 닫지 않는다 (api_call_ledger.purpose 와 같은 방식, ADR-019).
 // 새 감사 대상이 생겨도 마이그레이션이 필요 없도록 TS 유니언으로만 강제한다.
-export const ADMIN_AUDIT_ACTIONS = ['workspace.large_holding_alert_set'] as const;
+// poll.run_now: 관리자 즉시 폴링 등록 (M6), dart_halt.clear: config_error 중단 해제 (M6)
+export const ADMIN_AUDIT_ACTIONS = [
+  'workspace.large_holding_alert_set',
+  'poll.run_now',
+  'dart_halt.clear',
+] as const;
 export type AdminAuditAction = (typeof ADMIN_AUDIT_ACTIONS)[number];
 
 /**

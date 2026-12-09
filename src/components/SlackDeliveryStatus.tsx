@@ -2,9 +2,11 @@
 // - 워커가 보고한 Slack 사용 여부(사용 중 / 사용 안 함 / 워커 보고 없음)와 보고 시각
 // - 전송 상태별 건수 (한국어 라벨)
 // - 결과 불명·실패 최근 항목 (공시 상세 링크, 오류 문구). 오류는 고정 코드에서 만든 문구만 보여 준다
+//   항목 목록은 관리자 전용이다 (M6, ADR-047). 방문자에게는 서버가 빈 배열을 주며, 목록 대신 안내 문구를 보여 준다
 // - 외부 텍스트(회사명·보고서명)는 React 텍스트 노드로만 렌더링한다
 import Link from 'next/link';
 import {
+  ADMIN_DETAILS_HIDDEN_NOTICE,
   DELIVERY_STATUS_KEYS,
   DELIVERY_STATUS_LABELS,
   type DeliveryStatus,
@@ -30,7 +32,14 @@ function EnabledState({ enabled }: { enabled: boolean | null }) {
   return <Badge tone="warning">워커 보고 없음</Badge>;
 }
 
-export function SlackDeliveryStatus({ slack }: { slack: SlackStatusDTO }) {
+export function SlackDeliveryStatus({
+  slack,
+  adminDetails,
+}: {
+  slack: SlackStatusDTO;
+  /** 관리자 화면이면 true (최근 항목 목록 표시) */
+  adminDetails: boolean;
+}) {
   return (
     <div className="space-y-4 rounded-lg border border-slate-200 bg-white p-4">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
@@ -70,7 +79,11 @@ export function SlackDeliveryStatus({ slack }: { slack: SlackStatusDTO }) {
 
       <div>
         <h3 className="mb-2 text-sm font-semibold text-slate-800">결과 불명·실패 최근 항목</h3>
-        {slack.recentIssues.length > 0 ? (
+        {!adminDetails ? (
+          <p className="text-sm text-slate-600" data-testid="slack-issues-hidden">
+            {ADMIN_DETAILS_HIDDEN_NOTICE}
+          </p>
+        ) : slack.recentIssues.length > 0 ? (
           <ul aria-label="결과 불명·실패 전송" className="divide-y divide-slate-100">
             {slack.recentIssues.map((issue) => (
               <li

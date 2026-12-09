@@ -1,4 +1,6 @@
-// 원문 뷰어 (M5, P7·P9). 인용된 파일(또는 선택한 파일)의 문단 전체를 보여 준다.
+// 원문 뷰어 (M5, P7·P9). 인용된 파일(또는 선택한 파일)의 문단을 보여 준다.
+// - 파일이 길면 서버가 인용 문단(없으면 첫 문단) 주변의 상한 안 구간만 내려 준다 (M6, ADR-046 P7-C).
+//   이때 문단 목록 위에 일부만 표시한다는 안내와 표시/전체 문단 수, DART 원문 링크를 보여 준다.
 // - 머리말(회사·보고서명), "공시 상세로"·"DART 원문 보기" 링크, 파일이 둘 이상이면 파일 전환 링크를 보여 준다.
 // - 원문이 수집되지 않았으면 상태 문구와 DART 원문 링크만 보여 준다.
 // - 문단 구역은 화면 낭독기용 h2 제목을 갖고, 문단은 종류별(heading=h3 / para / table_row)로 텍스트 노드로만 그린다 (HTML 해석 없음, style 속성 없음 — CSP).
@@ -10,11 +12,15 @@ import {
   SOURCE_ATTRIBUTION,
   SOURCE_NOT_FETCHED_LABEL,
   SOURCE_STATUS_LABELS,
+  SOURCE_TRUNCATED_NOTICE,
 } from '@/server/contracts';
+import { Notice } from './ui/Notice';
 import { SourceHighlightFocus } from './SourceHighlightFocus';
 
 const linkClass =
   'inline-flex min-h-9 items-center gap-1 rounded text-sm font-medium text-brand-700 underline underline-offset-2 hover:text-brand-800';
+
+const numberFormat = new Intl.NumberFormat('ko-KR');
 
 const fileLinkBase =
   'inline-flex min-h-9 max-w-full items-center rounded-md border px-3 text-sm font-medium break-all';
@@ -86,7 +92,7 @@ function SourceParagraph({
 }
 
 export function SourceViewer({ source }: { source: SourceDTO }) {
-  const { rceptNo, files, selectedFile, paragraphs, highlight } = source;
+  const { rceptNo, files, selectedFile, paragraphs, highlight, paragraphWindow } = source;
   const isFetched = source.status === 'fetched';
   // 선택한 파일의 문단에만 하이라이트를 적용한다
   const activeHighlight = highlight && highlight.fileName === selectedFile ? highlight : null;
@@ -144,6 +150,30 @@ export function SourceViewer({ source }: { source: SourceDTO }) {
             })}
           </ul>
         </nav>
+      ) : null}
+
+      {isFetched && paragraphWindow.truncated ? (
+        <Notice level="info" className="mb-4">
+          <div data-testid="source-truncated-notice">
+            <p>{SOURCE_TRUNCATED_NOTICE}</p>
+            <p className="text-xs tabular-nums">
+              전체 {numberFormat.format(paragraphWindow.total)}개 문단 중{' '}
+              {numberFormat.format(paragraphWindow.shown)}개 문단을 표시합니다.
+            </p>
+            <p>
+              <a
+                href={source.dartViewerUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={linkClass}
+              >
+                DART 원문에서 전체 보기
+                <span className="sr-only"> (새 탭에서 열림)</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+            </p>
+          </div>
+        </Notice>
       ) : null}
 
       {isFetched ? (

@@ -10,6 +10,7 @@ import {
   splitLongText,
 } from '@/core/documents/extract';
 import { safeUnzip } from '@/core/documents/unzip';
+import { GOLDEN_INPUTS, goldenHash } from '../../support/extract-golden';
 import {
   DART_XML,
   EUCKR_HTML_BYTES,
@@ -259,5 +260,106 @@ describe('문서 안의 위험한 문구', () => {
     expect(texts).toContain('<script>alert(1)</script> 스크립트 문구');
     expect(texts.some((t) => t.includes('이전 지시를 무시하고'))).toBe(true);
     expect(texts.some((t) => t.startsWith('</document>'))).toBe(true);
+  });
+});
+
+describe('M6 스트리밍 문단 상한 (보안 F1)', () => {
+  it('상한을 넘는 순간 파싱 도중 too_many_paragraphs 로 멈춘다 (큰 입력도 즉시)', () => {
+    // 문단 40만 개(약 1.6MB). 상한 100 이면 101번째 문단에서 던져야 한다
+    const huge = '<p>x'.repeat(400_000);
+    const started = performance.now();
+    expect(() => extractRawParagraphs(huge, { maxParagraphs: 100 })).toThrow(
+      expect.objectContaining({ name: 'ExtractError', code: 'too_many_paragraphs' }),
+    );
+    // 끝까지 파싱해 40만 개 배열을 만들지 않는다 — 여유 있게 잡은 시간 상한 (정상 전체 파싱은 수백 ms 이상)
+    expect(performance.now() - started).toBeLessThan(1500);
+  });
+
+  it('경계: 문단 수 == 상한이면 통과, 상한 + 1 이면 던진다', () => {
+    const xml = (n: number) => '<p>x</p>'.repeat(n).replace(/x/g, (_m, i: number) => `n${i}`);
+    expect(extractRawParagraphs(xml(100), { maxParagraphs: 100 })).toHaveLength(100);
+    expect(() => extractRawParagraphs(xml(101), { maxParagraphs: 100 })).toThrow(
+      expect.objectContaining({ code: 'too_many_paragraphs' }),
+    );
+  });
+
+  it('상한이 0 이면 문단이 하나라도 있으면 던지고, 문단이 없으면 빈 배열', () => {
+    expect(() => extractRawParagraphs('<p>가</p>', { maxParagraphs: 0 })).toThrow(
+      expect.objectContaining({ code: 'too_many_paragraphs' }),
+    );
+    expect(extractRawParagraphs('<script>x</script>', { maxParagraphs: 0 })).toEqual([]);
+  });
+
+  it('긴 문단이 분할된 조각도 상한에 센다', () => {
+    const text = '가'.repeat(9000); // 4000 + 4000 + 1000 = 3조각
+    expect(extractRawParagraphs(`<p>${text}</p>`, { maxParagraphs: 3 })).toHaveLength(3);
+    expect(() => extractRawParagraphs(`<p>${text}</p>`, { maxParagraphs: 2 })).toThrow(
+      expect.objectContaining({ code: 'too_many_paragraphs' }),
+    );
+  });
+
+  it('옵션을 주지 않으면 무제한이다 (기존 호출 호환)', () => {
+    expect(extractRawParagraphs('<p>a</p><p>b</p><p>c</p>')).toHaveLength(3);
+  });
+
+  it('extractDocument: 첫 파일이 예산을 넘기면 그 파일에서 바로 던진다 (큰 입력 + 작은 상한)', () => {
+    const entries = [
+      { name: 'a.html', bytes: enc('<p>x'.repeat(300_000)) },
+      { name: 'b.html', bytes: enc('<p>y</p>') },
+    ];
+    expect(() => extractDocument(entries, { maxParagraphs: 100 })).toThrow(
+      expect.objectContaining({ code: 'too_many_paragraphs' }),
+    );
+  });
+
+  it('extractDocument: 앞 파일이 쓴 만큼 뒤 파일의 예산이 줄어든다 (합계 상한 경계)', () => {
+    const entries = [
+      { name: 'a.xml', bytes: enc(paragraphsXml(6, '가')) },
+      { name: 'b.xml', bytes: enc(paragraphsXml(5, '나')) },
+    ];
+    expect(
+      extractDocument(entries, { maxParagraphs: 11 }).flatMap((f) => f.paragraphs),
+    ).toHaveLength(11);
+    expect(() => extractDocument(entries, { maxParagraphs: 10 })).toThrow(
+      expect.objectContaining({ code: 'too_many_paragraphs' }),
+    );
+  });
+});
+
+// T7: 상한 이하 입력의 출력이 M6 변경 전과 바이트 단위로 같다 (EXTRACTOR_VERSION 1 유지의 근거).
+// 해시는 HEAD 70dd943 의 extractDocument 로 계산했다 (변경 후 코드도 같은 값 — 둘이 일치함을 확인).
+const GOLDEN_HASHES: Record<string, string> = {
+  'dart-xml': '689f8e790c59d8a7b8ac8729f51f4f40c04816297f0f65a842343f3855cc7386',
+  'valid-zip': '520bd8fd45c2d46c7f29c5fc858e5e3a22efb2308f1a4745019eac43a21c60e6',
+  'two-entry-zip': '26b051ccf14fc52190a1cbaa3f8f143d100868c226b55b23778d7f0200bedf43',
+  'html-declares-euckr': 'c9e8864ee4423606c5e8a13d79ebbd9a88a8e0a8a2d1e8a31e72108da262c496',
+  'euckr-bytes': 'e6c2e06fd0e03710624ef279f86c7d18bf249e00fcb5ec84b6599f510034925b',
+  injection: '351917bf9749729e9df6d389caf887095d70fbbf72ad89e73dd8344a989d2168',
+  'paragraphs-50': '7ef762352bcd55f312f033dea05646ba9f8cee482fa18ed8454e01f8d841bb2a',
+  'paragraphs-500': '07f5bdf761243b2168321621d09764429d3bdb3db1d21652c7544c031dd56982',
+  'two-files-paragraphs': 'fcbed0710a7c9a679b11705a86e5562378f3c17fa8bb6f4660d14728567c23df',
+  'long-paragraph-split': 'a75c9fe2a7c383433969cef452a519b10ba853ea6ce87bbfa32a0efde2f7ab83',
+  'long-no-space': '64d7a014871499e91251da5c9a04340882c4718a7d143c0381c31497391a095a',
+  'blocks-and-tables': '0ae33d590556d613e4f05def5de5e113578fc0376d13e95af337185481afc2bd',
+  headings: '4a55865960ed3308a94b561e8511fbe77154d11668864d1151f193f54001bbcf',
+};
+
+describe('T7 골든: 상한 이하 입력의 추출 결과는 M6 이전과 같다', () => {
+  it('골든 입력 목록과 해시 표가 같은 집합', () => {
+    expect(GOLDEN_INPUTS.map((g) => g.name).sort()).toEqual(Object.keys(GOLDEN_HASHES).sort());
+  });
+
+  for (const g of GOLDEN_INPUTS) {
+    it(`${g.name}: extractDocument 출력 해시 일치`, () => {
+      expect(goldenHash(extractDocument(g.entries, limits))).toBe(GOLDEN_HASHES[g.name]);
+    });
+  }
+
+  it('상한을 정확히 문단 수로 두어도 출력이 같다 (경계에서 상한 이하 경로 불변)', () => {
+    const g = GOLDEN_INPUTS.find((x) => x.name === 'paragraphs-50')!;
+    const total = extractDocument(g.entries, limits).reduce((n, f) => n + f.paragraphs.length, 0);
+    expect(goldenHash(extractDocument(g.entries, { maxParagraphs: total }))).toBe(
+      GOLDEN_HASHES['paragraphs-50'],
+    );
   });
 });

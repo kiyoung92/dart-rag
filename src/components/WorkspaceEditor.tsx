@@ -331,12 +331,14 @@ export function WorkspaceEditor({
               busy={busyAction === `alert-${m.corpCode}`}
               disabled={busy}
               aria-pressed={m.largeHoldingAlert}
-              aria-label={`${m.corpName} 대량보유 알림`}
               className={TOGGLE_PRESSED_CLASS}
               onClick={() => void setLargeHoldingAlert(m, !m.largeHoldingAlert)}
             >
               {/* 토글 버튼 패턴: 접근 가능한 이름은 고정하고 상태는 aria-pressed 로 전달한다.
+                  이름은 aria-label 대신 내용으로 만든다: 화면에 보이지 않는 회사명 + 보이는 "대량보유 알림"
+                  (WCAG 2.5.3 Label in Name: 보이는 글자가 이름에 그대로 포함되어야 한다).
                   눈에 보이는 상태 글자는 색에만 의존하지 않기 위한 것이며 이름에 섞이지 않도록 숨긴다 */}
+              <span className="sr-only">{`${m.corpName} `}</span>
               대량보유 알림
               <span
                 aria-hidden="true"

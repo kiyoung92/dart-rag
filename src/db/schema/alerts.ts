@@ -34,7 +34,10 @@ export const alert = pgTable(
   },
   (t) => [
     uniqueIndex('alert_rcept_no_uq').on(t.rceptNo),
-    index('alert_created_idx').on(t.createdAt.desc()),
+    // 알림함 목록(ORDER BY created_at DESC, id DESC LIMIT 50)을 정렬 없이 인덱스 순서로 읽는다.
+    // 0006 에서 alert_created_idx (created_at DESC NULLS LAST) 를 대체했다. SQL 의 DESC 기본값(NULLS FIRST)과 맞춰야
+    // 플래너가 정렬 키로 쓴다 (NULLS LAST 인덱스는 ORDER BY ... DESC 에 쓰이지 않는다)
+    index('alert_created_id_idx').on(t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst()),
     // 읽지 않은 알림 목록·개수용 부분 인덱스
     index('alert_unread_idx')
       .on(t.createdAt.desc())

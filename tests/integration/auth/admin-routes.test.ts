@@ -9,6 +9,8 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { GET as searchGet } from '@/app/api/admin/companies/search/route';
 import { POST as marketSync } from '@/app/api/admin/master/market-sync/route';
 import { POST as masterSync } from '@/app/api/admin/master/sync/route';
+import { POST as runNow } from '@/app/api/admin/poll/run-now/route';
+import { POST as clearHalt } from '@/app/api/admin/system/clear-halt/route';
 import {
   DELETE as deleteCompany,
   PATCH as patchCompany,
@@ -122,6 +124,15 @@ const MUTATING: MutatingRoute[] = [
   {
     name: 'POST /api/admin/master/market-sync',
     call: (o) => marketSync(makeRequest('POST', '/api/admin/master/market-sync', o)),
+  },
+  // M6: 즉시 폴링 / 인증키 설정 오류 중단 해제 (기존 인덱스 참조를 유지하려고 맨 뒤에 추가)
+  {
+    name: 'POST /api/admin/poll/run-now',
+    call: (o) => runNow(makeRequest('POST', '/api/admin/poll/run-now', o)),
+  },
+  {
+    name: 'POST /api/admin/system/clear-halt',
+    call: (o) => clearHalt(makeRequest('POST', '/api/admin/system/clear-halt', o)),
   },
 ];
 

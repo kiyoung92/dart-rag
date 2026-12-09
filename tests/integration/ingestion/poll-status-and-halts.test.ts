@@ -26,6 +26,9 @@ import {
   seedMember,
 } from '../../support/ingestion';
 
+// M6: 상태·배너 읽기는 기본이 방문자 형태라 관리자 상세(진단 정보·설정 배너)가 필요한 단언은 관리자 옵션으로 호출한다
+const ADMIN = { includeAdminDetails: true };
+
 const { db, close } = createTestDb();
 const POLL = { lookbackDays: 7, pageCount: 100 };
 
@@ -74,7 +77,7 @@ describe('AC13: 013 은 성공이다', () => {
       expect(c.filingCount).toBe(0);
       expect(c.lastSuccessAt).toBe(h.clock.now().toISOString());
     }
-    const status = await getStatus(db);
+    const status = await getStatus(ADMIN, db);
     expect(
       status.companies.every((c) => c.lastDartStatus === '013' && c.consecutiveFailures === 0),
     ).toBe(true);
@@ -116,7 +119,7 @@ describe('AC14: 020 요청 한도 초과', () => {
     expect(halt).toMatchObject({ reason: 'rate_limited', dartStatus: '020' });
 
     // 배너: 제한 메시지 + 마지막 성공 시각
-    const banners = await getBanners(db);
+    const banners = await getBanners(ADMIN, db);
     const banner = banners.find((b) => b.id === 'dart_rate_limited')!;
     expect(banner.message).toContain('호출 한도');
     expect(banner.detail).toContain('마지막 성공');
@@ -156,10 +159,10 @@ describe('AC15: 800 점검', () => {
     const res = await runPoll(deps(h), POLL, { kind: 'manual' });
     expect(res).toMatchObject({ status: 'maintenance', stopReason: 'maintenance', succeeded: 0 });
     expect((await db.select().from(pollRun))[0]!.status).toBe('maintenance');
-    expect((await getBanners(db)).map((b) => b.message)).toContain(
+    expect((await getBanners(ADMIN, db)).map((b) => b.message)).toContain(
       'DART 점검 중 — 점검이 끝나면 자동으로 다시 수집합니다.',
     );
-    expect((await getStatus(db)).halt).toMatchObject({ reason: 'maintenance' });
+    expect((await getStatus(ADMIN, db)).halt).toMatchObject({ reason: 'maintenance' });
 
     // 점검 중 tick 은 작업을 등록하지 않는다
     await tick({ db, clock: h.clock, logger: h.captured.logger, schedule: SCHEDULE });
@@ -218,10 +221,10 @@ describe('AC16: 010/011/012/901 설정 오류 halt', () => {
       expect(again.stopReason).toBe('config_error');
       expect(h.fetch.calls).toHaveLength(1); // 추가 호출 없음
 
-      const statusDto = await getStatus(db);
+      const statusDto = await getStatus(ADMIN, db);
       expect(statusDto.halt).toMatchObject({ reason: 'config_error', dartStatus: status });
       expect(statusDto.halt!.dartMessage).toBeTruthy();
-      const payload = JSON.stringify(statusDto) + JSON.stringify(await getBanners(db));
+      const payload = JSON.stringify(statusDto) + JSON.stringify(await getBanners(ADMIN, db));
       expect(payload).not.toContain(FAKE_DART_KEY);
       expect(h.captured.text()).not.toContain(FAKE_DART_KEY);
     },

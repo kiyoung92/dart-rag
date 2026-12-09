@@ -2,7 +2,7 @@
 
 최종 수정: 2026-12-10
 
-상태: M0 테스트 인프라 + M1 단위/통합/E2E 테스트 구현됨. 아래 검증 매트릭스의 M2 이후 테스트는 계획이며, 매트릭스의 파일명은 계획값으로 M1 실제 파일과 다를 수 있다(아래 M1 표 참고).
+상태: Phase 1(M0–M6) 테스트 구현 완료(2026-12-10, 단위 1233 / 통합 1656 / E2E 632). 최초 기록: M0 테스트 인프라 + M1 단위/통합/E2E 테스트 구현됨. 아래 검증 매트릭스의 M2 이후 테스트는 계획이며, 매트릭스의 파일명은 계획값으로 M1 실제 파일과 다를 수 있다(아래 M1 표 참고).
 
 ## 테스트 종류와 도구
 
@@ -40,11 +40,11 @@
 | AC24             | 단위 + 통합       | `tests/unit/documents/extract.test.ts`, 파이프라인 테스트                                                                       |
 | AC25             | 통합 + E2E        | `tests/integration/queries/feed.test.ts`, `feed.spec.ts`                                                                        |
 | AC26             | 통합 + E2E        | `tests/integration/alerts/unread.test.ts`, `alert-detail.spec.ts`                                                               |
-| AC27             | E2E               | `tests/e2e/auth-mutations.spec.ts` (모든 변경 라우트 비인증 401, 교차 출처 403, 방문자 탐색 시 가짜 서버 호출 카운터 0)         |
-| AC28             | E2E + 브라우저 QA | `tests/e2e/responsive.spec.ts`                                                                                                  |
-| AC29             | E2E + 브라우저 QA | `tests/e2e/a11y.spec.ts`                                                                                                        |
-| AC30             | 단위 + E2E        | `tests/unit/opendart/mask.test.ts`, `tests/e2e/key-leak.spec.ts`                                                                |
-| AC31             | 단위 + E2E        | `tests/unit/notifications/slack-format.test.ts`, `tests/e2e/xss.spec.ts`                                                        |
+| AC27             | E2E + 단위 + 통합 | `tests/e2e/auth-mutations.spec.ts`(M6 구현: `src/app/api/**/route.ts`에서 파생한 모든 변경 라우트의 비인증 401, 교차 출처/`X-Requested-With` 누락 403, 상태 불변, 방문자 탐색 시 교차 출처 브라우저 요청 0), `tests/unit/server/no-outbound-static.test.ts`(웹의 외부 호출 정적 금지, 라우트 19개), `tests/integration/system/admin-actions.test.ts`(`fetch` 스파이 0회). 대체됨 (2026-12-10): ~~방문자 탐색 시 가짜 서버 호출 카운터 0~~ 웹에는 OpenDART/LLM/Slack 클라이언트가 없어 E2E에서 서버 쪽 호출을 관찰할 수 없으므로 정적 검사와 `fetch` 스파이로 대체했다 |
+| AC28             | E2E + 브라우저 QA | `tests/e2e/responsive.spec.ts`(M6: 8개 화면 × 방문자/관리자 × 1280/375 가로 스크롤 없음, 스트레스 시드. 화면별 스펙의 국소 오버플로 검사도 유지) |
+| AC29             | E2E + 브라우저 QA | `tests/e2e/a11y.spec.ts`(M6: 8개 화면 × 방문자/관리자 axe 심각·치명 0, 배너와 결과 대화상자 상태, 탭 순서 = DOM 순서, 보이는 포커스, 함정 없음, 대화상자 포커스 복귀. 화면별 스펙의 국소 axe도 유지) |
+| AC30             | 단위 + 통합 + E2E | `tests/unit/opendart/mask.test.ts`, `tests/integration/opendart/key-masking.test.ts`(로그 마스킹), `tests/e2e/key-leak.spec.ts`(M6: 합성 센티널을 `.next/static`, `.next/server`, 모든 응답 본문/헤더, 관리자 RSC 페이로드에서 검색, 0건) |
+| AC31             | 단위 + E2E        | `tests/unit/notifications/slack-format.test.ts`, `tests/e2e/xss.spec.ts`(M6: `<script>`/`<img onerror>`가 모든 화면에서 리터럴 텍스트로 렌더링, 대화상자 없음) |
 | AC32             | 통합 + E2E        | `workspace-rules.test.ts`, `dedupe.test.ts`/`alert-latency.test.ts`(설정 변경 후 처리되는 공시부터 적용), `settings.spec.ts`      |
 | WL1 (관심 회사 전환 마이그레이션) | 통합 | `tests/integration/db/migration-0004.test.ts`, `schema-constraints.test.ts`, `pnpm db:generate` 변경 없음 |
 | AC33             | 통합              | `tests/integration/notifications/slack-delivery.test.ts`                                                                        |
@@ -204,6 +204,29 @@ M4 결과(2026-12-05, 최종 재검증): 단위 989(39개 파일), 통합 1336(5
 
 M5 결과(2026-12-10, 최종 재검증): 단위 1160(48개 파일), 통합 1507(63개 파일, 실제 Postgres), E2E 446 통과(0 실패). `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `pnpm db:generate` "No schema changes". 1회차에는 뷰어 axe `heading-order`로 E2E 2건(데스크톱/모바일)이 실패했고 `SourceViewer.tsx` 수정 후 통과했다(테스트 약화 없음). M5-29(관리자 "요약 생성" 버튼)는 구현하지 않아 테스트가 없다. E2E는 워커를 띄우지 않으므로 "폴링 → 문서 → 요약 → UI" 전체 경로는 통합 테스트와 시드된 E2E의 조합으로 검증한다. 실제 워커 + 실제 DART + 로컬 Ollama 전체 경로는 QA의 실제 실행(아래)이 유일하다.
 
+## 현재 테스트 파일 (M6, 2026-12-10)
+
+화면 간 규칙(T2): 화면별 스펙은 기능별 단언과 국소 axe/오버플로 검사를 그대로 유지한다(리팩터링 안 함). 교차 스펙 5개(`a11y`, `responsive`, `auth-mutations`, `key-leak`, `xss`)가 모든 화면 유형과 두 사용자(방문자/관리자)를 행렬로 돌리며, 모두 `desktop`(1280)과 `mobile`(375) 프로젝트에서 실행된다. 화면 행렬: `/`, `/feed`, `/filings/{n}`(요약 있음), `/filings/{n}/source?cite=`, `/settings`, `/status`, `/login`(방문자만), 404. 공유 헬퍼는 `tests/e2e/support/audit.ts`(axe, 가로 스크롤, 탭 순서, 포커스 표시).
+
+| 위치 | 내용 |
+| ---- | ---- |
+| `tests/unit/server/{banners,status-labels,source-window}.test.ts`, `tests/unit/ingestion/schedule.test.ts`, `tests/unit/lib/format-bytes.test.ts` | `poll_stale` 행렬(주입 시계, 피크/비피크 경계, 중단/대상 없음/백필 중), 배너 공개 범위, `pollErrorLabel`(모든 코드 + 알 수 없는 코드), 뷰어 창 함수, `pollStaleThresholdMs`, `formatBytes` |
+| `tests/unit/documents/extract.test.ts`(수정) | 스트리밍 문단 예산(경계 포함)과 **골든 해시 13개**(`tests/support/extract-golden.ts`, HEAD `70dd943` 코드로 계산한 `extractDocument` 출력, 작업 트리와 일치 → `EXTRACTOR_VERSION` 유지) |
+| `tests/unit/docs/readme-routes.test.ts` | README 관리자 API 표 ⇄ `src/app/api/**/route.ts` 메서드(양방향) |
+| `tests/integration/system/admin-actions.test.ts` | run-now/clear-halt: 401 → 403 → 429 → 423/409 순서, 202/204/409/423, DB 상태, 감사 행(거부/무변경에는 없음, `dartMessage` 없음), 로그, `fetch` 스파이 0회, 요청 제한 소비, 동시 clear-halt |
+| `tests/integration/ingestion/poll-manual-slot.test.ts` | T1: 수동 실행이 예정 슬롯을 소비하지 않음, 수동 대기 중 틱의 dedupe, 예정 폴링 중 run-now 409 |
+| `tests/integration/queries/{status,status-slack,status-pipeline,source}.test.ts`(수정/신규) | 방문자 기본값과 관리자 상세, `recentIssues` 관리자 전용, 파이프라인 건수와 ZIP 총량(`NULL` 제외), 긴 파일 창과 `getSourceTitle` |
+| `tests/integration/summaries/{summary-sweep-atomic,load-source-prefix}.test.ts`, `tests/integration/documents/persist-concurrency.test.ts`, `tests/integration/alerts/alerts-snapshot.test.ts`, `tests/integration/worker/llm-handlers.test.ts`(수정) | 스윕 쌍 원자성(트리거로 장애 주입 → 전체 롤백 → 다음 틱 완료, 교착 테스트), 접두 읽기 = 전체 읽기 동치, 동시 영속화와 포기 후 영속화, 스냅샷 일관성, `createHandlers` 즉시 실패 |
+| `tests/integration/db/{migration-rollback,schema-constraints}.test.ts`(수정) | `0006` 롤백 블록(`test:rollback-0006`) 실행 순서 0006 → 0005 → 0004와 재마이그레이션, 두 인덱스의 정의/`NULLS LAST` 부재와 `EXPLAIN` 계획(정렬 노드 없음) |
+| `tests/integration/auth/admin-routes.test.ts`(수정) | 변경 라우트 행렬에 두 라우트 추가 |
+| `tests/e2e/{a11y,responsive,auth-mutations,key-leak,xss}.spec.ts` | 위 교차 스펙 5개 |
+| `tests/e2e/status.spec.ts`(수정), `tests/e2e/source-window.spec.ts` | 관리자 전용 진단과 방문자 HTML/RSC 부재, 관리 작업(202/409/423, clear-halt, 키보드, 포커스), `poll_stale`/설정 배너, 파이프라인과 ZIP 총량, 뷰어 창(안내, `<mark>` 1개, 응답 크기 실측) |
+| `tests/e2e/support/{audit,status-data,env}.ts` | 공유 헬퍼, 상태/파이프라인/대용량 원문 시드, **합성 센티널 키**: E2E 웹 서버 환경(`e2eWebServerEnv`)이 워커 전용 키(`OPENDART_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `SLACK_WEBHOOK_URL`)에 고정된 가짜 값을 넣는다. 웹 코드는 이 키를 읽지 않으므로 서버(포트 3100/3101)와 빌드 동작이 같다 |
+
+M6 결과(2026-12-10, 최종): 단위 1233(52개 파일), 통합 1656(70개 파일), E2E 632(데스크톱 + 모바일 + `no-encryption-key`) 통과. `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `pnpm db:generate` "No schema changes"(`0006` 외). E2E 첫 전체 실행에서 1건 간헐 실패(아래 "불안정 테스트"). 1회차 실패 3건(설정 토글 axe, README 라우트 표, `0006` 롤백 블록)은 프로덕션/문서 수정으로 해소했으며 테스트는 약화하지 않았다.
+
+M6 테스트 보조 사항: 센티널 문자열은 실제 키 형식을 닮아(`sk-ant-SENTINEL...`, `hooks.slack.com/services/TSENTINEL/...`) 저장소 공개 후 외부 비밀 스캐너가 오탐할 수 있다(실제 자격 증명 아님, 정보성). 통합 테스트는 `pnpm test:integration -- <파일>`이 전체를 실행하므로 단일 파일은 `pnpm exec vitest run --project integration <파일>`을 쓴다.
+
 ### 실행 방법
 
 1. `docker compose up -d` (Postgres `127.0.0.1:54339`)
@@ -264,6 +287,15 @@ M5 결과(2026-12-10, 최종 재검증): 단위 1160(48개 파일), 통합 1507(
 - 방문자와 관리자 동일(P9): 요약 섹션과 뷰어의 내용이 같다.
 - 실제 실행(선택, GPU/로컬 Ollama 필요): 실제 워커를 빌드해 테스트 DB에 대해 `ollama`/`qwen3:8b`로 한 건을 요약한다. 알림, `filing_summary(queued)`, `filing_document(pending)`, `document.fetch` 작업은 실제 `createSummaryOutboxHook`으로 만든다. 마스터/시장 동기화와 폴링은 미리 막아 OpenDART 호출이 문서 1건뿐이게 한다. `ready`가 되면 워커를 끄고 `ollama stop <model>`로 모델을 내린다. 정리 시 `pkill -f next-server`처럼 넓은 패턴을 쓰지 않는다(다른 로컬 Next.js 서버를 종료할 수 있다).
 
+### M6 QA 시나리오 추가 (2026-12-10)
+
+- 방문자 `/status`: 같은 페이지의 HTML과 RSC(`RSC:1`)에서 시드한 `dartMessage`, Slack 이슈 보고서 이름, 오류 코드(`http_5xx`, `timeout` 등), "최근 오류" 열, 관리 작업 문자열이 없고 집계와 배지, "상세 진단 정보는 관리자에게만 표시됩니다."가 보인다.
+- 관리자 `/status`: `dartStatus`/`dartMessage` 리터럴, Slack 이슈 행, 회사별 한국어 오류 라벨, 문서·요약 건수(0 포함), ZIP 총량.
+- `config_error` 중단 시드 → "지금 폴링" 423 대화상자(작업 0건) → "중단 해제" 204 대화상자와 감사 행 → 버튼이 사라지면 구역 제목으로 포커스. `rate_limited` 중단이면 "중단 해제"는 숨겨지고 API는 409. 중단이 없을 때 "지금 폴링" 202 → 한 번 더 409.
+- 배너 공개 범위를 방문자와 관리자로 각각 확인(중단, 소프트 상한, `poll_stale`은 모두에게, 관심 회사 없음 안내는 관리자에게만). `poll_stale`은 오래된 `last_success_at`을 시드해 확인.
+- 3000문단 원문의 `?cite=`(범위 밖 문단): 안내문과 DART 링크, `<mark>` 1개와 포커스, 응답 크기. 소규모 문서는 안내 없음.
+- 375/1280 가로 스크롤 없음, 키보드 Tab 순서와 대화상자 포커스 복귀. 한계: Chrome 확장은 창 크기를 바꾸지 못해 375px은 srcdoc 에뮬레이션(또는 Playwright Chromium)이며 CSP 때문에 axe를 주입할 수 없다(E2E `a11y.spec`이 담당). "처리 중 비활성"은 요청이 빨라 브라우저에서 직접 보기 어렵다.
+
 ### 하드닝 배치 QA 시나리오 추가 (2026-12-03)
 
 - 요청 제한 429: 서버를 `ADMIN_MUTATION_RATE_LIMIT_PER_MIN=2`, `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR=1`로 띄우고 설정 화면에서 대량보유 알림 토글을 창 안에서 3번 변경 → 3번째가 ResultDialog "요청이 너무 많습니다. 잠시 후 다시 시도하세요."(제목 "대량보유 알림 설정", 태그 "오류"), 포커스가 "확인" 버튼으로 이동, Enter로 닫으면 포커스가 토글로 복귀, 토글 상태 불변, 창이 지난 뒤 다시 성공.
@@ -284,12 +316,14 @@ M5 결과(2026-12-10, 최종 재검증): 단위 1160(48개 파일), 통합 1507(
 
 ## 불안정 테스트
 
+- **`tests/e2e/a11y.spec.ts:31` `[공시 상세 / admin]` (desktop)**: M6 첫 전체 E2E에서 1회 실패(axe `document-title`). 같은 스펙 단독 재실행(8/8)과 두 번째 전체 실행(632/632)에서는 통과했다. 추정 원인(재현 불가, 확신도 중간): `MarkReadOnView`가 읽음 처리 후 `router.refresh()`를 호출하는 동안(`src/components/MarkReadOnView.tsx:29`) `<title>`이 잠시 없는 상태에서 axe가 실행된다. 스펙은 이미 `toHaveTitle(/.+/)`를 기다리지만 갱신이 시작되기 전에 통과할 수 있다. 상태: **관찰 중**, 프로덕션 결함은 확인되지 않았다. 권고(미적용): 읽음 처리 요청에 `waitForResponse`를 걸고 `toHaveTitle`을 다시 확인한 뒤 axe를 실행(규칙과 임계값은 그대로, 재시도로 위반을 숨기지 않기). 설정 토글 수정 작업 중 프런트엔드 개발자도 원인 불명의 간헐 실패 1건과 로그인 헤딩 대기 실패(환경 상태 의심, 단독 실행 시 통과)를 보고했다.
 - **`tests/e2e/llm-settings.spec.ts:171` LS1 (desktop)**: 하드닝 배치 E2E 첫 전체 실행에서 1회 실패했으나 이후 전체 3회(262/262)와 단독 25회 반복(`--workers=1`)에서 재현되지 않았다. 실패 단언 메시지를 캡처하지 못해 원인 불명(무거운 통합/빌드 직후의 느린 첫 서버 기동이 의심되나 미확인). 상태: **관찰 중**. 재발하면 `pnpm test:e2e 2>&1 | tee <file>`로 첫 단언 메시지와 trace를 확보한다. 참고: `--workers`를 올린 반복 실행은 공유 DB 경쟁으로 무효이므로 쓰지 않는다.
 - M4 새 테스트(7개 신규 통합 파일 3회 반복, 전체 E2E 2회 실행)에서는 불안정이 관찰되지 않았다. 타이머 의존 테스트는 실제 30ms `AbortSignal.timeout`(전송 타임아웃)과 Playwright 브라우저 시계(60초 폴링)를 쓴다.
 - 그 외 알려진 불안정 테스트 없음(M1·M2 통합/E2E 2회 이상 반복 실행 안정). M1 리뷰 2회전에서 테스트 격리 문제를 수정했다. M3: `llm-settings.spec.ts`의 하이드레이션 전 입력 경쟁은 `fillHydrated` 헬퍼로 해소했다. 잔여(수용): `tests/e2e/support/ui.ts`의 공유 `expectResultDialog`가 포커스 안정화 경쟁(focus-settle) 헬퍼를 공유한다.
 
 ## 브라우저 QA 이력과 한계
 
+- M6(2026-12-10): QA `PASS`, 결함 없음, 권고 `Ready for acceptance`. 시나리오 Q1–Q16(위 "M6 QA 시나리오"). 로컬 테스트 DB와 빌드한 `next start`, 워커 없음(외부 호출 없음). 375px은 실제 세션 쿠키로 가져온 HTML을 375px srcdoc iframe에 스크립트 없이 렌더링해 CSS 레이아웃만 확인했다. 한계: Chrome 확장 창 크기 조정 불가, axe 주입 불가(CSP), "요청 중 비활성"은 직접 관찰 못 함, `/settings` 토글의 접근 가능한 이름은 DOM 검사만.
 - M5(2026-12-10): QA `PASS`, 결함 없음, 권고 `Ready for acceptance`. 시나리오 A1–A14와 실제 실행 B1–B2(위 "M5 QA 시나리오"). 실제 실행: 접수번호 `20260313000741`, OpenDART 호출 1회, 문서 91문단, 요약 114.7초, 글머리표 5개/인용 13개(1개 제외로 부분 안내), 13개 인용 모두 두 너비에서 하이라이트 일치. 한계: Chrome 확장 창 크기 조정이 `innerWidth`를 바꾸지 못하고 CSP `frame-ancestors 'none'`으로 iframe 에뮬레이션도 불가해 **375px 검사는 Playwright 번들 Chromium(뷰포트 375×800, 모바일 에뮬레이션)으로 수행**했다(1280px은 Chrome과 Playwright). Chrome JS 도구가 쿼리 문자열 관련 반환을 거부해 일부 확인은 curl/Playwright로 다시 했다. axe는 QA에서 다시 돌리지 않았고 E2E(`summary.spec.ts` 66/66)가 담당한다. 정리 중 `pkill -f next-server`가 다른 로컬 Next.js 서버를 종료했을 수 있다(관찰되지 않음).
 - M4(2026-12-05): QA 1회전 `FAIL`(LOW 결함 D1 1건: "안 읽음만" 보기에서 개별 읽음 후 포커스가 `BODY`로 빠짐, 나머지 시나리오 통과) → 프런트엔드 수정(포커스 후보 목록) 후 재QA. 재QA의 첫 시도는 `BLOCKED`(관리자 로그인 자격증명을 읽는 것이 샌드박스에서 거부됨, 우회하지 않음), 재실행 `PASS`(R1–R11, 권고 `Ready for acceptance`). 한계: 재QA는 약 500px에서만 수행했고(데스크톱 1280은 1회전에서 확인) 배지 폴링, 401 오류 경로, 99+ 배지, `visibilitychange`, 50건 페이지네이션, XSS 픽스처는 1회전 결과이며 재실행하지 않았다(수정과 무관). 네트워크 추적은 첫 `read_network_requests` 호출부터 시작되어 개별/모두 읽음 POST는 DOM/포커스 상태로 확인했다. 실제 워커로 가짜 Slack 엔드포인트에 전송하는 시나리오는 수행하지 않았다.
 - 하드닝 배치(2026-12-03): QA `PASS`(한 번 `BLOCKED` 후 재실행). 시나리오 S1–S7: 429 다이얼로그와 키보드 동작, 창 이후 복구, CSRF 헤더 순서, 연결 테스트 제공자 버킷, 감사 행, 피드 필터 `autocomplete`, 개발 서버 loopback 바인딩, 회귀 스모크. 한계: Chrome 최소 창 너비 500px라 375px 미확인(500px에서 가로 스크롤 없음, 375px은 E2E), 피드 필터 편집은 `form_input`이라 Chrome 자체 폼 복원은 진짜로 검증하지 못했다. 관찰 O1(낮음): `APP_BASE_URL=http://localhost:3000`에서 `127.0.0.1:3000` 페이지로 변경 요청 시 403(기존 Origin 검사, 문서화된 설정과 일치).
@@ -300,7 +334,7 @@ M5 결과(2026-12-10, 최종 재검증): 단위 1160(48개 파일), 통합 1507(
 
 - M1: 전체 QA + 수정 후 표적 재QA 모두 `PASS`.
 - 한계 1: Chrome 창을 500px 아래로 줄일 수 없어 375px은 에뮬레이션으로 확인했다(실기기 아님).
-- 한계 2: CSP 때문에 axe를 주입할 수 없어 수동 접근성 감사를 수행했다. axe E2E(`@axe-core/playwright`)는 M5에 추가 예정.
+- 한계 2: CSP 때문에 axe를 주입할 수 없어 수동 접근성 감사를 수행했다. axe E2E(`@axe-core/playwright`)는 M6에서 전 화면으로 구현되었다(`a11y.spec.ts`).
 - 한계 3: 브라우저 확장 프로그램 오버레이 때문에 콤보박스 옵션을 마우스로 클릭하는 동작은 QA에서 검증하지 못했다. 이 동작의 E2E가 M2 이월 항목이다.
 
 - M2: 전체 QA 2회 모두 `PASS`(Chrome 확장). 375px은 에뮬레이션, axe는 CSP로 주입 불가하여 수동 접근성 감사(axe E2E는 M6). 콤보박스 마우스 클릭은 이제 E2E(`combobox.spec.ts`)로 검증한다. 시장 구분 갱신 버튼 결과가 화면 아래에 가려지고 포커스를 잃던 문제는 ResultDialog로 해결(ADR-029).
