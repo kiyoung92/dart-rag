@@ -45,6 +45,24 @@ guesses per day from anyone who can reach the login endpoint, so a weak password
 `pnpm start` binds to `127.0.0.1` only; to serve behind a reverse proxy, run
 `pnpm exec next start -H <interface>` and set `TRUSTED_PROXY_HOPS` accordingly.
 
+### Bring your own keys
+
+This repository ships **no keys**. Every credential is yours and lives only in your local `.env` (git-ignored) or,
+for LLM keys, in your own local database:
+
+| What                           | Where to get it                                     | Where it goes                                             |
+| ------------------------------ | --------------------------------------------------- | --------------------------------------------------------- |
+| OpenDART API key (required)    | Sign up at https://opendart.fss.or.kr → 인증키 신청 | `OPENDART_API_KEY`                                        |
+| Admin password (required)      | Choose one, then `pnpm hash-password`               | `ADMIN_PASSWORD_HASH`                                     |
+| Session secret (required)      | `openssl rand -base64 48`                           | `SESSION_SECRET`                                          |
+| Encryption key (for LLM keys)  | `openssl rand -base64 32`                           | `APP_ENCRYPTION_KEY`                                      |
+| Slack webhook (optional)       | Your Slack workspace → Incoming Webhooks            | `SLACK_WEBHOOK_URL`                                       |
+| Claude / OpenAI key (optional) | Your Anthropic / OpenAI account                     | Settings page (or `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`) |
+| Ollama (optional)              | Install Ollama locally and pull a text model        | `OLLAMA_BASE_URL` (default `http://localhost:11434`)      |
+
+Any key-like strings in `tests/` are fake values such as `sk-ant-example-key-…` or
+`https://hooks.slack.com/services/EXAMPLE/EXAMPLE/example-webhook-secret`; they do not work against real services.
+
 Fill in at least `ADMIN_PASSWORD_HASH`, `SESSION_SECRET` (≥32 chars) and `OPENDART_API_KEY` in `.env`.
 To save LLM API keys from the settings page, also set `APP_ENCRYPTION_KEY` (same value for web and worker):
 

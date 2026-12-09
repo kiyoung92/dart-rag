@@ -301,8 +301,11 @@ describe('LLM 제공자 (M3, ADR-027: 키·모델은 설정 화면(DB)에서도 
 
   it('필수 키가 채워지면 각 제공자가 그대로 통과한다', () => {
     expect(
-      parseWorkerEnv({ ...baseWorker, LLM_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'sk-ant-example-key' })
-        .LLM_PROVIDER,
+      parseWorkerEnv({
+        ...baseWorker,
+        LLM_PROVIDER: 'anthropic',
+        ANTHROPIC_API_KEY: 'sk-ant-example-key',
+      }).LLM_PROVIDER,
     ).toBe('anthropic');
     expect(
       parseWorkerEnv({
