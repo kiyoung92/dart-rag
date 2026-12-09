@@ -7,6 +7,9 @@
 //   - 활성 notify.slack 작업 없이 15분 넘게 pending/sending 으로 남은 Slack 전송 행 정리 (M4, DART halt 와 무관)
 //     sending → unknown(lease_expired, 재전송 안 함), pending → failed(job_exhausted).
 //     실패해도 경고만 남기고 다음 단계를 계속한다
+//   - 요약 상태 정리 (M5, DART halt 와 무관): 작업 없이 남은 generating → failed(lease_expired),
+//     원문이 끝내 없는 대기 요약 → no_source, 72시간 넘게 기다린 요약 → no_source(abandoned),
+//     원문은 있는데 작업이 없는 queued → summary.generate 재등록. 실패해도 경고만 남기고 계속한다
 // schedule 설정이 있을 때(워커 본 실행) 추가로 작업을 등록한다. halt 가 유효하면 아무것도 등록하지 않는다:
 //   - poll.run: 현재 폴링 슬롯의 정기 폴링이 아직 없으면 (폴링 대상 회사가 있을 때만)
 //   - master.sync: 마지막 성공이 MASTER_SYNC_INTERVAL_DAYS 보다 오래되었거나 없으면 (재시도 간격 1시간)
@@ -15,11 +18,14 @@
 //   - backfill.company 재개: 활성 구성원 중 백필이 끝나지 않았고(pending/running/paused_cap)
 //     활성 작업이 없으며 마지막 작업 종료 후 대기 시간이 지난 경우. 대기 시간은 최근 연속 실패 수에 따라
 //     15분 → 1시간 → 6시간 → 24시간 (소프트 상한 도달 시 보류 → 다음 KST 날 재개)
+//   - document.fetch 재등록 (M5, schedule.documents 가 있을 때): 원문이 pending/deferred_cap 이고 요약이 기다리며
+//     활성 작업이 없는 공시 (소프트 상한 도달 시 보류 → 다음 KST 날 재개, halt 해제 후 재개)
 // 모든 등록은 큐의 dedupe 키로 중복이 막힌다.
 
 import { and, eq, isNull, max, sql } from 'drizzle-orm';
 import { purgeExpiredSessions, purgeOldLoginAttempts } from '../core/auth/maintenance';
 import { duePollSlot, type PollScheduleConfig } from '../core/ingestion/schedule';
+import { requeueDocuments } from '../core/documents/sweep';
 import { purgeFinishedJobs, reapExpiredLeases } from '../core/jobs/queue';
 import { enqueueJob } from '../core/jobs/queues';
 import { sweepStaleSlackDeliveries } from '../core/notifications/slack-delivery';
@@ -30,6 +36,7 @@ import { countDartCalls } from '../core/opendart/ledger';
 import type { Clock } from '../core/shared/clock';
 import { toKstDate } from '../core/shared/kst';
 import type { Logger } from '../core/shared/logger';
+import { sweepSummaries } from '../core/summaries/sweep';
 import type { DbOrTx } from '../db/client';
 import { corpMasterSync } from '../db/schema/master';
 import { isDartHaltActive } from '../db/schema/ops';
@@ -62,6 +69,8 @@ export interface SchedulerConfig {
   marketSyncIntervalDays: number;
   /** DART_DAILY_SOFT_CAP */
   softCap: number;
+  /** 원문 수집 재등록 설정 (M5). 생략하면 재등록하지 않는다 */
+  documents?: { notFoundRetryMin: readonly number[] };
 }
 
 export interface TickDeps {
@@ -125,6 +134,16 @@ export async function tick(deps: TickDeps): Promise<void> {
     deps.logger.warn('scheduler.slack_sweep_failed', { err });
   }
 
+  // 요약 상태 정리 (M5). halt 중에도 실행한다 (원문·LLM 호출 없음, DB 정리와 작업 등록만)
+  try {
+    const swept = await sweepSummaries(deps.db, deps.clock.now());
+    if (swept.leaseExpired > 0 || swept.noSource > 0 || swept.abandoned > 0 || swept.requeued > 0) {
+      deps.logger.warn('scheduler.summaries_swept', { ...swept });
+    }
+  } catch (err) {
+    deps.logger.warn('scheduler.summary_sweep_failed', { err });
+  }
+
   if (deps.schedule) await scheduleJobs(deps, deps.schedule);
 }
 
@@ -140,6 +159,7 @@ export async function scheduleJobs(deps: TickDeps, cfg: SchedulerConfig): Promis
   if (!softCapReached) {
     await enqueueDueMarketSync(deps, cfg, now);
     await resumeStalledBackfills(deps, now);
+    if (cfg.documents) await requeueDocuments(deps.db, now, cfg.documents, deps.logger);
   }
 }
 

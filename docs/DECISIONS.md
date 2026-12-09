@@ -1,6 +1,6 @@
 # 의사결정 기록
 
-최종 수정: 2026-12-05
+최종 수정: 2026-12-10
 
 ## ADR-001: TypeScript 중심 스택 (Python은 Phase 3 한정 가능)
 
@@ -501,3 +501,79 @@
 - 검토한 대안: 공개 개수 엔드포인트(방문자에게 읽음 상태 노출, D3와 충돌), 활성 회사만 세는 배지(인박스와 불일치), 서버 렌더링 중 자동 읽음(prefetch가 읽음 처리), 읽음마다 감사 행/성공 다이얼로그(소음), 읽음 전용 요청 제한 버킷(관리자 1명에 60/분이면 충분).
 - 선택 이유: 읽음 상태는 한 명의 관리자 작업 도구이므로 공개 표면을 늘리지 않고 폴링이 변경 한도를 소진하지 않게 한다.
 - 영향: 방문자는 알림 목록과 공시 상세만 본다. 서버 쿼리 응답에서 읽음 필드가 `null`이라 RSC 페이로드에도 읽음 값이 실리지 않는다. 배지 `visibilitychange`(숨김 탭 중지, 복귀 시 즉시 갱신)는 자동 테스트가 없다.
+
+## ADR-042: 문서 수집 파이프라인 — 같은 작업 안의 014 재시도, 안전한 압축 해제
+
+- 날짜: 2026-12-09 (구현·검증 2026-12-10)
+- 상태: 유효
+- 배경: M5에서 알림 공시의 `document.xml`(ZIP)을 수집한다. ADR-015의 014 재시도 일정은 문서 요청 6회가 필요하지만 `document.fetch`의 기본 `maxAttempts`는 5였다. 접수 후 24시간의 기준도 `rcept_dt`가 날짜뿐이라 모호했다.
+- 결정:
+  - 014는 **같은 작업**에서 `RetryJobError(고정 메시지, 지연)`으로 재시도한다(작업이 `queued`로 남아 dedupe 키가 유지됨). 작업별 `maxAttempts = schedule.length + 1 + 3`(기본 9: 014 일정 6회 + 네트워크/5xx 예비 3회)를 enqueue 시 지정한다. 일정의 기준은 `filing_document.not_found_attempts`이며 요청은 +0, +10m, +40m, +2h40m, +8h40m, +32h40m(6회) 뒤 `not_found`다. 작업이 `dead`가 되기 전에 최종 처리한다.
+  - "젊은 공시" 판정 `isYoung`: `now < (rcept_dt 다음 날 00:00 KST) + 24h`. `first_seen_at`은 항상 알림 생성 시각에 가까워 24시간 이상 분기가 적용되지 않으므로 채택하지 않았다. 젊지 않은 공시의 첫 014는 즉시 `not_found`다.
+  - 소프트 상한/halt는 문서를 `deferred_cap`/`pending(halted)`로 두고 작업은 완료한다. 스케줄러의 `requeueDocuments`가 halt 없음 + 상한 미도달일 때 5분 이상 지난 대기 문서의 작업을 다시 만든다(KST 날짜 초기화 후 자동 재개). 72시간이 지난 대기 요약/문서는 `no_source`/`not_found`(`abandoned`)로 닫는다.
+  - 응답 상한은 `DOCUMENT_MAX_ZIP_MB`(클라이언트 `documentMaxBytes`, 초과 시 `DartResponseTooLargeError`, 압축을 풀지 않음). 압축 해제는 fflate 스트리밍으로 실제 해제 바이트를 세어(선언 크기를 믿지 않음) 항목 또는 누적이 한도를 넘으면 중단한다. 항목 수 ≤200, 항목 이름은 `^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`이며 `..` 불가, 위반 시 문서 전체 `extract_failed`(`unsafe_entry_name`). 디스크 쓰기 없음. `.xml`/`.htm`/`.html`만 추출한다.
+  - `zip_bytes`는 보관해 이후 `EXTRACTOR_VERSION`으로 다시 추출할 수 있게 한다.
+- 검토한 대안: 작업 안에서 새 작업 enqueue(자기 자신 dedupe), `maxAttempts`를 단순히 키움(백오프가 014 일정과 다름), `first_seen_at` 기준(위 이유), 항목 이름 정리 후 계속(경로 조작 위험).
+- 선택 이유: dedupe 키 유지로 중복 작업이 없고 ADR-015 일정을 그대로 지키며, 해제 바이트 계산이 헤더를 속이는 압축 폭탄을 막는다.
+- 영향: `zip_bytes`가 Postgres에 영구 보관된다(수용된 위험, 정리는 M6 이후 후보). 롤백은 코드 되돌리기뿐이다. 구현은 [아키텍처](ARCHITECTURE.md)의 "문서 및 요약" 절.
+
+## ADR-043: 추출기 v1 — 결정적 문단 추출과 검증기와 공유하는 정규화
+
+- 날짜: 2026-12-09 (구현·검증 2026-12-10)
+- 상태: 유효
+- 배경: 인용 검증과 뷰어 하이라이트는 LLM이 본 텍스트와 저장된 텍스트가 정확히 일치해야 한다(S3, S5).
+- 결정:
+  - `EXTRACTOR_VERSION = 1`. 디코딩은 ADR-017(BOM → 엄격 UTF-8 → EUC-KR). htmlparser2(비 XML 모드, 태그 소문자화)로 파싱하고 `head/style/script/meta/image/img`는 건너뛴다. `title`, `cover-title`, `h1..h6`은 `heading`, `tr`은 `table_row`, 나머지는 `para`다.
+  - 표 행은 셀(`td, th, te, tu`)을 정규화하고 빈 셀을 버린 뒤 `" | "`로 잇는다. 스파이크(S5)와 LLM이 보는 형식이 같다.
+  - 정규화 `normalizeText`(NFC, 제어 문자를 공백으로, 공백류 압축, 앞뒤 공백 제거)는 추출기와 검증기가 공유하므로 인용 오프셋이 저장된 문단 텍스트에 1:1로 대응한다.
+  - 4000자를 넘는 문단은 마지막 공백에서 같은 종류의 연속 문단으로 나눈다. 문단 수 > 20000이면 `too_many_paragraphs`, 0개이면 `no_paragraphs`.
+  - `para_id = 'p' + 5자리 번호`(파일별 0부터), 파일 텍스트는 문단을 `\n`으로 이은 것, `char_start/char_end`는 그 텍스트 안의 오프셋이다. 파일 순서는 해제 크기 내림차순 → 이름 오름차순. `section_path`는 v1에서 비어 있다.
+- 검토한 대안: 셀별 문단(여러 셀에 걸친 인용이 불가능), 정규화 전 원문 오프셋(매핑 복잡), XML 모드 파서(대문자 태그 문제).
+- 선택 이유: 같은 문자열을 프롬프트, 검증, 뷰어가 쓰므로 하이라이트가 정확하다.
+- 영향: 행 경계를 넘는 인용은 P5에 따라 버려진다. 추출기를 바꾸려면 `EXTRACTOR_VERSION`을 올리고 `zip_bytes`로 다시 추출한다.
+
+## ADR-044: 요약 생성 — `llm` 레인, 상한 예약, P5 인용 규칙
+
+- 날짜: 2026-12-09 (구현·검증 2026-12-10)
+- 상태: 유효
+- 배경: 사용자 결정 P2(자동, 한 번에 하나), P4(재생성 없음), P5(부분 유효 출력). ADR-009, ADR-020, ADR-032가 전제다.
+- 결정:
+  - `LaneName`에 `llm`을 추가하고 동시성 1로 `summary.generate`를 돌린다. 워커 프로세스당 요약 1건이며 `notify.slack`의 side 슬롯을 차지하지 않는다. 연결 테스트/모델 갱신은 `side`에 남는다.
+  - 생성 시점의 활성 제공자를 쓴다(`readEffectiveProvider`, DB > env). `none`이면 `disabled`, 설정 오류(`missing_key` 등)는 `failed` + 고정 코드이며 `llm_call` 행이 없다.
+  - 예약 트랜잭션: `pg_advisory_xact_lock`으로 직렬화 → 오늘(KST) `filing_summary` 호출 수 ≥ `LLM_DAILY_CAP`이면 `cap_exceeded`(다음 날 재시도 없음) → `llm_call(pending)` 삽입(`ON CONFLICT DO NOTHING`, 이미 있으면 `call_exists`) → 요약 `generating`. 호출 후 `llm_call`은 응답이 오면 검증 결과와 무관하게 `succeeded`, 전송 오류면 `failed`.
+  - P5: 인용은 정규화 후 5–300자이며 포함된 문단의 부분 문자열이어야 한다. 입력 순서상 **첫 번째** 문단에 매핑한다(반복 표 머리글이 항상 실패하지 않도록 "정확히 한 문단"이 아니라 "첫 출현"). 잘못된 인용과 인용이 없어진 글머리표는 버리고 1개 이상 남으면 `ready`(+ 안내), 아니면 `validation_failed`. 구조 위반(JSON 아님, 스키마 불일치, 글머리표 수/길이, 인용 수)은 전체 `validation_failed`. 글머리표 간 중복 인용은 허용한다.
+  - `output_raw`는 `{v:1, text(≤65,536자), validation:{droppedCitations, droppedBullets, failure}}` 봉투이며 웹은 두 정수만 읽는다. `error_class`는 고정 어휘(`src/core/summaries/codes.ts`)만 쓴다.
+  - 스윕: 활성 작업이 없는 `generating` → `failed/lease_expired`(해당 `llm_call`도), 문서 `fetched`인데 작업이 없는 `queued` → 재큐, 문서가 `not_found|extract_failed`인 대기 요약 → `no_source`, 72시간 초과 대기 → `abandoned`. 매 tick(halt 중에도), 문장당 100행.
+- 검토한 대안: side 레인 공유(Slack 굶김), DB 수준 "실행 중 요약 없음" 조건(공통 claim SQL 변경), 전부 아니면 전무(8B 모델이 자주 실패, S5 19/22), 정확히 한 문단 매핑.
+- 선택 이유: 한 번에 하나의 GPU 호출, 상한과 호출 기록의 원자성, 모든 표시된 인용이 검증된 원문이라는 보장을 함께 얻는다.
+- 영향: 다중 워커 프로세스에서는 프로세스당 1건이 돈다(현재 워커 1개). 스윕의 `failed` 전환과 `llm_call` 전환은 원자적이지 않다(LOW 이월). LLM의 숫자 바꿔쓰기 오류는 검증하지 않으며 AI 라벨이 이를 알린다.
+
+## ADR-045: 제공자 요청 형태와 기본값 변경
+
+- 날짜: 2026-12-09 (구현·검증 2026-12-10)
+- 상태: 유효
+- 배경: S5(2026-12-09, [스파이크](research/2026-12-09-s5-llm-spike.md))는 Ollama `qwen3:8b`만 실행했다. Anthropic/OpenAI 요청 형태는 실제 호출로 검증하지 못했다.
+- 결정:
+  - Anthropic: GA `messages.create` **비스트리밍** + `output_config: { effort, format: json_schema }`(도구, 사고, prefill 없음). 서버 폴백 베타(`betas: ["server-side-fallback-2026-07-01"]`, `fallbacks: "default"`)는 `ANTHROPIC_SERVER_FALLBACKS=true`일 때만 `client.beta.messages.create`로 쓴다. 이로써 [아키텍처](ARCHITECTURE.md)의 "베타 스트림" 요청 형태 기록은 **대체됨**이다.
+  - OpenAI: Responses API, 엄격 JSON 스키마(`strict: true`), `store: false`.
+  - Ollama: `/api/chat`, `stream:false`, `think:false`, `format`=JSON 스키마, `options{num_ctx, num_predict, temperature:0}`, `redirect:'error'`. 입력 예산은 `min(LLM_MAX_INPUT_CHARS, OLLAMA_NUM_CTX − LLM_MAX_OUTPUT_TOKENS − 1024)`자로 Ollama의 앞부분 조용한 절단을 막는다.
+  - 모든 요청에 도구/함수가 없고 문서 텍스트는 `<document>` 구분자 사이에만 둔다(구분자 문자열은 전각으로 치환). 프롬프트 버전 `filing-summary@1`.
+  - 기본값 변경: `LLM_TIMEOUT_MS` 120000 → **300000**(S5 66–99초, 타임아웃은 ADR-009에 따라 영구 `failed`), `ANTHROPIC_SERVER_FALLBACKS` true → **false**(베타 조합 미검증, 400이면 요약이 영구 실패). 관리자가 실제 확인 후 켤 수 있다.
+  - 테스트 전용 `mock` 제공자(`NODE_ENV=test` 또는 `ALLOW_MOCK_LLM`)를 둔다.
+- 검토한 대안: 스트리밍(최대 토큰 2000이라 불필요), 폴백 베타 기본 켬, Ollama 기본 `think` 생략(qwen3 사고 토큰으로 지연).
+- 선택 이유: 검증되지 않은 조합이 모든 요약을 영구 실패시키지 않게 보수적인 GA 형태를 기본으로 한다.
+- 영향: Anthropic/OpenAI 실제 형태와 비사고형 모델에서의 `think:false` 동작은 미검증이다(이월). 이미 설정된 환경에서 기본값 변경이 반영되므로 `.env`에 값이 있으면 그 값이 우선한다.
+
+## ADR-046: 요약 표시와 원문 뷰어
+
+- 날짜: 2026-12-09 (구현·검증 2026-12-10)
+- 상태: 유효
+- 배경: 사용자 결정 P3, P6, P7, P8, P9.
+- 결정:
+  - 요약 행이 없으면 상세 페이지에 요약 섹션이 없다(P3). 있으면 상태 라벨(텍스트 배지)을 보이고 `ready`일 때 글머리표, 인용 링크 "인용 n 원문 보기", AI 라벨, 제공자/모델/KST 생성 시각, "출처: 금융감독원 DART"를 보인다. 일부 항목이 버려졌으면 `SUMMARY_PARTIAL_NOTICE`, 절단되었으면 `SUMMARY_TRUNCATED_NOTICE`를 보인다. 알림함 항목에는 상태 문구만, Slack은 변경 없음(P6).
+  - 원문 뷰어는 공개 페이지 `/filings/{rceptNo}/source?cite=&file=`. 인용된 파일의 모든 문단을 보여주고 인용 범위를 정확히 하나의 `<mark id="quote" tabIndex={-1}>`로 감싸며 마운트 시 스크롤+포커스한다. 여러 파일이면 `?file=` 전환(`aria-current`). 잘못된/남의 `cite`, 잘못된 `file`은 오류 없이 무시한다. 형식 오류/없는 접수번호는 404. 미수집이면 상태 문구와 DART 링크.
+  - `SourceDTO`는 `{rceptNo, corpName, reportNm, status, files[], selectedFile, paragraphs[], highlight, dartViewerUrl}`. 요약과 뷰어는 방문자와 관리자에게 동일하다(P9, ADR-012). 웹은 DB만 읽고 DART/LLM을 호출하지 않는다(ESLint + 정적 테스트).
+  - 텍스트 노드만 쓰고 `dangerouslySetInnerHTML`/`style=` 금지, 긴 행은 `overflow-wrap:anywhere`. 뷰어의 문단 `<section>` 앞에 `sr-only` `<h2>`를 두어 제목 순서(h1 → h2 → h3)를 지킨다.
+- 검토한 대안: 문서 전체 한 페이지(P7-A, 페이로드 큼), ±N 문단 창(P7-C, 페이로드가 문제될 때의 후속 안), 뷰어 관리자 전용(P9-B, G10 대비책).
+- 선택 이유: 대부분의 알림 공시가 ZIP 항목 1개이므로 인용 파일 전체 표시가 단순하다.
+- 영향: 공개 뷰어는 응답 크기 상한과 요청 제한이 없다(보안 LOW 이월). 큰 사업보고서 본문 파일(≈135k자)에서 HTML ≤2 MB 예산은 계획 값이며 QA에서 실측값은 기록되지 않았다. 상업적 사용 FAQ 확인(G10)은 여전히 사용자 몫이다.

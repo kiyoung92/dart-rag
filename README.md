@@ -4,8 +4,8 @@ Disclosure monitoring for a watchlist of listed Korean companies, built on [Open
 Phase 1: poll OpenDART filings for up to 11 watched companies (관심 회사), classify them, raise in-app and Slack alerts for
 major events, and generate LLM summaries whose every bullet is backed by a verified quote from the original filing.
 
-> Status: **M2 — ingestion, classification, feed and market (corp_cls) batch**. Next: M3 LLM settings UI,
-> M4 alerts + Slack, M5 documents + summaries, M6 status/hardening/a11y. This README will be finalized in M6.
+> Status: **M5 — documents, cited LLM summaries and source viewer** (M0–M5 done). Next: M6 status page,
+> banners, hardening and accessibility. This README will be finalized in M6.
 
 ## Architecture (short)
 
@@ -125,7 +125,10 @@ The scheduler tick (`WORKER_TICK_SEC`) enqueues, unless a DART halt is active:
   `POLL_LOOKBACK_DAYS` days (all pages), stores new filings idempotently, and creates an in-app alert row for
   alert categories (5% large-holding reports only for watched companies whose "대량보유 알림" toggle is on; new
   companies start with it off). With `SLACK_WEBHOOK_URL` set it also queues one Slack message per new alert (see
-  "Slack notifications" below). LLM summaries come later.
+  "Slack notifications" below). With an active LLM provider it also queues the filing document fetch and one
+  summary per new alert (summaries are generated one at a time, capped by `LLM_DAILY_CAP`; alerts created while the
+  provider is "none" or before M5 get no summary). Defaults changed in M5: `LLM_TIMEOUT_MS` is now 300000 and
+  `ANTHROPIC_SERVER_FALLBACKS` is now false (see `.env.example`).
 - `master.sync` when the last successful company-master sync is older than `MASTER_SYNC_INTERVAL_DAYS`.
 - `master.market_sync` (market `corp_cls` batch) when its last success is older than `MARKET_SYNC_INTERVAL_DAYS`
   (and right after a `master.sync` that changed data). Phase A reads market-wide `list.json` (`pblntf_ty=A`, last

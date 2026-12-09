@@ -475,16 +475,27 @@ describe('레인 분리', () => {
     'summary.generate': noop,
   };
 
-  it('레인 정의: dart 는 OpenDART 호출 큐, side 는 Slack/요약', () => {
+  it('레인 정의: dart 는 OpenDART 호출 큐, side 는 Slack, llm 은 요약 (M5: 요약은 전용 레인 동시성 1)', () => {
     expect(queuesForLane('dart', all).sort()).toEqual(
       ['backfill.company', 'document.fetch', 'master.sync', 'poll.run'].sort(),
     );
-    expect(queuesForLane('side', all).sort()).toEqual(['notify.slack', 'summary.generate']);
+    expect(queuesForLane('side', all).sort()).toEqual(['notify.slack']);
+    expect(queuesForLane('llm', all)).toEqual(['summary.generate']);
+  });
+
+  it('요약 작업은 side 레인이 가져가지 않아 Slack 슬롯을 점유하지 않는다 (M5-3)', async () => {
+    const sum = await enqueueJob(db, 'summary.generate', { rceptNo: RCEPT }, { now: T0 });
+    const sideQueues = queuesForLane('side', all);
+    expect(await processNextJob(deps(all), sideQueues)).toBe('idle');
+    expect((await getJob(db, sum.id!))!.status).toBe('queued');
+    expect(await processNextJob(deps(all), queuesForLane('llm', all))).toBe('processed');
+    expect((await getJob(db, sum.id!))!.status).toBe('succeeded');
   });
 
   it('핸들러가 등록된 큐만 레인에 포함된다', () => {
     expect(queuesForLane('dart', { 'poll.run': noop })).toEqual(['poll.run']);
     expect(queuesForLane('side', { 'poll.run': noop })).toEqual([]);
+    expect(queuesForLane('llm', { 'poll.run': noop })).toEqual([]);
   });
 
   it('side 레인은 dart 큐의 작업을 가져가지 않는다 (알림이 OpenDART 작업에 막히지 않음)', async () => {

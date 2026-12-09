@@ -1,6 +1,6 @@
 # 테스트 전략
 
-최종 수정: 2026-12-05
+최종 수정: 2026-12-10
 
 상태: M0 테스트 인프라 + M1 단위/통합/E2E 테스트 구현됨. 아래 검증 매트릭스의 M2 이후 테스트는 계획이며, 매트릭스의 파일명은 계획값으로 M1 실제 파일과 다를 수 있다(아래 M1 표 참고).
 
@@ -184,6 +184,26 @@ M2 결과(2026-12-02): 단위 489, 통합 737(2회 실행), E2E 142(2회 실행,
 
 M4 결과(2026-12-05, 최종 재검증): 단위 989(39개 파일), 통합 1336(58개 파일, 스킵 0), E2E 380(데스크톱 1280 + 모바일 375 + `no-encryption-key`, 0 실패, 재시도 0). `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `db:generate` 변경 없음. 계획 대비 편차(커버리지 동일): 라우트 테스트는 `integration/alerts/routes.test.ts`, 상태 테스트는 `integration/queries/status-slack.test.ts`, tick 스윕 테스트는 `integration/worker/scheduler-slack-sweep.test.ts`에 있다. 자동 테스트가 없는 부분: `UnreadBadge`의 `visibilitychange`(숨김 탭 중지/복귀 갱신, 컴포넌트 테스트 프레임워크 없음), `MarkReadOnView`의 Strict Mode 이중 effect(E2E는 프로덕션 빌드), 다중 워커 프로세스 페이싱, 실제 `main.ts` 워커 부팅 + 로컬 가짜 HTTPS Slack 엔드포인트 통합.
 
+## 현재 테스트 파일 (M5, 2026-12-10)
+
+| 위치 | 내용 |
+| ---- | ---- |
+| `tests/unit/documents/{normalize,decode,unzip,extract,young}.test.ts` | 정규화, UTF-8/EUC-KR/BOM 디코딩, 안전한 해제(실제 해제 바이트 한도, 항목 200개, 이름 허용 목록, 손상/쓰레기 입력, 폭탄, 헤더를 속이는 ZIP), 추출기 v1(`p%05d`, 표 행 `" \| "`, 4000자 분할, 파일 순서, 숨은 태그 제거, 같은 입력 두 번 동일), `isYoung` |
+| `tests/unit/summaries/{prompt,validate}.test.ts` | 프롬프트 구성(구분자 치환, 입력 절단, 라벨), 검증기(P5 규칙, 첫 출현 매핑, 구조 위반, `refusal`) |
+| `tests/unit/llm/generate-adapters.test.ts` | Anthropic/OpenAI/Ollama 요청 형태와 응답 매핑(29개, 도구 없음, 키 유출 없음, 오류 마스킹) |
+| `tests/unit/server/summary-boundary-lint.test.ts`, `tests/unit/server/no-outbound-static.test.ts`(수정) | 웹 코드의 `core/documents`/`core/summaries` 임포트 금지(ESLint API, 양성 대조군), UI 4개 파일에 `dangerouslySetInnerHTML`/`style=` 없음 |
+| `tests/unit/config/env.test.ts`(수정) | `LLM_TIMEOUT_MS` 기본 300000, `ANTHROPIC_SERVER_FALLBACKS` 기본 false |
+| `tests/integration/documents/document-fetch.test.ts` | 실제 `processNextJob` + 핸들러 + DB: 014 일정(같은 작업 재시도, `not_found_attempts`), 소프트 상한/halt(0 HTTP), 종결 오류 매핑, ZIP 한도와 손상, 성공 트랜잭션(파일/문단/`summary.generate` 1건) |
+| `tests/integration/summaries/summary-pipeline.test.ts` | 알림 훅(같은 트랜잭션, 롤백, 반복에도 1건, `disabled`), 상한 예약(동시성, 임계값), `llm_call` pending 먼저와 1회 호출, P5 부분/전체 실패, 키 유출 검사(모든 테이블 덤프), 중단/lease 처리 |
+| `tests/integration/worker/scheduler-summary-sweep.test.ts` | 요약 스윕(`lease_expired`, 재큐, 72시간 `abandoned`), 문서 재큐(소프트 상한/halt 재개, 5분 쿨다운, 자정 경계), tick 견고성 |
+| `tests/integration/queries/{source,alerts-summary-status,filing-detail}.test.ts` | `getSource`(404 표, 인용 하이라이트, 다른 공시/잘못된 `cite`/`file` 무시, 미수집 상태), 알림함 `summaryStatus`, 상세 요약 DTO(`output_raw` 미노출, 웹은 DB만 읽음) |
+| `tests/integration/opendart/client-basics.test.ts`(수정) | `documentMaxBytes`와 `response_too_large` |
+| `tests/e2e/summary.spec.ts` | 상세 요약 섹션(ready, 부분/절단 안내, 상태별 라벨, 요약 행 없음, XSS), 알림함 배지, 원문 뷰어(인용 하이라이트와 포커스, 키보드, 파일 전환, 미수집 상태, 404, 잘못된 쿼리 11종, 200자 표 행 가로 스크롤 없음), axe(상세, 하이라이트 뷰어), 방문자/관리자 동일, 외부 요청 없음 |
+| `tests/e2e/{alert-detail,alerts}.spec.ts`(수정) | M4의 "요약 섹션 없음" 단언을 M5 동작(요약 행이 없으면 없음)으로 갱신 |
+| `tests/support/{document-zip,summary-fixtures,summary-pipeline,summary-seed}.ts`, `tests/e2e/support/summary-data.ts` | S3 모양 ZIP/문서 픽스처, 요약/LLM 응답 픽스처, 파이프라인 하네스(`createHandlers` + 가짜 제공자), 시드, E2E 시드 |
+
+M5 결과(2026-12-10, 최종 재검증): 단위 1160(48개 파일), 통합 1507(63개 파일, 실제 Postgres), E2E 446 통과(0 실패). `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `pnpm db:generate` "No schema changes". 1회차에는 뷰어 axe `heading-order`로 E2E 2건(데스크톱/모바일)이 실패했고 `SourceViewer.tsx` 수정 후 통과했다(테스트 약화 없음). M5-29(관리자 "요약 생성" 버튼)는 구현하지 않아 테스트가 없다. E2E는 워커를 띄우지 않으므로 "폴링 → 문서 → 요약 → UI" 전체 경로는 통합 테스트와 시드된 E2E의 조합으로 검증한다. 실제 워커 + 실제 DART + 로컬 Ollama 전체 경로는 QA의 실제 실행(아래)이 유일하다.
+
 ### 실행 방법
 
 1. `docker compose up -d` (Postgres `127.0.0.1:54339`)
@@ -231,6 +251,19 @@ M4 결과(2026-12-05, 최종 재검증): 단위 989(39개 파일), 통합 1336(5
 - 레이아웃: 약 500px(Chrome 최소 너비)에서 `/`, `/?unread=1`, `/status`, 공시 상세에 가로 스크롤이 없다. 375px은 E2E 모바일 프로젝트가 검증한다.
 - 정리: 서버는 PID로 종료하고 시드 데이터를 되돌린다.
 
+### M5 QA 시나리오 추가 (2026-12-10)
+
+시드는 테스트 DB(`dart_api_test`)만 쓴다.
+
+- 상세 요약 섹션(방문자): 요약 완료(글머리표 5개, 인용 링크 "인용 n 원문 보기", AI 라벨, 부분/절단 안내, `제공자 · 모델 · 생성 시각 (KST)`, "출처: 금융감독원 DART"), 상태별 라벨(생성 중, 원문 없음, 요약 검증 실패 — 원문 확인 + DART 링크, 요약 한도 초과, 요약 실패, 요약 비활성), 요약 행이 없는 공시는 섹션 없음.
+- 알림함 배지(관리자): 요약 상태 문구, 요약 행이 없는 항목은 배지 없음, `ul[aria-label=공시 구분]` 안에 있음.
+- 인용 → 원문 뷰어: `?cite=`로 열면 하나의 `<mark>`가 인용 문구와 같고 포커스를 받으며 화면 안으로 스크롤된다(깊은 문단 포함). 다른 파일의 인용은 그 파일을 열고 파일 전환 링크에 `aria-current=page`. `?file=`로 전환. 미수집 5가지 상태 문구와 DART 링크.
+- 잘못된 입력: `/filings/abc/source`와 없는 접수번호는 404. `cite=zzz`/`99999`/`-1`/`"1;2"`/아주 큰 수, `file=..%2Fx`, 다른 공시의 인용은 200이며 하이라이트 없음.
+- XSS: 글머리표와 문단의 `<script>`, `<img onerror>`가 글자 그대로 보이고 실행되지 않는다.
+- 레이아웃/접근성: 375/1280px 가로 스크롤 없음(200자 이상 공백 없는 표 행 포함), 키보드(Tab → 인용 링크 → Enter → `<mark>` 포커스 → 뒤로), 콘솔 오류와 CSP 위반 0, 새 라우트의 CSP 헤더.
+- 방문자와 관리자 동일(P9): 요약 섹션과 뷰어의 내용이 같다.
+- 실제 실행(선택, GPU/로컬 Ollama 필요): 실제 워커를 빌드해 테스트 DB에 대해 `ollama`/`qwen3:8b`로 한 건을 요약한다. 알림, `filing_summary(queued)`, `filing_document(pending)`, `document.fetch` 작업은 실제 `createSummaryOutboxHook`으로 만든다. 마스터/시장 동기화와 폴링은 미리 막아 OpenDART 호출이 문서 1건뿐이게 한다. `ready`가 되면 워커를 끄고 `ollama stop <model>`로 모델을 내린다. 정리 시 `pkill -f next-server`처럼 넓은 패턴을 쓰지 않는다(다른 로컬 Next.js 서버를 종료할 수 있다).
+
 ### 하드닝 배치 QA 시나리오 추가 (2026-12-03)
 
 - 요청 제한 429: 서버를 `ADMIN_MUTATION_RATE_LIMIT_PER_MIN=2`, `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR=1`로 띄우고 설정 화면에서 대량보유 알림 토글을 창 안에서 3번 변경 → 3번째가 ResultDialog "요청이 너무 많습니다. 잠시 후 다시 시도하세요."(제목 "대량보유 알림 설정", 태그 "오류"), 포커스가 "확인" 버튼으로 이동, Enter로 닫으면 포커스가 토글로 복귀, 토글 상태 불변, 창이 지난 뒤 다시 성공.
@@ -257,6 +290,7 @@ M4 결과(2026-12-05, 최종 재검증): 단위 989(39개 파일), 통합 1336(5
 
 ## 브라우저 QA 이력과 한계
 
+- M5(2026-12-10): QA `PASS`, 결함 없음, 권고 `Ready for acceptance`. 시나리오 A1–A14와 실제 실행 B1–B2(위 "M5 QA 시나리오"). 실제 실행: 접수번호 `20260313000741`, OpenDART 호출 1회, 문서 91문단, 요약 114.7초, 글머리표 5개/인용 13개(1개 제외로 부분 안내), 13개 인용 모두 두 너비에서 하이라이트 일치. 한계: Chrome 확장 창 크기 조정이 `innerWidth`를 바꾸지 못하고 CSP `frame-ancestors 'none'`으로 iframe 에뮬레이션도 불가해 **375px 검사는 Playwright 번들 Chromium(뷰포트 375×800, 모바일 에뮬레이션)으로 수행**했다(1280px은 Chrome과 Playwright). Chrome JS 도구가 쿼리 문자열 관련 반환을 거부해 일부 확인은 curl/Playwright로 다시 했다. axe는 QA에서 다시 돌리지 않았고 E2E(`summary.spec.ts` 66/66)가 담당한다. 정리 중 `pkill -f next-server`가 다른 로컬 Next.js 서버를 종료했을 수 있다(관찰되지 않음).
 - M4(2026-12-05): QA 1회전 `FAIL`(LOW 결함 D1 1건: "안 읽음만" 보기에서 개별 읽음 후 포커스가 `BODY`로 빠짐, 나머지 시나리오 통과) → 프런트엔드 수정(포커스 후보 목록) 후 재QA. 재QA의 첫 시도는 `BLOCKED`(관리자 로그인 자격증명을 읽는 것이 샌드박스에서 거부됨, 우회하지 않음), 재실행 `PASS`(R1–R11, 권고 `Ready for acceptance`). 한계: 재QA는 약 500px에서만 수행했고(데스크톱 1280은 1회전에서 확인) 배지 폴링, 401 오류 경로, 99+ 배지, `visibilitychange`, 50건 페이지네이션, XSS 픽스처는 1회전 결과이며 재실행하지 않았다(수정과 무관). 네트워크 추적은 첫 `read_network_requests` 호출부터 시작되어 개별/모두 읽음 POST는 DOM/포커스 상태로 확인했다. 실제 워커로 가짜 Slack 엔드포인트에 전송하는 시나리오는 수행하지 않았다.
 - 하드닝 배치(2026-12-03): QA `PASS`(한 번 `BLOCKED` 후 재실행). 시나리오 S1–S7: 429 다이얼로그와 키보드 동작, 창 이후 복구, CSRF 헤더 순서, 연결 테스트 제공자 버킷, 감사 행, 피드 필터 `autocomplete`, 개발 서버 loopback 바인딩, 회귀 스모크. 한계: Chrome 최소 창 너비 500px라 375px 미확인(500px에서 가로 스크롤 없음, 375px은 E2E), 피드 필터 편집은 `form_input`이라 Chrome 자체 폼 복원은 진짜로 검증하지 못했다. 관찰 O1(낮음): `APP_BASE_URL=http://localhost:3000`에서 `127.0.0.1:3000` 페이지로 변경 요청 시 403(기존 Origin 검사, 문서화된 설정과 일치).
 

@@ -6,9 +6,11 @@
 // - llm.models_refresh / llm.connection_test (side 레인, M3): deps.llm 이 있을 때만 등록한다
 // - notify.slack (side 레인, M4): 항상 등록한다. 웹훅이 없으면 남은 pending 행을 skipped 로 정리한다
 //   (deps.slack 이 없으면 Slack 비활성 기본값을 쓴다)
-// - 새 알림 아웃박스 훅(onAlertCreated): 지정하지 않으면 deps.slack 으로 Slack 아웃박스 훅을 만들어
-//   poll.run 에만 연결한다 (백필은 알림을 만들지 않는다)
-// M5 에서 document.fetch, summary.generate 가 추가된다.
+// - document.fetch (dart 레인, M5): deps.documents 가 있을 때만 등록한다
+// - summary.generate (llm 레인, M5): deps.summary 와 deps.llm 이 모두 있을 때만 등록한다
+// - 새 알림 아웃박스 훅(onAlertCreated): 지정하지 않으면 Slack 아웃박스 훅(deps.slack 이 있을 때)과
+//   요약 아웃박스 훅(deps.summary 와 deps.documents 가 있을 때, Slack 과 무관)을 이 순서로 묶어
+//   poll.run 에만 연결한다 (같은 트랜잭션. 백필은 알림을 만들지 않는다)
 
 import { runBackfill, type BackfillConfig } from '../core/ingestion/backfill';
 import { runPoll, type PollConfig } from '../core/ingestion/poll';
@@ -21,7 +23,15 @@ import { runMarketSync, type MarketSyncConfig } from '../core/master/market-sync
 import { runMasterSync } from '../core/master/sync';
 import { runConnectionTestJob, runModelsRefreshJob } from '../core/llm/jobs';
 import type { LlmWorkerDeps } from '../core/llm/types';
-import { createAlertOutboxHook } from '../core/notifications/outbox';
+import {
+  documentFetchMaxAttempts,
+  runDocumentFetch,
+  type DocumentWorkerConfig,
+} from '../core/documents/fetch';
+import type { StructuredGenerateFn } from '../core/llm/types';
+import { composeAlertHooks, createAlertOutboxHook } from '../core/notifications/outbox';
+import { runSummaryGenerate, type SummaryWorkerConfig } from '../core/summaries/generate';
+import { createSummaryOutboxHook } from '../core/summaries/hook';
 import { noopSlackPacer } from '../core/notifications/pacer';
 import { deliverSlackAlert } from '../core/notifications/slack-delivery';
 import { DEFAULT_SLACK_TIMEOUT_MS, type SlackWorkerDeps } from '../core/notifications/types';
@@ -49,14 +59,21 @@ export interface HandlerDeps {
   /** 생략 시 DEFAULT_WORKER_JOB_CONFIG */
   config?: WorkerJobConfig;
   /**
-   * 새 알림 아웃박스 훅 (M4). 생략하면 deps.slack 이 있을 때 Slack 아웃박스 훅을 만든다
-   * (deps.slack 도 없으면 훅 없음 — 알림 행만 생성)
+   * 새 알림 아웃박스 훅 (M4). 생략하면 Slack 아웃박스 훅(deps.slack)과 요약 아웃박스 훅
+   * (deps.summary + deps.documents)을 묶는다 (둘 다 없으면 훅 없음 — 알림 행만 생성)
    */
   onAlertCreated?: AlertCreatedHook;
   /** Slack 전송 의존성 (M4). 생략하면 notify.slack 은 웹훅 없음으로 처리한다 (skipped) */
   slack?: SlackWorkerDeps;
   /** LLM 설정 작업 의존성 (M3). 생략하면 LLM 작업 핸들러를 등록하지 않는다 */
   llm?: LlmWorkerDeps;
+  /** 원문 수집 설정 (M5). 생략하면 document.fetch 를 등록하지 않는다 */
+  documents?: DocumentWorkerConfig;
+  /**
+   * 요약 생성 설정 (M5). deps.llm 과 함께 있으면 summary.generate 를 등록하고,
+   * deps.documents 와 함께 있으면 요약 아웃박스 훅을 연결한다. generate 는 테스트용 주입 (생략 시 실제 제공자 호출)
+   */
+  summary?: SummaryWorkerConfig & { generate?: StructuredGenerateFn };
 }
 
 /** 재시도해도 소용없는 OpenDART 오류(halt, 요청 오류 등)는 즉시 실패로 돌린다 */
@@ -99,14 +116,29 @@ export function createMarketSyncHandler(deps: HandlerDeps): JobHandler<'master.m
   };
 }
 
-/** 지정한 훅, 없으면 deps.slack 으로 만든 Slack 아웃박스 훅 */
+/** 지정한 훅, 없으면 Slack 아웃박스 훅(deps.slack)과 요약 아웃박스 훅(deps.summary + deps.documents)의 조합 */
 function resolveAlertHook(deps: HandlerDeps): AlertCreatedHook | undefined {
   if (deps.onAlertCreated) return deps.onAlertCreated;
-  if (!deps.slack) return undefined;
-  return createAlertOutboxHook({
-    slackEnabled: Boolean(deps.slack.webhookUrl),
-    slackMaxRetries: deps.slack.maxRetries,
-  });
+  const hooks: AlertCreatedHook[] = [];
+  if (deps.slack) {
+    hooks.push(
+      createAlertOutboxHook({
+        slackEnabled: Boolean(deps.slack.webhookUrl),
+        slackMaxRetries: deps.slack.maxRetries,
+      }),
+    );
+  }
+  if (deps.summary && deps.documents) {
+    hooks.push(
+      createSummaryOutboxHook({
+        envProvider: deps.summary.envProvider,
+        documentFetchMaxAttempts: documentFetchMaxAttempts(deps.documents.notFoundRetryMin),
+      }),
+    );
+  }
+  if (hooks.length === 0) return undefined;
+  if (hooks.length === 1) return hooks[0];
+  return composeAlertHooks(...hooks);
 }
 
 export function createPollHandler(deps: HandlerDeps): JobHandler<'poll.run'> {
@@ -183,6 +215,33 @@ export function createConnectionTestHandler(
   };
 }
 
+export function createDocumentFetchHandler(
+  deps: HandlerDeps & { documents: DocumentWorkerConfig },
+): JobHandler<'document.fetch'> {
+  return async ({ job, payload, clock, logger, signal }) => {
+    // 예상 가능한 결과(원문 없음·추출 실패·보류)는 문서·요약 상태로 남기고 정상 종료한다.
+    // 014 지연 재시도는 RetryJobError(고정 메시지), 재시도 가능한 네트워크 오류는 그대로 던진다
+    await runDocumentFetch(
+      { db: deps.db, client: deps.client, clock, logger, signal, job },
+      payload.rceptNo,
+      deps.documents,
+    );
+  };
+}
+
+export function createSummaryGenerateHandler(
+  deps: HandlerDeps & { llm: LlmWorkerDeps; summary: NonNullable<HandlerDeps['summary']> },
+): JobHandler<'summary.generate'> {
+  const { generate, ...cfg } = deps.summary;
+  return async ({ payload, clock, logger, signal }) => {
+    // 결과(ready·검증 실패·실패·한도 초과 등)는 filing_summary 에 남기고 정상 종료한다 (큐 재시도 없음, AC22)
+    await runSummaryGenerate(
+      { db: deps.db, llm: deps.llm, generate, clock, logger, signal, cfg },
+      payload.rceptNo,
+    );
+  };
+}
+
 /** Slack 비활성 기본 의존성 (웹훅 없음 → 남은 pending 행은 skipped, 외부 호출 없음) */
 function disabledSlackDeps(): SlackWorkerDeps {
   return {
@@ -216,6 +275,16 @@ export function createHandlers(deps: HandlerDeps): HandlerRegistry {
     const llmDeps = { ...deps, llm: deps.llm };
     registry['llm.models_refresh'] = createModelsRefreshHandler(llmDeps);
     registry['llm.connection_test'] = createConnectionTestHandler(llmDeps);
+    if (deps.summary) {
+      registry['summary.generate'] = createSummaryGenerateHandler({
+        ...deps,
+        llm: deps.llm,
+        summary: deps.summary,
+      });
+    }
+  }
+  if (deps.documents) {
+    registry['document.fetch'] = createDocumentFetchHandler({ ...deps, documents: deps.documents });
   }
   return registry;
 }

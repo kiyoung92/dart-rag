@@ -106,6 +106,8 @@ test.describe('방문자 (M4-10, M4-11)', () => {
     await expect(page.getByRole('list', { name: '알림 목록' })).toBeVisible();
     expect(await order(page)).toEqual(NEWEST_FIRST);
     await expect(page.getByTestId('alerts-summary')).toHaveText('총 5건 중 1–5번째');
+    // M5-22: 요약 행이 없는 항목에는 요약 상태 문구가 없다 (이 시드에는 filing_summary 행이 없다)
+    await expect(page.getByTestId('alert-summary-status')).toHaveCount(0);
     await expect(item(page, ids.a4).getByText('이전 관심 회사')).toBeVisible();
     for (const no of [ids.a1, ids.a2, ids.a3, ids.a5]) {
       await expect(item(page, no).getByText('이전 관심 회사')).toHaveCount(0);

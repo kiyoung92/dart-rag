@@ -3,13 +3,21 @@
 // - 읽음 상태는 관리자에게만 공개한다 (M4 D3/D4). includeReadState=false(방문자)이면
 //   readAt·unreadCount 를 서버에서 null 로 만들고 unreadOnly 필터도 무시한다 (RSC 페이로드에 읽음 상태가 실리지 않음)
 // - 읽지 않은 알림 수는 이전 관심 회사를 포함한 전체 미읽음 수다 (알림함 기본 목록·"모두 읽음" 과 같은 범위)
+// - summaryStatus (M5): filing_summary 행의 상태, 행이 없으면 null (요약 상태 문구만 표시, P6)
 // - 읽음 처리(쓰기)는 src/server/alerts.ts 에 있다
 // - 웹 프로세스는 DB 만 읽는다 (외부 호출 없음)
 
 import 'server-only';
 import { sql } from 'drizzle-orm';
 import type { DbOrTx } from '@/db/client';
-import { PAGE_SIZE, type AlertDTO, type AlertsPage, type AlertsQuery } from '../contracts';
+import {
+  PAGE_SIZE,
+  SUMMARY_STATUS_LABELS,
+  type AlertDTO,
+  type AlertsPage,
+  type AlertsQuery,
+  type SummaryStatus,
+} from '../contracts';
 import { getServerDeps } from '../deps';
 import { FEED_ITEM_COLUMNS, filingJoins, toFeedItem, toIso, type FeedRow } from './feed';
 
@@ -22,6 +30,13 @@ interface AlertRow extends FeedRow {
   alert_id: number | string;
   alert_created_at: Date | string;
   alert_read_at: Date | string | null;
+  summary_status: string | null;
+}
+
+function toSummaryStatus(v: string | null | undefined): SummaryStatus | null {
+  return typeof v === 'string' && Object.hasOwn(SUMMARY_STATUS_LABELS, v)
+    ? (v as SummaryStatus)
+    : null;
 }
 
 function toAlertDTO(r: AlertRow, viewerTemplate: string, includeReadState: boolean): AlertDTO {
@@ -44,8 +59,7 @@ function toAlertDTO(r: AlertRow, viewerTemplate: string, includeReadState: boole
     flrNm: f.flrNm,
     createdAt: toIso(r.alert_created_at) ?? new Date(0).toISOString(),
     readAt: includeReadState ? toIso(r.alert_read_at) : null,
-    // 요약은 M5 에서 연결한다
-    summaryStatus: null,
+    summaryStatus: toSummaryStatus(r.summary_status),
     dartViewerUrl: f.dartViewerUrl,
   };
 }
@@ -75,10 +89,12 @@ export async function getAlerts(
   const [rowsRes, countRes, latestRes, unreadCount] = await Promise.all([
     d.execute(sql`
       SELECT ${FEED_ITEM_COLUMNS},
-             a.id AS alert_id, a.created_at AS alert_created_at, a.read_at AS alert_read_at
+             a.id AS alert_id, a.created_at AS alert_created_at, a.read_at AS alert_read_at,
+             s.status AS summary_status
       FROM alert a
       JOIN filing f ON f.rcept_no = a.rcept_no
       ${filingJoins(now)}
+      LEFT JOIN filing_summary s ON s.rcept_no = a.rcept_no
       ${where}
       ORDER BY a.created_at DESC, a.id DESC
       LIMIT ${PAGE_SIZE} OFFSET ${offset}

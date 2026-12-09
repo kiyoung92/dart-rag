@@ -53,6 +53,56 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
     expect(offenders).toEqual([]);
   });
 
+  // M5: 원문 수집·요약 모듈(src/core/documents, src/core/summaries)은 워커 전용이다. UI·공용 lib 까지 포함한 모든 웹 코드가
+  // 정적·동적·상대 경로 어떤 형태로도 import 할 수 없다 (M5-28)
+  it('UI·lib 를 포함한 모든 웹 코드는 core/documents·core/summaries 를 어떤 형태로도 import 하지 않는다 (정적·동적·상대 경로)', () => {
+    const pattern =
+      /(['"`])[^'"`\n]*(?:core\/(?:documents|summaries)|\.\.\/(?:documents|summaries))(?:\/[^'"`\n]*)?\1/;
+    const offenders = allWeb.filter((f) => pattern.test(stripComments(read(f)))).map(rel);
+    expect(offenders).toEqual([]);
+    // 검사기 자체 검증
+    for (const bad of [
+      `import { x } from '@/core/summaries/validate';`,
+      `import { x } from '../../core/documents/unzip';`,
+      `const m = await import('@/core/summaries/generate');`,
+      'const m = await import(`../summaries/hook`);',
+    ]) {
+      expect(pattern.test(bad), bad).toBe(true);
+    }
+    for (const ok of [
+      `import { x } from '@/server/queries/source';`,
+      `import { x } from '@/core/classify/classify';`,
+    ]) {
+      expect(pattern.test(ok), ok).toBe(false);
+    }
+  });
+
+  it('M5 원문 뷰어·요약 화면이 수집 대상에 있다 (정적 검사가 새 파일을 건너뛰지 않는다)', () => {
+    expect(allWeb.map(rel)).toEqual(
+      expect.arrayContaining([
+        'src/app/filings/[rceptNo]/source/page.tsx',
+        'src/components/SourceViewer.tsx',
+        'src/components/SourceHighlightFocus.tsx',
+        'src/components/SummarySection.tsx',
+        'src/server/queries/source.ts',
+      ]),
+    );
+  });
+
+  it('M5 화면은 dangerouslySetInnerHTML 과 style= 속성을 쓰지 않는다 (M5-26, CSP style-src nonce)', () => {
+    const m5Ui = [
+      'src/components/SourceViewer.tsx',
+      'src/components/SourceHighlightFocus.tsx',
+      'src/components/SummarySection.tsx',
+      'src/app/filings/[rceptNo]/source/page.tsx',
+    ];
+    for (const f of m5Ui) {
+      const code = stripComments(read(path.join(ROOT, f)));
+      expect(code, f).not.toMatch(/dangerouslySetInnerHTML/);
+      expect(code, f).not.toMatch(/\bstyle\s*=/);
+    }
+  });
+
   it('M4 알림 라우트 3개가 수집 대상에 있다 (정적 검사가 새 라우트를 건너뛰지 않는다)', () => {
     const routes = serverSide.filter((f) => f.endsWith('route.ts')).map(rel);
     expect(routes).toEqual(

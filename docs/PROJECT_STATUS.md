@@ -1,9 +1,10 @@
 # 프로젝트 현황
 
-최종 수정: 2026-12-05
+최종 수정: 2026-12-10
 
 ## 현재 목표
 
+- **2026-12-10: M5(문서 수집/추출, LLM 요약, 인용 원문 뷰어) 구현·검증·리뷰 완료, 커밋 예정 — GitHub PR 번호는 병합 후 기록**([ADR-042](DECISIONS.md) ~ [ADR-046](DECISIONS.md)). 알림이 생기면 문서를 수집·추출하고 로컬/클라우드 LLM이 인용이 검증된 요약을 한 번에 하나씩 만든다. 상세 페이지의 요약 섹션, 알림함의 요약 상태 문구, 공개 원문 뷰어(`/filings/{rceptNo}/source`, 스크롤+`<mark>`+포커스). **마이그레이션 없음, 새 의존성 없음**. 기본값 변경: `LLM_TIMEOUT_MS` 300000, `ANTHROPIC_SERVER_FALLBACKS` false. 전달은 GitHub flow(`kiyoung92/dart-rag`)로 진행한다: feature → develop 스쿼시, develop → main 병합 커밋. 다음은 M6. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "M5" 절.
 - **2026-12-05: M4(알림함, Slack 전송, 공시 상세, 읽음 처리) 구현·검증·리뷰 완료, `2b83b9b`([ADR-040](DECISIONS.md), [ADR-041](DECISIONS.md)).** 알림함 `/`(최신순 50건, 이전 관심 회사 포함, 관리자 전용 읽음 상태/"안 읽음만"/"모두 읽음"/헤더 배지 60초 폴링), `/filings/[rceptNo]`(저장된 모든 공시), 관리자 API 3개, Slack 개별 전송(트랜잭션 아웃박스, 최대 1회 상태 기계, 페이싱, 정리 스윕), 상태 페이지 Slack 섹션. **마이그레이션 없음, 새 의존성 없음**(롤백은 코드 되돌리기뿐). 다음은 M5. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "M4" 절.
 - **2026-12-03: M4 이전 하드닝 배치 구현·검증·리뷰 완료, `38bdae0`([ADR-034](DECISIONS.md) ~ [ADR-039](DECISIONS.md)).** 마이그레이션 `0005_audit_rate_limit`(`admin_audit_log`, `rate_limit_bucket`), DB 기반 요청 제한(429 `rate_limited`), 재추가 catch-up 백필 창, OpenDART https/응답·ZIP 상한, `pnpm dev` loopback 바인딩, 선택형 pre-commit 훅. 업그레이드는 새 코드 시작 **전에** `pnpm db:migrate`. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "하드닝 배치" 절.
 - **2026-12-03: 관심 회사 단일 목록 전환 구현·검증 완료(`e80468a`, [ADR-033](DECISIONS.md)).** "우리 회사/경쟁사" 모델 제거, 마이그레이션 `0004_watchlist`. 업그레이드는 반드시 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작 순서.
@@ -20,8 +21,8 @@
 | M2       | 분류, 폴링, 백필, 영속화(알림 행만), 피드, 전체 상장사 시장(`corp_cls`) 일괄 갱신, 결과 모달(ResultDialog)                                      | 완료·검증됨, bb10205       |
 | M3       | LLM 설정 UI(Ollama 텍스트 모델 선택, Claude/OpenAI 선택, API 키 UI 등록·암호화 저장, 워커 연결 테스트)                                          | 완료·검증됨 (`8cd77c5`)      |
 | M4       | 알림 자격/알림함, Slack, 공시 상세, 읽음 처리 (구 M3)                                                                                           | 완료·검증됨, `2b83b9b`       |
-| M5       | 문서 수집/추출, LLM 요약, 인용 원문 뷰어 (구 M4)                                                                                                | 계획 (다음)                  |
-| M6       | 상태 페이지, 배너, 하드닝, 접근성(axe E2E), 전체 E2E (구 M5)                                                                                    | 계획                         |
+| M5       | 문서 수집/추출, LLM 요약, 인용 원문 뷰어 (구 M4)                                                                                                | 완료·검증됨 (커밋 예정 — GitHub PR 번호는 병합 후 기록) |
+| M6       | 상태 페이지, 배너, 하드닝, 접근성(axe E2E), 전체 E2E (구 M5)                                                                                    | 계획 (다음)                  |
 
 후속 단계 로드맵:
 
@@ -33,6 +34,7 @@
 
 ## 최근 완료
 
+- 2026-12-10: M5 구현·검증·리뷰 완료(커밋 예정 — GitHub PR 번호는 병합 후 기록). 사용자 결정 P1–P9(2026-12-09) 반영. 검증: 단위 1160, 통합 1507, E2E 446 통과, `typecheck`/`lint`/`format:check`/`build`/`build:worker` 통과, `db:generate` 변경 없음. 수정 사이클 1회(뷰어 axe `heading-order` → `sr-only` `<h2>`). 브라우저 QA `PASS`(실제 워커 + 로컬 Ollama 실행 포함), code `No blocking findings`, security `No security blockers`, db `No DB blockers`. ADR-042 ~ ADR-046 추가, S5 스파이크(LS13) 실행([결과](research/2026-12-09-s5-llm-spike.md)). AC22 문구 정정.
 - 2026-12-05: M4 구현·검증·리뷰 완료(`2b83b9b`). 사용자 결정 D1–D8(2026-12-04) 반영. 검증: 단위 989, 통합 1336, E2E 380 통과, `typecheck`/`lint`/`format:check`/`build`/`build:worker` 통과, `db:generate` 변경 없음. 브라우저 QA `PASS`(1회전 LOW 결함 D1 수정 후 재QA), code `No blocking findings`, security `No security blockers`, db `No DB blockers`. ADR-040, ADR-041 추가. AC26 수정(읽음 상태와 배지는 관리자 전용, 개수는 전체), AC33 해석(총 POST ≤ `1 + SLACK_MAX_RETRIES`, `failed` 종결).
 - 2026-12-03: 하드닝 배치 구현·검증·리뷰 완료(`38bdae0`). 감사 로그 `admin_audit_log`, DB 기반 요청 제한(관리자 변경 60/분, 연결 테스트 10/시간 제공자별, 429 `rate_limited`, fail closed), 재추가 catch-up 백필, `OPENDART_BASE_URL` https/loopback과 응답·ZIP 상한, `pnpm dev` loopback 바인딩, 선택형 pre-commit 훅, 0004/0005 수동 롤백 SQL 테스트 검증, `APP_ENCRYPTION_KEY` 없는 서버 E2E(포트 3101). 이전 이월 항목 다수 해소(아래 "하드닝 배치에서 이월").
 - 2026-12-01: Phase 1 요구사항 및 기술 계획 사용자 승인(ADR-010 포함 모두 승인 확인). 문서 세트 초기 작성.
@@ -48,12 +50,38 @@
 
 ## 다음 할 일
 
+(2026-12-10 갱신. 아래 번호 0–3은 M5 이전 항목이며 대체됨 (2026-12-10): 항목 1의 M4 커밋과 M5 계획, 항목 2의 S5 실행, 항목 3의 M5 구현 지침은 모두 끝났다.)
+
+1. M5 변경을 GitHub flow로 전달한다: feature 브랜치 → develop 스쿼시 병합 → (릴리스 시) develop → main 병합 커밋. 병합 후 PR 번호를 기능 기록과 이 문서에 기록한다.
+2. M6: 상태 페이지(문서/요약 통계 포함, AC16), 배너, 전체 axe E2E(M5는 상세와 뷰어만 axe 검사), 하드닝, 375px/키보드 감사, README 마무리, run-now/clear-halt 라우트. M6 후보로 아래 "M5에서 이월"의 LOW 항목(추출기 문단 수 상한 조기 적용, 공개 뷰어 응답 크기/요청 제한, 스윕 원자성, 상태 스윕 인덱스, `zip_bytes` 보관 정책, `jobs (dedupe_key, id)` 인덱스 재평가)을 검토한다.
+3. 사용자 수동 확인: G3, 상업적 사용 FAQ(G10 잔여). Anthropic/OpenAI 실제 호출로 요청 형태를 한 번 확인한 뒤 `ANTHROPIC_SERVER_FALLBACKS`를 켤지 결정한다.
+
+M5 이전 항목(대체됨, 단 항목 0의 업그레이드 절차 자체는 여전히 유효하다):
+
 0. 개발 DB(`dart_api`)는 `pg_dump`($HOME 경로) 후 `pnpm db:migrate`로 `0005`를 적용한 다음 새 코드를 시작한다. M4 자체는 마이그레이션이 없다.
 1. M4 커밋(메인 세션, 해시 기록 후 문서의 "`2b83b9b`" 갱신). 이후 M5 계획 수립: 문서 수집/추출, LLM 요약, 인용 원문 뷰어. 요약은 `composeAlertHooks`로 아웃박스 훅에 추가한다.
 2. S5(G16) 실행: 로컬 Ollama에 `qwen3:8b`, `llama3.1:8b`, `exaone3.5:7.8b`, `qwen2.5:7b`(+ 임베딩 `bge-m3`)가 있어 이제 실행 가능. 사용자 수동 확인: G3, 상업적 사용 FAQ(G10 잔여).
 3. M5 구현 시 요약 파이프라인은 ADR-020 규약을 따르고, LLM 설정은 M3의 `resolveProviderConfig`(DB > env 우선순위)를 재사용한다.
 
 ## 이월 항목
+
+### M5에서 이월 (수용/관찰, 모두 LOW)
+
+- **code F1**: `src/app/filings/[rceptNo]/source/page.tsx`의 `generateMetadata`가 `getSource(rceptNo)`로 제목만 필요한데 전체 문단 읽기를 하고, 페이지 본문이 다시 `getSource`를 호출해 가장 무거운 읽기가 두 번 일어난다. 제목 전용 조회(`getSourceTitle` 등)로 분리 권장.
+- **code F2**: `deps.summary`와 `deps.documents`만 넘기고 `deps.llm`이 없으면 요약 훅은 연결되지만 `summary.generate`가 등록되지 않아(`llm` 안에 중첩) 새 알림이 72시간 abandon 스윕까지 "요약 생성 중"으로 남는다. `src/worker/main.ts`는 항상 `llm`을 넘겨 운영 영향은 없다.
+- **security F1**: 추출기의 문단 수 상한(20000)이 파싱이 끝난 뒤에만 적용되어 큰 입력에서 메모리 부담(OOM) 가능성이 있다(ZIP/해제 크기는 이미 제한됨).
+- **security F2**: 공개 뷰어는 응답 페이로드 크기 상한과 요청 제한이 없다(공개 노출 전 검토, 기존 "공개 페이지 요청 제한 없음" 이월과 같은 맥락).
+- **DB 1**: `sweepSummaries`의 `filing_summary` → `failed`와 `llm_call` → `failed` 전환이 원자적 쌍이 아니다.
+- **DB 2**: `persistExtraction`이 행 잠금/재확인 없이 파일 행을 지우고 다시 넣는다(같은 `rcept_no`의 중복 작업은 dedupe로 막혀 있다).
+- **DB 3**: 뷰어와 요약 입력의 문단 읽기가 개수 상한 없이 선택된 파일의 전체를 읽는다(문단 수는 추출 시 20000 이하).
+- **DB 4**: 상태 스윕(`generating`, `queued|waiting_source`, 문서 `pending|deferred_cap`)에 전용 인덱스가 없다(현재 규모에서는 무시할 수준). `zip_bytes`는 영구 보관된다.
+- **LLM 숫자 바꿔쓰기 미검증**: 인용 검증은 구절이 원문에 있는지만 본다. 실제 실행에서 "약 35,000억 원"(원문 35,000,016,135원)이 통과했다. AI 라벨이 고지한다.
+- **Anthropic/OpenAI 실제 요청 형태 미검증**, **비사고형 모델에서 `think:false` 동작 미검증**([S5 결과](research/2026-12-09-s5-llm-spike.md)).
+- **QA 375px 검증 방식**: Chrome 확장의 창 크기 조정이 `innerWidth`를 바꾸지 못해 375px은 Playwright 번들 Chromium으로 수행했다(E2E 모바일 프로젝트도 검증). QA 정리 중 `pkill -f next-server`가 다른 로컬 Next.js 서버를 종료했을 수 있었다(관찰되지 않음).
+- **M5-29 미구현(설계상)**: 관리자 "요약 생성/다시 시도" 버튼은 P4(수동 재생성 없음)에 따라 만들지 않았다.
+- **`jobs (dedupe_key, id)` 종료 상태 부분 인덱스는 M6로 미룸**: M5의 모든 새 조회는 활성 작업(`status IN ('queued','running')`)이라 기존 `jobs_dedupe_key_active_uq`가 처리하고, M5가 늘리는 작업은 하루 몇 건이며, 끝난 작업은 보존 정책(14/60일)으로 정리된다. 백필 재개 이력 조회가 커지면 M6에서 `EXPLAIN`으로 재평가한다.
+- 해소됨(M5): S5 스파이크/LS13 실행, 요약 재생성 시 `citation` 삭제 규칙(재생성이 없어 해당 없음, 저장 전 방어적 삭제는 구현), `llm_call` 호출 전 `pending` 삽입, 문서 ZIP 크기 제한 적용, `rcept_no` 검증(14자리 숫자, 뷰어 404).
+- 수용: 같은 워커 프로세스당 요약 1건이라 다중 워커에서는 프로세스당 1건이 돈다.
 
 ### M4에서 이월 (수용/관찰)
 
@@ -93,7 +121,7 @@
 - 문자열 연결로 만든 동적 import 경로는 ESLint가 잡지 못한다(`core/llm`은 런타임 가드가 보완).
 - 웹에 의도적으로 복호화 코드를 넣으면 공유 키 때문에 항상 복호화할 수 있다(ADR-032, 공개 배포 전 X25519 + 프로세스별 env/DB 역할 재검토).
 - `tests/e2e/support/ui.ts`의 `expectResultDialog` 포커스 안정화 경쟁 헬퍼 공유 부분.
-- S5 LLM 스파이크(LS13) 미실행.
+- 대체됨 (2026-12-09, [S5 결과](research/2026-12-09-s5-llm-spike.md)): ~~S5 LLM 스파이크(LS13) 미실행.~~ 실행됨.
 - (해소됨, 2026-12-03) `APP_ENCRYPTION_KEY`가 없을 때의 UI 자동 E2E → `no-encryption-key` 프로젝트(포트 3101).
 
 ### M2에서 이월 (M3 이후 또는 필요 시)
@@ -102,7 +130,7 @@
 - `market_sync` 상태는 Phase A 완료 직후와 양보(yield) 체크포인트에서도 저장하도록 개선.
 - (해소됨, 2026-12-03) 피드 폼 `autoComplete="off"`.
 - 미해소 상장사 조회용 부분 인덱스(`corp`).
-- `jobs`가 커지면 `(dedupe_key, id)` 종료 상태 부분 인덱스(M5 무렵).
+- `jobs`가 커지면 `(dedupe_key, id)` 종료 상태 부분 인덱스(M5 무렵). 갱신 (2026-12-10): M6로 미룸(이유는 "M5에서 이월").
 - 피드 건수 LATERAL 쿼리의 대량 데이터 `EXPLAIN` 확인.
 - 공개 페이지(피드 등) 요청 제한 없음 — 외부 노출 전 추가(관리자 변경 요청 제한은 ADR-035로 추가됨).
 - axe E2E(`@axe-core/playwright`): M6.
@@ -110,7 +138,7 @@
 
 ### 이후 마일스톤
 
-- M5: 요약 재생성 시 `citation`을 명시적으로 삭제(FK 없음). `llm_call`은 제공자 호출 전 `pending` 삽입, 응답 도착 시 `succeeded`(검증 실패여도), 전송 오류 시 `failed`(ADR-020). 문서 수집기 ZIP 크기 제한과 `rcept_no` 검증.
+- 대체됨 (2026-12-10, M5 완료, 위 "M5에서 이월"의 해소 항목): ~~M5: 요약 재생성 시 `citation`을 명시적으로 삭제(FK 없음). `llm_call`은 제공자 호출 전 `pending` 삽입, 응답 도착 시 `succeeded`(검증 실패여도), 전송 오류 시 `failed`(ADR-020). 문서 수집기 ZIP 크기 제한과 `rcept_no` 검증.~~
 - M6: axe E2E, 상태 페이지 상세(AC16 상태 페이지 표시).
 - `last_error`는 텍스트로만 렌더링.
 - 공개 노출 전: 로그인 엔드포인트에 IP 허용 목록 또는 MFA(ADR-023).
@@ -118,7 +146,7 @@
 
 ## 블로커
 
-- 없음. (S5 실행은 가능. M5 LLM 요약 전 G16 확인 권장.)
+- 없음. (G16은 2026-12-09 S5로 부분 해결, Anthropic/OpenAI 실호출 확인은 선택.)
 
 ## 알려진 이슈
 
@@ -128,6 +156,7 @@
 - 피드 `former=1`은 종료된 관심 회사를 포함한다(ADR-030 의미 유지, 역할 필터는 ADR-033으로 삭제).
 - 브라우저 QA 한계: Chrome 창 500px 미만 불가(375px은 에뮬레이션, 관심 회사 전환 QA에서도 동일하며 E2E가 375를 검증), CSP로 axe 주입 불가(수동 감사 수행, axe E2E는 M6).
 - `TRUSTED_PROXY_HOPS=0`(기본)에서는 전역 15분 100회 실패 상한 소진으로 관리자 잠금이 가능하다. 해제: `pnpm auth:clear-throttle`. 공개 노출 전 IP 허용 목록 또는 MFA 필요(ADR-023).
+- M5 요약은 AI 생성물이다. 숫자 바꿔쓰기 오류는 검증되지 않으며 화면에 "AI 생성 요약 — 원문을 확인하세요"가 표시된다. 요약 생성은 로컬 8B 모델 기준 약 1–2분이 걸리고 알림 직후에는 "요약 생성 중"이 보일 수 있다(014 재시도가 있으면 최대 약 33시간, 72시간 후 포기).
 - 사용자 상시 규칙: 보안 리뷰(security-reviewer)는 매 사이클 실행한다.
 - 과거 prettier가 `docs/`를 재포맷한 적이 있어 `docs/`를 `.prettierignore`에 추가했다.
 
@@ -135,6 +164,11 @@
 
 | 날짜       | 명령                                                 | 결과                                                                                 |
 | ---------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 2026-12-10 | M5: `pnpm test`, `pnpm test:integration`, `pnpm test:e2e` | 단위 1160(48개 파일), 통합 1507(63개 파일), E2E 446(실패 0) 통과. 1회차 E2E는 444 통과 / 2 실패(뷰어 axe `heading-order`) → 수정 후 446 통과 |
+| 2026-12-10 | M5: `typecheck`, `lint`, `format:check`, `build`, `build:worker`, `db:generate` | 통과, `db:generate` "No schema changes" |
+| 2026-12-10 | M5: 브라우저 QA | `PASS`(결함 없음). 실제 워커 + 로컬 Ollama `qwen3:8b` 실행: 접수번호 `20260313000741`, 114.7초, `ready`(글머리표 5/인용 13, 1개 제외 → 부분 안내). 375px은 Playwright Chromium |
+| 2026-12-10 | M5: 리뷰 | code `No blocking findings`, security `No security blockers`, db `No DB blockers`(모두 LOW 이월). 수정 사이클 1회, debugger 없음 |
+| 2026-12-09 | S5 스파이크(Ollama `qwen3:8b`, 공시 3건) | JSON 유효 3/3, 인용 정확 19/22, 66–99초 ([결과](research/2026-12-09-s5-llm-spike.md)) |
 | 2026-12-05 | M4: `pnpm test`, `pnpm test:integration`, `pnpm test:e2e` | 단위 989, 통합 1336(스킵 0), E2E 380(데스크톱/모바일/`no-encryption-key`, 실패 0) 통과 |
 | 2026-12-05 | M4: `typecheck`, `lint`, `format:check`, `build`, `build:worker`, `db:generate` | 통과, `db:generate` 변경 없음 |
 | 2026-12-05 | M4: 브라우저 QA | 1회전 `FAIL`(LOW D1) → 수정 후 재QA 첫 시도 `BLOCKED`(로그인 자격증명 읽기 거부) → 재실행 `PASS` |

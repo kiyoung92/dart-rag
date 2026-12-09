@@ -6,6 +6,8 @@
 // - 인증키는 URL 쿼리(crtfc_key)에만 쓰이고, 로그·오류 메시지·원장에는 남지 않는다 (AC30).
 // - ZIP 이 아닌 응답은 JSON 또는 XML(<result><status>) 상태 응답으로 해석한다 (document.xml 오류는 XML).
 // - 응답 본문은 엔드포인트별 상한(DART_RESPONSE_MAX_BYTES)까지만 읽는다. 넘으면 재시도 없는 invalid_response.
+//   원문(document.xml)은 documentMaxBytes(DOCUMENT_MAX_ZIP_MB)가 더 작으면 그 값을 쓰고,
+//   넘으면 DartResponseTooLargeError (errorClass response_too_large, 본문은 풀지 않음).
 
 import { z } from 'zod';
 import type { DbOrTx } from '../../db/client';
@@ -26,6 +28,7 @@ import {
   DartInvalidResponseError,
   DartNetworkError,
   DartNotFoundError,
+  DartResponseTooLargeError,
   type DartCallContext,
   type DartCompanyInfo,
   type DartEndpoint,
@@ -54,6 +57,11 @@ export interface OpenDartClientOptions {
   random?: () => number;
   /** 소요 시간 측정용 단조 시계 (ms). 기본 performance.now */
   monotonicNow?: () => number;
+  /**
+   * 원문(document.xml) 응답 상한 (바이트, 워커는 DOCUMENT_MAX_ZIP_MB).
+   * 엔드포인트 고정 상한(100 MiB)보다 작을 때만 적용된다. 생략 시 고정 상한
+   */
+  documentMaxBytes?: number;
 }
 
 export interface OpenDartClient {
@@ -81,7 +89,7 @@ const MIB = 1024 * 1024;
 
 /**
  * 엔드포인트별 응답 본문 상한 (바이트).
- * JSON 은 10 MiB, ZIP(회사 고유번호·원문)은 100 MiB. 원문의 더 엄격한 상한(DOCUMENT_MAX_ZIP_MB)은 M5 에서 적용한다.
+ * JSON 은 10 MiB, ZIP(회사 고유번호·원문)은 100 MiB. 원문은 documentMaxBytes(DOCUMENT_MAX_ZIP_MB)가 더 작으면 그 값.
  */
 export const DART_RESPONSE_MAX_BYTES: Readonly<Record<DartEndpoint, number>> = {
   'list.json': 10 * MIB,
@@ -184,6 +192,13 @@ export function createOpenDartClient(options: OpenDartClientOptions): OpenDartCl
   } = options;
   const maintenanceHaltMs = options.maintenanceHaltMs ?? DEFAULT_MAINTENANCE_HALT_MS;
   const monotonicNow = options.monotonicNow ?? (() => performance.now());
+  /** 엔드포인트별 실제 상한 (원문은 documentMaxBytes 가 더 작으면 그 값) */
+  const maxBytesFor = (endpoint: DartEndpoint): number => {
+    const fixed = DART_RESPONSE_MAX_BYTES[endpoint];
+    const doc = options.documentMaxBytes;
+    if (endpoint === 'document.xml' && doc !== undefined && doc > 0 && doc < fixed) return doc;
+    return fixed;
+  };
   const baseUrl = options.baseUrl.replace(/\/+$/, '');
   const fingerprint = keyFingerprint(apiKey);
   // 어떤 경로로든 로그에 키가 섞이면 가려지도록 등록
@@ -230,11 +245,13 @@ export function createOpenDartClient(options: OpenDartClientOptions): OpenDartCl
       httpStatus = res.status;
       let bytes: Uint8Array;
       try {
-        bytes = await readCappedBytes(res, DART_RESPONSE_MAX_BYTES[endpoint]);
+        bytes = await readCappedBytes(res, maxBytesFor(endpoint));
       } catch (err) {
         if (ctx.signal?.aborted) throw new DartAbortedError();
-        // 상한 초과는 재시도해도 같으므로 재시도 없는 invalid_response 로 기록한다
+        // 상한 초과는 재시도해도 같으므로 재시도 없는 오류로 기록한다.
+        // 원문은 response_too_large 로 구분하고, 그 밖의 엔드포인트는 기존대로 invalid_response
         if (err instanceof ResponseTooLargeError) {
+          if (endpoint === 'document.xml') throw new DartResponseTooLargeError();
           throw new DartInvalidResponseError('OpenDART 응답이 너무 큽니다.');
         }
         throw new DartNetworkError(isTimeoutError(err), { cause: err });
