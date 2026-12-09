@@ -1,6 +1,6 @@
 # 테스트 전략
 
-최종 수정: 2026-12-02
+최종 수정: 2026-12-03
 
 상태: M0 테스트 인프라 + M1 단위/통합/E2E 테스트 구현됨. 아래 검증 매트릭스의 M2 이후 테스트는 계획이며, 매트릭스의 파일명은 계획값으로 M1 실제 파일과 다를 수 있다(아래 M1 표 참고).
 
@@ -20,7 +20,7 @@
 | ---------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | AC1              | 통합(성능)        | `tests/integration/master/company-search.test.ts` (합성 10만 회사, 200 쿼리, p95 < 500ms, 정렬)                                 |
 | AC2              | 통합              | `tests/integration/master/master-sync.test.ts`                                                                                  |
-| AC3              | 통합 + E2E        | `tests/integration/workspace/workspace-rules.test.ts`, `tests/e2e/settings.spec.ts`                                             |
+| AC3              | 통합 + E2E        | `tests/integration/workspace/workspace-rules.test.ts`(추가/제외/설정/한도 11/동시성), `tests/integration/auth/admin-routes.test.ts`, `tests/e2e/settings.spec.ts` |
 | AC4              | 통합              | `tests/integration/ingestion/backfill.test.ts`                                                                                  |
 | AC5              | 통합 + E2E        | `tests/integration/ingestion/membership-lifecycle.test.ts`, `tests/e2e/feed.spec.ts`                                            |
 | AC6              | 통합              | `tests/integration/ingestion/poll-paging.test.ts`                                                                               |
@@ -28,7 +28,7 @@
 | AC8              | 단위 + 통합       | `tests/unit/ingestion/schedule.test.ts`, `tests/integration/ingestion/alert-latency.test.ts`                                    |
 | AC9              | E2E               | `tests/e2e/alert-detail.spec.ts`                                                                                                |
 | AC10             | 단위              | `tests/unit/classification/classify.test.ts` + `tests/fixtures/classification/report-names.json` (실제 ≥40, 라벨은 사람이 확인) |
-| AC11             | 단위 + 통합       | `tests/unit/alerts/eligibility.test.ts`, `dedupe.test.ts` 케이스                                                                |
+| AC11             | 단위 + 통합       | `tests/unit/classification/eligibility.test.ts`(경로 수정 2026-12-03: 이전 `tests/unit/alerts/`는 실재하지 않음; 대량보유 설정 켜짐/꺼짐 행렬), `dedupe.test.ts` 케이스                                                                |
 | AC12             | 단위 + E2E        | `tests/unit/classification/normalize.test.ts`, `tests/integration/classification/amendments.test.ts`, `alert-detail.spec.ts`    |
 | AC13             | 단위 + 통합       | `tests/unit/opendart/status-codes.test.ts`, `tests/integration/opendart/halts.test.ts`                                          |
 | AC14, AC15, AC16 | 통합 (+ E2E 배너) | `halts.test.ts`, `tests/e2e/status.spec.ts`                                                                                     |
@@ -45,7 +45,8 @@
 | AC29             | E2E + 브라우저 QA | `tests/e2e/a11y.spec.ts`                                                                                                        |
 | AC30             | 단위 + E2E        | `tests/unit/opendart/mask.test.ts`, `tests/e2e/key-leak.spec.ts`                                                                |
 | AC31             | 단위 + E2E        | `tests/unit/notifications/slack-format.test.ts`, `tests/e2e/xss.spec.ts`                                                        |
-| AC32             | 통합 + E2E        | `workspace-rules.test.ts`, `settings.spec.ts`                                                                                   |
+| AC32             | 통합 + E2E        | `workspace-rules.test.ts`, `dedupe.test.ts`/`alert-latency.test.ts`(설정 변경 후 처리되는 공시부터 적용), `settings.spec.ts`      |
+| WL1 (관심 회사 전환 마이그레이션) | 통합 | `tests/integration/db/migration-0004.test.ts`, `schema-constraints.test.ts`, `pnpm db:generate` 변경 없음 |
 | AC33             | 통합              | `tests/integration/notifications/slack-delivery.test.ts`                                                                        |
 | 제공자 요청 형태 | 단위              | `tests/unit/summaries/providers/{anthropic,openai,ollama}.test.ts`                                                              |
 
@@ -120,6 +121,21 @@ M3 결과(2026-12-02, 최종 수정 라운드 기준): 단위 744, 통합 1011, 
 
 M2 결과(2026-12-02): 단위 489, 통합 737(2회 실행), E2E 142(2회 실행, 데스크톱 1280 + 모바일 375). `typecheck`, `lint`, `format:check`, `next build` 통과. 위 M1 표의 `backfill-queued.test.ts`는 `backfill-handler.test.ts`로 대체되었다.
 
+## 현재 테스트 파일 (관심 회사 전환, 2026-12-03)
+
+| 위치 | 내용 |
+| ---- | ---- |
+| `tests/integration/db/migration-0004.test.ts` | 임시 DB에서 0000~0003 적용 → `our`/`peer`/종료 행/알림 시드 → 0004 적용 → 모든 행 보존, `large_holding_alert`가 종료된 `our` 행 포함 정확히 `our`만 `true`, `role`/`role_at_detection`/두 CHECK/`workspace_member_active_our_uq` 삭제, `workspace_member_active_corp_uq` 유지 |
+| `tests/integration/db/schema-constraints.test.ts`(수정) | 새 컬럼/기본값, 삭제된 객체 |
+| `tests/integration/workspace/workspace-rules.test.ts`(재작성) | `addCompany`/`removeCompany`/`setLargeHoldingAlert`, 한도 11(추가 시에만, 기존 행 유지), 중복/미존재, 동시 추가, 재추가 시 기본값 |
+| `tests/integration/auth/admin-routes.test.ts`(수정) | 새 3개 라우트의 401/403(교차 출처, 헤더 누락)/400/404/409, PATCH strict 본문, 삭제된 라우트 404, 외부 호출 0 |
+| `tests/unit/classification/eligibility.test.ts`, `tests/unit/lib/feed-query.test.ts`, `tests/unit/server/banners.test.ts`(수정) | 대량보유 설정 행렬, `role` 파라미터 무시/미직렬화, 배너 문구 "관심 회사가 아직 없습니다…" |
+| `tests/unit/server/no-outbound-static.test.ts`(수정) | 라우트 파일 수 15 → 14 |
+| `tests/integration/queries/{feed,status}.test.ts`, `tests/integration/master/company-search.test.ts`(수정) | `isFormer`/역할 필터 삭제, 상태 배너·정렬, 검색 `isWatched` |
+| `tests/e2e/{settings,feed,combobox,result-dialog}.spec.ts`(수정), `tests/e2e/support/{feed-data,global-setup}.ts` | 설정의 추가/제외/설정 토글(`aria-pressed`), 피드의 `?role=` 리다이렉트와 "이전 관심 회사" 문구, 콤보박스 "관심 회사" 배지, ResultDialog |
+
+관심 회사 전환 결과(2026-12-03): 단위 747, 통합 1053, E2E 252. `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `db:generate` 변경 없음.
+
 ### 실행 방법
 
 1. `docker compose up -d` (Postgres `127.0.0.1:54339`)
@@ -135,7 +151,7 @@ M2 결과(2026-12-02): 단위 489, 통합 737(2회 실행), E2E 142(2회 실행,
 브라우저 QA(Claude in Chrome)는 UI 변경 시 필수. 재사용 시나리오(요구사항 S1–S20 기반):
 
 1. 비로그인 방문자: 알림함/피드/상세/원문 뷰어 열람, 변경 UI 비노출.
-2. 관리자 로그인 → 회사 검색 → 경쟁사 추가/제거/우리 회사 교체 → 제약 위반 메시지 확인.
+2. 관리자 로그인 → 회사 검색 → 관심 회사 추가/제외 → 회사별 대량보유 알림 켜기/끄기(`aria-pressed`, 켜짐/꺼짐 태그) → 제약 위반 메시지(중복, 11곳 초과) 확인. (2026-12-03: 경쟁사/우리 회사 교체 시나리오 대체됨)
 3. 피드 필터/정렬/페이지네이션이 URL에 반영되고 새로고침 후 유지.
 4. 알림 상세: 필드, 정정 배지/원본 링크, AI 라벨, 요약 상태 라벨, 인용 클릭 → 원문 하이라이트와 포커스.
 5. 배너: halt, 키 설정 오류, 점검, 소프트 상한, 폴링 지연, 마스터 없음, 워크스페이스 미구성, Slack 비활성.
@@ -149,10 +165,16 @@ M2 결과(2026-12-02): 단위 489, 통합 737(2회 실행), E2E 142(2회 실행,
 - 워커 SIGTERM 중단 시 UI가 "결과를 받지 못함"을 표시하는지.
 - 방문자 화면은 읽기 전용(콤보박스/키/테스트 결과 없음), 키보드 조작, 375px/1280px 가로 스크롤 없음.
 
+### 관심 회사 전환 QA 시나리오 추가 (2026-12-03)
+
+- 설정 "관심 회사" 섹션: 카운트 "N / 11곳", 추가("관심 회사로 추가"/"선택 취소"), 제외(2단계 확인), 11곳일 때 안내문과 서버 409 ResultDialog, 카드의 "대량보유 알림 켜짐/꺼짐" 태그와 토글(접근 이름 "{회사명} 대량보유 알림", `aria-pressed`).
+- 방문자: 목록과 알림 상태 텍스트는 보이고 버튼은 없다.
+- 홈/상태/피드/검색/`<meta name=description>`에 "우리 회사/경쟁사/자사" 문구 없음. 상태 배너 "관심 회사가 아직 없습니다. 설정 화면에서 관심 회사를 추가하세요."
+
 ### M2 QA 시나리오 추가
 
-7. `/feed`: 역할/카테고리/정정/기간/알림만/이전 경쟁사 필터가 URL에 반영되고 새로고침·뒤로 가기에서 유지, 50건 페이지네이션, 정규 URL 리다이렉트, 필터 초기화 후 입력값 갱신.
-8. 피드 항목: 역할 배지(자사/경쟁사/이전 경쟁사), 정정 배지와 "추정 원본" 링크, "과거" 라벨, DART 원문 링크(새 탭, `rel="noopener noreferrer"`), 빈 상태 "최근 N일간 공시 없음"과 마지막 성공 시각.
+7. `/feed`: 카테고리/정정/기간/알림만/이전 관심 회사 필터가 URL에 반영되고 새로고침·뒤로 가기에서 유지, 50건 페이지네이션, 정규 URL 리다이렉트(과거 `?role=` 링크는 제거됨), 필터 초기화 후 입력값 갱신.
+8. 피드 항목: "이전 관심 회사" 배지(활성 회사에는 역할 배지 없음), 정정 배지와 "추정 원본" 링크, "과거" 라벨, DART 원문 링크(새 탭, `rel="noopener noreferrer"`), 빈 상태 "최근 N일간 공시 없음"과 마지막 성공 시각.
 9. 설정: "시장 구분 갱신" 버튼 → 모달 결과(포커스 복원, Esc 닫기, 375px). 상태 페이지의 시장 구분 섹션(마지막 갱신, 미확인 수, 오류 라벨).
 
 ## 테스트 계정
@@ -165,6 +187,8 @@ M2 결과(2026-12-02): 단위 489, 통합 737(2회 실행), E2E 142(2회 실행,
 알려진 불안정 테스트 없음(M1·M2 통합/E2E 2회 이상 반복 실행 안정). M1 리뷰 2회전에서 테스트 격리 문제를 수정했다. M3: `llm-settings.spec.ts`의 하이드레이션 전 입력 경쟁은 `fillHydrated` 헬퍼로 해소했다. 잔여(수용): `tests/e2e/support/ui.ts`의 공유 `expectResultDialog`가 포커스 안정화 경쟁(focus-settle) 헬퍼를 공유한다.
 
 ## 브라우저 QA 이력과 한계
+
+- 관심 회사 전환(2026-12-03): QA `PASS`(D1 포커스 수정과 토글 눌림 스타일 수정 후 재QA 포함). 한계: Chrome 창 최소 너비 500px로 실제 375px 브라우저 너비는 확인하지 못했고 375px은 E2E(모바일 프로젝트)가 검증한다.
 
 - M3: QA `PASS` 3회전. 실제 워커 + 로컬 Ollama로 모델 목록 새로고침과 연결 테스트를 수행했고 워커 SIGTERM 중단 시 결과 미기록과 "결과를 받지 못함" 안내를 확인했다. `APP_ENCRYPTION_KEY`가 없을 때의 UI(키 입력 비활성 + 안내)는 QA로만 검증했고 자동 E2E는 없다. 클라우드 제공자 연결 테스트는 모의 fetch 통합 테스트가 담당한다.
 

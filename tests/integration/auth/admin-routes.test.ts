@@ -1,15 +1,19 @@
-// AC27 (API 수준) + AC3/AC32 (HTTP 계층): 모든 변경(mutating) 관리자 라우트
+// AC27 (API 수준) + AC3 (HTTP 계층, WL2~WL8): 모든 변경(mutating) 관리자 라우트
 // - 세션이 없으면 401, 세션이 있어도 교차 출처(Origin / Sec-Fetch-Site)면 403 — 어떤 변경도 일어나지 않는다
 // - 웹 라우트는 어떤 경우에도 외부 fetch 를 호출하지 않는다 (전역 fetch 스파이 0회)
 // - 오류 본문 { error: { code, message(한국어) } }, 서비스 규칙 위반의 HTTP 상태 매핑
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { isNull } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as searchGet } from '@/app/api/admin/companies/search/route';
 import { POST as marketSync } from '@/app/api/admin/master/market-sync/route';
 import { POST as masterSync } from '@/app/api/admin/master/sync/route';
-import { PUT as putOur } from '@/app/api/admin/workspace/our-company/route';
-import { DELETE as deletePeer } from '@/app/api/admin/workspace/peers/[corpCode]/route';
-import { POST as postPeer } from '@/app/api/admin/workspace/peers/route';
+import {
+  DELETE as deleteCompany,
+  PATCH as patchCompany,
+} from '@/app/api/admin/workspace/companies/[corpCode]/route';
+import { POST as postCompany } from '@/app/api/admin/workspace/companies/route';
 import { POST as seedDemo } from '@/app/api/admin/workspace/seed-demo/route';
 import { POST as login } from '@/app/api/auth/login/route';
 import { POST as logout } from '@/app/api/auth/logout/route';
@@ -64,7 +68,7 @@ async function loadMaster() {
       ...demoMasterRows(),
       ...Array.from({ length: 14 }, (_, i) => ({
         corpCode: code(i + 1),
-        corpName: `경쟁후보${i + 1}`,
+        corpName: `후보회사${i + 1}`,
         stockCode: String(200_000 + i),
       })),
     ]),
@@ -79,28 +83,32 @@ interface MutatingRoute {
 const asJson = { 'content-type': 'application/json' };
 const MUTATING: MutatingRoute[] = [
   {
-    name: 'PUT /api/admin/workspace/our-company',
+    name: 'POST /api/admin/workspace/companies',
     call: (o) =>
-      putOur(
-        makeRequest('PUT', '/api/admin/workspace/our-company', {
+      postCompany(
+        makeRequest('POST', '/api/admin/workspace/companies', {
           json: { corpCode: code(1) },
           ...o,
         }),
       ),
   },
   {
-    name: 'POST /api/admin/workspace/peers',
+    name: 'DELETE /api/admin/workspace/companies/{corpCode}',
     call: (o) =>
-      postPeer(
-        makeRequest('POST', '/api/admin/workspace/peers', { json: { corpCode: code(2) }, ...o }),
-      ),
-  },
-  {
-    name: 'DELETE /api/admin/workspace/peers/{corpCode}',
-    call: (o) =>
-      deletePeer(makeRequest('DELETE', `/api/admin/workspace/peers/${code(2)}`, o), {
+      deleteCompany(makeRequest('DELETE', `/api/admin/workspace/companies/${code(2)}`, o), {
         params: Promise.resolve({ corpCode: code(2) }),
       }),
+  },
+  {
+    name: 'PATCH /api/admin/workspace/companies/{corpCode}',
+    call: (o) =>
+      patchCompany(
+        makeRequest('PATCH', `/api/admin/workspace/companies/${code(2)}`, {
+          json: { largeHoldingAlert: true },
+          ...o,
+        }),
+        { params: Promise.resolve({ corpCode: code(2) }) },
+      ),
   },
   {
     name: 'POST /api/admin/workspace/seed-demo',
@@ -242,7 +250,7 @@ describe('AC27: 세션이 있어도 교차 출처는 403', () => {
       origin: 'http://localhost:3000',
       secFetchSite: 'same-origin',
     });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201);
   });
 });
 
@@ -283,7 +291,7 @@ describe('AC27: X-Requested-With: fetch 헤더 (CSRF 추가 방어)', () => {
   it('헤더가 있으면 변경 요청이 통과한다', async () => {
     await loadMaster();
     const res = await MUTATING[0]!.call({ cookie, ...sameOrigin });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201);
   });
 
   it('GET(검색)은 헤더 없이도 허용된다', async () => {
@@ -320,33 +328,38 @@ describe('AC27: 웹 라우트는 외부 호출을 하지 않는다', () => {
       await r.call({});
       await r.call({ ...ok, origin: 'https://evil.example' });
     }
-    // 성공 경로: 마스터 동기화 등록(등록만), 데모 시드, 우리 회사/경쟁사 변경, 검색
+    // 성공 경로: 마스터 동기화 등록(등록만), 데모 시드, 관심 회사 추가/토글/제외, 검색
     expect((await masterSync(makeRequest('POST', '/api/admin/master/sync', ok))).status).toBe(202);
     expect((await seedDemo(makeRequest('POST', '/api/admin/workspace/seed-demo', ok))).status).toBe(
       200,
     );
     expect(
       (
-        await putOur(
-          makeRequest('PUT', '/api/admin/workspace/our-company', {
+        await postCompany(
+          makeRequest('POST', '/api/admin/workspace/companies', {
             ...ok,
-            json: { corpCode: code(1) },
+            json: { corpCode: code(2) },
           }),
-        )
-      ).status,
-    ).toBe(200);
-    expect(
-      (
-        await postPeer(
-          makeRequest('POST', '/api/admin/workspace/peers', { ...ok, json: { corpCode: code(2) } }),
         )
       ).status,
     ).toBe(201);
     expect(
       (
-        await deletePeer(makeRequest('DELETE', `/api/admin/workspace/peers/${code(2)}`, ok), {
-          params: Promise.resolve({ corpCode: code(2) }),
-        })
+        await patchCompany(
+          makeRequest('PATCH', `/api/admin/workspace/companies/${code(2)}`, {
+            ...ok,
+            json: { largeHoldingAlert: true },
+          }),
+          { params: Promise.resolve({ corpCode: code(2) }) },
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await deleteCompany(
+          makeRequest('DELETE', `/api/admin/workspace/companies/${code(2)}`, ok),
+          { params: Promise.resolve({ corpCode: code(2) }) },
+        )
       ).status,
     ).toBe(200);
     expect(
@@ -396,7 +409,7 @@ describe('GET /api/admin/companies/search (AC1, HTTP 계층)', () => {
   const search = async (qs: string, extra: RequestOptions = {}) =>
     searchGet(makeRequest('GET', `/api/admin/companies/search?${qs}`, { cookie, ...extra }));
 
-  it('이름 부분 일치 결과에 corpName/stockCode/corpCls/corpCode/isListed/membership 이 있다', async () => {
+  it('이름 부분 일치 결과에 corpName/stockCode/corpCls/corpCode/isListed/isWatched 가 있고 membership 은 없다 (WL13)', async () => {
     const res = await search(`q=${encodeURIComponent('엘앤에프')}`);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { items: Array<Record<string, unknown>> };
@@ -407,7 +420,7 @@ describe('GET /api/admin/companies/search (AC1, HTTP 계층)', () => {
       stockCode: '066970',
       corpCls: null,
       isListed: true,
-      membership: null,
+      isWatched: false,
     });
     expect(body.items.map((i) => `${i.corpCode}:${i.corpName}`)).toEqual([
       '00398701:엘앤에프',
@@ -420,7 +433,7 @@ describe('GET /api/admin/companies/search (AC1, HTTP 계층)', () => {
         'corpCode',
         'corpName',
         'isListed',
-        'membership',
+        'isWatched',
         'stockCode',
       ]);
   });
@@ -444,11 +457,11 @@ describe('GET /api/admin/companies/search (AC1, HTTP 계층)', () => {
   });
 
   it('limit 은 1~20 만 허용(범위 밖 400), 지정하면 그만큼만', async () => {
-    const five = (await (await search(`q=${encodeURIComponent('경쟁후보')}&limit=5`)).json()) as {
+    const five = (await (await search(`q=${encodeURIComponent('후보회사')}&limit=5`)).json()) as {
       items: unknown[];
     };
     expect(five.items).toHaveLength(5);
-    const dflt = (await (await search(`q=${encodeURIComponent('경쟁후보')}`)).json()) as {
+    const dflt = (await (await search(`q=${encodeURIComponent('후보회사')}`)).json()) as {
       items: unknown[];
     };
     expect(dflt.items).toHaveLength(14);
@@ -474,37 +487,48 @@ describe('GET /api/admin/companies/search (AC1, HTTP 계층)', () => {
     expect(under.items).toEqual([]);
   });
 
-  it('구성원은 membership 으로 표시된다', async () => {
-    await putOur(
-      makeRequest('PUT', '/api/admin/workspace/our-company', {
-        cookie,
-        json: { corpCode: '00398701' },
-      }),
-    );
-    await postPeer(
-      makeRequest('POST', '/api/admin/workspace/peers', { cookie, json: { corpCode: '01160363' } }),
-    );
+  it('WL13: 관심 회사는 isWatched=true, 제외하면 다시 false, 이전 관심 회사 이력은 영향 없음', async () => {
+    const add = (corpCode: string) =>
+      postCompany(
+        makeRequest('POST', '/api/admin/workspace/companies', { cookie, json: { corpCode } }),
+      );
+    await add('00398701');
+    await add('01160363');
     const body = (await (await search(`q=${encodeURIComponent('에코프로비엠')}`)).json()) as {
-      items: Array<{ corpName: string; membership: string | null }>;
+      items: Array<{ corpName: string; isWatched: boolean }>;
     };
-    expect(body.items[0]).toMatchObject({ corpName: '에코프로비엠', membership: 'peer' });
-    const our = (await (await search(`q=${encodeURIComponent('엘앤에프')}`)).json()) as {
-      items: Array<{ corpCode: string; membership: string | null }>;
+    expect(body.items[0]).toMatchObject({ corpName: '에코프로비엠', isWatched: true });
+    expect(body.items[0]).not.toHaveProperty('membership');
+    const lnf = (await (await search(`q=${encodeURIComponent('엘앤에프')}`)).json()) as {
+      items: Array<{ corpCode: string; isWatched: boolean }>;
     };
-    expect(our.items.find((i) => i.corpCode === '00398701')?.membership).toBe('our');
+    expect(lnf.items.find((i) => i.corpCode === '00398701')?.isWatched).toBe(true);
+    // 같은 이름의 비상장사 행은 관심 회사가 아니다
+    expect(lnf.items.find((i) => i.corpCode === '00000111')?.isWatched).toBe(false);
+
+    await deleteCompany(
+      makeRequest('DELETE', '/api/admin/workspace/companies/01160363', { cookie }),
+      { params: Promise.resolve({ corpCode: '01160363' }) },
+    );
+    const after = (await (await search(`q=${encodeURIComponent('에코프로비엠')}`)).json()) as {
+      items: Array<{ corpName: string; isWatched: boolean }>;
+    };
+    expect(after.items[0]!.isWatched).toBe(false);
   });
 });
 
-describe('워크스페이스 라우트 (AC3 HTTP 계층, AC32)', () => {
+describe('관심 회사 라우트 (AC3 HTTP 계층, WL2~WL6)', () => {
   beforeEach(loadMaster);
   const j = (method: string, path: string, json?: unknown, extra: RequestOptions = {}) =>
     makeRequest(method, path, { cookie, json, ...extra });
-  const our = (corpCode: unknown) =>
-    putOur(j('PUT', '/api/admin/workspace/our-company', { corpCode }));
-  const addPeer = (corpCode: unknown) =>
-    postPeer(j('POST', '/api/admin/workspace/peers', { corpCode }));
-  const removePeer = (corpCode: string) =>
-    deletePeer(j('DELETE', `/api/admin/workspace/peers/${corpCode}`), {
+  const add = (corpCode: unknown) =>
+    postCompany(j('POST', '/api/admin/workspace/companies', { corpCode }));
+  const remove = (corpCode: string) =>
+    deleteCompany(j('DELETE', `/api/admin/workspace/companies/${corpCode}`), {
+      params: Promise.resolve({ corpCode }),
+    });
+  const toggle = (corpCode: string, body: unknown) =>
+    patchCompany(j('PATCH', `/api/admin/workspace/companies/${corpCode}`, body), {
       params: Promise.resolve({ corpCode }),
     });
 
@@ -516,120 +540,211 @@ describe('워크스페이스 라우트 (AC3 HTTP 계층, AC32)', () => {
     expect(await dbState()).toEqual(before);
   }
 
-  it('우리 회사 지정 → 200 WorkspaceDTO, 경쟁사 추가 → 201', async () => {
-    const r1 = await our('00398701');
-    expect(r1.status).toBe(200);
-    const ws1 = (await r1.json()) as WorkspaceDTO;
-    expect(ws1).toMatchObject({ isConfigured: true, peerLimit: 10, peers: [], history: [] });
-    expect(ws1.our).toMatchObject({
+  it('WL2: 추가 → 201 WorkspaceDTO (largeHoldingAlert=false, role 없음) + backfill 작업 1건', async () => {
+    const res = await add('00398701');
+    expect(res.status).toBe(201);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const ws = (await res.json()) as WorkspaceDTO;
+    expect(Object.keys(ws).sort()).toEqual([
+      'companies',
+      'companyLimit',
+      'history',
+      'isConfigured',
+    ]);
+    expect(ws).toMatchObject({ isConfigured: true, companyLimit: 11, history: [] });
+    expect(ws.companies).toHaveLength(1);
+    expect(ws.companies[0]).toMatchObject({
       corpCode: '00398701',
       corpName: '엘앤에프',
-      role: 'our',
+      largeHoldingAlert: false,
       effectiveTo: null,
       backfillStatus: 'pending',
     });
-
-    const r2 = await addPeer('01160363');
-    expect(r2.status).toBe(201);
-    const ws2 = (await r2.json()) as WorkspaceDTO;
-    expect(ws2.peers.map((p) => p.corpCode)).toEqual(['01160363']);
-  });
-
-  it('규칙 위반의 HTTP 상태/코드: 404 corp_not_found, 409 duplicate_peer / is_our_company / already_our_company / is_current_peer', async () => {
-    await our('00398701');
-    await addPeer('01160363');
-    await expectViolation(our('99999999'), 404, 'corp_not_found');
-    await expectViolation(addPeer('99999999'), 404, 'corp_not_found');
-    await expectViolation(addPeer('01160363'), 409, 'duplicate_peer');
-    await expectViolation(addPeer('00398701'), 409, 'is_our_company');
-    await expectViolation(our('00398701'), 409, 'already_our_company');
-    await expectViolation(our('01160363'), 409, 'is_current_peer');
-    await expectViolation(removePeer('00000099'), 404, 'not_a_peer');
-    await expectViolation(removePeer('00398701'), 404, 'not_a_peer');
-  });
-
-  it('11번째 경쟁사는 409 peer_limit_reached, 저장 구성은 10곳 그대로', async () => {
-    await our('00398701');
-    for (let i = 1; i <= 10; i++) expect((await addPeer(code(i))).status).toBe(201);
-    await expectViolation(addPeer(code(11)), 409, 'peer_limit_reached');
-    const ws = (await (await removePeer(code(10))).json()) as WorkspaceDTO;
-    expect(ws.peers).toHaveLength(9);
-    expect(ws.history.map((h) => h.corpCode)).toEqual([code(10)]);
-  });
-
-  it('우리 회사 교체: 이전 구성원은 history 로 이동하고 새 회사가 활성 (AC32)', async () => {
-    await our('00398701');
-    clock.advance(60_000);
-    const res = await our('00129989');
-    expect(res.status).toBe(200);
-    const ws = (await res.json()) as WorkspaceDTO;
-    expect(ws.our?.corpCode).toBe('00129989');
-    expect(ws.history).toHaveLength(1);
-    expect(ws.history[0]).toMatchObject({
-      corpCode: '00398701',
-      role: 'our',
-      effectiveTo: '2026-03-02T00:01:00.000Z',
+    expect(ws.companies[0]).not.toHaveProperty('role');
+    const q = await db.select().from(jobs).orderBy(jobs.id);
+    expect(q).toHaveLength(1);
+    expect(q[0]).toMatchObject({
+      queue: 'backfill.company',
+      dedupeKey: `backfill:${ws.companies[0]!.memberId}`,
+      payload: { corpCode: '00398701', memberId: ws.companies[0]!.memberId },
     });
   });
 
-  it('입력 검증: corpCode 형식 오류·추가 필드·잘못된 Content-Type → 400 invalid_input', async () => {
+  it('WL4: 404 corp_not_found, 409 already_watched, 400 invalid_input — 저장 구성은 그대로', async () => {
+    await add('00398701');
+    await expectViolation(add('99999999'), 404, 'corp_not_found');
+    await expectViolation(add('00398701'), 409, 'already_watched');
+    await expectViolation(add('1234'), 400, 'invalid_input');
+    await expectViolation(add(12345678), 400, 'invalid_input');
+    await expectViolation(add('0039870a'), 400, 'invalid_input');
+  });
+
+  it('WL4: POST /companies 는 엄격한 본문만 받는다 — 빈 객체·추가 키·대량보유 키·text/plain 은 400 invalid_input, 구성원/작업 없음', async () => {
     for (const body of [
-      { corpCode: '1234' },
-      { corpCode: 12345678 },
-      { corpCode: '0039870a' },
       {},
-      { corpCode: '00398701', extra: true },
+      { corpCode: '00398701', extra: 1 },
+      { corpCode: '00398701', largeHoldingAlert: true },
     ]) {
-      const res = await putOur(j('PUT', '/api/admin/workspace/our-company', body));
-      expect(res.status).toBe(400);
-      expect((await errorOf(res)).code).toBe('invalid_input');
+      await expectViolation(
+        postCompany(j('POST', '/api/admin/workspace/companies', body)),
+        400,
+        'invalid_input',
+      );
     }
-    const noJson = await putOur(
-      makeRequest('PUT', '/api/admin/workspace/our-company', {
-        cookie,
-        body: 'corpCode=00398701',
-        contentType: 'text/plain',
-      }),
+    await expectViolation(
+      postCompany(
+        makeRequest('POST', '/api/admin/workspace/companies', {
+          cookie,
+          body: 'corpCode=00398701',
+          contentType: 'text/plain',
+        }),
+      ),
+      400,
+      'invalid_input',
     );
-    expect(noJson.status).toBe(400);
-    const extra = await postPeer(
-      makeRequest('POST', '/api/admin/workspace/peers', {
-        cookie,
-        json: { corpCode: '00398701', extra: 1 },
-      }),
-    );
-    expect(extra.status).toBe(400);
-    const badPath = await deletePeer(
-      makeRequest('DELETE', '/api/admin/workspace/peers/abc', { cookie }),
+    const state = await dbState();
+    expect(state.members).toHaveLength(0);
+    expect(state.queue).toHaveLength(0);
+  });
+
+  it('WL3: 12번째는 409 watchlist_limit_reached 이고 저장 구성은 11곳 그대로, 한 곳 제외하면 다시 추가 가능', async () => {
+    for (let i = 1; i <= 11; i++) expect((await add(code(i))).status).toBe(201);
+    await expectViolation(add(code(12)), 409, 'watchlist_limit_reached');
+    const ws = (await (await remove(code(10))).json()) as WorkspaceDTO;
+    expect(ws.companies).toHaveLength(10);
+    expect(ws.history.map((h) => h.corpCode)).toEqual([code(10)]);
+    expect((await add(code(12))).status).toBe(201);
+  });
+
+  it('WL5: 제외 → 200 WorkspaceDTO, 이력 보존; 활성이 아니면 404 not_watched', async () => {
+    await add('00398701');
+    await add('01160363');
+    clock.advance(60_000);
+    const res = await remove('00398701');
+    expect(res.status).toBe(200);
+    const ws = (await res.json()) as WorkspaceDTO;
+    expect(ws.companies.map((c) => c.corpCode)).toEqual(['01160363']);
+    expect(ws.history).toHaveLength(1);
+    expect(ws.history[0]).toMatchObject({
+      corpCode: '00398701',
+      effectiveTo: '2026-03-02T00:01:00.000Z',
+    });
+    await expectViolation(remove('00398701'), 404, 'not_watched');
+    await expectViolation(remove('00000099'), 404, 'not_watched');
+    // 형식 오류 경로 파라미터
+    const badPath = await deleteCompany(
+      makeRequest('DELETE', '/api/admin/workspace/companies/abc', { cookie }),
       { params: Promise.resolve({ corpCode: 'abc' }) },
     );
     expect(badPath.status).toBe(400);
-    expect((await dbState()).members).toHaveLength(0);
+    expect((await errorOf(badPath)).code).toBe('invalid_input');
   });
 
-  it('경쟁사 추가마다 backfill.company 작업이 dedupe 키와 함께 큐에 들어간다', async () => {
-    await our('00398701');
-    await addPeer('01160363');
-    const q = await db.select().from(jobs).orderBy(jobs.id);
-    const members = await db.select().from(workspaceMember).orderBy(workspaceMember.id);
-    expect(q.map((x) => x.queue)).toEqual(['backfill.company', 'backfill.company']);
-    expect(q.map((x) => x.dedupeKey)).toEqual(members.map((m) => `backfill:${m.id}`));
+  it('WL6: PATCH → 200 + 플래그 반영, 반복은 멱등(상태 불변), 재추가는 기본값(꺼짐)', async () => {
+    await add('00398701');
+    const on = await toggle('00398701', { largeHoldingAlert: true });
+    expect(on.status).toBe(200);
+    expect(((await on.json()) as WorkspaceDTO).companies[0]!.largeHoldingAlert).toBe(true);
+    const before = await dbState();
+    const again = await toggle('00398701', { largeHoldingAlert: true });
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as WorkspaceDTO).companies[0]!.largeHoldingAlert).toBe(true);
+    expect(await dbState()).toEqual(before);
+
+    const off = await toggle('00398701', { largeHoldingAlert: false });
+    expect(((await off.json()) as WorkspaceDTO).companies[0]!.largeHoldingAlert).toBe(false);
+
+    await toggle('00398701', { largeHoldingAlert: true });
+    clock.advance(1000);
+    await remove('00398701');
+    clock.advance(1000);
+    const readded = (await (await add('00398701')).json()) as WorkspaceDTO;
+    expect(readded.companies[0]!.largeHoldingAlert).toBe(false);
+    expect(readded.history[0]!.largeHoldingAlert).toBe(true);
   });
 
-  it('데모 시드: 200 {workspace, resolved, unresolved} → 두 번째는 409 workspace_not_empty', async () => {
+  it('WL6: PATCH 입력 검증 — 비불리언·누락·추가 키·잘못된 JSON → 400 invalid_input, 구성 불변', async () => {
+    await add('00398701');
+    for (const body of [
+      { largeHoldingAlert: 'true' },
+      { largeHoldingAlert: 1 },
+      { largeHoldingAlert: null },
+      {},
+      { largeHoldingAlert: true, role: 'our' },
+      { largeHoldingAlert: true, corpCode: '00398701' },
+      [],
+    ]) {
+      await expectViolation(toggle('00398701', body), 400, 'invalid_input');
+    }
+    const textPlain = patchCompany(
+      makeRequest('PATCH', '/api/admin/workspace/companies/00398701', {
+        cookie,
+        body: 'largeHoldingAlert=true',
+        contentType: 'text/plain',
+      }),
+      { params: Promise.resolve({ corpCode: '00398701' }) },
+    );
+    await expectViolation(textPlain, 400, 'invalid_input');
+    await expectViolation(toggle('abc', { largeHoldingAlert: true }), 400, 'invalid_input');
+    expect((await dbState()).members[0]!.largeHoldingAlert).toBe(false);
+  });
+
+  it('WL6: PATCH 대상이 활성 관심 회사가 아니면 404 not_watched (미등록·제외됨)', async () => {
+    await expectViolation(toggle('00398701', { largeHoldingAlert: true }), 404, 'not_watched');
+    await add('00398701');
+    await remove('00398701');
+    await expectViolation(toggle('00398701', { largeHoldingAlert: true }), 404, 'not_watched');
+  });
+
+  it('PATCH 는 backfill 작업을 만들지 않는다', async () => {
+    await add('00398701');
+    const jobsBefore = (await dbState()).queue.length;
+    await toggle('00398701', { largeHoldingAlert: true });
+    expect((await dbState()).queue).toHaveLength(jobsBefore);
+  });
+
+  it('WL7: 세 새 라우트는 PATCH/DELETE/POST 모두 CSRF 헤더 없이 403 (PATCH 포함)', async () => {
+    await add('00398701');
+    const before = await dbState();
+    const noHeader = { cookie, csrfHeader: false } as const;
+    const resPatch = await patchCompany(
+      makeRequest('PATCH', '/api/admin/workspace/companies/00398701', {
+        ...noHeader,
+        json: { largeHoldingAlert: true },
+      }),
+      { params: Promise.resolve({ corpCode: '00398701' }) },
+    );
+    expect(resPatch.status).toBe(403);
+    const resDelete = await deleteCompany(
+      makeRequest('DELETE', '/api/admin/workspace/companies/00398701', noHeader),
+      { params: Promise.resolve({ corpCode: '00398701' }) },
+    );
+    expect(resDelete.status).toBe(403);
+    const resPost = await postCompany(
+      makeRequest('POST', '/api/admin/workspace/companies', {
+        ...noHeader,
+        json: { corpCode: '01160363' },
+      }),
+    );
+    expect(resPost.status).toBe(403);
+    expect(await dbState()).toEqual(before);
+  });
+
+  it('데모 시드: 200 {workspace, resolved:[{name,corpCode}], unresolved} (역할 없음, 모두 꺼짐) → 두 번째는 409 workspace_not_empty (WL15)', async () => {
     const res = await seedDemo(j('POST', '/api/admin/workspace/seed-demo'));
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       workspace: WorkspaceDTO;
-      resolved: unknown[];
+      resolved: Array<Record<string, unknown>>;
       unresolved: unknown[];
     };
     expect(body.resolved).toHaveLength(6);
+    for (const r of body.resolved) expect(Object.keys(r).sort()).toEqual(['corpCode', 'name']);
     expect(body.unresolved).toEqual([]);
-    expect(body.workspace.our?.corpCode).toBe(DEMO_CORP_CODES.our.code);
-    expect(body.workspace.peers.map((p) => p.corpCode).sort()).toEqual(
-      DEMO_CORP_CODES.peers.map((p) => p.code).sort(),
+    expect(body.workspace.companies.map((p) => p.corpCode).sort()).toEqual(
+      DEMO_CORP_CODES.map((p) => p.code).sort(),
     );
+    expect(body.workspace.companies.every((c) => c.largeHoldingAlert === false)).toBe(true);
     await expectViolation(
       seedDemo(j('POST', '/api/admin/workspace/seed-demo')),
       409,
@@ -647,15 +762,59 @@ describe('워크스페이스 라우트 (AC3 HTTP 계층, AC32)', () => {
     expect((await errorOf(res)).code).toBe('master_empty');
   });
 
-  it('활성 구성원 수는 라우트 호출 후에도 규칙을 만족한다 (우리 1, 경쟁사 ≤ 10)', async () => {
-    await our('00398701');
-    await Promise.allSettled(Array.from({ length: 14 }, (_, i) => addPeer(code(i + 1))));
+  it('활성 관심 회사 수는 동시 추가 후에도 11곳을 넘지 않는다', async () => {
+    const results = await Promise.all(Array.from({ length: 14 }, (_, i) => add(code(i + 1))));
+    expect(results.filter((r) => r.status === 201)).toHaveLength(11);
+    const failed = results.filter((r) => r.status !== 201);
+    for (const r of failed) {
+      expect(r.status).toBe(409);
+      expect((await errorOf(r)).code).toBe('watchlist_limit_reached');
+    }
     const active = await db
       .select()
       .from(workspaceMember)
       .where(isNull(workspaceMember.effectiveTo));
-    expect(active.filter((m) => m.role === 'our')).toHaveLength(1);
-    expect(active.filter((m) => m.role === 'peer')).toHaveLength(10);
+    expect(active).toHaveLength(11);
+  });
+});
+
+describe('WL8: 예전 our-company / peers 라우트는 더 이상 없다', () => {
+  const root = path.resolve(import.meta.dirname, '../../../src/app/api/admin/workspace');
+
+  it.each([
+    'our-company/route.ts',
+    'peers/route.ts',
+    'peers/[corpCode]/route.ts',
+    'our-company',
+    'peers',
+  ])('%s 라우트 파일/폴더가 존재하지 않는다 (Next 가 404 로 응답)', (rel) => {
+    expect(existsSync(path.join(root, rel))).toBe(false);
+  });
+
+  it.each([
+    '@/app/api/admin/workspace/our-company/route',
+    '@/app/api/admin/workspace/peers/route',
+    '@/app/api/admin/workspace/peers/[corpCode]/route',
+  ])('%s 모듈은 import 할 수 없다', async (mod) => {
+    await expect(import(/* @vite-ignore */ mod)).rejects.toThrow();
+  });
+
+  it('새 라우트 모듈은 요청 메서드만 내보낸다 (POST / DELETE+PATCH, PUT 없음)', async () => {
+    const collection = (await import('@/app/api/admin/workspace/companies/route')) as Record<
+      string,
+      unknown
+    >;
+    const item = (await import('@/app/api/admin/workspace/companies/[corpCode]/route')) as Record<
+      string,
+      unknown
+    >;
+    expect(typeof collection.POST).toBe('function');
+    expect(collection.PUT).toBeUndefined();
+    expect(collection.DELETE).toBeUndefined();
+    expect(typeof item.DELETE).toBe('function');
+    expect(typeof item.PATCH).toBe('function');
+    expect(item.PUT).toBeUndefined();
+    expect(item.POST).toBeUndefined();
   });
 });
 
@@ -666,8 +825,8 @@ describe('오류 응답 공통 형식', () => {
     await broken.close();
     uninstallWebDeps();
     const w = await installWebDeps({ db: broken.db, clock });
-    const res = await putOur(
-      makeRequest('PUT', '/api/admin/workspace/our-company', {
+    const res = await postCompany(
+      makeRequest('POST', '/api/admin/workspace/companies', {
         cookie,
         json: { corpCode: code(1) },
       }),

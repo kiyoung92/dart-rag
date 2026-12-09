@@ -5,7 +5,7 @@
 import type { FeedItemDTO } from '@/server/contracts';
 import { formatBusinessDate } from '@/lib/kst-format';
 import { MarketBadge } from './CompanyMeta';
-import { RoleBadge } from './RoleBadge';
+import { FormerBadge } from './FormerBadge';
 import { Badge } from './ui/Badge';
 
 const linkClass =
@@ -40,7 +40,7 @@ function FeedListItem({ item }: { item: FeedItemDTO }) {
           {formatBusinessDate(item.rceptDt)}
         </time>
         <span className="font-semibold text-slate-900">{item.corpName}</span>
-        <RoleBadge role={item.role} />
+        {item.isFormer ? <FormerBadge /> : null}
         <MarketBadge corpCls={item.corpCls} />
       </div>
 

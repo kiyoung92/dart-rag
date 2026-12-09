@@ -5,7 +5,7 @@ import { desc, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { DbOrTx } from '@/db/client';
 import { corp } from '@/db/schema/master';
 import { workspaceMember } from '@/db/schema/workspace';
-import { PEER_LIMIT, type Member, type WorkspaceDTO } from '../contracts';
+import { WATCHLIST_LIMIT, type Member, type WorkspaceDTO } from '../contracts';
 import { getServerDeps } from '../deps';
 
 /** 이력 최대 표시 수 */
@@ -14,7 +14,7 @@ export const HISTORY_LIMIT = 100;
 const memberColumns = {
   memberId: workspaceMember.id,
   corpCode: workspaceMember.corpCode,
-  role: workspaceMember.role,
+  largeHoldingAlert: workspaceMember.largeHoldingAlert,
   effectiveFrom: workspaceMember.effectiveFrom,
   effectiveTo: workspaceMember.effectiveTo,
   backfillStatus: workspaceMember.backfillStatus,
@@ -27,7 +27,7 @@ const memberColumns = {
 type MemberRow = {
   memberId: number;
   corpCode: string;
-  role: 'our' | 'peer';
+  largeHoldingAlert: boolean;
   effectiveFrom: Date;
   effectiveTo: Date | null;
   backfillStatus: Member['backfillStatus'];
@@ -44,7 +44,7 @@ function toMember(r: MemberRow): Member {
     corpName: r.corpName,
     stockCode: r.stockCode,
     corpCls: r.corpCls ?? null,
-    role: r.role,
+    largeHoldingAlert: r.largeHoldingAlert,
     effectiveFrom: r.effectiveFrom.toISOString(),
     effectiveTo: r.effectiveTo ? r.effectiveTo.toISOString() : null,
     backfillStatus: r.backfillStatus,
@@ -52,7 +52,7 @@ function toMember(r: MemberRow): Member {
   };
 }
 
-/** 워크스페이스 현재 구성과 이력 */
+/** 현재 관심 회사(등록 시각, memberId 순)와 이력 */
 export async function getWorkspace(db: DbOrTx = getServerDeps().db): Promise<WorkspaceDTO> {
   const active = (await db
     .select(memberColumns)
@@ -69,12 +69,10 @@ export async function getWorkspace(db: DbOrTx = getServerDeps().db): Promise<Wor
     .orderBy(desc(workspaceMember.effectiveTo), desc(workspaceMember.id))
     .limit(HISTORY_LIMIT)) as MemberRow[];
 
-  const ourRow = active.find((m) => m.role === 'our');
   return {
-    our: ourRow ? toMember(ourRow) : null,
-    peers: active.filter((m) => m.role === 'peer').map(toMember),
+    companies: active.map(toMember),
     history: history.map(toMember),
-    isConfigured: Boolean(ourRow),
-    peerLimit: PEER_LIMIT,
+    isConfigured: active.length > 0,
+    companyLimit: WATCHLIST_LIMIT,
   };
 }

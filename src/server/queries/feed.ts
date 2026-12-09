@@ -1,8 +1,8 @@
 // 읽기 모델: 공시 피드 (AC4, AC5, AC12, AC13, AC25).
 // - 회사명은 corp 에 LEFT JOIN 하고 없으면 filing.corp_name 을 쓴다 (filing.corp_code 에는 FK 가 없음, ADR-019)
-// - 역할: now 시점에 활성인 구성원이면 our/peer, 구성원 이력만 있으면 former (반개구간
-//   effective_from <= now AND (effective_to IS NULL OR now < effective_to))
-// - 기본은 활성 구성원의 공시만, former=true 면 이전 구성원(종료된 경쟁사·우리 회사)의 공시도 포함 (AC5)
+// - 관심 회사 여부: now 시점에 활성인 구성원이면 현재 관심 회사, 구성원 이력만 있으면 이전 관심 회사(isFormer)
+//   (반개구간 effective_from <= now AND (effective_to IS NULL OR now < effective_to))
+// - 기본은 현재 관심 회사의 공시만, former=true 면 이전 관심 회사의 공시도 포함 (AC5)
 // - 정렬: rcept_dt DESC, rcept_no DESC (API 순서에 의존하지 않음, ADR-016), 페이지당 50건, 오프셋 방식
 // - 웹 프로세스는 DB 만 읽는다 (외부 호출 없음)
 
@@ -19,7 +19,6 @@ import {
   type FeedItemDTO,
   type FeedQuery,
   type FeedResult,
-  type FeedRole,
 } from '../contracts';
 import { getServerDeps } from '../deps';
 
@@ -45,13 +44,13 @@ const inList = (values: readonly string[]) =>
     sql`, `,
   );
 
-/** 피드 공통 FROM 절 (회사·현재 구성원 역할) */
+/** 피드 공통 FROM 절 (회사·now 시점 구성원 여부) */
 function fromClause(now: Date): SQL {
   return sql`
     FROM filing f
     LEFT JOIN corp c ON c.corp_code = f.corp_code
     LEFT JOIN LATERAL (
-      SELECT wm.role,
+      SELECT wm.id AS member_id,
              (wm.effective_to IS NULL OR ${now}::timestamptz < wm.effective_to) AS is_active
       FROM workspace_member wm
       WHERE wm.corp_code = f.corp_code AND wm.effective_from <= ${now}::timestamptz
@@ -64,8 +63,7 @@ function fromClause(now: Date): SQL {
 
 function whereClause(q: FeedQuery): SQL {
   const conds: SQL[] = [];
-  conds.push(q.former ? sql`mem.role IS NOT NULL` : sql`mem.is_active IS TRUE`);
-  if (q.role) conds.push(sql`mem.role = ${q.role}`);
+  conds.push(q.former ? sql`mem.member_id IS NOT NULL` : sql`mem.is_active IS TRUE`);
   if (q.companies.length > 0) conds.push(sql`f.corp_code IN (${inList(q.companies)})`);
   if (q.categories.length > 0) conds.push(sql`f.category IN (${inList(q.categories)})`);
   if (q.amend) conds.push(sql`f.is_amendment`);
@@ -89,7 +87,6 @@ interface FeedRow {
   rcept_dt: string;
   flr_nm: string | null;
   is_backfill: boolean;
-  member_role: 'our' | 'peer' | null;
   is_active: boolean | null;
   has_alert: boolean;
 }
@@ -97,12 +94,11 @@ interface FeedRow {
 function toFeedItem(r: FeedRow, viewerTemplate: string): FeedItemDTO {
   const normalized = normalizeReportName(r.report_nm);
   const category = isCategoryKey(r.category) ? r.category : OTHER_CATEGORY;
-  const role: FeedRole = r.is_active && r.member_role ? r.member_role : 'former';
   return {
     rceptNo: r.rcept_no,
     corpCode: r.corp_code,
     corpName: r.corp_name,
-    role,
+    isFormer: r.is_active !== true,
     category,
     categoryLabel: categoryLabel(category),
     isAlertCategory: isAlertCategory(category),
@@ -125,16 +121,13 @@ interface CompanyRow {
   corp_code: string;
   corp_name: string;
   corp_cls: string | null;
-  role: 'our' | 'peer';
   is_active: boolean;
   backfill_status: BackfillStatus;
   last_success_at: Date | string | null;
   filing_count: number;
 }
 
-const ROLE_ORDER: Record<FeedRole, number> = { our: 0, peer: 1, former: 2 };
-
-/** 피드 회사 목록 (필터 선택지·빈 피드 안내). former=true 면 이전 구성원 포함 */
+/** 피드 회사 목록 (필터 선택지·빈 피드 안내). former=true 면 이전 관심 회사 포함. 현재 관심 회사 먼저 */
 export async function getFeedCompanies(
   db: DbOrTx,
   now: Date,
@@ -142,7 +135,7 @@ export async function getFeedCompanies(
 ): Promise<FeedCompanyDTO[]> {
   const res = await db.execute(sql`
     SELECT DISTINCT ON (wm.corp_code)
-           wm.corp_code, c.corp_name, c.corp_cls, wm.role, wm.backfill_status,
+           wm.corp_code, c.corp_name, c.corp_cls, wm.backfill_status,
            (wm.effective_to IS NULL OR ${now}::timestamptz < wm.effective_to) AS is_active,
            s.last_success_at,
            (SELECT count(*)::int FROM filing f WHERE f.corp_code = wm.corp_code) AS filing_count
@@ -159,7 +152,7 @@ export async function getFeedCompanies(
     .map((r): FeedCompanyDTO => ({
       corpCode: r.corp_code,
       corpName: r.corp_name,
-      role: r.is_active ? r.role : 'former',
+      isFormer: !r.is_active,
       corpCls: toCorpCls(r.corp_cls),
       lastSuccessAt: toIso(r.last_success_at),
       filingCount: Number(r.filing_count ?? 0),
@@ -167,7 +160,7 @@ export async function getFeedCompanies(
     }))
     .sort(
       (a, b) =>
-        ROLE_ORDER[a.role] - ROLE_ORDER[b.role] ||
+        Number(a.isFormer) - Number(b.isFormer) ||
         a.corpName.localeCompare(b.corpName, 'ko') ||
         a.corpCode.localeCompare(b.corpCode),
     );
@@ -191,7 +184,7 @@ export async function getFeed(q: FeedQuery, db?: DbOrTx): Promise<FeedResult> {
              coalesce(c.corp_cls, f.corp_cls) AS corp_cls,
              f.report_nm, f.report_nm_detail, f.prefixes, f.is_amendment, f.original_rcept_no,
              f.category, to_char(f.rcept_dt, 'YYYY-MM-DD') AS rcept_dt, f.flr_nm, f.is_backfill,
-             mem.role AS member_role, mem.is_active,
+             mem.is_active,
              EXISTS (SELECT 1 FROM alert a WHERE a.rcept_no = f.rcept_no) AS has_alert
       ${from}
       ${where}

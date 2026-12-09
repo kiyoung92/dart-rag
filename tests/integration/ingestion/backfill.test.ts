@@ -6,7 +6,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { runBackfill } from '@/core/ingestion/backfill';
 import { getJob } from '@/core/jobs/queue';
 import { recordDartCall } from '@/core/opendart/ledger';
-import { addPeer, removePeer, setOurCompany } from '@/core/workspace/service';
+import { addCompany, removeCompany, setLargeHoldingAlert } from '@/core/workspace/service';
 import { tick } from '@/worker/scheduler';
 import { alert } from '@/db/schema/alerts';
 import { filing, pollRun } from '@/db/schema/filings';
@@ -40,10 +40,11 @@ afterAll(async () => close());
 const ctx = (h: { clock: { now(): Date } }) => ({ now: h.clock.now(), actor: 'admin' });
 
 describe('AC4: 구성원 추가 → 백필', () => {
-  it('90일 창으로 호출하고 공시는 is_backfill=true, 알림은 0건 (알림 카테고리·우리 회사 대량보유 포함)', async () => {
+  it('90일 창으로 호출하고 공시는 is_backfill=true, 알림은 0건 (알림 카테고리·대량보유 알림이 켜진 회사의 대량보유 포함)', async () => {
     const h = createIngestHarness({ db });
-    await setOurCompany(db, code(1), ctx(h));
-    await addPeer(db, code(2), ctx(h));
+    await addCompany(db, code(1), ctx(h));
+    await addCompany(db, code(2), ctx(h));
+    await setLargeHoldingAlert(db, code(1), true, ctx(h)); // 설정이 켜져 있어도 백필은 알림 0
     h.onList((q) => {
       const n = Number(q.corpCode);
       return paged([
@@ -88,7 +89,7 @@ describe('AC4: 구성원 추가 → 백필', () => {
 
   it('여러 페이지 백필도 전부 저장한다', async () => {
     const h = createIngestHarness({ db });
-    await addPeer(db, code(2), ctx(h));
+    await addCompany(db, code(2), ctx(h));
     const mk = (i: number) => listItem(2, { rcept_no: `2026020100000${i}`, rcept_dt: '20260201' });
     h.onList(paged([[mk(1), mk(2)], [mk(3)]]));
     await createDrain(h, db)();
@@ -98,7 +99,7 @@ describe('AC4: 구성원 추가 → 백필', () => {
 
   it('013(데이터 없음)도 백필 완료다', async () => {
     const h = createIngestHarness({ db });
-    await addPeer(db, code(2), ctx(h));
+    await addCompany(db, code(2), ctx(h));
     await createDrain(h, db)();
     expect((await members(db))[0]!.backfillStatus).toBe('done');
     expect((await members(db))[0]!.backfillCompletedAt).not.toBeNull();
@@ -107,7 +108,7 @@ describe('AC4: 구성원 추가 → 백필', () => {
   it('백필이 끝나기 전에는 정기 폴링 대상이 아니다 (tick 이 poll.run 을 등록하지 않는다)', async () => {
     const h = createIngestHarness({ db });
     await markMasterAndMarketFresh(db, h.clock.now());
-    await addPeer(db, code(2), ctx(h));
+    await addCompany(db, code(2), ctx(h));
     await tick({ db, clock: h.clock, logger: h.captured.logger, schedule: SCHEDULE });
     expect((await queuedJobs(db, 'poll.run')).length).toBe(0);
     await createDrain(h, db)();
@@ -120,12 +121,12 @@ describe('AC4: 구성원 추가 → 백필', () => {
 describe('백필 핸들러 계약', () => {
   it('비활성(제거된) 구성원의 백필 작업은 OpenDART 호출 없이 성공 처리되고 상태를 바꾸지 않는다', async () => {
     const h = createIngestHarness({ db });
-    const peer = await addPeer(db, code(2), ctx(h));
+    const added = await addCompany(db, code(2), ctx(h));
     h.clock.advance(1000);
-    await removePeer(db, code(2), ctx(h));
+    await removeCompany(db, code(2), ctx(h));
     await createDrain(h, db)();
     expect(h.fetch.calls).toHaveLength(0);
-    expect((await getJob(db, peer.backfillJobId!))?.status).toBe('succeeded');
+    expect((await getJob(db, added.backfillJobId!))?.status).toBe('succeeded');
     expect((await members(db))[0]!.backfillStatus).toBe('pending');
     expect(await db.select().from(pollRun)).toHaveLength(0);
   });
@@ -179,11 +180,11 @@ describe('백필 핸들러 계약', () => {
 
   it('실패(5xx)하면 running 을 유지하고(pending 으로 되돌리지 않음) 작업은 재시도된다', async () => {
     const h = createIngestHarness({ db });
-    const peer = await addPeer(db, code(2), ctx(h));
+    const added = await addCompany(db, code(2), ctx(h));
     h.onList(() => new Response('err', { status: 500 }));
     await createDrain(h, db)();
     expect((await members(db))[0]!.backfillStatus).toBe('running');
-    const job = (await getJob(db, peer.backfillJobId!))!;
+    const job = (await getJob(db, added.backfillJobId!))!;
     expect(job.status).toBe('queued'); // 큐 백오프 후 재시도 대기
     expect(job.attempts).toBe(1);
     expect((await db.select().from(pollRun))[0]!.status).toBe('failed');
@@ -192,7 +193,7 @@ describe('백필 핸들러 계약', () => {
   it('halt(020) 시 running 으로 남기고, 해제 후 스케줄러가 다시 등록해 완료한다', async () => {
     const h = createIngestHarness({ db });
     await markMasterAndMarketFresh(db, h.clock.now());
-    await addPeer(db, code(2), ctx(h));
+    await addCompany(db, code(2), ctx(h));
     h.onList(() => statusJson('020', '한도 초과'));
     const drain = createDrain(h, db);
     await drain();
@@ -216,8 +217,8 @@ describe('AC18: 소프트 상한에서 백필 일시 중지와 재개', () => {
   async function capped() {
     const h = createIngestHarness({ db, overrides: { softCap: 1 } });
     await markMasterAndMarketFresh(db, h.clock.now());
-    await setOurCompany(db, code(1), ctx(h));
-    await addPeer(db, code(2), ctx(h));
+    await addCompany(db, code(1), ctx(h));
+    await addCompany(db, code(2), ctx(h));
     await recordDartCall(db, {
       calledAt: h.clock.now(),
       endpoint: 'list.json',
@@ -273,7 +274,7 @@ describe('AC18: 소프트 상한에서 백필 일시 중지와 재개', () => {
 
   it('부분 수집 후 상한에 걸리면 받은 항목은 저장하고 paused_cap', async () => {
     const h = createIngestHarness({ db, overrides: { softCap: 2 } });
-    await addPeer(db, code(2), ctx(h));
+    await addCompany(db, code(2), ctx(h));
     const mk = (i: number) => listItem(2, { rcept_no: `2026020100000${i}`, rcept_dt: '20260201' });
     h.onList((q) => listJson([mk(q.pageNo)], { page_no: q.pageNo, total_page: 3, total_count: 3 }));
     await createDrain(h, db)();
@@ -290,7 +291,7 @@ describe('AC18: 소프트 상한에서 백필 일시 중지와 재개', () => {
     await db
       .update(workspaceMember)
       .set({ backfillStatus: 'done' })
-      .where(eq(workspaceMember.role, 'our'));
+      .where(eq(workspaceMember.corpCode, code(1)));
     h.onList(
       paged([[listItem(1, { rcept_no: '20260303000001', report_nm: '주요사항보고서(감자결정)' })]]),
     );

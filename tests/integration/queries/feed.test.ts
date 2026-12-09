@@ -1,5 +1,5 @@
-// AC25: 피드는 rcept_dt DESC, rcept_no DESC 로 정렬, 회사/역할/카테고리/정정/기간/알림 필터, 페이지당 50건, 필터는 URL 에 보존.
-// AC5(이전 경쟁사 포함 필터), AC4("과거" 표시 데이터), AC12(정정/추정 원본 데이터), AC13(빈 피드 안내 데이터), MK4(시장 구분).
+// AC25: 피드는 rcept_dt DESC, rcept_no DESC 로 정렬, 회사/카테고리/정정/기간/알림 필터(역할 필터 없음), 페이지당 50건, 필터는 URL 에 보존.
+// AC5(이전 관심 회사 포함 필터, isFormer), AC4("과거" 표시 데이터), AC12(정정/추정 원본 데이터), AC13(빈 피드 안내 데이터), MK4(시장 구분).
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { classifyReportName } from '@/core/classify/classify';
@@ -52,7 +52,6 @@ async function addFiling(
     await db.insert(alert).values({
       rceptNo,
       corpCode: code(n),
-      roleAtDetection: 'our',
       category: c.category,
       createdAt: clock.now(),
     });
@@ -70,11 +69,11 @@ beforeEach(async () => {
 afterEach(() => uninstallWebDeps());
 afterAll(async () => close());
 
-/** 1=우리, 2=경쟁사, 3=종료된 경쟁사, 4=비구성원 */
+/** 1=관심 회사(대량보유 알림 켜짐), 2=관심 회사, 3=종료된 관심 회사(이전), 4=비구성원 */
 async function seedWorkspace() {
-  await seedMember(db, { n: 1, role: 'our' });
-  await seedMember(db, { n: 2, role: 'peer' });
-  await seedMember(db, { n: 3, role: 'peer', to: '2026-02-20T00:00:00Z' });
+  await seedMember(db, { n: 1, largeHoldingAlert: true });
+  await seedMember(db, { n: 2 });
+  await seedMember(db, { n: 3, to: '2026-02-20T00:00:00Z' });
 }
 
 describe('AC25: 정렬', () => {
@@ -153,25 +152,29 @@ describe('AC25: 필터', () => {
       alerted: true,
     });
     await addFiling(2, { rceptDt: '2026-03-02', reportNm: '주식등의대량보유상황보고서(일반)' });
-    await addFiling(3, { rceptDt: '2026-02-10', reportNm: '주요사항보고서(유상증자결정)' }); // 종료된 경쟁사
+    await addFiling(3, { rceptDt: '2026-02-10', reportNm: '주요사항보고서(유상증자결정)' }); // 이전 관심 회사
     await addFiling(4, { rceptDt: '2026-03-02', reportNm: '주요사항보고서(회사분할결정)' }); // 비구성원
   }
   const total = async (s: string) => (await getFeed(q(s))).total;
 
-  it('기본: 활성 구성원 공시만 (종료된 경쟁사·비구성원 제외)', async () => {
+  it('기본: 활성 관심 회사 공시만 (이전 관심 회사·비구성원 제외)', async () => {
     await seedMixed();
     const feed = await getFeed(q());
     expect(feed.total).toBe(5);
     expect(new Set(feed.items.map((i) => i.corpCode))).toEqual(new Set([code(1), code(2)]));
   });
 
-  it('former=1: 종료된 경쟁사 공시를 포함하고 role=former 로 표시, 비구성원은 계속 제외', async () => {
+  it('former=1: 이전 관심 회사 공시를 포함하고 isFormer=true 로 표시, 비구성원은 계속 제외 (WL10)', async () => {
     await seedMixed();
     const feed = await getFeed(q('former=1'));
     expect(feed.total).toBe(6);
     const former = feed.items.filter((i) => i.corpCode === code(3));
     expect(former).toHaveLength(1);
-    expect(former[0]!.role).toBe('former');
+    expect(former[0]!.isFormer).toBe(true);
+    expect(
+      feed.items.filter((i) => i.corpCode !== code(3)).every((i) => i.isFormer === false),
+    ).toBe(true);
+    for (const i of feed.items) expect(i).not.toHaveProperty('role');
     expect(feed.items.some((i) => i.corpCode === code(4))).toBe(false);
   });
 
@@ -183,12 +186,15 @@ describe('AC25: 필터', () => {
     expect(await total(`company=${code(3)}&former=1`)).toBe(1);
   });
 
-  it('역할 필터: our / peer', async () => {
+  it('WL10: 예전 role 파라미터는 무시되어 필터로 동작하지 않는다 (결과가 role 없는 질의와 같다)', async () => {
     await seedMixed();
-    expect(await total('role=our')).toBe(3);
-    expect(await total('role=peer')).toBe(2);
-    // former=1 이면 role 필터는 저장된 구성원 역할 기준이라 종료된 경쟁사(표시 role=former)도 peer 로 걸린다
-    expect(await total('role=peer&former=1')).toBe(3);
+    const base = await getFeed(q());
+    for (const v of ['our', 'peer', 'former', 'bogus']) {
+      expect(await getFeed(q(`role=${v}`))).toEqual(base);
+    }
+    expect(await total('role=peer&former=1')).toBe(await total('former=1'));
+    // 쿼리 객체에도 role 키가 없다
+    expect(q('role=our')).not.toHaveProperty('role');
   });
 
   it('카테고리 필터: 단일/복수', async () => {
@@ -221,7 +227,7 @@ describe('AC25: 필터', () => {
     expect((await getFeed(q())).items.filter((i) => !i.hasAlert)).toHaveLength(2);
   });
 
-  it('필터 조합은 AND: 우리 회사 + 합병 + 정정', async () => {
+  it('필터 조합은 AND: 회사 + 합병 + 정정 + 알림', async () => {
     await seedMixed();
     const feed = await getFeed(q(`company=${code(1)}&category=merger&amend=1&alertOnly=1`));
     expect(feed.total).toBe(1);
@@ -259,54 +265,53 @@ describe('AC25: 필터', () => {
   });
 });
 
-describe('역할 계산 (반개구간 effective_from <= now < effective_to)', () => {
-  it('종료 시각이 정확히 now 이면 이미 이전 구성원이다', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
-    await seedMember(db, { n: 2, role: 'peer', to: clock.now().toISOString() });
+describe('이전 관심 회사 계산 (반개구간 effective_from <= now < effective_to)', () => {
+  it('종료 시각이 정확히 now 이면 이미 이전 관심 회사다', async () => {
+    await seedMember(db, { n: 1 });
+    await seedMember(db, { n: 2, to: clock.now().toISOString() });
     await addFiling(2);
     expect((await getFeed(q())).total).toBe(0);
-    expect((await getFeed(q('former=1'))).items[0]!.role).toBe('former');
+    expect((await getFeed(q('former=1'))).items[0]!.isFormer).toBe(true);
   });
 
   it('종료 시각이 now 직후면 아직 활성이다', async () => {
     await seedMember(db, {
       n: 2,
-      role: 'peer',
       to: new Date(clock.now().getTime() + 1).toISOString(),
     });
     await addFiling(2);
-    expect((await getFeed(q())).items[0]!.role).toBe('peer');
+    expect((await getFeed(q())).items[0]!.isFormer).toBe(false);
   });
 
   it('아직 시작하지 않은(미래) 구성원은 포함하지 않는다', async () => {
-    await seedMember(db, { n: 2, role: 'peer', from: '2026-03-04T00:00:00Z' });
+    await seedMember(db, { n: 2, from: '2026-03-04T00:00:00Z' });
     await addFiling(2);
     expect((await getFeed(q('former=1'))).total).toBe(0);
   });
 
-  it('재추가된 경쟁사: 종료된 행과 활성 행이 함께 있으면 활성(peer)으로 본다 (중복 행 없음)', async () => {
+  it('재추가된 관심 회사: 종료된 행과 활성 행이 함께 있으면 활성(isFormer=false)으로 본다 (중복 행 없음)', async () => {
     await seedMember(db, {
       n: 2,
-      role: 'peer',
       from: '2026-01-01T00:00:00Z',
       to: '2026-02-01T00:00:00Z',
     });
-    await seedMember(db, { n: 2, role: 'peer', from: '2026-02-15T00:00:00Z' });
+    await seedMember(db, { n: 2, from: '2026-02-15T00:00:00Z' });
     await addFiling(2);
     const feed = await getFeed(q());
     expect(feed.total).toBe(1);
-    expect(feed.items[0]!.role).toBe('peer');
+    expect(feed.items[0]!.isFormer).toBe(false);
+    expect((await getFeed(q('former=1'))).total).toBe(1);
   });
 
-  it('우리 회사가 교체되면 이전 우리 회사는 former, 새 우리 회사는 our', async () => {
-    await seedMember(db, { n: 1, role: 'our', to: '2026-02-01T00:00:00Z' });
-    await seedMember(db, { n: 3, role: 'our', from: '2026-02-01T00:00:00Z' });
+  it('예전에 대량보유 알림이 켜져 있던 회사도 제외되면 isFormer, 다른 활성 회사는 아님', async () => {
+    await seedMember(db, { n: 1, largeHoldingAlert: true, to: '2026-02-01T00:00:00Z' });
+    await seedMember(db, { n: 3, largeHoldingAlert: true, from: '2026-02-01T00:00:00Z' });
     await addFiling(1);
     await addFiling(3);
     const feed = await getFeed(q('former=1'));
-    expect(Object.fromEntries(feed.items.map((i) => [i.corpCode, i.role]))).toEqual({
-      [code(1)]: 'former',
-      [code(3)]: 'our',
+    expect(Object.fromEntries(feed.items.map((i) => [i.corpCode, i.isFormer]))).toEqual({
+      [code(1)]: true,
+      [code(3)]: false,
     });
   });
 });
@@ -336,7 +341,7 @@ describe('FeedItemDTO 필드', () => {
     expect(byNo[amend]).toMatchObject({
       corpCode: code(1),
       corpName: '회사1',
-      role: 'our',
+      isFormer: false,
       category: 'rights_offering',
       categoryLabel: '유상증자',
       isAlertCategory: true,
@@ -359,7 +364,7 @@ describe('FeedItemDTO 필드', () => {
       hasAlert: false,
     });
     expect(byNo[past]).toMatchObject({
-      role: 'peer',
+      isFormer: false,
       isBackfill: true,
       isSubsidiary: true,
       corpCls: 'Y', // 마스터 값이 없으면 공시 시점 값
@@ -393,9 +398,9 @@ describe('FeedItemDTO 필드', () => {
 });
 
 describe('피드 회사 목록 (AC13 빈 피드 안내, 필터 선택지)', () => {
-  it('활성 구성원: 역할 순(우리→경쟁사), 마지막 성공 시각, 공시 건수, 백필 상태, 시장 구분', async () => {
+  it('활성 구성원: 활성 우선·이름순, 마지막 성공 시각, 공시 건수, 백필 상태, 시장 구분 (역할 없음)', async () => {
     await seedWorkspace();
-    await seedMember(db, { n: 5, role: 'peer', backfill: 'pending' });
+    await seedMember(db, { n: 5, backfill: 'pending' });
     await db.update(corp).set({ corpCls: 'Y' }).where(corpEq(2));
     await db.insert(companyPollState).values({
       corpCode: code(1),
@@ -406,11 +411,12 @@ describe('피드 회사 목록 (AC13 빈 피드 안내, 필터 선택지)', () =
     await addFiling(1);
     await addFiling(1);
     const feed = await getFeed(q());
-    expect(feed.companies.map((c) => [c.corpCode, c.role])).toEqual([
-      [code(1), 'our'],
-      [code(2), 'peer'],
-      [code(5), 'peer'],
+    expect(feed.companies.map((c) => [c.corpCode, c.isFormer])).toEqual([
+      [code(1), false],
+      [code(2), false],
+      [code(5), false],
     ]);
+    for (const c of feed.companies) expect(c).not.toHaveProperty('role');
     expect(feed.companies[0]).toMatchObject({
       filingCount: 2,
       lastSuccessAt: '2026-03-03T00:50:00.000Z',
@@ -421,12 +427,38 @@ describe('피드 회사 목록 (AC13 빈 피드 안내, 필터 선택지)', () =
     expect(feed.coverageDays).toBe(90);
   });
 
-  it('former=1 이면 이전 구성원이 role=former 로 포함된다', async () => {
+  it('former=1 이면 이전 관심 회사가 isFormer=true 로 포함되고 활성 회사보다 뒤에 정렬된다', async () => {
     await seedWorkspace();
     expect((await getFeed(q())).companies.map((c) => c.corpCode)).toEqual([code(1), code(2)]);
     const withFormer = await getFeed(q('former=1'));
     const former = withFormer.companies.find((c) => c.corpCode === code(3))!;
-    expect(former).toMatchObject({ role: 'former', backfillStatus: null });
+    expect(former).toMatchObject({ isFormer: true, backfillStatus: null });
+    expect(withFormer.companies.map((c) => c.corpCode)).toEqual([code(1), code(2), code(3)]);
+  });
+
+  it('이름이 앞서는 이전 관심 회사도 활성 회사 뒤에 온다 (활성 우선 정렬)', async () => {
+    await db.update(corp).set({ corpName: '가가' }).where(corpEq(3)); // 이전 회사가 이름순으로 가장 앞
+    await seedWorkspace();
+    const withFormer = await getFeed(q('former=1'));
+    expect(withFormer.companies.map((c) => [c.corpCode, c.isFormer])).toEqual([
+      [code(1), false],
+      [code(2), false],
+      [code(3), true],
+    ]);
+  });
+
+  it('활성 관심 회사가 11곳이어도 모두 회사 목록에 포함된다', async () => {
+    await db.insert(corp).values(
+      Array.from({ length: 6 }, (_, i) => ({
+        corpCode: code(i + 6),
+        corpName: `회사${i + 6}`,
+        stockCode: String(100_000 + i + 6),
+      })),
+    );
+    for (let n = 1; n <= 11; n++) await seedMember(db, { n });
+    const feed = await getFeed(q());
+    expect(feed.companies).toHaveLength(11);
+    expect(feed.companies.every((c) => !c.isFormer)).toBe(true);
   });
 
   it('구성원이 없고 공시도 없으면 빈 결과', async () => {

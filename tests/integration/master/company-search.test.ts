@@ -34,7 +34,7 @@ const names = async (q: string, limit?: number) =>
   (await searchCompanies(db, q, limit)).map((h) => h.corpName);
 
 describe('이름 부분 일치와 결과 필드', () => {
-  it('부분 문자열로 찾고 corpName/stockCode/corpCls/corpCode/isListed/membership 을 돌려준다', async () => {
+  it('부분 문자열로 찾고 corpName/stockCode/corpCls/corpCode/isListed/isWatched 를 돌려준다', async () => {
     await seed([
       { n: 398701, name: '엘앤에프', stock: '066970', cls: 'K' },
       { n: 1, name: '비상장 엘앤에프 협력사' },
@@ -48,7 +48,7 @@ describe('이름 부분 일치와 결과 필드', () => {
         stockCode: '066970',
         corpCls: 'K',
         isListed: true,
-        membership: null,
+        isWatched: false,
       },
       {
         corpCode: '00000001',
@@ -56,7 +56,7 @@ describe('이름 부분 일치와 결과 필드', () => {
         stockCode: null,
         corpCls: null,
         isListed: false,
-        membership: null,
+        isWatched: false,
       },
     ]);
   });
@@ -83,40 +83,40 @@ describe('이름 부분 일치와 결과 필드', () => {
     expect(await names('삼성')).toEqual(['삼성전자']);
   });
 
-  it('구성원이면 membership 에 our/peer 를 표시하고, 종료된 구성원은 null', async () => {
+  it('WL13: 활성 구성원이면 isWatched=true, 종료된 구성원·비구성원은 false (membership 필드 없음)', async () => {
     await seed([
-      { n: 1, name: '테스트 우리', stock: '000001' },
-      { n: 2, name: '테스트 경쟁', stock: '000002' },
+      { n: 1, name: '테스트 가', stock: '000001' },
+      { n: 2, name: '테스트 나', stock: '000002' },
       { n: 3, name: '테스트 이전', stock: '000003' },
       { n: 4, name: '테스트 없음', stock: '000004' },
     ]);
     const base = { effectiveFrom: NOW, createdBy: 'test', backfillStatus: 'pending' as const };
     await db.insert(workspaceMember).values([
-      { ...base, corpCode: '00000001', role: 'our' },
-      { ...base, corpCode: '00000002', role: 'peer' },
-      { ...base, corpCode: '00000003', role: 'peer', effectiveTo: new Date(NOW.getTime() + 1000) },
+      { ...base, corpCode: '00000001', largeHoldingAlert: true },
+      { ...base, corpCode: '00000002' },
+      { ...base, corpCode: '00000003', effectiveTo: new Date(NOW.getTime() + 1000) },
     ]);
-    const m = Object.fromEntries(
-      (await searchCompanies(db, '테스트')).map((h) => [h.corpCode, h.membership]),
-    );
+    const hits = await searchCompanies(db, '테스트');
+    const m = Object.fromEntries(hits.map((h) => [h.corpCode, h.isWatched]));
     expect(m).toEqual({
-      '00000001': 'our',
-      '00000002': 'peer',
-      '00000003': null,
-      '00000004': null,
+      '00000001': true,
+      '00000002': true, // 대량보유 알림 설정과 무관하게 관심 회사
+      '00000003': false,
+      '00000004': false,
     });
+    for (const h of hits) expect(h).not.toHaveProperty('membership');
   });
 
   it('같은 회사에 과거 종료 이력과 현재 구성원이 있어도 결과가 중복되지 않는다', async () => {
     await seed([{ n: 1, name: '이력회사', stock: '000001' }]);
     const base = { corpCode: '00000001', createdBy: 'test', backfillStatus: 'pending' as const };
     await db.insert(workspaceMember).values([
-      { ...base, role: 'peer', effectiveFrom: NOW, effectiveTo: new Date(NOW.getTime() + 1000) },
-      { ...base, role: 'our', effectiveFrom: new Date(NOW.getTime() + 2000) },
+      { ...base, effectiveFrom: NOW, effectiveTo: new Date(NOW.getTime() + 1000) },
+      { ...base, effectiveFrom: new Date(NOW.getTime() + 2000) },
     ]);
     const hits = await searchCompanies(db, '이력');
     expect(hits).toHaveLength(1);
-    expect(hits[0]!.membership).toBe('our');
+    expect(hits[0]!.isWatched).toBe(true);
   });
 });
 

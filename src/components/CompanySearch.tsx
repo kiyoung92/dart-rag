@@ -8,7 +8,6 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import {
   COMPANY_SEARCH_MAX_LIMIT,
   COMPANY_SEARCH_QUERY_MAX,
-  ROLE_LABELS,
   type CompanySearchItem,
   type CompanySearchResponse,
 } from '@/server/contracts';
@@ -251,9 +250,7 @@ export function CompanySearch({
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-medium text-slate-900">{item.corpName}</span>
                 <MarketBadge corpCls={item.corpCls} />
-                {item.membership ? (
-                  <Badge tone="brand">현재 {ROLE_LABELS[item.membership]}</Badge>
-                ) : null}
+                {item.isWatched ? <Badge tone="brand">관심 회사</Badge> : null}
               </div>
               <CompanyCodes stockCode={item.stockCode} corpCode={item.corpCode} />
             </li>

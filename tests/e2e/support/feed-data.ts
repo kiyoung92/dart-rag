@@ -8,14 +8,14 @@ import { companyPollState, filing } from '../../../src/db/schema/filings';
 import { workspaceMember } from '../../../src/db/schema/workspace';
 import { DEMO_CORP_CODES, corpCodeOf } from '../../support/corp-zip';
 
-export const OUR = DEMO_CORP_CODES.our; // 엘앤에프
-export const PEER_BM = DEMO_CORP_CODES.peers[0]; // 에코프로비엠
-export const PEER_PX = DEMO_CORP_CODES.peers[1]; // 포스코퓨처엠
-export const FORMER = DEMO_CORP_CODES.peers[2]; // 코스모신소재 (종료된 경쟁사)
-export const OUTSIDER = DEMO_CORP_CODES.peers[3]; // 에코프로 (구성원 아님)
+export const LNF = DEMO_CORP_CODES[0]; // 엘앤에프 (관심 회사, 대량보유 알림 켜짐으로 시드)
+export const ECO_BM = DEMO_CORP_CODES[1]; // 에코프로비엠 (관심 회사)
+export const POSCO = DEMO_CORP_CODES[2]; // 포스코퓨처엠 (관심 회사)
+export const FORMER = DEMO_CORP_CODES[3]; // 코스모신소재 (종료된 관심 회사 = 이전 관심 회사)
+export const OUTSIDER = DEMO_CORP_CODES[4]; // 에코프로 (구성원 아님)
 export const CAND = (n: number) => ({
   code: corpCodeOf(n),
-  name: `경쟁후보${n}`,
+  name: `후보회사${n}`,
   stock: String(200_000 + n - 1),
 });
 
@@ -33,13 +33,12 @@ export async function resetFeedData(db: Db): Promise<void> {
 export async function addMember(
   db: Db,
   corpCode: string,
-  role: 'our' | 'peer',
-  opts: { ended?: boolean; backfill?: 'done' | 'pending' } = {},
+  opts: { ended?: boolean; backfill?: 'done' | 'pending'; largeHoldingAlert?: boolean } = {},
 ) {
   const now = Date.now();
   await db.insert(workspaceMember).values({
     corpCode,
-    role,
+    largeHoldingAlert: opts.largeHoldingAlert ?? false,
     effectiveFrom: new Date(now - 200 * DAY),
     effectiveTo: opts.ended ? new Date(now - 30 * DAY) : null,
     backfillStatus: opts.backfill ?? 'done',
@@ -88,7 +87,6 @@ export async function addFiling(db: Db, f: SeedFiling) {
     await db.insert(alert).values({
       rceptNo: f.rceptNo,
       corpCode: f.corpCode,
-      roleAtDetection: 'our',
       category: c.category,
       createdAt: new Date(),
     });

@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getJob } from '@/core/jobs/queue';
 import { processNextJob, queuesForLane } from '@/core/jobs/runner';
-import { addPeer } from '@/core/workspace/service';
+import { addCompany } from '@/core/workspace/service';
 import { companyPollState } from '@/db/schema/filings';
 import { getStatus } from '@/server/queries/status';
 import { createHandlers } from '@/worker/handlers';
@@ -35,7 +35,7 @@ describe('백필 핸들러의 예상 밖 실패 기록', () => {
   it('예외가 나면 company_poll_state 에 internal_error 와 연속 실패가 기록되고 getStatus 에 보인다', async () => {
     const h = createIngestHarness({ db });
     await installWebDeps({ db, clock: h.clock });
-    const peer = await addPeer(db, code(2), { now: h.clock.now(), actor: 'admin' });
+    const added = await addCompany(db, code(2), { now: h.clock.now(), actor: 'admin' });
     h.onList(paged([[listItem(2, { rcept_no: '20260301000001' })]]));
     const handlers = createHandlers({ db: dbFailingOnTransaction(), client: h.client });
     const deps = { db, clock: h.clock, logger: h.captured.logger, workerId: 'w', handlers };
@@ -51,7 +51,7 @@ describe('백필 핸들러의 예상 밖 실패 기록', () => {
       lastSuccessAt: null,
     });
     // 작업은 재시도 대기 (큐 백오프), 오류 메시지가 작업에도 남는다
-    const job = (await getJob(db, peer.backfillJobId!))!;
+    const job = (await getJob(db, added.backfillJobId!))!;
     expect(job).toMatchObject({ status: 'queued', attempts: 1 });
     expect(job.lastError).toContain('deadlock detected');
 
@@ -64,7 +64,7 @@ describe('백필 핸들러의 예상 밖 실패 기록', () => {
 
   it('연속으로 실패하면 연속 실패 수가 늘어난다', async () => {
     const h = createIngestHarness({ db });
-    const peer = await addPeer(db, code(2), { now: h.clock.now(), actor: 'admin' });
+    const added = await addCompany(db, code(2), { now: h.clock.now(), actor: 'admin' });
     h.onList(paged([[listItem(2, { rcept_no: '20260301000001' })]]));
     const handlers = createHandlers({ db: dbFailingOnTransaction(), client: h.client });
     const deps = { db, clock: h.clock, logger: h.captured.logger, workerId: 'w', handlers };
@@ -76,12 +76,12 @@ describe('백필 핸들러의 예상 밖 실패 기록', () => {
       .from(companyPollState)
       .where(eq(companyPollState.corpCode, code(2)));
     expect(state!.consecutiveFailures).toBe(2);
-    expect((await getJob(db, peer.backfillJobId!))!.attempts).toBe(2);
+    expect((await getJob(db, added.backfillJobId!))!.attempts).toBe(2);
   });
 
   it('정상 처리되면 오류 기록을 만들지 않는다', async () => {
     const h = createIngestHarness({ db });
-    await addPeer(db, code(2), { now: h.clock.now(), actor: 'admin' });
+    await addCompany(db, code(2), { now: h.clock.now(), actor: 'admin' });
     const handlers = createHandlers({ db, client: h.client });
     const deps = { db, clock: h.clock, logger: h.captured.logger, workerId: 'w', handlers };
     await processNextJob(deps, queuesForLane('dart', handlers));

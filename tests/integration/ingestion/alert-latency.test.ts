@@ -23,7 +23,7 @@ const { db, close } = createTestDb();
 beforeEach(async () => {
   await truncateAll(db);
   await seedCorps(db, 2);
-  await seedMember(db, { n: 1, role: 'our' });
+  await seedMember(db, { n: 1, largeHoldingAlert: true });
 });
 afterAll(async () => close());
 

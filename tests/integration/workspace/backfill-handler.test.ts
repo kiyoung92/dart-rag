@@ -7,7 +7,7 @@ import { getJob } from '@/core/jobs/queue';
 import { enqueueJob } from '@/core/jobs/queues';
 import { processNextJob, queuesForLane } from '@/core/jobs/runner';
 import { noopLogger } from '@/core/shared/logger';
-import { addPeer, removePeer, setOurCompany } from '@/core/workspace/service';
+import { addCompany, removeCompany } from '@/core/workspace/service';
 import { corp } from '@/db/schema/master';
 import { apiCallLedger } from '@/db/schema/ops';
 import { workspaceMember } from '@/db/schema/workspace';
@@ -84,12 +84,12 @@ describe('backfill.company 핸들러 등록', () => {
 describe('워크스페이스 변경이 등록한 백필 작업의 처리', () => {
   it('활성 구성원의 backfill 작업은 실행되어 succeeded, 구성원은 done', async () => {
     const { deps, dartQueues, listCalls } = stubDeps();
-    const our = await setOurCompany(db, code(1), ctx());
-    const peer = await addPeer(db, code(2), ctx());
+    const first = await addCompany(db, code(1), ctx());
+    const second = await addCompany(db, code(2), ctx());
     expect(await processNextJob(deps, dartQueues)).toBe('processed');
     expect(await processNextJob(deps, dartQueues)).toBe('processed');
     expect(await processNextJob(deps, dartQueues)).toBe('idle');
-    for (const res of [our, peer]) {
+    for (const res of [first, second]) {
       expect(await getJob(db, res.backfillJobId!)).toMatchObject({
         queue: 'backfill.company',
         status: 'succeeded',
@@ -104,11 +104,11 @@ describe('워크스페이스 변경이 등록한 백필 작업의 처리', () =>
 
   it('제거된 구성원의 backfill 작업은 no-op: OpenDART 호출 0회, 작업 succeeded, 구성원 상태 그대로', async () => {
     const { deps, dartQueues, listCalls } = stubDeps();
-    const peer = await addPeer(db, code(2), ctx());
+    const second = await addCompany(db, code(2), ctx());
     clock.advance(1000);
-    await removePeer(db, code(2), ctx());
+    await removeCompany(db, code(2), ctx());
     expect(await processNextJob(deps, dartQueues)).toBe('processed');
-    expect((await getJob(db, peer.backfillJobId!))?.status).toBe('succeeded');
+    expect((await getJob(db, second.backfillJobId!))?.status).toBe('succeeded');
     expect(listCalls).toHaveLength(0);
     expect((await db.select().from(workspaceMember))[0]!.backfillStatus).toBe('pending');
     expect(await db.select().from(apiCallLedger)).toHaveLength(0);
@@ -116,13 +116,13 @@ describe('워크스페이스 변경이 등록한 백필 작업의 처리', () =>
 
   it('이미 done 인 구성원의 중복 작업도 no-op (done 을 되돌리지 않는다)', async () => {
     const { deps, dartQueues, listCalls } = stubDeps();
-    const peer = await addPeer(db, code(2), ctx());
+    const second = await addCompany(db, code(2), ctx());
     await processNextJob(deps, dartQueues);
     expect(listCalls).toHaveLength(1);
     await enqueueJob(
       db,
       'backfill.company',
-      { corpCode: code(2), memberId: peer.memberId },
+      { corpCode: code(2), memberId: second.memberId },
       { now: clock.now() },
     );
     await processNextJob(deps, dartQueues);
@@ -132,17 +132,17 @@ describe('워크스페이스 변경이 등록한 백필 작업의 처리', () =>
 
   it('같은 레인의 master.sync 와 backfill 작업이 함께 정상 처리된다', async () => {
     const { deps, dartQueues } = stubDeps();
-    const peer = await addPeer(db, code(2), ctx());
+    const second = await addCompany(db, code(2), ctx());
     const sync = await enqueueJob(db, 'master.sync', { reason: 'manual' }, { now: clock.now() });
     expect(await processNextJob(deps, dartQueues)).toBe('processed');
     expect(await processNextJob(deps, dartQueues)).toBe('processed');
     expect((await getJob(db, sync.id!))?.status).toBe('succeeded');
-    expect((await getJob(db, peer.backfillJobId!))?.status).toBe('succeeded');
+    expect((await getJob(db, second.backfillJobId!))?.status).toBe('succeeded');
     expect(downloads).toHaveLength(1);
   });
 
   it('같은 구성원의 활성 backfill 작업은 dedupe 키로 중복 등록되지 않는다', async () => {
-    const res = await addPeer(db, code(2), ctx());
+    const res = await addCompany(db, code(2), ctx());
     const dup = await enqueueJob(
       db,
       'backfill.company',
@@ -155,10 +155,10 @@ describe('워크스페이스 변경이 등록한 백필 작업의 처리', () =>
   it('실제 클라이언트 하네스로 실행해도 환경 오류 없이 done 으로 끝난다 (fake fetch)', async () => {
     const h = createIngestHarness({ db });
     const handlers = createHandlers({ db, client: h.client });
-    const peer = await addPeer(db, code(3), { now: h.clock.now(), actor: 'admin' });
+    const second = await addCompany(db, code(3), { now: h.clock.now(), actor: 'admin' });
     const deps = { db, clock: h.clock, logger: noopLogger, workerId: 'w', handlers };
     await processNextJob(deps, queuesForLane('dart', handlers));
-    expect((await getJob(db, peer.backfillJobId!))?.status).toBe('succeeded');
+    expect((await getJob(db, second.backfillJobId!))?.status).toBe('succeeded');
     expect(h.listCalls()).toHaveLength(1);
   });
 });

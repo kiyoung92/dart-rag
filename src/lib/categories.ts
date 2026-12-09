@@ -1,6 +1,6 @@
 // 공시 카테고리 표 (브라우저·서버 공용, isomorphic).
 // - 키는 저장값(filing.category, alert.category)이므로 바꾸지 않는다. 라벨은 화면 표시용 한국어.
-// - isAlert: 알림 대상 카테고리 여부. 'large_holding'(5% 대량보유)은 우리 회사일 때만 알림한다.
+// - isAlert: 알림 대상 카테고리 여부. 'large_holding'(5% 대량보유)은 해당 관심 회사의 대량보유 알림이 켜져 있을 때만 알림한다.
 // - 실제 분류 규칙(보고서명 → 카테고리)은 src/core/classify/rules.ts 에 있다.
 // 서버 모듈(src/core, src/db 등)을 import 하지 않는다.
 
@@ -29,7 +29,7 @@ export const CATEGORY_KEYS: readonly CategoryKey[] = CATEGORY_DEFS.map((d) => d.
 
 /** 분류 규칙에 걸리지 않은 공시의 카테고리 */
 export const OTHER_CATEGORY: CategoryKey = 'other';
-/** 우리 회사일 때만 알림하는 카테고리 (AC11) */
+/** 관심 회사별 대량보유 알림이 켜져 있을 때만 알림하는 카테고리 (AC11) */
 export const LARGE_HOLDING_CATEGORY: CategoryKey = 'large_holding';
 
 const byKey = new Map<string, CategoryDef>(CATEGORY_DEFS.map((d) => [d.key, d]));

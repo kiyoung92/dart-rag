@@ -22,11 +22,11 @@ test.describe('회사 검색 콤보박스: 마우스 선택', () => {
   test('두 번째 옵션을 실제 마우스 좌표로 클릭하면 그 회사가 선택되고 목록이 닫힌다', async ({
     page,
   }) => {
-    await combo(page).fill('경쟁후보');
+    await combo(page).fill('후보회사');
     const options = page.getByRole('option');
     await expect(options.nth(1)).toBeVisible();
     const target = options.nth(1);
-    const name = /경쟁후보\d+/.exec((await target.textContent()) ?? '')![0];
+    const name = /후보회사\d+/.exec((await target.textContent()) ?? '')![0];
     const box = (await target.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -49,17 +49,40 @@ test.describe('회사 검색 콤보박스: 마우스 선택', () => {
     await expect(page.getByRole('group', { name: '선택한 회사' })).toContainText('엘앤에프');
   });
 
-  test('마우스로 선택한 뒤 우리 회사로 지정할 수 있다 (마우스만 사용)', async ({ page }) => {
+  test('마우스로 선택한 뒤 관심 회사로 추가할 수 있다 (마우스만 사용)', async ({ page }) => {
     await combo(page).fill('066970');
     await page.getByRole('option').filter({ hasText: '엘앤에프' }).first().click();
-    await page.getByRole('button', { name: '우리 회사로 지정' }).click();
-    await expectResultDialog(page, '완료', '우리 회사를 지정했습니다: 엘앤에프', {
-      title: '우리 회사 지정',
+    await page.getByRole('button', { name: '관심 회사로 추가' }).click();
+    await expectResultDialog(page, '완료', '관심 회사로 추가했습니다: 엘앤에프', {
+      title: '관심 회사 추가',
     });
   });
 
+  test('WL13: 이미 관심 회사인 회사는 목록 옵션과 선택 패널에 "관심 회사" 배지가 보이고, 아닌 회사에는 없다', async ({
+    page,
+  }) => {
+    await combo(page).fill('066970');
+    await page.getByRole('option').filter({ hasText: '엘앤에프' }).first().click();
+    await page.getByRole('button', { name: '관심 회사로 추가' }).click();
+    await expectResultDialog(page, '완료', '관심 회사로 추가했습니다: 엘앤에프');
+
+    await combo(page).fill('엘앤에프');
+    const watched = page.getByRole('option').filter({ hasText: '066970' }).first();
+    await expect(watched).toBeVisible();
+    await expect(watched.getByText('관심 회사', { exact: true })).toBeVisible();
+    const other = page.getByRole('option').filter({ hasText: '엘앤에프플러스' }).first();
+    await expect(other).toBeVisible();
+    await expect(other.getByText('관심 회사', { exact: true })).toHaveCount(0);
+
+    await watched.click();
+    const panel = page.getByRole('group', { name: '선택한 회사' });
+    await expect(panel.getByText('관심 회사', { exact: true })).toBeVisible();
+    // 예전 상태 용어가 선택 패널에 남지 않는다
+    await expect(panel).not.toContainText(/현재 (우리 회사|경쟁사)/);
+  });
+
   test('검색창 바깥을 클릭하면 목록이 닫히고 선택은 일어나지 않는다', async ({ page }) => {
-    await combo(page).fill('경쟁후보');
+    await combo(page).fill('후보회사');
     await expect(page.getByRole('option').first()).toBeVisible();
     await page.getByRole('heading', { name: '설정', level: 1 }).click();
     await expect(page.getByRole('listbox')).toHaveCount(0);

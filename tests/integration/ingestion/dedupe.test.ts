@@ -1,10 +1,11 @@
 // AC7: 같은 list.json 응답을 N 번 재생해도 rcept_no 당 공시 1행, 알림 최대 1건 (DB 유니크 제약).
-// AC10(기타 알림 없음), AC11(5% 대량보유: 우리 회사만 알림), ADR-019(빈 stock_code → NULL), corp_cls 갱신.
-import { eq } from 'drizzle-orm';
+// AC10(기타 알림 없음), AC11(5% 대량보유: 관심 회사별 대량보유 알림 설정이 켜진 회사만 알림, WL9), ADR-019(빈 stock_code → NULL), corp_cls 갱신.
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { persistFiling, toFilingRecord } from '@/core/ingestion/persist';
 import type { DartListItem } from '@/core/opendart/types';
 import { runPoll } from '@/core/ingestion/poll';
+import { removeCompany, setLargeHoldingAlert } from '@/core/workspace/service';
 import { alert } from '@/db/schema/alerts';
 import { filing, pollRun } from '@/db/schema/filings';
 import { corp } from '@/db/schema/master';
@@ -24,8 +25,8 @@ const POLL = { lookbackDays: 7, pageCount: 100 };
 beforeEach(async () => {
   await truncateAll(db);
   await seedCorps(db, 3);
-  await seedMember(db, { n: 1, role: 'our' });
-  await seedMember(db, { n: 2, role: 'peer' });
+  await seedMember(db, { n: 1, largeHoldingAlert: true });
+  await seedMember(db, { n: 2 });
 });
 afterAll(async () => close());
 
@@ -66,7 +67,6 @@ describe('AC7: 재생해도 중복 없음', () => {
       db.insert(alert).values({
         rceptNo: '20260302000001',
         corpCode: code(1),
-        roleAtDetection: 'our',
         category: 'merger',
         createdAt: new Date(),
       }),
@@ -130,8 +130,8 @@ describe('AC10: 기타/비알림 카테고리는 알림이 없다', () => {
   });
 });
 
-describe('AC11: 5% 대량보유', () => {
-  it('우리 회사 대량보유: 알림 생성, flr_nm(제출인) 저장', async () => {
+describe('AC11: 5% 대량보유 (관심 회사별 설정)', () => {
+  it('대량보유 알림이 켜진 관심 회사: 알림 생성, flr_nm(제출인) 저장', async () => {
     const h = createIngestHarness({ db });
     h.onList(
       paged([
@@ -143,16 +143,16 @@ describe('AC11: 5% 대량보유', () => {
     expect(a).toMatchObject({
       rceptNo: '20260302000010',
       corpCode: code(1),
-      roleAtDetection: 'our',
       category: 'large_holding',
       readAt: null,
     });
+    expect(a).not.toHaveProperty('roleAtDetection');
     const [f] = await db.select().from(filing).where(eq(filing.rceptNo, '20260302000010'));
     expect(f!.flrNm).toBe('국민연금공단');
     expect(f!.category).toBe('large_holding');
   });
 
-  it('경쟁사 대량보유: 공시만 저장, 알림 없음. 같은 경쟁사의 합병결정은 알림', async () => {
+  it('대량보유 알림이 꺼진 관심 회사: 공시만 저장, 알림 없음. 같은 회사의 합병결정은 알림', async () => {
     const h = createIngestHarness({ db });
     h.onList(
       paged([
@@ -164,15 +164,13 @@ describe('AC11: 5% 대량보유', () => {
     );
     await poll(h);
     const alerts = await db.select().from(alert);
-    expect(alerts.map((a) => [a.rceptNo, a.roleAtDetection, a.category])).toEqual([
-      ['20260302000021', 'peer', 'merger'],
-    ]);
+    expect(alerts.map((a) => [a.rceptNo, a.category])).toEqual([['20260302000021', 'merger']]);
     expect(
       (await db.select().from(filing).where(eq(filing.rceptNo, '20260302000020'))).length,
     ).toBe(1);
   });
 
-  it('정정된 우리 회사 대량보유도 알림 (정정 접두는 카테고리를 바꾸지 않음)', async () => {
+  it('정정된 대량보유도 설정이 켜져 있으면 알림 (정정 접두는 카테고리를 바꾸지 않음)', async () => {
     const h = createIngestHarness({ db });
     h.onList(
       paged([[listItem(1, { report_nm: `[기재정정]${LARGE}`, rcept_no: '20260302000030' })]]),
@@ -180,10 +178,108 @@ describe('AC11: 5% 대량보유', () => {
     await poll(h);
     expect((await db.select().from(alert)).map((a) => a.category)).toEqual(['large_holding']);
   });
+
+  it('WL9: 알림이 아닌 카테고리(대량보유 제외)는 설정과 무관하게 모든 관심 회사가 알림', async () => {
+    const h = createIngestHarness({ db });
+    h.onList((q) =>
+      paged([
+        [
+          listItem(Number(q.corpCode), {
+            rcept_no: `2026030200010${Number(q.corpCode)}`,
+            report_nm: MERGER,
+          }),
+        ],
+      ])(q),
+    );
+    await poll(h);
+    const alerts = await db.select().from(alert);
+    expect(alerts.map((a) => a.corpCode).sort()).toEqual([code(1), code(2)]); // 켜짐 1곳 + 꺼짐 1곳
+  });
+
+  it('WL9: 토글 변경은 이후 처리되는 공시에만 적용되고 이미 만든 알림은 건드리지 않는다', async () => {
+    const h = createIngestHarness({ db });
+    const ctx = () => ({ now: h.clock.now(), actor: 'admin' });
+    const filings: Record<string, string> = {};
+    h.onList((q) =>
+      paged([
+        Object.entries(filings).map(([no, nm]) => listItem(2, { rcept_no: no, report_nm: nm })),
+      ])(q),
+    );
+
+    // 1) 회사 2 는 꺼짐: 대량보유 공시는 저장만
+    filings['20260302000101'] = LARGE;
+    await poll(h);
+    expect(await db.select().from(alert)).toHaveLength(0);
+    expect(await db.select().from(filing)).toHaveLength(1);
+
+    // 2) 켬: 이미 저장된 공시는 재평가되지 않고, 새 공시만 알림
+    h.clock.advance(60_000);
+    await setLargeHoldingAlert(db, code(2), true, ctx());
+    filings['20260302000102'] = LARGE;
+    await poll(h);
+    let alerts = await db.select().from(alert).orderBy(alert.rceptNo);
+    expect(alerts.map((a) => a.rceptNo)).toEqual(['20260302000102']);
+    const alertBefore = alerts[0]!;
+
+    // 3) 끔: 이미 만들어진 알림은 그대로, 이후 공시는 알림 없음
+    h.clock.advance(60_000);
+    await setLargeHoldingAlert(db, code(2), false, ctx());
+    filings['20260302000103'] = LARGE;
+    await poll(h);
+    alerts = await db.select().from(alert).orderBy(alert.rceptNo);
+    expect(alerts).toEqual([alertBefore]);
+    expect(await db.select().from(filing)).toHaveLength(3);
+  });
+
+  it('WL9: 켜진 회사를 제외하면(이전 관심 회사) 이후 대량보유 공시는 알림이 없다', async () => {
+    const h = createIngestHarness({ db });
+    await removeCompanyForTest(h);
+    h.onList(paged([[listItem(1, { report_nm: LARGE, rcept_no: '20260302000201' })]]));
+    await poll(h);
+    expect(await db.select().from(alert)).toHaveLength(0);
+  });
+
+  it('WL9: 같은 대량보유 공시도 회사 설정에 따라 결과가 갈린다 (켜짐 1곳 / 꺼짐 1곳 동시 처리)', async () => {
+    const h = createIngestHarness({ db });
+    h.onList((q) =>
+      paged([
+        [
+          listItem(Number(q.corpCode), {
+            rcept_no: `2026030200030${Number(q.corpCode)}`,
+            report_nm: LARGE,
+          }),
+        ],
+      ])(q),
+    );
+    const res = await poll(h);
+    expect(res).toMatchObject({ itemsNew: 2, alerts: 1 });
+    expect((await db.select().from(alert)).map((a) => a.corpCode)).toEqual([code(1)]);
+  });
+
+  it('WL9: alert 테이블에는 역할 컬럼이 없다', async () => {
+    const res = await db.execute(
+      sql`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'alert'`,
+    );
+    const cols = (res.rows as Array<{ column_name: string }>).map((r) => r.column_name);
+    expect(cols).not.toContain('role_at_detection');
+    expect(cols.sort()).toEqual([
+      'category',
+      'corp_code',
+      'created_at',
+      'id',
+      'rcept_no',
+      'read_at',
+    ]);
+  });
 });
 
+async function removeCompanyForTest(h: ReturnType<typeof createIngestHarness>) {
+  h.clock.advance(60_000);
+  await removeCompany(db, code(1), { now: h.clock.now(), actor: 'admin' });
+}
+
 describe('저장 필드와 알림 행', () => {
-  it('분류 결과·원본·수집 정보가 저장되고 알림은 감지 시각과 역할을 기록한다', async () => {
+  it('분류 결과·원본·수집 정보가 저장되고 알림은 감지 시각을 기록한다 (역할 없음)', async () => {
     const h = createIngestHarness({ db });
     const padded = '[기재정정]주요사항보고서(유상증자결정)              (정정 안내)';
     h.onList(paged([[listItem(1, { report_nm: padded, rcept_no: '20260302000040' })]]));
@@ -206,7 +302,7 @@ describe('저장 필드와 알림 행', () => {
     expect(f!.classifierVersion).toBeGreaterThanOrEqual(1);
     expect(f!.raw).toMatchObject({ report_nm: padded, rcept_no: '20260302000040' });
     const [a] = await db.select().from(alert);
-    expect(a).toMatchObject({ roleAtDetection: 'our', createdAt: h.clock.now() });
+    expect(a).toMatchObject({ createdAt: h.clock.now() });
   });
 
   it('빈 stock_code(공백 한 칸)는 filing.stock_code 에 NULL 로 저장된다', async () => {

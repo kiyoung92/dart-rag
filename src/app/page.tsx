@@ -10,7 +10,7 @@ export default function AlertsInboxPage() {
     <>
       <PageHeader
         title="알림함"
-        description="자사·경쟁사의 주요 공시가 감지되면 이곳에 알림으로 표시됩니다."
+        description="관심 회사의 주요 공시가 감지되면 이곳에 알림으로 표시됩니다."
       />
       <ComingSoon feature="알림함" milestone="M4" />
     </>

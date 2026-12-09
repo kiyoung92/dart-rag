@@ -1,5 +1,5 @@
 // 정기/수동 폴링 1회 (poll.run 작업 본체, purpose 'poll').
-// - 대상: 활성 구성원 중 백필이 끝난(backfill_status='done') 회사. 우리 회사 먼저, 순차 처리.
+// - 대상: 활성 구성원 중 백필이 끝난(backfill_status='done') 회사. 등록 순서대로 순차 처리.
 //   (백필 전 회사를 폴링하면 과거 공시가 알림으로 나갈 수 있으므로 제외 — 계획 §5)
 // - 기간: 오늘(KST) − POLL_LOOKBACK_DAYS ~ 오늘, page_count = LIST_PAGE_COUNT, 전체 페이지 (AC6)
 // - 회사별 실패(재시도 후에도 네트워크/5xx/900, 요청 오류)는 그 회사만 실패로 기록하고 다음 회사를 계속한다 (AC17)
@@ -35,21 +35,13 @@ export interface RunPollResult {
   stopReason: StopReason | null;
 }
 
-/** 폴링 대상 회사 (활성 + 백필 완료), 우리 회사 먼저 */
-export async function listPollTargets(
-  db: Db,
-): Promise<Array<{ corpCode: string; role: 'our' | 'peer' }>> {
-  const rows = await db
-    .select({ corpCode: workspaceMember.corpCode, role: workspaceMember.role })
+/** 폴링 대상 회사 (활성 + 백필 완료), 등록 시각·memberId 순 */
+export async function listPollTargets(db: Db): Promise<Array<{ corpCode: string }>> {
+  return db
+    .select({ corpCode: workspaceMember.corpCode })
     .from(workspaceMember)
     .where(and(isNull(workspaceMember.effectiveTo), eq(workspaceMember.backfillStatus, 'done')))
-    .orderBy(
-      asc(workspaceMember.role),
-      asc(workspaceMember.effectiveFrom),
-      asc(workspaceMember.id),
-    );
-  // role 정렬: 'our' < 'peer' (사전순)
-  return rows;
+    .orderBy(asc(workspaceMember.effectiveFrom), asc(workspaceMember.id));
 }
 
 /** halt 사유 → poll_run.status */

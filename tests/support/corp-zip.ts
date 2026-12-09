@@ -47,25 +47,18 @@ export function buildCorpCodeZip(
 export const corpCodeOf = (n: number) => String(n).padStart(8, '0');
 
 /** 데모 시드 6개(스파이크 S1 에서 확인한 실제 corp_code) + 함정 데이터가 섞인 소형 마스터 */
-export const DEMO_CORP_CODES = {
-  our: { name: '엘앤에프', code: '00398701', stock: '066970' },
-  peers: [
-    { name: '에코프로비엠', code: '01160363', stock: '247540' },
-    { name: '포스코퓨처엠', code: '00155276', stock: '003670' },
-    { name: '코스모신소재', code: '00129989', stock: '005070' },
-    { name: '에코프로', code: '00536541', stock: '086520' },
-    { name: 'LG화학', code: '00356361', stock: '051910' },
-  ],
-} as const;
+export const DEMO_CORP_CODES = [
+  { name: '엘앤에프', code: '00398701', stock: '066970' },
+  { name: '에코프로비엠', code: '01160363', stock: '247540' },
+  { name: '포스코퓨처엠', code: '00155276', stock: '003670' },
+  { name: '코스모신소재', code: '00129989', stock: '005070' },
+  { name: '에코프로', code: '00536541', stock: '086520' },
+  { name: 'LG화학', code: '00356361', stock: '051910' },
+] as const;
 
 export function demoMasterRows(): CorpFixtureRow[] {
   const rows: CorpFixtureRow[] = [
-    {
-      corpCode: DEMO_CORP_CODES.our.code,
-      corpName: DEMO_CORP_CODES.our.name,
-      stockCode: DEMO_CORP_CODES.our.stock,
-    },
-    ...DEMO_CORP_CODES.peers.map((p) => ({
+    ...DEMO_CORP_CODES.map((p) => ({
       corpCode: p.code,
       corpName: p.name,
       stockCode: p.stock,

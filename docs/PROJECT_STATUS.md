@@ -1,9 +1,10 @@
 # 프로젝트 현황
 
-최종 수정: 2026-12-02
+최종 수정: 2026-12-03
 
 ## 현재 목표
 
+- **2026-12-03: 관심 회사 단일 목록 전환 구현·검증 완료(커밋 예정, [ADR-033](DECISIONS.md)).** "우리 회사/경쟁사" 모델 제거, 마이그레이션 `0004_watchlist`. 업그레이드는 반드시 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작 순서.
 - **M0, M1, M2 완료. M3(LLM 설정 UI) 구현·검증 완료(`8cd77c5`).** 다음은 M4(알림 자격/알림함, Slack). 스파이크 결과: [스파이크 결과](research/2026-12-02-opendart-spikes.md).
 - 활성 기능 기록: [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 - 마일스톤 번호는 2026-12-02에 재배정되었다([ADR-026](DECISIONS.md)).
@@ -25,7 +26,7 @@
 | Phase   | 내용                                                                                                      | 상태 |
 | ------- | --------------------------------------------------------------------------------------------------------- | ---- |
 | Phase 2 | 사업보고서 Q&A (인용 포함, pgvector 활성화)                                                               | 계획 |
-| Phase 3 | 경쟁사 재무 비교: 전체 상장사 주요계정 `fnlttMultiAcnt` 일괄 적재 + 전체 재무제표 필요 시 조회, 2사 클릭 비교 UI ([ADR-028](DECISIONS.md)) | 계획 |
+| Phase 3 | 회사 간 재무 비교: 전체 상장사 주요계정 `fnlttMultiAcnt` 일괄 적재 + 전체 재무제표 필요 시 조회, 2사 클릭 비교 UI ([ADR-028](DECISIONS.md)) | 계획 |
 | Phase 4 | 지분/주주 변동 추적                                                                                       | 계획 |
 
 ## 최근 완료
@@ -38,13 +39,24 @@
 
 - 2026-12-02: M3 구현 및 검증 완료(`8cd77c5`). LLM 설정 UI(제공자 선택, Ollama 텍스트 모델 목록 갱신, Claude/OpenAI API 키 암호화 저장, 워커 연결 테스트), 마이그레이션 `0003_llm_settings`, 신규 env `APP_ENCRYPTION_KEY`. ADR-027 구현 완료 처리, ADR-032 추가. 상세는 [M3 기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md).
 
+- 2026-12-03: 공개 저장소 준비. 예시 테스트 값 정리, README "Bring your own keys", 커밋 이력 재작성(noreply 작성자 이메일, `Claude-Session` 트레일러 제거, 모든 커밋의 가짜 키 교체). 이에 따라 문서의 커밋 해시를 갱신했다.
+- 2026-12-03: 관심 회사 전환 구현 및 검증 완료(커밋 예정). 단일 동등 목록(활성 최대 11곳, 추가 시에만 검사), 회사별 대량보유 알림 설정(`workspace_member.large_holding_alert`, 기본 꺼짐, 마이그레이션이 `our`→켜짐 / `peer`→꺼짐), 새 라우트 `POST /api/admin/workspace/companies`, `DELETE`/`PATCH /companies/{corpCode}`, 이전 라우트 삭제, 검색 `isWatched`, 피드 `isFormer`와 역할 필터 삭제, 데모 시드 6개 동등. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "관심 회사 전환" 절.
+
 ## 다음 할 일
 
-1. M4 계획 수립: 알림 자격/알림함, Slack, 공시 상세, 읽음 처리.
+0. 관심 회사 전환 커밋 후 이 문서와 기능 기록의 "커밋 예정"을 해시로 교체.
+1. M4 계획 수립: 알림 자격/알림함, Slack, 공시 상세, 읽음 처리. 알림 역할 라벨은 더 이상 없다(ADR-033, AC9 수정).
 2. S5(G16) 실행: 로컬 Ollama에 `qwen3:8b`, `llama3.1:8b`, `exaone3.5:7.8b`, `qwen2.5:7b`(+ 임베딩 `bge-m3`)가 있어 이제 실행 가능. 사용자 수동 확인: G3, 상업적 사용 FAQ(G10 잔여).
 3. M5 구현 시 요약 파이프라인은 ADR-020 규약을 따르고, LLM 설정은 M3의 `resolveProviderConfig`(DB > env 우선순위)를 재사용한다.
 
 ## 이월 항목
+
+### 관심 회사 전환에서 이월 (수용)
+
+- 관리자 변경 라우트(추가/제외/설정)에 요청 제한이 없고, 추가/제외를 반복하면 백필이 반복 enqueue될 수 있다(dedupe 키는 `memberId`별이라 재추가마다 새 작업).
+- 대량보유 알림 설정 변경의 감사 이력이 없다(로그 `workspace.large_holding_alert_set`만).
+- 수동 롤백 SQL(DATA_MODEL)은 테스트되지 않았다. 1차 롤백은 `pg_dump` 복원.
+- `alert.role_at_detection` 원본 값은 삭제되어 복구할 수 없다.
 
 ### M3에서 이월 (수용된 LOW 항목)
 
@@ -87,8 +99,8 @@
 - G10(이용약관) 확인 결과: 공개 표시/재배포/상업적 이용/저장을 금지하는 조항과 출처 표기 의무는 없다. 다만 FAQ "공시정보를 상업적으로 사용해도 되나요?" 본문을 읽을 수 없었으므로 **상업적 사용 전 사용자가 직접 확인**해야 한다. UI는 "출처: 금융감독원 DART"를 표시한다. 상세는 [스파이크 결과](research/2026-12-02-opendart-spikes.md).
 - G3(쿼터 초기화 시각, 기본 00:00 KST 설정 가능), G6(색인 지연 분포) 미검증. 일일 한도는 020 메시지 문구상 "일반적으로 20,000건"이며 앱 소프트 상한은 10,000건.
 - 시장 배치에서 해소 불가능한 상장사는 `corp_cls`가 NULL로 남을 수 있다("시장 미확인" 표시). 배치는 커서 소진 시 성공으로 종료한다(ADR-025).
-- 피드 `role=peer&former=1`은 종료된 경쟁사를 포함한다(ADR-030, 수용).
-- 브라우저 QA 한계: Chrome 창 500px 미만 불가(375px은 에뮬레이션), CSP로 axe 주입 불가(수동 감사 수행, axe E2E는 M6).
+- 피드 `former=1`은 종료된 관심 회사를 포함한다(ADR-030 의미 유지, 역할 필터는 ADR-033으로 삭제).
+- 브라우저 QA 한계: Chrome 창 500px 미만 불가(375px은 에뮬레이션, 관심 회사 전환 QA에서도 동일하며 E2E가 375를 검증), CSP로 axe 주입 불가(수동 감사 수행, axe E2E는 M6).
 - `TRUSTED_PROXY_HOPS=0`(기본)에서는 전역 15분 100회 실패 상한 소진으로 관리자 잠금이 가능하다. 해제: `pnpm auth:clear-throttle`. 공개 노출 전 IP 허용 목록 또는 MFA 필요(ADR-023).
 - 사용자 상시 규칙: 보안 리뷰(security-reviewer)는 매 사이클 실행한다.
 - 과거 prettier가 `docs/`를 재포맷한 적이 있어 `docs/`를 `.prettierignore`에 추가했다.
@@ -97,6 +109,11 @@
 
 | 날짜       | 명령                                                 | 결과                                                                                 |
 | ---------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 2026-12-03 | 관심 회사 전환: 단위 747, 통합 1053, E2E 252 | 통과 |
+| 2026-12-03 | 관심 회사 전환: `typecheck`, `lint`, `format:check`, `build`, `build:worker` | 통과 |
+| 2026-12-03 | 관심 회사 전환: `pnpm db:generate` | 변경 없음 |
+| 2026-12-03 | 관심 회사 전환: 브라우저 QA | `PASS`(D1 포커스 수정, 토글 눌림 스타일 재QA 포함. 375px 실제 너비 불가, E2E가 검증) |
+| 2026-12-03 | 관심 회사 전환: 리뷰 | code `No blocking findings` 2회, security `No security blockers` 2회, db `No DB blockers`(LOW 문서 지적은 이번 문서 갱신에서 반영) |
 | 2026-12-02 | M3: 단위 744, 통합 1011, E2E 222 | 통과 (M3 최종 수정 라운드 기준, 메인 세션 보고) |
 | 2026-12-02 | M3: 브라우저 QA | `PASS` 3회전(실제 워커 + 로컬 Ollama 연결 테스트, SIGTERM 중단 포함) |
 | 2026-12-02 | M3: 리뷰 | code `No blocking findings` 3회, security `No security blockers` 4회(마지막은 `src/worker` 동적 import 차단 확인), db `No DB blockers` 3회 |

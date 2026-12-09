@@ -1,14 +1,14 @@
-// M2 E2E: 공시 피드 (AC25 필터/URL 보존/50건 페이지, AC5 이전 경쟁사, AC4 과거, AC12 정정·추정 원본, AC13 공시 없는 회사).
+// M2 E2E: 공시 피드 (AC25 필터/URL 보존/50건 페이지, AC5 이전 관심 회사, WL10 역할 필터 제거, AC4 과거, AC12 정정·추정 원본, AC13 공시 없는 회사).
 // 데이터는 테스트 DB 에 직접 시드한다 (실제 OpenDART 호출 없음). 데스크톱 1280 과 모바일 375 프로젝트에서 모두 실행된다.
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { createTestDb } from '../support/db';
 import {
   CAND,
+  ECO_BM,
   FORMER,
-  OUR,
+  LNF,
   OUTSIDER,
-  PEER_BM,
-  PEER_PX,
+  POSCO,
   addFiling,
   addMember,
   resetFeedData,
@@ -37,20 +37,20 @@ const ids = {
   f1: rno('2026-01-05', 1),
   x1: rno('2026-02-15', 1),
 };
-/** 기본 목록의 기대 순서 (rcept_dt DESC, rcept_no DESC; 이전 경쟁사·비구성원 제외) */
+/** 기본 목록의 기대 순서 (rcept_dt DESC, rcept_no DESC; 이전 관심 회사·비구성원 제외) */
 const DEFAULT_ORDER = [ids.p1, ids.o4, ids.o2, ids.o3, ids.o1, ids.b1, ids.c1, ids.b2];
 
 async function seedBase() {
   await resetFeedData(db);
-  await addMember(db, OUR.code, 'our');
-  await addMember(db, PEER_BM.code, 'peer');
-  await addMember(db, PEER_PX.code, 'peer');
-  await addMember(db, CAND(3).code, 'peer');
-  await addMember(db, CAND(1).code, 'peer');
-  await addMember(db, CAND(2).code, 'peer', { backfill: 'pending' });
-  await addMember(db, FORMER.code, 'peer', { ended: true });
-  await setCorpCls(db, OUR.code, 'Y');
-  await setCorpCls(db, PEER_BM.code, 'K');
+  await addMember(db, LNF.code, { largeHoldingAlert: true });
+  await addMember(db, ECO_BM.code);
+  await addMember(db, POSCO.code);
+  await addMember(db, CAND(3).code);
+  await addMember(db, CAND(1).code);
+  await addMember(db, CAND(2).code, { backfill: 'pending' });
+  await addMember(db, FORMER.code, { ended: true });
+  await setCorpCls(db, LNF.code, 'Y');
+  await setCorpCls(db, ECO_BM.code, 'K');
   await setCorpCls(db, FORMER.code, 'N');
   await setCorpCls(db, CAND(3).code, 'E');
   // 포스코퓨처엠은 시장 구분 미확인 (null)
@@ -68,31 +68,31 @@ async function seedBase() {
     rceptDt: dt,
   });
   await addFiling(db, {
-    ...mk(ids.o1, OUR, '주요사항보고서(유상증자결정)', '2026-02-10'),
+    ...mk(ids.o1, LNF, '주요사항보고서(유상증자결정)', '2026-02-10'),
     alerted: true,
   });
   await addFiling(db, {
     ...mk(
       ids.o2,
-      OUR,
+      LNF,
       '[기재정정]주요사항보고서(유상증자결정)              (정정 안내)',
       '2026-02-12',
     ),
     alerted: true,
     originalRceptNo: ids.o1,
   });
-  await addFiling(db, mk(ids.o3, OUR, '기업설명회(IR)개최', '2026-02-11'));
-  await addFiling(db, mk(ids.o4, OUR, '유상증자결정(종속회사의주요경영사항)', '2026-02-13'));
+  await addFiling(db, mk(ids.o3, LNF, '기업설명회(IR)개최', '2026-02-11'));
+  await addFiling(db, mk(ids.o4, LNF, '유상증자결정(종속회사의주요경영사항)', '2026-02-13'));
   await addFiling(db, {
-    ...mk(ids.b1, PEER_BM, '주식등의대량보유상황보고서(일반)', '2026-02-09'),
+    ...mk(ids.b1, ECO_BM, '주식등의대량보유상황보고서(일반)', '2026-02-09'),
     flrNm: '국민연금공단',
   });
   await addFiling(db, {
-    ...mk(ids.b2, PEER_BM, '주요사항보고서(감자결정)', '2025-12-20'),
+    ...mk(ids.b2, ECO_BM, '주요사항보고서(감자결정)', '2025-12-20'),
     isBackfill: true,
   });
   await addFiling(db, {
-    ...mk(ids.p1, PEER_PX, '주요사항보고서(회사합병결정)', '2026-02-14'),
+    ...mk(ids.p1, POSCO, '주요사항보고서(회사합병결정)', '2026-02-14'),
     alerted: true,
   });
   await addFiling(db, mk(ids.c1, CAND(3), '기업설명회(IR)개최', '2026-02-08'));
@@ -125,7 +125,7 @@ test.describe('기본 목록', () => {
     await expect(page.getByRole('list', { name: '공시 목록' })).toBeVisible();
     expect(await order(page)).toEqual(DEFAULT_ORDER);
     await expect(page.getByTestId('feed-summary')).toHaveText('총 8건 중 1–8번째');
-    // 이전 경쟁사(코스모신소재)와 비구성원(에코프로) 공시는 없다
+    // 이전 관심 회사(코스모신소재)와 비구성원(에코프로) 공시는 없다
     await expect(item(page, ids.f1)).toHaveCount(0);
     await expect(item(page, ids.x1)).toHaveCount(0);
     await expect(page.getByText('출처: 금융감독원 DART')).toBeVisible();
@@ -145,18 +145,37 @@ test.describe('기본 목록', () => {
     await expect(item(page, ids.b1)).toContainText('제출인 국민연금공단');
   });
 
-  test('역할 배지와 시장 배지가 텍스트로 표시된다', async ({ page }) => {
+  test('시장 배지가 텍스트로 표시되고 활성 관심 회사에는 역할/이전 배지가 없다 (WL10)', async ({
+    page,
+  }) => {
     await page.goto('/feed');
-    const cases: Array<[string, string, string]> = [
-      [ids.o2, '자사', '유가증권'],
-      [ids.b1, '경쟁사', '코스닥'],
-      [ids.p1, '경쟁사', '시장 미확인'],
-      [ids.c1, '경쟁사', '기타'],
+    const cases: Array<[string, string]> = [
+      [ids.o2, '유가증권'],
+      [ids.b1, '코스닥'],
+      [ids.p1, '시장 미확인'],
+      [ids.c1, '기타'],
     ];
-    for (const [no, role, market] of cases) {
-      await expect(item(page, no).getByText(role, { exact: true }), `${no} role`).toBeVisible();
+    for (const [no, market] of cases) {
       await expect(item(page, no).getByText(market, { exact: true }), `${no} market`).toBeVisible();
     }
+    for (const no of DEFAULT_ORDER) {
+      const it = item(page, no);
+      await expect(it.getByText('이전 관심 회사'), `${no} former`).toHaveCount(0);
+      await expect(it).not.toContainText(/자사|경쟁사|우리 회사/);
+    }
+  });
+
+  test('WL10: 피드 화면에 역할 선택 컨트롤과 예전 용어가 없다', async ({ page }) => {
+    await page.goto('/feed');
+    await expect(page.getByLabel('역할')).toHaveCount(0);
+    await expect(page.locator('#feed-filter-role')).toHaveCount(0);
+    await expect(page.locator('select[name="role"]')).toHaveCount(0);
+    await expect(page.getByRole('checkbox', { name: '이전 관심 회사 포함' })).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: '이전 경쟁사 포함' })).toHaveCount(0);
+    await openGroup(page, '회사');
+    await openGroup(page, '카테고리');
+    const text = await page.locator('body').innerText();
+    expect(text).not.toMatch(/우리 회사|경쟁사|자사/);
   });
 
   test('공시 구분 배지: 카테고리, 정정, 종속회사, 과거, 알림', async ({ page }) => {
@@ -165,7 +184,7 @@ test.describe('기본 목록', () => {
     await expect(badges(item(page, ids.o1))).toHaveText(['유상증자', '알림']);
     await expect(badges(item(page, ids.o4))).toHaveText(['유상증자', '종속회사']);
     await expect(badges(item(page, ids.b2))).toHaveText(['감자', '과거']);
-    await expect(badges(item(page, ids.b1))).toHaveText(['5% 대량보유']); // 경쟁사 대량보유: 알림 없음
+    await expect(badges(item(page, ids.b1))).toHaveText(['5% 대량보유']); // 대량보유 알림이 꺼진 회사: 알림 없음
     await expect(badges(item(page, ids.p1))).toHaveText(['합병', '알림']);
     await expect(badges(item(page, ids.o3))).toHaveText(['기업설명회(IR)']);
   });
@@ -199,8 +218,8 @@ test.describe('기본 목록', () => {
   test('보고서명의 HTML 은 해석되지 않고 글자 그대로 표시된다 (AC31 일부)', async ({ page }) => {
     await addFiling(db, {
       rceptNo: rno('2026-02-16', 1),
-      corpCode: OUR.code,
-      corpName: OUR.name,
+      corpCode: LNF.code,
+      corpName: LNF.name,
       reportNm: '<script>window.__xss=1</script><img src=x onerror="window.__xss=1">',
       rceptDt: '2026-02-16',
     });
@@ -224,12 +243,12 @@ test.describe('AC13: 공시가 없는 회사', () => {
     const rows = page.getByTestId('feed-empty-company');
     await expect(rows).toHaveCount(2);
     const ok = page.locator(`[data-testid="feed-empty-company"][data-corp-code="${CAND(1).code}"]`);
-    await expect(ok).toContainText('경쟁후보1');
+    await expect(ok).toContainText('후보회사1');
     await expect(ok).toContainText(/최근 90일간 공시 없음/);
     await expect(ok).toContainText('마지막 수집 성공');
     await expect(ok.locator('time')).toHaveText('2026-03-03 10:00');
     await expect(ok.locator('time')).toHaveAttribute('datetime', '2026-03-03T01:00:00.000Z');
-    await expect(ok).toContainText('경쟁사');
+    await expect(ok).not.toContainText('이전 관심 회사');
     const never = page.locator(
       `[data-testid="feed-empty-company"][data-corp-code="${CAND(2).code}"]`,
     );
@@ -238,8 +257,8 @@ test.describe('AC13: 공시가 없는 회사', () => {
     await expect(never).toContainText('백필 대기');
   });
 
-  test('필터 범위에 따라 안내 대상이 좁혀진다 (역할 자사/회사 선택)', async ({ page }) => {
-    await page.goto(`/feed?role=our`);
+  test('필터 범위에 따라 안내 대상이 좁혀진다 (회사 선택)', async ({ page }) => {
+    await page.goto(`/feed?company=${LNF.code}`);
     await expect(page.getByRole('heading', { name: '공시가 없는 회사' })).toHaveCount(0);
     await page.goto(`/feed?company=${CAND(2).code}`);
     await expect(page.getByTestId('feed-empty-company')).toHaveCount(1);
@@ -250,23 +269,20 @@ test.describe('AC13: 공시가 없는 회사', () => {
 test.describe('AC25: 필터와 URL 보존', () => {
   test.beforeEach(seedBase);
 
-  test('역할: 자사/경쟁사 선택 후 적용하면 URL 에 반영되고 새로고침해도 유지된다', async ({
+  test('WL10: 예전 role 파라미터가 붙은 링크는 role 없이 /feed 로 정규화되어 전체 목록을 보여 준다', async ({
     page,
   }) => {
-    await page.goto('/feed');
-    await page.getByLabel('역할').selectOption('peer');
-    await apply(page);
-    await expect(page).toHaveURL(/\/feed\?role=peer$/);
-    expect(await order(page)).toEqual([ids.p1, ids.b1, ids.c1, ids.b2]);
-    await page.reload();
-    await expect(page).toHaveURL(/\/feed\?role=peer$/);
-    await expect(page.getByLabel('역할')).toHaveValue('peer');
-    expect(await order(page)).toEqual([ids.p1, ids.b1, ids.c1, ids.b2]);
-
-    await page.getByLabel('역할').selectOption('our');
-    await apply(page);
-    await expect(page).toHaveURL(/\/feed\?role=our$/);
-    expect(await order(page)).toEqual([ids.o4, ids.o2, ids.o3, ids.o1]);
+    for (const url of ['/feed?role=peer', '/feed?role=our', '/feed?role=former']) {
+      await page.goto(url);
+      await expect(page, url).toHaveURL(/\/feed$/);
+      expect(await order(page), url).toEqual(DEFAULT_ORDER);
+      await expect(page.getByTestId('feed-summary')).toHaveText('총 8건 중 1–8번째');
+      await expect(page.getByRole('link', { name: '필터 초기화' })).toHaveCount(0);
+    }
+    // 다른 필터는 유지하고 role 만 제거한다
+    await page.goto('/feed?role=peer&alertOnly=1');
+    await expect(page).toHaveURL(/\/feed\?alertOnly=1$/);
+    expect(await order(page)).toEqual([ids.p1, ids.o2, ids.o1]);
   });
 
   test('회사 복수 선택', async ({ page }) => {
@@ -275,9 +291,7 @@ test.describe('AC25: 필터와 URL 보존', () => {
     await page.getByRole('checkbox', { name: /^엘앤에프/ }).check();
     await page.getByRole('checkbox', { name: /^포스코퓨처엠/ }).check();
     await apply(page);
-    await expect(page).toHaveURL(
-      new RegExp(`/feed\\?company=${PEER_PX.code}&company=${OUR.code}$`),
-    );
+    await expect(page).toHaveURL(new RegExp(`/feed\\?company=${POSCO.code}&company=${LNF.code}$`));
     expect(await order(page)).toEqual([ids.p1, ids.o4, ids.o2, ids.o3, ids.o1]);
     // 선택 상태가 새로고침 후에도 폼에 남고 그룹이 열려 있다
     await page.reload();
@@ -322,28 +336,33 @@ test.describe('AC25: 필터와 URL 보존', () => {
     await expect(page.getByLabel('접수일 종료')).toHaveValue('2026-02-12');
   });
 
-  test('이전 경쟁사 포함: 이전 경쟁사 공시가 "이전 경쟁사" 배지로 나타난다 (AC5)', async ({
+  test('이전 관심 회사 포함: 이전 관심 회사 공시가 "이전 관심 회사" 배지로 나타난다 (AC5, WL10)', async ({
     page,
   }) => {
     await page.goto('/feed');
     await expect(item(page, ids.f1)).toHaveCount(0);
-    await page.getByRole('checkbox', { name: '이전 경쟁사 포함' }).check();
+    await page.getByRole('checkbox', { name: '이전 관심 회사 포함' }).check();
     await apply(page);
     await expect(page).toHaveURL(/\/feed\?former=1$/);
     await expect(items(page)).toHaveCount(9);
     const f1 = item(page, ids.f1);
-    await expect(f1.getByText('이전 경쟁사', { exact: true })).toBeVisible();
+    await expect(f1.getByText('이전 관심 회사', { exact: true })).toBeVisible();
+    // 활성 회사 공시에는 이전 관심 회사 배지가 없다
+    await expect(page.getByText('이전 관심 회사', { exact: true })).toHaveCount(1);
     await expect(f1.getByText('코넥스', { exact: true })).toBeVisible();
     await expect(item(page, ids.x1)).toHaveCount(0); // 비구성원은 계속 제외
-    // 회사 선택지에도 이전 경쟁사가 나타난다
+    // 회사 선택지에도 이전 관심 회사가 "(이전 관심 회사)" 접미와 함께 나타난다
     await openGroup(page, '회사');
-    await expect(page.getByRole('checkbox', { name: /^코스모신소재/ })).toBeVisible();
+    await expect(
+      page.getByRole('checkbox', { name: '코스모신소재 (이전 관심 회사)' }),
+    ).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: /^엘앤에프$/ })).toBeVisible(); // 활성 회사는 접미 없음
   });
 
   test('필터 조합과 초기화: 조건 없는 결과는 안내 문구, 초기화 링크로 /feed 로 돌아간다', async ({
     page,
   }) => {
-    await page.goto('/feed?role=our&category=merger');
+    await page.goto(`/feed?company=${LNF.code}&category=merger`);
     await expect(page.getByText('조건에 맞는 공시가 없습니다.')).toBeVisible();
     await expect(page.getByTestId('feed-summary')).toHaveText('총 0건');
     await page.getByRole('link', { name: '필터 초기화' }).click();
@@ -355,18 +374,16 @@ test.describe('AC25: 필터와 URL 보존', () => {
 
   test('F1: 필터 초기화(클라이언트 이동) 후 폼 컨트롤이 모두 비워진다', async ({ page }) => {
     await page.goto(
-      `/feed?company=${OUR.code}&role=our&category=merger&amend=1&from=2026-02-10&to=2026-02-12&alertOnly=1&former=1`,
+      `/feed?company=${LNF.code}&category=merger&amend=1&from=2026-02-10&to=2026-02-12&alertOnly=1&former=1`,
     );
-    await expect(page.getByLabel('역할')).toHaveValue('our');
     await expect(page.getByLabel('접수일 시작')).toHaveValue('2026-02-10');
     await expect(page.getByRole('checkbox', { name: '정정 공시만' })).toBeChecked();
 
     await page.getByRole('link', { name: '필터 초기화' }).click();
     await expect(page).toHaveURL(/\/feed$/);
-    await expect(page.getByLabel('역할')).toHaveValue('');
     await expect(page.getByLabel('접수일 시작')).toHaveValue('');
     await expect(page.getByLabel('접수일 종료')).toHaveValue('');
-    for (const name of ['정정 공시만', '알림 공시만', '이전 경쟁사 포함']) {
+    for (const name of ['정정 공시만', '알림 공시만', '이전 관심 회사 포함']) {
       await expect(page.getByRole('checkbox', { name })).not.toBeChecked();
     }
     await openGroup(page, '회사');
@@ -382,9 +399,9 @@ test.describe('AC25: 필터와 URL 보존', () => {
   }) => {
     // 폼 컨트롤 값 복원은 브라우저 기본 동작(뒤로 가기 시 입력 상태 복원)에 맡기므로 URL 과 목록만 확인한다
     await page.goto('/feed');
-    await page.getByLabel('역할').selectOption('peer');
+    await page.getByRole('checkbox', { name: '알림 공시만' }).check();
     await apply(page);
-    await expect(page).toHaveURL(/\/feed\?role=peer$/);
+    await expect(page).toHaveURL(/\/feed\?alertOnly=1$/);
     await page.goBack();
     await expect(page).toHaveURL(/\/feed$/);
     expect(await order(page)).toEqual(DEFAULT_ORDER);
@@ -394,10 +411,12 @@ test.describe('AC25: 필터와 URL 보존', () => {
     const cases: Array<[string, RegExp]> = [
       ['/feed?page=1', /\/feed$/],
       ['/feed?role=bogus&category=nope&from=2026-02-30', /\/feed$/],
+      ['/feed?role=peer', /\/feed$/],
+      ['/feed?role=our&former=1', /\/feed\?former=1$/],
       ['/feed?amend=true', /\/feed\?amend=1$/],
       [
-        `/feed?category=split&category=merger&company=${OUR.code}&role=our`,
-        new RegExp(`/feed\\?company=${OUR.code}&role=our&category=merger&category=split$`),
+        `/feed?category=split&category=merger&company=${LNF.code}&role=our`,
+        new RegExp(`/feed\\?company=${LNF.code}&category=merger&category=split$`),
       ],
       ['/feed?from=2026-02-12&to=2026-02-10', /\/feed\?from=2026-02-10&to=2026-02-12$/],
     ];
@@ -411,12 +430,12 @@ test.describe('AC25: 필터와 URL 보존', () => {
 test.describe('AC25: 50건 페이지네이션', () => {
   test.beforeEach(async () => {
     await resetFeedData(db);
-    await addMember(db, OUR.code, 'our');
+    await addMember(db, LNF.code);
     for (let i = 1; i <= 120; i++) {
       await addFiling(db, {
         rceptNo: rno('2026-02-01', i),
-        corpCode: OUR.code,
-        corpName: OUR.name,
+        corpCode: LNF.code,
+        corpName: LNF.name,
         reportNm: '기업설명회(IR)개최',
         rceptDt: '2026-02-01',
       });
@@ -461,29 +480,29 @@ test.describe('AC25: 50건 페이지네이션', () => {
   test('필터를 적용하면 페이지는 1 로 돌아간다 (page 파라미터 제거)', async ({ page }) => {
     await page.goto('/feed?page=2');
     await expect(items(page)).toHaveCount(50);
-    await page.getByLabel('역할').selectOption('our');
+    await page.getByRole('checkbox', { name: '이전 관심 회사 포함' }).check();
     await apply(page);
-    await expect(page).toHaveURL(/\/feed\?role=our$/);
+    await expect(page).toHaveURL(/\/feed\?former=1$/);
     await expect(page.getByTestId('feed-summary')).toHaveText('총 120건 중 1–50번째');
   });
 
   test('필터를 유지한 채 페이지를 이동한다', async ({ page }) => {
-    await page.goto('/feed?role=our');
+    await page.goto('/feed?former=1');
     await page
       .getByRole('navigation', { name: '공시 목록 페이지 이동' })
       .getByRole('link', { name: '다음 페이지' })
       .click();
-    await expect(page).toHaveURL(/\/feed\?role=our&page=2$/);
+    await expect(page).toHaveURL(/\/feed\?former=1&page=2$/);
   });
 
   test('F1: 페이지를 이동해도 현재 필터 값이 폼에 그대로 남는다', async ({ page }) => {
-    await page.goto('/feed?role=our&from=2026-01-01');
+    await page.goto('/feed?from=2026-01-01&former=1');
     await page
       .getByRole('navigation', { name: '공시 목록 페이지 이동' })
       .getByRole('link', { name: '다음 페이지' })
       .click();
-    await expect(page).toHaveURL(/\/feed\?role=our&from=2026-01-01&page=2$/);
-    await expect(page.getByLabel('역할')).toHaveValue('our');
+    await expect(page).toHaveURL(/\/feed\?from=2026-01-01&former=1&page=2$/);
+    await expect(page.getByRole('checkbox', { name: '이전 관심 회사 포함' })).toBeChecked();
     await expect(page.getByLabel('접수일 시작')).toHaveValue('2026-01-01');
     await expect(items(page)).toHaveCount(50);
   });
@@ -498,10 +517,13 @@ test.describe('AC25: 50건 페이지네이션', () => {
 });
 
 test.describe('빈 상태', () => {
-  test('구성원이 없으면 워크스페이스 등록 안내', async ({ page }) => {
+  test('구성원이 없으면 관심 회사 등록 안내', async ({ page }) => {
     await resetFeedData(db);
     await page.goto('/feed');
     await expect(page.getByText('워크스페이스에 등록된 회사가 없습니다.')).toBeVisible();
+    await expect(
+      page.getByText('설정에서 관심 회사를 추가하면 공시를 수집해 이곳에 보여 줍니다.'),
+    ).toBeVisible();
     await expect(page.getByRole('link', { name: '설정', exact: true }).first()).toBeVisible();
     await expect(items(page)).toHaveCount(0);
     await expect(page.getByText('출처: 금융감독원 DART')).toBeVisible();
@@ -509,7 +531,7 @@ test.describe('빈 상태', () => {
 
   test('구성원은 있으나 수집된 공시가 없으면 "아직 수집된 공시가 없습니다."', async ({ page }) => {
     await resetFeedData(db);
-    await addMember(db, OUR.code, 'our');
+    await addMember(db, LNF.code);
     await page.goto('/feed');
     await expect(page.getByText('아직 수집된 공시가 없습니다.')).toBeVisible();
     await expect(page.getByTestId('feed-empty-company')).toHaveCount(1);

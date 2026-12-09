@@ -64,7 +64,8 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
     const routes = serverSide.filter((f) => f.endsWith('route.ts'));
     // M2: POST /api/admin/master/market-sync 라우트가 추가되어 9 → 10
     // M3: /api/admin/llm/** 라우트 5개(settings, providers/[provider], api-key, test, models/refresh)가 추가되어 10 → 15
-    expect(routes.length).toBe(15);
+    // 관심 회사 전환: our-company / peers / peers/[corpCode] 3개 삭제, companies / companies/[corpCode] 2개 추가로 15 → 14
+    expect(routes.length).toBe(14);
     for (const f of routes) {
       const code = stripComments(read(f));
       expect(code, rel(f)).toContain('runRoute');

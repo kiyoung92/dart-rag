@@ -2,7 +2,7 @@
 // 웹 프로세스는 OpenDART 모듈(src/core/opendart)을 import 하지 않고 DB 만 읽는다.
 
 import 'server-only';
-import { and, count, desc, eq, inArray, isNull, max, sql } from 'drizzle-orm';
+import { count, desc, eq, inArray, isNull, max, sql } from 'drizzle-orm';
 import type { DbOrTx } from '@/db/client';
 import { companyPollState } from '@/db/schema/filings';
 import { corp, corpMasterSync } from '@/db/schema/master';
@@ -86,8 +86,7 @@ export function computeBanners(input: BannerInput): Banner[] {
     banners.push({
       id: 'workspace_unconfigured',
       level: 'info',
-      message:
-        '우리 회사가 아직 설정되지 않았습니다. 설정 화면에서 우리 회사와 경쟁사를 지정하세요.',
+      message: '관심 회사가 아직 없습니다. 설정 화면에서 관심 회사를 추가하세요.',
       detail: null,
       href: '/settings',
     });
@@ -158,11 +157,12 @@ async function hasAnyCorp(db: DbOrTx): Promise<boolean> {
   return row?.present === true;
 }
 
-async function hasOurCompany(db: DbOrTx): Promise<boolean> {
+/** 활성 관심 회사가 1곳이라도 있는지 (배너용) */
+async function hasActiveMember(db: DbOrTx): Promise<boolean> {
   const [row] = await db
     .select({ id: workspaceMember.id })
     .from(workspaceMember)
-    .where(and(eq(workspaceMember.role, 'our'), isNull(workspaceMember.effectiveTo)))
+    .where(isNull(workspaceMember.effectiveTo))
     .limit(1);
   return Boolean(row);
 }
@@ -188,7 +188,7 @@ export async function getBanners(db?: DbOrTx): Promise<Banner[]> {
   const [halt, masterPresent, isConfigured, callsToday, lastSuccess] = await Promise.all([
     readHalt(d, now),
     hasAnyCorp(d),
-    hasOurCompany(d),
+    hasActiveMember(d),
     countDartCallsToday(d, toKstDate(now)),
     lastPollSuccess(d),
   ]);
@@ -214,7 +214,6 @@ export async function getStatus(db?: DbOrTx): Promise<StatusDTO> {
     .select({
       corpCode: workspaceMember.corpCode,
       corpName: corp.corpName,
-      role: workspaceMember.role,
       backfillStatus: workspaceMember.backfillStatus,
       lastSuccessAt: companyPollState.lastSuccessAt,
       lastAttemptAt: companyPollState.lastAttemptAt,
@@ -226,12 +225,11 @@ export async function getStatus(db?: DbOrTx): Promise<StatusDTO> {
     .innerJoin(corp, eq(corp.corpCode, workspaceMember.corpCode))
     .leftJoin(companyPollState, eq(companyPollState.corpCode, workspaceMember.corpCode))
     .where(isNull(workspaceMember.effectiveTo))
-    .orderBy(workspaceMember.role, workspaceMember.effectiveFrom, workspaceMember.id);
+    .orderBy(workspaceMember.effectiveFrom, workspaceMember.id);
 
   const companies: CompanyStatusDTO[] = companyRows.map((r) => ({
     corpCode: r.corpCode,
     corpName: r.corpName,
-    role: r.role,
     lastSuccessAt: r.lastSuccessAt ? r.lastSuccessAt.toISOString() : null,
     lastAttemptAt: r.lastAttemptAt ? r.lastAttemptAt.toISOString() : null,
     lastErrorClass: r.lastErrorClass ?? null,
@@ -268,7 +266,7 @@ export async function getStatus(db?: DbOrTx): Promise<StatusDTO> {
     readEffectiveProvider(d, env.LLM_PROVIDER),
   ]);
 
-  const isConfigured = companies.some((c) => c.role === 'our');
+  const isConfigured = companies.length > 0;
   const softCapReached = dartCallsToday >= env.DART_DAILY_SOFT_CAP;
   return {
     companies,

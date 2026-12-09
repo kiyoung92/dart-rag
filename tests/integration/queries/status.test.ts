@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setDartHalt } from '@/core/opendart/guard';
 import { recordDartCall } from '@/core/opendart/ledger';
 import { corp } from '@/db/schema/master';
-import { addPeer, setOurCompany } from '@/core/workspace/service';
+import { addCompany, removeCompany } from '@/core/workspace/service';
 import { upsertActiveProvider } from '@/core/llm-settings/repository';
 import { getBanners, getStatus } from '@/server/queries/status';
 import { createFakeClock } from '../../support/clock';
@@ -116,11 +116,11 @@ describe('getStatus 기본 값', () => {
 
   it('호출 원장과 구성원이 반영된다', async () => {
     await db.insert(corp).values([
-      { corpCode: '00000001', corpName: '우리', stockCode: '000001' },
-      { corpCode: '00000002', corpName: '경쟁', stockCode: '000002' },
+      { corpCode: '00000001', corpName: '가나', stockCode: '000001' },
+      { corpCode: '00000002', corpName: '다라', stockCode: '000002' },
     ]);
-    await setOurCompany(db, '00000001', { now: NOW, actor: 'admin' });
-    await addPeer(db, '00000002', { now: NOW, actor: 'admin' });
+    await addCompany(db, '00000002', { now: NOW, actor: 'admin' });
+    await addCompany(db, '00000001', { now: new Date(NOW.getTime() + 1000), actor: 'admin' });
     await recordDartCall(db, {
       calledAt: NOW,
       endpoint: 'list.json',
@@ -134,10 +134,12 @@ describe('getStatus 기본 값', () => {
     expect(s.masterRowCount).toBe(2);
     expect(s.isConfigured).toBe(true);
     expect(s.dartCallsToday).toBe(1);
-    expect(s.companies.map((c) => `${c.corpName}:${c.role}:${c.backfillStatus}`).sort()).toEqual([
-      '경쟁:peer:pending',
-      '우리:our:pending',
+    // WL14: 역할 없음, 등록 시각 순서 (먼저 등록한 다라가 앞)
+    expect(s.companies.map((c) => `${c.corpName}:${c.backfillStatus}`)).toEqual([
+      '다라:pending',
+      '가나:pending',
     ]);
+    for (const c of s.companies) expect(c).not.toHaveProperty('role');
     expect(s.banners).toEqual([]);
   });
 });
@@ -149,16 +151,23 @@ describe('getBanners (EXISTS 기반)', () => {
     expect((await getBanners(db)).map((b) => b.id)).not.toContain('master_missing');
   });
 
-  it('우리 회사가 지정되면 workspace_unconfigured 가 사라진다', async () => {
+  it('WL14: 관심 회사가 1곳이라도 있으면 workspace_unconfigured 가 사라지고, 모두 제외하면 다시 나타난다', async () => {
     await db.insert(corp).values({ corpCode: '00000001', corpName: '가', stockCode: '000001' });
-    expect((await getBanners(db)).map((b) => b.id)).toContain('workspace_unconfigured');
-    await setOurCompany(db, '00000001', { now: NOW, actor: 'admin' });
+    const before = (await getBanners(db)).find((b) => b.id === 'workspace_unconfigured');
+    expect(before?.message).toBe(
+      '관심 회사가 아직 없습니다. 설정 화면에서 관심 회사를 추가하세요.',
+    );
+    expect(before?.message).not.toMatch(/우리 회사|경쟁사|자사/);
+    await addCompany(db, '00000001', { now: NOW, actor: 'admin' });
     expect(await getBanners(db)).toEqual([]);
+    await removeCompany(db, '00000001', { now: new Date(NOW.getTime() + 1000), actor: 'admin' });
+    expect((await getBanners(db)).map((b) => b.id)).toContain('workspace_unconfigured');
+    expect((await getStatus(db)).isConfigured).toBe(false);
   });
 
   it('config_error halt 는 error 배너로 나온다 (키 미포함)', async () => {
     await db.insert(corp).values({ corpCode: '00000001', corpName: '가', stockCode: '000001' });
-    await setOurCompany(db, '00000001', { now: NOW, actor: 'admin' });
+    await addCompany(db, '00000001', { now: NOW, actor: 'admin' });
     await halt();
     const banners = await getBanners(db);
     expect(banners).toHaveLength(1);

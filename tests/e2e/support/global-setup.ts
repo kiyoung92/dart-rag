@@ -5,13 +5,13 @@ import { systemClock } from '../../../src/core/shared/clock';
 import { buildCorpCodeZip, corpCodeOf, demoMasterRows } from '../../support/corp-zip';
 import { createTestDb, migrateTestDatabase, truncateAll } from '../../support/db';
 
-/** E2E 마스터: 데모 6곳 + 함정 데이터 + 경쟁사 후보 14곳(종목코드 200000~200013) */
+/** E2E 마스터: 데모 6곳 + 함정 데이터 + 관심 회사 후보 14곳(종목코드 200000~200013) */
 export function e2eMasterRows() {
   return [
     ...demoMasterRows(),
     ...Array.from({ length: 14 }, (_, i) => ({
       corpCode: corpCodeOf(i + 1),
-      corpName: `경쟁후보${i + 1}`,
+      corpName: `후보회사${i + 1}`,
       stockCode: String(200_000 + i),
     })),
   ];

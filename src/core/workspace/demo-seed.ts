@@ -1,4 +1,4 @@
-// 데모 워크스페이스 시드: 엘앤에프(우리 회사) + 2차전지 소재 경쟁사 5곳.
+// 데모 워크스페이스 시드: 2차전지 소재 관심 회사 6곳 (모두 대량보유 알림 기본값, 특별한 회사 없음).
 // 이름은 상장사(stock_code 있음) 중 정확히 같은 회사명으로 해석한다 (스파이크 S1 에서 모두 1건씩 확인).
 //   엘앤에프 00398701, 에코프로비엠 01160363, 포스코퓨처엠 00155276,
 //   코스모신소재 00129989, 에코프로 00536541, LG화학 00356361
@@ -7,20 +7,24 @@
 import { and, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../../db/client';
 import { corp } from '../../db/schema/master';
-import { workspaceMember, type MemberRole } from '../../db/schema/workspace';
+import { workspaceMember } from '../../db/schema/workspace';
 import { ConflictError } from '../shared/errors';
 import {
-  MAX_PEERS,
+  MAX_WATCHED_COMPANIES,
   PreconditionFailedError,
   WORKSPACE_ERROR_MESSAGES,
   workspaceTxHelpers,
   type WorkspaceActionContext,
 } from './service';
 
-export const DEMO_SEED: { our: string; peers: readonly string[] } = {
-  our: '엘앤에프',
-  peers: ['에코프로비엠', '포스코퓨처엠', '코스모신소재', '에코프로', 'LG화학'],
-};
+export const DEMO_SEED: readonly string[] = [
+  '엘앤에프',
+  '에코프로비엠',
+  '포스코퓨처엠',
+  '코스모신소재',
+  '에코프로',
+  'LG화학',
+];
 
 export interface SeedCandidateRow {
   corpCode: string;
@@ -29,7 +33,7 @@ export interface SeedCandidateRow {
 }
 
 export interface DemoSeedResult {
-  resolved: Array<{ name: string; corpCode: string; role: MemberRole }>;
+  resolved: Array<{ name: string; corpCode: string }>;
   unresolved: Array<{
     name: string;
     reason: 'not_found' | 'ambiguous';
@@ -72,7 +76,7 @@ async function resolveListedByExactName(tx: Tx, name: string): Promise<Resolutio
 export async function seedDemoWorkspace(
   db: Db,
   ctx: WorkspaceActionContext,
-  seed: { our: string; peers: readonly string[] } = DEMO_SEED,
+  seed: readonly string[] = DEMO_SEED,
 ): Promise<DemoSeedResult> {
   return workspaceTxHelpers.inWorkspaceTx(db, async (tx) => {
     const [members] = await tx
@@ -89,20 +93,16 @@ export async function seedDemoWorkspace(
 
     const result: DemoSeedResult = { resolved: [], unresolved: [] };
     const used = new Set<string>();
-    const entries: Array<{ name: string; role: MemberRole }> = [
-      { name: seed.our, role: 'our' },
-      ...seed.peers.slice(0, MAX_PEERS).map((name) => ({ name, role: 'peer' as const })),
-    ];
-    for (const { name, role } of entries) {
+    for (const name of seed.slice(0, MAX_WATCHED_COMPANIES)) {
       const r = await resolveListedByExactName(tx, name);
       if (!r.ok) {
         result.unresolved.push({ name, reason: r.reason, candidates: r.candidates });
         continue;
       }
-      if (used.has(r.corpCode)) continue; // 같은 회사가 두 번 해석되면 첫 역할만 사용
+      if (used.has(r.corpCode)) continue; // 같은 회사가 두 번 해석되면 한 번만 등록
       used.add(r.corpCode);
-      await workspaceTxHelpers.insertMember(tx, r.corpCode, role, ctx);
-      result.resolved.push({ name, corpCode: r.corpCode, role });
+      await workspaceTxHelpers.insertMember(tx, r.corpCode, ctx);
+      result.resolved.push({ name, corpCode: r.corpCode });
     }
     return result;
   });

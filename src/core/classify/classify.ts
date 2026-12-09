@@ -1,6 +1,7 @@
 // 공시 분류: report_nm 원문 → 정규화 결과 + 카테고리 (순수 함수).
 // 알림 여부 판단(eligibility)도 순수 함수로 여기에 둔다:
-//   알림 = 알림 대상 카테고리 AND (카테고리 ≠ 5% 대량보유 OR 역할 = 우리 회사) AND 활성 구성원 AND 백필 아님
+//   알림 = 알림 대상 카테고리 AND (카테고리 ≠ 5% 대량보유 OR 해당 관심 회사의 대량보유 알림 켜짐)
+//          AND 활성 구성원 AND 백필 아님
 
 import {
   LARGE_HOLDING_CATEGORY,
@@ -39,16 +40,16 @@ export function classifyReportName(raw: string): Classification {
 
 export interface AlertEligibilityInput {
   category: string;
-  /** 처리 시점의 활성 구성원 역할 (구성원이 아니면 null) */
-  activeRole: 'our' | 'peer' | null;
+  /** 처리 시점의 활성 구성원 (관심 회사가 아니면 null) */
+  member: { largeHoldingAlert: boolean } | null;
   isBackfill: boolean;
 }
 
 /** 알림 생성 대상인지 (AC4, AC10, AC11) */
 export function isAlertEligible(input: AlertEligibilityInput): boolean {
   if (input.isBackfill) return false;
-  if (input.activeRole === null) return false;
+  if (input.member === null) return false;
   if (!isAlertCategory(input.category)) return false;
-  if (input.category === LARGE_HOLDING_CATEGORY && input.activeRole !== 'our') return false;
+  if (input.category === LARGE_HOLDING_CATEGORY && !input.member.largeHoldingAlert) return false;
   return true;
 }
