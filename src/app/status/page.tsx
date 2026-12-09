@@ -1,6 +1,7 @@
 // 상태 화면 (최소 구현: 호출 수·중단 상태·마스터 동기화·시장 구분 갱신·회사별 수집 상태). 전체 구현은 M6.
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
+import { LLM_PROVIDER_LABELS } from '@/server/contracts';
 import { getStatus } from '@/server/queries/status';
 import { formatKstDateTime, toIsoAttribute } from '@/lib/kst-format';
 import { MarketSyncInfo } from '@/components/MarketSyncInfo';
@@ -83,7 +84,8 @@ export default async function StatusPage() {
           <StatCard label="오늘 LLM 호출">
             {numberFormat.format(status.llmCallsToday)} / {numberFormat.format(status.llmDailyCap)}
             <span className="block text-xs font-normal text-slate-600">
-              제공자: {status.llmProvider}
+              제공자: {LLM_PROVIDER_LABELS[status.llmProvider]}
+              {status.llmProviderSource === 'env' ? ' (.env)' : ''}
             </span>
           </StatCard>
         </dl>

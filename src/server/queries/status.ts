@@ -17,6 +17,7 @@ import {
 } from '@/db/schema/ops';
 import { llmCall } from '@/db/schema/summaries';
 import { workspaceMember } from '@/db/schema/workspace';
+import { readEffectiveProvider } from '@/core/llm-settings/repository';
 import { countUnknownListedCorps } from '@/core/master/corp-cls';
 import { toKstDate } from '@/core/shared/kst';
 import { formatKstDateTime } from '@/lib/kst-format';
@@ -248,6 +249,7 @@ export async function getStatus(db?: DbOrTx): Promise<StatusDTO> {
     syncRow,
     marketSync,
     marketUnknownListedCount,
+    llmEffective,
   ] = await Promise.all([
     readHalt(d, now),
     countCorps(d),
@@ -262,6 +264,8 @@ export async function getStatus(db?: DbOrTx): Promise<StatusDTO> {
       .limit(1),
     readMarketSync(d),
     countUnknownListedCorps(d),
+    // 설정 화면에서 지정한 제공자가 있으면 그 값, 없으면 env LLM_PROVIDER (M3)
+    readEffectiveProvider(d, env.LLM_PROVIDER),
   ]);
 
   const isConfigured = companies.some((c) => c.role === 'our');
@@ -274,7 +278,8 @@ export async function getStatus(db?: DbOrTx): Promise<StatusDTO> {
     halt: halt ? toHaltDTO(halt) : null,
     llmCallsToday: Number(llmRow[0]?.n ?? 0),
     llmDailyCap: env.LLM_DAILY_CAP,
-    llmProvider: env.LLM_PROVIDER,
+    llmProvider: llmEffective.provider,
+    llmProviderSource: llmEffective.source,
     masterLastSyncAt: syncRow[0]?.finishedAt ? syncRow[0].finishedAt.toISOString() : null,
     masterRowCount,
     marketLastSyncAt: marketSync.lastSuccessAt,

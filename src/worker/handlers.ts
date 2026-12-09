@@ -1,8 +1,9 @@
-// 워커 큐 핸들러 레지스트리 (dart 레인).
+// 워커 큐 핸들러 레지스트리 (dart 레인 + side 레인의 LLM 설정 작업).
 // - master.sync: 회사 마스터 동기화. 실제로 바뀐 내용이 있으면(success) master.market_sync 를 이어서 등록한다
 // - master.market_sync: 시장 구분(corp_cls) 일괄 갱신
 // - poll.run: 정기/수동 폴링
 // - backfill.company: 구성원 추가/재추가 시 과거 공시 백필
+// - llm.models_refresh / llm.connection_test (side 레인, M3): deps.llm 이 있을 때만 등록한다
 // M4 에서 document.fetch, notify.slack, summary.generate 가 추가된다.
 // 새 알림 직후 같은 트랜잭션에서 실행할 아웃박스 훅(onAlertCreated)은 M4 에서 연결한다 (M2 는 알림 행만 생성).
 
@@ -15,6 +16,8 @@ import { NonRetryableJobError } from '../core/jobs/runner';
 import { enqueueJob } from '../core/jobs/queues';
 import { runMarketSync, type MarketSyncConfig } from '../core/master/market-sync';
 import { runMasterSync } from '../core/master/sync';
+import { runConnectionTestJob, runModelsRefreshJob } from '../core/llm/jobs';
+import type { LlmWorkerDeps } from '../core/llm/types';
 import type { OpenDartClient } from '../core/opendart/client';
 import { DartError } from '../core/opendart/types';
 import type { Db } from '../db/client';
@@ -40,6 +43,8 @@ export interface HandlerDeps {
   config?: WorkerJobConfig;
   /** 새 알림 아웃박스 훅 (M4) */
   onAlertCreated?: AlertCreatedHook;
+  /** LLM 설정 작업 의존성 (M3). 생략하면 LLM 작업 핸들러를 등록하지 않는다 */
+  llm?: LlmWorkerDeps;
 }
 
 /** 재시도해도 소용없는 OpenDART 오류(halt, 요청 오류 등)는 즉시 실패로 돌린다 */
@@ -135,11 +140,37 @@ export function createBackfillHandler(deps: HandlerDeps): JobHandler<'backfill.c
   };
 }
 
+export function createModelsRefreshHandler(
+  deps: HandlerDeps & { llm: LlmWorkerDeps },
+): JobHandler<'llm.models_refresh'> {
+  return async ({ job, clock, logger, signal }) => {
+    // 연결 실패 등은 system_state 에 오류 코드로 기록하고 작업은 정상 종료한다
+    await runModelsRefreshJob({ db: deps.db, llm: deps.llm, clock, logger, signal, jobId: job.id });
+  };
+}
+
+export function createConnectionTestHandler(
+  deps: HandlerDeps & { llm: LlmWorkerDeps },
+): JobHandler<'llm.connection_test'> {
+  return async ({ job, payload, clock, logger, signal }) => {
+    await runConnectionTestJob(
+      { db: deps.db, llm: deps.llm, clock, logger, signal, jobId: job.id },
+      payload.provider,
+    );
+  };
+}
+
 export function createHandlers(deps: HandlerDeps): HandlerRegistry {
-  return {
+  const registry: HandlerRegistry = {
     'master.sync': createMasterSyncHandler(deps),
     'master.market_sync': createMarketSyncHandler(deps),
     'poll.run': createPollHandler(deps),
     'backfill.company': createBackfillHandler(deps),
   };
+  if (deps.llm) {
+    const llmDeps = { ...deps, llm: deps.llm };
+    registry['llm.models_refresh'] = createModelsRefreshHandler(llmDeps);
+    registry['llm.connection_test'] = createConnectionTestHandler(llmDeps);
+  }
+  return registry;
 }

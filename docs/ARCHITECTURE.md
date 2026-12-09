@@ -2,7 +2,7 @@
 
 최종 수정: 2026-12-02
 
-상태: Phase 1 승인된 설계(2026-12-01). M0–M1 구현 완료(2026-12-02): 작업 큐, OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, 보안 헤더, 설정 UI. 폴링/분류/알림/문서/요약(M2 이후)은 아직 "계획"이다.
+상태: Phase 1 승인된 설계(2026-12-01). M0–M3 구현 완료(2026-12-02; M3은 LLM 설정/연결 테스트와 워커 side 레인 LLM 작업): 작업 큐, OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, 보안 헤더, 설정 UI. 폴링/분류/알림/문서/요약(M2 이후)은 아직 "계획"이다.
 
 ## 시스템 구성도
 
@@ -17,14 +17,14 @@ flowchart LR
   WK -->|알림 전송| S[Slack Incoming Webhook]
 ```
 
-신뢰 경계: **웹 프로세스는 외부 호출을 하지 않는다.** 웹 env 스키마에는 `OPENDART_API_KEY`와 LLM 키가 없다. 관리자 동작(마스터 동기화, 즉시 폴링)은 job을 enqueue만 한다. 방문자는 DB 읽기 외 아무것도 할 수 없다(AC27, AC30).
+신뢰 경계: **웹 프로세스는 외부 호출을 하지 않는다.** 웹 env 스키마에는 `OPENDART_API_KEY`와 LLM 제공자 키(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`)가 없다. 다만 M3부터 웹/워커 env 모두 `APP_ENCRYPTION_KEY`를 가진다(웹은 UI에서 입력된 API 키를 암호화해 저장하는 용도, 복호화는 워커 전용이라는 점은 암호학적 보장이 아니라 규약 경계다. [ADR-032](DECISIONS.md)). 관리자 동작(마스터 동기화, 즉시 폴링)은 job을 enqueue만 한다. 방문자는 DB 읽기 외 아무것도 할 수 없다(AC27, AC30).
 
 | 구성 요소                    | 책임                                                                                   |
 | ---------------------------- | -------------------------------------------------------------------------------------- |
 | 웹 (`src/app`, `src/server`) | 한국어 UI, 읽기 모델 쿼리, 인증/세션, 변경용 Route Handler, 보안 헤더(`src/proxy.ts`)  |
 | 워커 (`src/worker`)          | 스케줄러 tick, job 실행, 모든 외부 호출                                                |
 | 워커 레인 `dart` (동시성 1)  | `master.sync`, `poll.run`, `backfill.company`, `document.fetch` — OpenDART 호출 직렬화 |
-| 워커 레인 `side` (동시성 2)  | `notify.slack`, `summary.generate` — 요약이 알림을 막지 못하게 분리(AC19)              |
+| 워커 레인 `side` (동시성 2)  | `llm.models_refresh`, `llm.connection_test`(M3 활성), `notify.slack`, `summary.generate` — 요약이 알림을 막지 못하게 분리(AC19) |
 | PostgreSQL                   | 도메인 데이터, `jobs` 큐, 호출 원장, 시스템 상태, 세션                                 |
 
 스케줄러 tick(30초마다, `WORKER_TICK_SEC`): `isPollDue(now, lastSlot, cfg)`가 참이면 `poll.run` enqueue(dedupe key `poll`), 마스터가 비었거나 `MASTER_SYNC_INTERVAL_DAYS`보다 오래되면 `master.sync` enqueue, 만료된 lease 회수, 만료된 halt 해제. 폴링 단일 실행은 `jobs` dedupe 키와 `pg_try_advisory_lock(hashtext('dart-poll'))`로 보장한다.
@@ -64,6 +64,33 @@ sequenceDiagram
 ### Slack 전송 (최대 1회)
 
 `sending`을 커밋하고 시도 횟수 증가 → 2xx면 `sent` → 확정 실패(비 2xx, 요청 전 연결 실패)는 `failed`(≤3회 재시도) → 모호한 실패(요청 후 타임아웃/소켓 오류)와 `sending` 상태 lease 만료는 `unknown`(재전송 안 함). 메시지는 mrkdwn 이스케이프(`&`,`<`,`>`)하며 LLM 요약은 Slack에 보내지 않는다.
+
+### LLM 설정 흐름 (M3 구현)
+
+```mermaid
+sequenceDiagram
+  participant UI as 관리자 UI
+  participant Web as 웹 Route Handler
+  participant DB as PostgreSQL
+  participant WK as 워커 (side 레인)
+  participant LLM as Ollama / Anthropic / OpenAI
+  UI->>Web: PUT api-key (평문, 1회)
+  Web->>DB: AES-256-GCM 암호문 + last4 저장 (revision+1, 테스트 결과 삭제)
+  UI->>Web: POST test / models/refresh
+  Web->>DB: jobs enqueue (provider 또는 reason만)
+  WK->>DB: claim, 설정 읽기 (revision R)
+  WK->>WK: 복호화 (markWorkerProcess 후에만)
+  WK->>LLM: 최소 호출 1회 (redirect 거부, 타임아웃)
+  WK->>DB: 결과 기록 (revision = R, job id 단조)
+  UI->>Web: GET settings (1.5초 폴링, 최대 90초)
+  Web->>DB: 읽기 (활성 job 먼저, 결과 나중)
+```
+
+- 우선순위: 활성 제공자/모델/키는 DB가 env보다 우선(`src/core/llm/resolve.ts`의 `resolveProviderConfig`, M5 요약이 재사용). Ollama 기본 URL은 env(`OLLAMA_BASE_URL`) 전용이며 UI/API로 바꿀 수 없다.
+- 모듈 경계: `src/core/llm-settings/`(`secret-box.ts` 암호화 전용, `repository.ts` DB 접근)는 웹과 워커가 함께 쓴다. `src/core/llm/`(`decrypt.ts`, `resolve.ts`, `ollama.ts`, `connection-test.ts`, `jobs.ts`, `errors.ts`, `runtime.ts`)는 워커 전용이다. 웹 코드는 `@/core/llm`을 import할 수 없고(ESLint `no-restricted-imports`, `/./`/`/../`/`//` 우회 경로도 금지, 정적 테스트), `openApiKey`는 `markWorkerProcess()`가 호출된 프로세스에서만 동작한다(런타임 가드).
+- 읽기 순서: `buildLlmSettingsDTO`는 활성 작업(`findActiveByDedupeKey`) 4건을 먼저 읽고 그 뒤에 제공자 설정/모델 목록을 읽는다. 작업이 비활성으로 보이면 커밋된 결과도 보이게 하기 위해서다(워커는 결과를 커밋한 뒤 `complete()`를 호출).
+- 중단 처리: 워커 종료(SIGTERM)나 lease 상실로 `ctx.signal`이 중단되면 결과를 쓰지 않고 고정 문구(`aborted: worker shutdown or lease lost`)로 실패한다(`jobs.last_error`에 벤더 메시지가 남지 않음). UI는 "결과를 받지 못함" 안내를 보여준다.
+- 연결 테스트/모델 갱신은 `llm_call`과 `LLM_DAILY_CAP`에 집계되지 않는다(ADR-032). 워커 부팅은 제공자 키/모델 env가 없어도 성공하며, 누락은 사용 시점에 `missing_key`/`missing_model`로 보고된다.
 
 ### 인증 및 인가 (M1 구현)
 
@@ -148,7 +175,8 @@ flowchart LR
 | 서비스    | 호출 방식                                                                                                                                                            |
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | OpenDART  | 워커의 `src/core/opendart` 클라이언트만 사용. 호출 전 가드(halt + soft cap) 통과, 시도마다 `api_call_ledger` 1행(키는 저장하지 않음)                                 |
-| LLM       | `src/core/summaries/provider.ts` 인터페이스: `generateSummary(req) → {json, modelUsed, stopReason, usage}`. 어댑터 anthropic/openai/ollama/mock. SDK `maxRetries: 0` |
+| LLM(M3 설정/연결 테스트) | `src/core/llm/*`(워커 전용): Anthropic/OpenAI는 SDK에 `fetch`, 명시적 `baseURL`, `maxRetries: 0`, 타임아웃 30초를 주입. Ollama는 주입된 `fetch`로 `/api/tags`, `/api/show`, `/api/chat`을 호출(`redirect: 'error'`, 응답 크기 상한). 벤더 오류 본문은 저장하지 않고 고정 코드만 저장 |
+| LLM(요약, M5)       | `src/core/summaries/provider.ts` 인터페이스: `generateSummary(req) → {json, modelUsed, stopReason, usage}`. 어댑터 anthropic/openai/ollama/mock. SDK `maxRetries: 0` |
 | Slack     | `SLACK_WEBHOOK_URL`이 있을 때만. 없으면 delivery는 `skipped`                                                                                                         |
 | DART 뷰어 | 링크만 제공(`DART_VIEWER_URL_TEMPLATE`)                                                                                                                              |
 

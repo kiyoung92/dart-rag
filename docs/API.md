@@ -2,7 +2,7 @@
 
 최종 수정: 2026-12-02
 
-상태: M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
+상태: M3까지 15개 라우트 구현(M3에서 `/api/admin/llm/*` 5개 라우트 파일, 7개 연산 추가). M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
 
 ## 공통 규칙
 
@@ -10,7 +10,7 @@
 - 인증: 관리자 세션 쿠키(HttpOnly, SameSite=Strict). 인증이 필요한 라우트에서 세션이 없거나 무효이면 401.
 - CSRF(구현됨, ADR-024): `Sec-Fetch-Site`가 `same-origin`이 아니거나(GET은 `none`도 허용) `Origin`이 `APP_BASE_URL`/요청 origin과 다르면 403 `forbidden`. **GET/HEAD가 아닌 모든 요청(로그인/로그아웃 포함)은 `X-Requested-With: fetch` 헤더가 필수이며 없으면 403 `forbidden`.** curl 등 비브라우저 클라이언트도 이 헤더를 붙여야 한다. 앱의 `src/components/api-client.ts`는 모든 요청에 자동으로 붙인다.
 - 모든 응답은 `Cache-Control: no-store`. 본문은 `application/json`, 최대 16 KiB, zod 검증 실패는 400 `invalid_input`. 알 수 없는 오류는 500 `internal_error`(상세는 로그에만), 설정 오류는 500 `config_error`.
-- 오류 코드(`ApiErrorCode`, `src/server/contracts.ts`): `invalid_input`, `unauthorized`, `forbidden`, `invalid_credentials`, `too_many_attempts`, `server_busy`, `conflict` 등 + 라우트별 코드.
+- 오류 코드(`ApiErrorCode`, `src/server/contracts.ts`): `invalid_input`, `unauthorized`, `forbidden`, `invalid_credentials`, `too_many_attempts`, `server_busy`, `conflict` 등 + 라우트별 코드. M3 추가: `model_not_available`(409), `encryption_not_configured`(412).
 - 페이지네이션: 읽기 모델(RSC)에서 오프셋 방식, 페이지당 50건. 피드 URL 파라미터: `company`(반복), `role`(`our|peer`), `category`(반복), `amend=1`, `from`, `to`(YYYY-MM-DD KST), `alertOnly=1`, `former=1`, `page`. `parseFeedQuery`/`serializeFeedQuery`는 `src/lib/feed-query.ts`.
 - 버전 관리: 없음(Phase 1).
 - 읽기 모델은 HTTP API가 아니라 `src/server/queries/*` 서버 함수이며 DTO는 `src/server/contracts.ts`에 정의한다: `getFeed`, `getAlerts`, `getFilingDetail`, `getSource`, `getWorkspace`, `getStatus`, `getBanners`, `getUnreadCount`, `getSession`.
@@ -106,6 +106,62 @@
 - 에러: 401, 403, 409 `already_running`(대기/실행 중인 `master.market_sync` 존재)
 - 예시: `curl -X POST -H 'X-Requested-With: fetch' -H 'Origin: <APP_BASE_URL>' -b <세션 쿠키> <APP_BASE_URL>/api/admin/master/market-sync` → `202 {"jobId": <number>}`
 
+### GET /api/admin/llm/settings (구현됨, M3)
+
+- 인증: 관리자(세션 없으면 401, 교차 출처 403). 변경(비 GET) 요청은 `X-Requested-With: fetch` 필수. 응답은 `Cache-Control: no-store`.
+- 요청: 없음
+- 응답: 200 `LlmSettingsDTO` = `{activeProvider, activeProviderSource: 'db'|'env', encryptionConfigured, anthropicDefaultModel, providers: {ollama, anthropic, openai}, ollamaModels}`. 제공자별로 `model`(DB 값, null이면 env/기본값), `apiKey`(`isSet`, `last4`, `updatedAt`, `needsReentry`; Ollama는 null), `lastTest`(결과 + 한국어 `errorLabel`), `testJob`(진행 중인 작업)을 포함한다. API 키 평문/암호문은 어디에도 나오지 않는다. 방문자용 읽기 모델 `LlmPublicSettingsDTO`는 제공자/모델만(서버 함수 `getLlmPublicSettings`).
+- 에러: 401, 403
+- 예시: `curl -H 'X-Requested-With: fetch' --cookie ... $APP_BASE_URL/api/admin/llm/settings`
+
+### PUT /api/admin/llm/settings (구현됨, M3)
+
+- 인증: 관리자(세션 없으면 401, 교차 출처 403). 변경(비 GET) 요청은 `X-Requested-With: fetch` 필수. 응답은 `Cache-Control: no-store`.
+- 요청: `{"activeProvider": "none"|"ollama"|"anthropic"|"openai"}` (strict). `mock`은 거부된다.
+- 응답: 200 `LlmSettingsDTO`
+- 에러: 400 `invalid_input`(`mock` 포함), 401, 403
+- 예시: `{"activeProvider":"ollama"}`
+
+### PUT /api/admin/llm/providers/{provider} (구현됨, M3)
+
+- 인증: 관리자(세션 없으면 401, 교차 출처 403). 변경(비 GET) 요청은 `X-Requested-With: fetch` 필수. 응답은 `Cache-Control: no-store`.
+- 요청: `{"model": string|null}` (strict, trim, null 또는 빈 문자열이면 env/기본값 사용). 정규식은 `src/lib/llm-settings.ts`(`OLLAMA_MODEL_NAME_RE`, `CLOUD_MODEL_NAME_RE`). 저장 시 `revision`이 올라가고 마지막 테스트 결과가 지워진다.
+- 응답: 200 `LlmSettingsDTO`
+- 에러: 400 `invalid_input`, 401, 403, 404 `not_found`(알 수 없는 제공자), 409 `model_not_available`(Ollama 모델이 저장된 completion 지원 목록에 없음)
+- 예시: `{"model":"qwen3:8b"}`
+
+### PUT /api/admin/llm/providers/{provider}/api-key (구현됨, M3)
+
+- 인증: 관리자(세션 없으면 401, 교차 출처 403). 변경(비 GET) 요청은 `X-Requested-With: fetch` 필수. 응답은 `Cache-Control: no-store`.
+- 요청: `{"apiKey": string}` (strict, trim 후 `API_KEY_RE` = 인쇄 가능 ASCII 공백 없음 20~512자). `provider`는 `anthropic`/`openai`. 웹이 AES-256-GCM으로 암호화해 암호문만 저장하고 `jobs`에는 키를 넣지 않는다.
+- 응답: 200 `LlmSettingsDTO`(키는 `last4`만)
+- 에러: 400 `invalid_input`(Ollama 포함), 401, 403, 404 `not_found`, 412 `encryption_not_configured`(서버에 `APP_ENCRYPTION_KEY` 없음)
+- 예시: (실제 키는 문서에 기록하지 않는다)
+
+### DELETE /api/admin/llm/providers/{provider}/api-key (구현됨, M3)
+
+- 인증: 관리자(세션 없으면 401, 교차 출처 403). 변경(비 GET) 요청은 `X-Requested-With: fetch` 필수. 응답은 `Cache-Control: no-store`.
+- 요청: 없음
+- 응답: 200 `LlmSettingsDTO` (멱등)
+- 에러: 400 `invalid_input`(Ollama), 401, 403, 404 `not_found`
+- 예시: 위와 같은 헤더로 DELETE
+
+### POST /api/admin/llm/providers/{provider}/test (구현됨, M3)
+
+- 인증: 관리자(세션 없으면 401, 교차 출처 403). 변경(비 GET) 요청은 `X-Requested-With: fetch` 필수. 응답은 `Cache-Control: no-store`.
+- 요청: 없음. `llm.connection_test` 작업을 enqueue한다(제공자 행 보장과 enqueue를 한 트랜잭션으로). 웹은 외부 호출을 하지 않는다. 워커가 제공자당 최소 호출 1회를 수행한다(Ollama 60초, 클라우드 30초 타임아웃).
+- 응답: 202 `{"jobId": number}`. 결과는 `GET /api/admin/llm/settings`의 `lastTest`로 폴링한다.
+- 에러: 401, 403, 404 `not_found`, 409 `already_running`(같은 제공자의 테스트가 진행 중)
+- 예시: 위와 같은 헤더로 POST
+
+### POST /api/admin/llm/models/refresh (구현됨, M3)
+
+- 인증: 관리자(세션 없으면 401, 교차 출처 403). 변경(비 GET) 요청은 `X-Requested-With: fetch` 필수. 응답은 `Cache-Control: no-store`.
+- 요청: 없음. `llm.models_refresh` 작업을 enqueue한다. 워커가 env `OLLAMA_BASE_URL`의 `/api/tags`(필요 시 `/api/show`)로 completion 지원 모델만 목록에 저장한다.
+- 응답: 202 `{"jobId": number}`
+- 에러: 401, 403, 409 `already_running`
+- 예시: 위와 같은 헤더로 POST
+
 ### POST /api/admin/poll/run-now
 
 - 인증: 관리자
@@ -156,3 +212,4 @@
 | 2026-12-01 | 승인된 Phase 1 계약 최초 기록(계획) |
 | 2026-12-02 | M1: 9개 라우트 구현(auth 3, 회사 검색, 우리 회사, 경쟁사 추가/제거, 데모 시드, 마스터 동기화). `X-Requested-With: fetch` 필수, 429 `Retry-After`, 503 `server_busy` 추가. 검색 응답에 `corpCls` 추가 |
 | 2026-12-02 | M2: `POST /api/admin/master/market-sync` 추가(202/409). 피드 읽기 모델 구현, `getStatus`에 시장 구분 필드 추가 |
+| 2026-12-02 | M3: `/api/admin/llm/*` 7개 연산 추가(설정 GET/PUT, 모델 PUT, API 키 PUT/DELETE, 연결 테스트 POST, 모델 목록 새로고침 POST). `ApiErrorCode`에 `model_not_available`(409), `encryption_not_configured`(412) 추가. `getStatus`의 `llmProvider`는 유효 제공자(DB > env), `llmProviderSource` 추가 |

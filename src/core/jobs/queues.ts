@@ -3,12 +3,13 @@
 //
 // 레인
 //   - dart (동시성 1): OpenDART 를 호출하는 모든 작업. 호출을 직렬화해 halt/한도 판단을 단순화한다.
-//   - side (동시성 WORKER_SIDE_CONCURRENCY): Slack 전송, 요약 생성. 알림 커밋 이후 별도 레인에서
-//     실행되므로 요약이 알림을 막지 않는다 (AC19).
+//   - side (동시성 WORKER_SIDE_CONCURRENCY): Slack 전송, 요약 생성, LLM 설정 작업(모델 목록 새로고침·연결 테스트).
+//     알림 커밋 이후 별도 레인에서 실행되므로 요약이 알림을 막지 않는다 (AC19).
 //   - 'fin.' 으로 시작하는 큐는 Phase 3 Python 워커 전용으로 예약되어 있다. TS 워커는 클레임하지 않는다.
 
 import { z } from 'zod';
 import type { DbOrTx } from '../../db/client';
+import { LLM_PROVIDER_IDS, type LlmProviderId } from '../../lib/llm-settings';
 import { enqueue, type EnqueueOptions, type EnqueueResult } from './queue';
 
 const corpCode = z.string().regex(/^\d{8}$/, 'corp_code 는 8자리 숫자');
@@ -46,6 +47,14 @@ export const queuePayloadSchemas = {
   'summary.generate': z.object({
     rceptNo,
   }),
+  /** Ollama 모델 목록 새로고침 (M3). 페이로드에 비밀값을 담지 않는다 */
+  'llm.models_refresh': z.object({
+    reason: z.enum(['manual']).default('manual'),
+  }),
+  /** LLM 제공자 연결 테스트 (M3). 페이로드는 제공자 이름뿐 — API 키는 워커가 DB/env 에서 읽는다 */
+  'llm.connection_test': z.object({
+    provider: z.enum(LLM_PROVIDER_IDS),
+  }),
 } as const;
 
 export type QueueName = keyof typeof queuePayloadSchemas;
@@ -72,6 +81,12 @@ export interface QueueDefinition<Q extends QueueName> {
 }
 
 const MIN = 60_000;
+
+/** LLM 설정 작업의 dedupe 키 (웹 읽기 모델이 진행 중 작업을 찾을 때도 쓴다) */
+export const LLM_MODELS_REFRESH_DEDUPE_KEY = 'llm.models_refresh';
+export function llmConnectionTestDedupeKey(provider: LlmProviderId): string {
+  return `llm.connection_test:${provider}`;
+}
 
 export const queueDefinitions: { [Q in QueueName]: QueueDefinition<Q> } = {
   'master.sync': {
@@ -139,6 +154,25 @@ export const queueDefinitions: { [Q in QueueName]: QueueDefinition<Q> } = {
     backoffBaseMs: MIN,
     backoffMaxMs: 10 * MIN,
     dedupeKey: (p) => `summary:${p.rceptNo}`,
+  },
+  'llm.models_refresh': {
+    lane: 'side',
+    // 관리자가 다시 누르면 되므로 큐 재시도는 하지 않는다
+    maxAttempts: 1,
+    // 최악의 경우 /api/tags + /api/show 최대 50회(각 10초) ≈ 8.5분이므로 리스를 그보다 길게 잡는다
+    leaseMs: 10 * MIN,
+    backoffBaseMs: MIN,
+    backoffMaxMs: 10 * MIN,
+    dedupeKey: () => LLM_MODELS_REFRESH_DEDUPE_KEY,
+  },
+  'llm.connection_test': {
+    lane: 'side',
+    // 유료 호출이 숨은 재시도로 반복되지 않도록 1회만 (관리자가 다시 누르면 재시도)
+    maxAttempts: 1,
+    leaseMs: 2 * MIN,
+    backoffBaseMs: MIN,
+    backoffMaxMs: 10 * MIN,
+    dedupeKey: (p) => llmConnectionTestDedupeKey(p.provider),
   },
 };
 

@@ -42,6 +42,10 @@ export interface InstallOptions {
   sessionTtlHours?: number;
   /** TRUSTED_PROXY_HOPS (기본 0: 프록시 헤더를 믿지 않음) */
   trustedProxyHops?: number;
+  /** APP_ENCRYPTION_KEY (기본: 미설정). 합성 값만 사용한다 */
+  appEncryptionKey?: string;
+  /** env LLM_PROVIDER (기본: 미설정 = none) */
+  llmProvider?: string;
 }
 
 /** 서버 의존성을 테스트용으로 교체한다. afterEach 에서 uninstallWebDeps() 호출 */
@@ -54,6 +58,8 @@ export async function installWebDeps(opts: InstallOptions): Promise<WebTestConte
     SESSION_SECRET,
     SESSION_TTL_HOURS: String(opts.sessionTtlHours ?? 12),
     TRUSTED_PROXY_HOPS: String(opts.trustedProxyHops ?? 0),
+    ...(opts.appEncryptionKey !== undefined ? { APP_ENCRYPTION_KEY: opts.appEncryptionKey } : {}),
+    ...(opts.llmProvider !== undefined ? { LLM_PROVIDER: opts.llmProvider } : {}),
   };
   const webEnv = parseWebEnv(source);
   const commonEnv = parseCommonEnv(source);

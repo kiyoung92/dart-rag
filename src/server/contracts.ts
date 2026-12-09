@@ -7,6 +7,12 @@
 // - 공시 카테고리 표는 isomorphic 모듈 src/lib/categories.ts 에서 다시 내보낸다.
 
 import type { CategoryKey } from '@/lib/categories';
+import type {
+  LlmActiveProvider,
+  LlmErrorCode,
+  LlmProviderId,
+  OllamaExcludedReason,
+} from '@/lib/llm-settings';
 import type { MarketSyncErrorCode } from '@/lib/market-sync-errors';
 
 // ---------------------------------------------------------------------------
@@ -77,6 +83,8 @@ export type ApiErrorCode =
   | 'dart_halted'
   | 'not_config_error'
   | 'config_error'
+  | 'model_not_available'
+  | 'encryption_not_configured'
   | 'internal_error';
 
 /** 오류 응답 본문. message 는 한국어이며 화면에 그대로 표시할 수 있다. */
@@ -470,7 +478,10 @@ export interface StatusDTO {
   halt: DartHaltDTO | null;
   llmCallsToday: number;
   llmDailyCap: number;
-  llmProvider: string;
+  /** 실제 적용 중인 LLM 제공자 (DB 설정 우선, 없으면 env LLM_PROVIDER) */
+  llmProvider: LlmActiveProvider | 'mock';
+  /** llmProvider 의 출처 */
+  llmProviderSource: 'db' | 'env';
   /** ISO 시각. 성공한 동기화가 없으면 null */
   masterLastSyncAt: string | null;
   /** 시장 구분(corp_cls) 일괄 갱신의 마지막 성공 시각 (ISO). 없으면 null */
@@ -485,4 +496,137 @@ export interface StatusDTO {
   slackEnabled: boolean | null;
   isConfigured: boolean;
   banners: Banner[];
+}
+
+// ---------------------------------------------------------------------------
+// LLM 설정 (M3, ADR-027)
+// ---------------------------------------------------------------------------
+//
+// 관리자 API (모두 관리자 세션 + 동일 출처, 변경 요청은 X-Requested-With: fetch 필요, Cache-Control: no-store)
+//   GET    /api/admin/llm/settings                          → 200 LlmSettingsDTO
+//   PUT    /api/admin/llm/settings                          { activeProvider }   → 200 LlmSettingsDTO
+//   PUT    /api/admin/llm/providers/{provider}              { model: string|null } → 200 LlmSettingsDTO
+//          (409 model_not_available: Ollama 모델이 저장된 텍스트 생성 모델 목록에 없음)
+//   PUT    /api/admin/llm/providers/{provider}/api-key      { apiKey }           → 200 LlmSettingsDTO
+//          (412 encryption_not_configured: 서버에 APP_ENCRYPTION_KEY 없음, ollama 는 400)
+//   DELETE /api/admin/llm/providers/{provider}/api-key                           → 200 LlmSettingsDTO (멱등)
+//   POST   /api/admin/llm/providers/{provider}/test                              → 202 JobAcceptedResponse
+//   POST   /api/admin/llm/models/refresh                                         → 202 JobAcceptedResponse
+//   (작업 등록 API 는 같은 작업이 대기/실행 중이면 409 already_running)
+
+export type { LlmActiveProvider, LlmErrorCode, LlmProviderId } from '@/lib/llm-settings';
+export type { ApiKeyProviderId, OllamaExcludedReason } from '@/lib/llm-settings';
+export {
+  ANTHROPIC_DEFAULT_MODEL,
+  API_KEY_PROVIDERS,
+  API_KEY_RE,
+  CLOUD_MODEL_NAME_RE,
+  LLM_ACTIVE_PROVIDERS,
+  LLM_ERROR_CODES,
+  LLM_ERROR_LABELS,
+  LLM_PROVIDER_IDS,
+  LLM_PROVIDER_LABELS,
+  OLLAMA_EXCLUDED_REASON_LABELS,
+  OLLAMA_MODEL_NAME_RE,
+  isApiKeyProvider,
+  isLlmErrorCode,
+  isLlmProviderId,
+  isValidModelName,
+} from '@/lib/llm-settings';
+
+/** 저장된 API 키 상태. 원문은 어디에도 내보내지 않는다 (끝 4자리만) */
+export interface LlmApiKeyStatusDTO {
+  isSet: boolean;
+  /** 저장된 키의 끝 4자리. 없으면 null */
+  last4: string | null;
+  /** ISO 시각 */
+  updatedAt: string | null;
+  /** 저장된 키를 쓸 수 없어 다시 등록해야 함 (암호화 키가 바뀌었거나 서버에 암호화 키가 없음) */
+  needsReentry: boolean;
+}
+
+/** 마지막 연결 테스트 결과 */
+export interface LlmTestResultDTO {
+  jobId: number;
+  ok: boolean;
+  errorCode: LlmErrorCode | null;
+  /** LLM_ERROR_LABELS[errorCode] */
+  errorLabel: string | null;
+  httpStatus: number | null;
+  latencyMs: number | null;
+  /** 테스트한 모델 (응답에 실제 모델이 있으면 그 값) */
+  model: string | null;
+  /** 사용한 API 키 출처. Ollama·키 없음이면 null */
+  keySource: 'db' | 'env' | null;
+  /** ISO 시각 */
+  testedAt: string;
+}
+
+/** 대기/실행 중인 작업 */
+export interface LlmActiveJobDTO {
+  jobId: number;
+  status: 'queued' | 'running';
+}
+
+export interface LlmProviderSettingsDTO {
+  provider: LlmProviderId;
+  /** DB 에 저장된 모델. null 이면 env 설정(또는 기본값)을 사용 */
+  model: string | null;
+  /** API 키 상태. Ollama 는 null */
+  apiKey: LlmApiKeyStatusDTO | null;
+  lastTest: LlmTestResultDTO | null;
+  /** 대기/실행 중인 연결 테스트 작업 */
+  testJob: LlmActiveJobDTO | null;
+}
+
+/** 워커가 마지막으로 읽어 온 Ollama 모델 목록 (텍스트 생성 가능 모델만 models 에 담는다) */
+export interface LlmOllamaModelsDTO {
+  models: Array<{ name: string; parameterSize: string | null; family: string | null }>;
+  excluded: Array<{ name: string; reason: OllamaExcludedReason }>;
+  /** 마지막 새로고침 결과. 한 번도 실행하지 않았으면 null */
+  status: 'success' | 'failed' | null;
+  error: LlmErrorCode | null;
+  errorLabel: string | null;
+  /** 마지막 새로고침 작업 ID */
+  jobId: number | null;
+  /** ISO 시각 */
+  refreshedAt: string | null;
+  lastSuccessAt: string | null;
+  /** 대기/실행 중인 새로고침 작업 */
+  refreshJob: LlmActiveJobDTO | null;
+}
+
+/** 관리자용 LLM 설정 (GET /api/admin/llm/settings 및 변경 API 응답) */
+export interface LlmSettingsDTO {
+  /** 실제 적용 중인 제공자 (DB 우선, 없으면 env). env 가 mock 이면 'mock' */
+  activeProvider: LlmActiveProvider | 'mock';
+  activeProviderSource: 'db' | 'env';
+  /** 서버에 APP_ENCRYPTION_KEY 가 설정되어 API 키를 저장할 수 있는지 */
+  encryptionConfigured: boolean;
+  anthropicDefaultModel: string;
+  providers: Record<LlmProviderId, LlmProviderSettingsDTO>;
+  ollamaModels: LlmOllamaModelsDTO;
+}
+
+/** 방문자용 LLM 설정 (키·테스트 정보 없음) */
+export interface LlmPublicSettingsDTO {
+  activeProvider: LlmActiveProvider | 'mock';
+  activeProviderSource: 'db' | 'env';
+  /** 활성 제공자의 DB 저장 모델. null 이면 env 설정 사용 (또는 제공자 없음) */
+  model: string | null;
+}
+
+/** PUT /api/admin/llm/settings 요청 */
+export interface LlmSettingsUpdateRequest {
+  activeProvider: LlmActiveProvider;
+}
+
+/** PUT /api/admin/llm/providers/{provider} 요청. null 또는 '' 이면 env 설정 사용 */
+export interface LlmProviderModelRequest {
+  model: string | null;
+}
+
+/** PUT /api/admin/llm/providers/{provider}/api-key 요청 */
+export interface LlmApiKeyRequest {
+  apiKey: string;
 }

@@ -143,6 +143,8 @@ export const SYSTEM_STATE_KEYS = {
   softCapPausedDate: 'soft_cap_paused_date',
   /** 시장 구분(corp_cls) 일괄 갱신의 마지막 실행 (MarketSyncStateValue) */
   marketSync: 'market_sync',
+  /** 워커가 읽어 온 Ollama 모델 목록 (LlmOllamaModelsStateValue, src/db/schema/llm.ts) */
+  llmOllamaModels: 'llm_ollama_models',
 } as const;
 
 export const DART_HALT_REASONS = ['rate_limited', 'config_error', 'maintenance'] as const;
