@@ -66,6 +66,29 @@ export default defineConfig([
     },
   },
   {
+    // 웹 프로세스(라우트 핸들러, 서버 읽기 모델)는 외부 호출을 하지 않는다 — OpenDART 클라이언트는 워커 전용
+    files: ['src/app/api/**/*.ts', 'src/server/**/*.ts', 'src/proxy.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^@/(core/opendart|worker)(/|$)',
+              message:
+                '웹 코드는 src/core/opendart, src/worker 를 import 할 수 없습니다 (외부 호출은 워커 전용).',
+            },
+            {
+              regex: '^(\\.\\./)+(core/opendart|worker)(/|$)',
+              message:
+                '웹 코드는 src/core/opendart, src/worker 를 import 할 수 없습니다 (외부 호출은 워커 전용).',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // src/lib 는 브라우저/서버 공용(isomorphic) 헬퍼이므로 서버 전용 모듈을 import 할 수 없다
     files: ['src/lib/**/*.ts'],
     rules: {

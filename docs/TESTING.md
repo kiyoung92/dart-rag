@@ -2,7 +2,7 @@
 
 최종 수정: 2026-12-02
 
-상태: M0 테스트 인프라와 단위/통합 테스트 구현됨. 아래 검증 매트릭스의 나머지 테스트는 계획.
+상태: M0 테스트 인프라 + M1 단위/통합/E2E 테스트 구현됨. 아래 검증 매트릭스의 M2 이후 테스트는 계획이며, 매트릭스의 파일명은 계획값으로 M1 실제 파일과 다를 수 있다(아래 M1 표 참고).
 
 ## 테스트 종류와 도구
 
@@ -62,7 +62,27 @@
 | `tests/integration/jobs/runner.test.ts`  | 러너                                                    |
 | `tests/support/*`                        | `clock.ts`, `db.ts`, `fake-fetch.ts`, `global-setup.ts` |
 
-M0 결과(2026-12-02): 단위 133/133, 통합 111/111(연속 3회 통과). E2E 스펙은 아직 없다(`pnpm test:e2e`는 exit 0).
+M0 결과(2026-12-02): 단위 133/133, 통합 111/111(연속 3회 통과). E2E 스펙 없음.
+
+## 현재 테스트 파일 (M1 추가)
+
+| 위치 | 내용 |
+| ---- | ---- |
+| `tests/unit/config/boot-validation.test.ts` | 부팅 시 웹 env 검증(잘못된 해시/비밀은 값 미노출) |
+| `tests/unit/master/parse-corp-code.test.ts`, `search-helpers.test.ts` | corpCode XML 파싱, 검색 보조 로직 |
+| `tests/unit/opendart/{mask,retry,status-codes}.test.ts` | 키 마스킹(AC30), 재시도, 상태 코드 매핑 |
+| `tests/unit/server/{banners,no-outbound-static,origin-and-auth-helpers,proxy-headers}.test.ts` | 배너, 웹의 외부 호출 정적 금지(AC27), Origin/CSRF 헤더/throttle 헬퍼, CSP/HSTS 헤더 |
+| `tests/unit/shared/logger-mask-session.test.ts` | 세션 토큰 계열 키 마스킹 |
+| `tests/integration/db/schema-constraints.test.ts` | 0002의 CHECK/부분 유니크 제약 |
+| `tests/integration/master/{company-search,company-search-perf,company-search-plan,master-sync,master-sync-abandoned}.test.ts` | AC1(정렬, 성능, EXPLAIN 인덱스 사용), AC2(멱등 동기화, abandoned 처리) |
+| `tests/integration/opendart/{client-basics,halts,halt-expiry,key-masking,ledger-purpose,ledger-softcap,retry}.test.ts` | 클라이언트, halt(020/800/config_error), 만료, 키 비노출, 원장, 소프트 상한, 재시도 |
+| `tests/integration/workspace/{workspace-rules,demo-seed,backfill-queued}.test.ts` | AC3, AC32, 데모 시드, 백필 작업이 `queued`로 남음(핸들러 미등록) |
+| `tests/integration/auth/{auth-routes,admin-routes,auth-maintenance}.test.ts` | 로그인/로그아웃/세션, 관리자 라우트 401/403/CSRF 헤더, throttle, 만료 세션/시도 정리 |
+| `tests/integration/queries/status.test.ts` | `getStatus`/`getBanners` |
+| `tests/e2e/settings.spec.ts` (+ `tests/e2e/support/{env,global-setup}.ts`) | 설정/로그인 흐름. 데스크톱 1280과 모바일 375 프로젝트 |
+| `tests/support/{capture-logger,corp-zip,dart-client,server-only-stub,web}.ts` | M1 테스트 지원 코드 |
+
+M1 결과(2026-12-02): 단위 306/306, 통합 524/524(여러 번 반복 실행 안정), E2E 38/38(데스크톱 1280 + 모바일 375). `typecheck`, `lint`, `format:check`, `next build` 통과.
 
 ### 실행 방법
 
@@ -92,7 +112,14 @@ M0 결과(2026-12-02): 단위 133/133, 통합 111/111(연속 3회 통과). E2E �
 
 ## 불안정 테스트
 
-알려진 불안정 테스트 없음(통합 테스트 연속 3회 통과).
+알려진 불안정 테스트 없음(M1 통합 테스트 여러 번 반복 실행 안정). M1 리뷰 2회전에서 테스트 격리 문제를 수정했다.
+
+## 브라우저 QA 이력과 한계
+
+- M1: 전체 QA + 수정 후 표적 재QA 모두 `PASS`.
+- 한계 1: Chrome 창을 500px 아래로 줄일 수 없어 375px은 에뮬레이션으로 확인했다(실기기 아님).
+- 한계 2: CSP 때문에 axe를 주입할 수 없어 수동 접근성 감사를 수행했다. axe E2E(`@axe-core/playwright`)는 M5에 추가 예정.
+- 한계 3: 브라우저 확장 프로그램 오버레이 때문에 콤보박스 옵션을 마우스로 클릭하는 동작은 QA에서 검증하지 못했다. 이 동작의 E2E가 M2 이월 항목이다.
 
 ## 미해결 질문
 

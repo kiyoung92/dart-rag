@@ -44,6 +44,15 @@ const SENSITIVE_KEY_RE =
  */
 const TOKEN_KEY_RE = /(^|_)(access|refresh|session|id|auth|bearer|api|csrf|xsrf)?token$/;
 
+/**
+ * 복수형/접두가 붙은 토큰 값 필드 (예: sessionTokens, raw_session_tokens, accessTokens, csrf_tokens).
+ * 복수형은 사용량 지표(input_tokens 등)와 겹치므로 자격 증명 접두가 있을 때만 가린다.
+ */
+const PLURAL_TOKEN_KEY_RE = /(^|_)(access|refresh|session|id|auth|bearer|api|csrf|xsrf)_?tokens$/;
+
+/** 세션 쿠키 등 원문 토큰을 담는 필드 (예: session_cookie_value, rawToken, tokenValue) */
+const RAW_TOKEN_KEY_RE = /(^|_)(raw_token|token_value|session_id|sid)$/;
+
 /** 필드명이 민감한 값을 담는지 판단 */
 export function isSensitiveKey(key: string): boolean {
   if (SENSITIVE_KEY_RE.test(key)) return true;
@@ -51,7 +60,11 @@ export function isSensitiveKey(key: string): boolean {
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replace(/-/g, '_')
     .toLowerCase();
-  return TOKEN_KEY_RE.test(normalized);
+  return (
+    TOKEN_KEY_RE.test(normalized) ||
+    PLURAL_TOKEN_KEY_RE.test(normalized) ||
+    RAW_TOKEN_KEY_RE.test(normalized)
+  );
 }
 
 /** 문자열 내부에서 비밀값 형태를 찾아 가리는 패턴 */
@@ -67,6 +80,8 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/(bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, `$1${MASK}`],
   // 접속 문자열의 비밀번호 (scheme://user:password@host)
   [/([a-z][a-z0-9+.-]*:\/\/[^:/\s@]+:)[^@\s]+@/gi, `$1${MASK}@`],
+  // 관리자 세션 쿠키 값 (Cookie/Set-Cookie 헤더 문자열에 섞여 들어온 경우)
+  [/((?:__Host-)?dart_session=)[^;\s"'<>]+/g, `$1${MASK}`],
   // scrypt 비밀번호 해시 (hash-password 출력 형식)
   [/scrypt:\d+:\d+:\d+:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+/g, MASK],
 ];

@@ -4,8 +4,8 @@ Disclosure monitoring for a listed Korean company and its peers, built on [OpenD
 Phase 1: poll OpenDART filings for "our company" and up to 10 peers, classify them, raise in-app and Slack alerts for
 major events, and generate LLM summaries whose every bullet is backed by a verified quote from the original filing.
 
-> Status: **M0 scaffold**. The schema, worker handlers and UI land in later milestones. This README is a skeleton
-> and will be finalized in M5.
+> Status: **M1 — company master and workspace configuration**. Polling, alerts, documents and summaries land in
+> M2–M4. This README will be finalized in M5.
 
 ## Architecture (short)
 
@@ -39,6 +39,12 @@ pnpm hash-password              # interactive hidden prompt; paste the output in
 Use the interactive prompt for `pnpm hash-password`. Do not pass the password via `echo ... |` or a command-line
 argument — it would end up in your shell history.
 
+Choose a randomly generated admin password (a password manager, 16+ characters) or a random passphrase
+of 5+ words. With the default `TRUSTED_PROXY_HOPS=0` the login throttle still allows about 9,600
+guesses per day from anyone who can reach the login endpoint, so a weak password is not safe.
+`pnpm start` binds to `127.0.0.1` only; to serve behind a reverse proxy, run
+`pnpm exec next start -H <interface>` and set `TRUSTED_PROXY_HOPS` accordingly.
+
 Fill in at least `ADMIN_PASSWORD_HASH`, `SESSION_SECRET` (≥32 chars) and `OPENDART_API_KEY` in `.env`.
 Postgres listens on host port **54339** by default (bound to `127.0.0.1`). If that port is taken, set
 `DART_DB_PORT` in `.env` and update the port in both `DATABASE_URL` and `TEST_DATABASE_URL`.
@@ -59,7 +65,43 @@ pnpm dev          # web on http://localhost:3000
 pnpm dev:worker   # worker (scheduler + job runner)
 ```
 
-Then: log in as admin → run master sync → seed the demo workspace (available from M1).
+Then, in the browser (or with the API routes below):
+
+1. **Log in** at `/login` with `ADMIN_USERNAME` and the password you hashed (`POST /api/auth/login`).
+   Login is throttled to 100 failures per 15 minutes globally and, behind a trusted proxy, 5 failures per 15 minutes
+   per client IP (see
+   [Login throttling and proxies](#login-throttling-and-proxies)).
+2. **Sync the company master** from the settings page (`POST /api/admin/master/sync`). The web process only
+   enqueues a `master.sync` job; the running worker downloads `corpCode.xml` (~120k companies) and upserts it.
+   Running it again with an unchanged file is a no-op (sha256 skip); companies are never deleted.
+3. **Seed the demo workspace** (`POST /api/admin/workspace/seed-demo`): 엘앤에프 as our company and 에코프로비엠,
+   포스코퓨처엠, 코스모신소재, 에코프로, LG화학 as peers. It only works on an empty workspace. Alternatively search
+   companies (`GET /api/admin/companies/search?q=`) by name or 6-character stock code and set them one by one.
+
+Adding a company enqueues a `backfill.company` job. In M1 no worker handler is registered for that queue, so the
+job simply stays `queued` (no OpenDART call) until the 90-day backfill handler arrives in M2.
+
+### Admin API (M1)
+
+All admin routes require the admin session cookie (401 otherwise) and a same-origin request (403 for
+cross-origin `Origin` / `Sec-Fetch-Site`). Every non-GET/HEAD request to the admin routes and to
+`/api/auth/login` / `/api/auth/logout` must also send the header `X-Requested-With: fetch` (403 otherwise) — the
+web UI does this automatically; with curl add `-H 'X-Requested-With: fetch'`. Errors are
+`{"error":{"code","message"}}` with Korean messages.
+
+| Method & path                                  | Success                                 | Errors                                                                               |
+| ---------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------ |
+| `POST /api/auth/login`                         | 204 + cookie                            | 400 `invalid_input`, 401 `invalid_credentials`, 429 `too_many_attempts`, 503         |
+| `POST /api/auth/logout`                        | 204                                     | –                                                                                    |
+| `GET /api/auth/session`                        | 200 `{authenticated}`                   | –                                                                                    |
+| `GET /api/admin/companies/search?q=&limit=`    | 200 `{items}`                           | 400, 401, 403                                                                        |
+| `PUT /api/admin/workspace/our-company`         | 200 workspace                           | 404 `corp_not_found`, 409 `is_current_peer`, 409 `already_our_company`               |
+| `POST /api/admin/workspace/peers`              | 201 workspace                           | 404 `corp_not_found`, 409 `duplicate_peer` / `is_our_company` / `peer_limit_reached` |
+| `DELETE /api/admin/workspace/peers/{corpCode}` | 200 workspace                           | 404 `not_a_peer`                                                                     |
+| `POST /api/admin/workspace/seed-demo`          | 200 `{workspace, resolved, unresolved}` | 409 `workspace_not_empty`, 412 `master_empty`                                        |
+| `POST /api/admin/master/sync`                  | 202 `{jobId}`                           | 409 `already_running`                                                                |
+
+DTO types live in `src/server/contracts.ts`.
 
 ## Scripts
 
@@ -72,6 +114,7 @@ Then: log in as admin → run master sync → seed the demo workspace (available
 | `pnpm lint` / `pnpm typecheck` / `pnpm format`                | Static checks                                                |
 | `pnpm test` / `pnpm test:integration` / `pnpm test:e2e`       | Unit / integration (real Postgres) / Playwright E2E          |
 | `pnpm hash-password`                                          | Create the scrypt hash for `ADMIN_PASSWORD_HASH`             |
+| `pnpm auth:clear-throttle [-- --all]`                         | Break-glass: delete failed login attempts (lifts throttling) |
 | `pnpm spike:*`                                                | OpenDART / LLM spikes (see below)                            |
 
 ## Spikes (M0)
@@ -101,12 +144,50 @@ Useful options:
 S5 needs the chosen provider's settings (`ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` + `OPENAI_MODEL`, or a running
 Ollama with `OLLAMA_MODEL`). It does not call OpenDART.
 
+## Login throttling and proxies
+
+Failed logins are always limited globally (100 per 15 minutes, regardless of IP). A per-IP limit (5 per 15 minutes)
+applies **only** when a real client IP is known through trusted proxies. This depends on `TRUSTED_PROXY_HOPS`:
+
+- `0` (default) — `X-Forwarded-For` and `X-Real-IP` are **ignored** because any client can forge them. There is no
+  per-IP limit (a shared bucket would let anyone lock the admin out with 5 failures); only the global cap applies.
+  This is meant for a local-first, single-admin deployment: bind the web server to loopback so it is not reachable
+  directly from the network: `pnpm exec next start -H 127.0.0.1`.
+- `N ≥ 1` — the app sits behind `N` trusted reverse proxies that each append the peer address to
+  `X-Forwarded-For` (e.g. nginx `proxy_add_x_forwarded_for`, Caddy). The `N`-th entry from the right is used as the
+  client IP and gets the per-IP limit; entries further left are client-controlled and ignored. If that entry is
+  missing or not a valid IP, only the global cap applies. The app must then **only** be reachable through that
+  proxy, otherwise a client can choose its own IP.
+
+If someone exhausts the global limit and you cannot log in, run on the server:
+
+```bash
+pnpm auth:clear-throttle          # delete failed attempts of the current 15-minute window
+pnpm auth:clear-throttle -- --all # delete all failed attempts
+```
+
+Throttled attempts are logged as `auth.login_throttled` with `scope: "ip" | "global"`. The worker's scheduler tick
+also purges expired admin sessions and login attempts older than one day.
+
 ## Security notes
 
 - Secrets live only in `.env` (git-ignored). `OPENDART_API_KEY`, LLM keys and the Slack webhook are read only by
   the worker's env schema.
 - The logger masks registered secrets, `crtfc_key=` query values, Slack webhook URLs, API-key-shaped strings,
-  bearer tokens and connection-string passwords.
+  bearer tokens, session cookie values and connection-string passwords.
+- `ADMIN_PASSWORD_HASH` is validated (format and scrypt parameter bounds) when the web server starts; an invalid
+  value fails with a clear message that never echoes the hash.
+- Admin sessions: random 32-byte token in an `HttpOnly`, `SameSite=Strict` cookie (`Secure` and `__Host-` prefix
+  when `APP_BASE_URL` is https). Only an HMAC of the token is stored. At most 2 password verifications run at once.
+- `src/proxy.ts` sets a per-request nonce CSP, `frame-ancestors 'none'`, `nosniff` and `Referrer-Policy`, plus
+  `Strict-Transport-Security: max-age=31536000` when `APP_BASE_URL` is https.
+- Mutating requests need `X-Requested-With: fetch` in addition to the same-origin check (CSRF defence in depth).
+- `src/instrumentation.ts` validates the web env when `next start` / `next dev` boots, so a bad
+  `ADMIN_PASSWORD_HASH` or `SESSION_SECRET` fails at startup (key names only, never values). `next build` does not
+  need the runtime env.
+- Every OpenDART HTTP attempt is recorded in `api_call_ledger` (never the key). Status `020`, `800` and
+  `010/011/012/901` halt all calls (`system_state.dart_halt`); a key change clears a `config_error` halt on worker
+  start.
 
 ## Data source
 

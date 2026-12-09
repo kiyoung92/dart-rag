@@ -5,7 +5,12 @@
 import path from 'node:path';
 import { defineConfig } from 'vitest/config';
 
-const alias = { '@': path.resolve(import.meta.dirname, 'src') };
+// 'server-only' 는 react-server 조건이 없는 일반 Node 에서 import 하면 예외를 던지므로
+// 테스트에서는 빈 모듈로 대체한다 (웹 전용 코드 src/server/** 를 직접 호출하기 위함).
+const alias = {
+  '@': path.resolve(import.meta.dirname, 'src'),
+  'server-only': path.resolve(import.meta.dirname, 'tests/support/server-only-stub.ts'),
+};
 
 export default defineConfig({
   test: {

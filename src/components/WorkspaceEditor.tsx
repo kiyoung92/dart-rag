@@ -1,0 +1,421 @@
+'use client';
+
+// 관리자용 워크스페이스 편집기 (설정 화면).
+// - 우리 회사 지정/교체, 경쟁사 추가/제거, 데모 워크스페이스 구성, 회사 마스터 동기화 등록.
+// - 규칙 위반(중복, 10곳 초과, 자사=경쟁사 등)은 서버가 판단하며, 서버 오류 메시지를 그대로 표시한다 (AC3).
+// - 변경이 성공하면 router.refresh() 로 서버 데이터(워크스페이스·배너)를 다시 불러온다.
+// - 처리 중에는 모든 변경 버튼을 비활성화해 중복 제출을 막는다.
+import { useRouter } from 'next/navigation';
+import { useEffect, useRef, useState, useTransition } from 'react';
+import {
+  ROLE_LABELS,
+  type CompanySearchItem,
+  type CorpCodeRequest,
+  type JobAcceptedResponse,
+  type Member,
+  type SeedDemoResponse,
+  type WorkspaceDTO,
+} from '@/server/contracts';
+import { apiRequest, type ApiResult } from './api-client';
+import { CompanyCodes, MarketBadge } from './CompanyMeta';
+import { CompanySearch } from './CompanySearch';
+import { MembershipHistory } from './MembershipHistory';
+import { MasterInfo } from './MasterInfo';
+import { RoleBadge } from './RoleBadge';
+import { WorkspaceSections } from './WorkspaceSections';
+import { Badge } from './ui/Badge';
+import { Button } from './ui/Button';
+import { Notice } from './ui/Notice';
+
+type FeedbackArea = 'select' | 'peers' | 'tools';
+
+interface Feedback {
+  area: FeedbackArea;
+  level: 'success' | 'error';
+  text: string;
+  /** 표시 후 메시지로 포커스를 옮길지 (버튼이 사라지는 동작용) */
+  focus?: boolean;
+}
+
+export interface WorkspaceEditorProps {
+  workspace: WorkspaceDTO;
+  masterRowCount: number;
+  masterLastSyncAt: string | null;
+}
+
+const UNRESOLVED_REASON_LABELS: Record<SeedDemoResponse['unresolved'][number]['reason'], string> = {
+  not_found: '회사 마스터에서 찾을 수 없음',
+  ambiguous: '같은 이름의 후보가 여러 개',
+};
+
+export function WorkspaceEditor({
+  workspace,
+  masterRowCount,
+  masterLastSyncAt,
+}: WorkspaceEditorProps) {
+  const router = useRouter();
+  const [isRefreshing, startTransition] = useTransition();
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [selected, setSelected] = useState<CompanySearchItem | null>(null);
+  const [searchKey, setSearchKey] = useState(0);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [seedResult, setSeedResult] = useState<SeedDemoResponse | null>(null);
+  const feedbackRef = useRef<HTMLDivElement>(null);
+  const busy = busyAction !== null || isRefreshing;
+
+  useEffect(() => {
+    if (feedback?.focus) feedbackRef.current?.focus();
+  }, [feedback]);
+
+  function refresh() {
+    startTransition(() => router.refresh());
+  }
+
+  /** 변경 요청 공통 처리: 중복 실행 방지, 오류 메시지 표시 */
+  async function mutate<T>(
+    action: string,
+    area: FeedbackArea,
+    request: () => Promise<ApiResult<T>>,
+  ): Promise<T | null | undefined> {
+    if (busy) return undefined;
+    setBusyAction(action);
+    setFeedback(null);
+    try {
+      const res = await request();
+      if (!res.ok) {
+        setFeedback({ area, level: 'error', text: res.message });
+        return undefined;
+      }
+      return res.data;
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function setOurCompany(item: CompanySearchItem) {
+    const previous = workspace.our;
+    const body: CorpCodeRequest = { corpCode: item.corpCode };
+    const data = await mutate<WorkspaceDTO>('set-our', 'select', () =>
+      apiRequest<WorkspaceDTO>('/api/admin/workspace/our-company', { method: 'PUT', body }),
+    );
+    if (data === undefined) return;
+    setSelected(null);
+    setSearchKey((k) => k + 1);
+    setFeedback({
+      area: 'select',
+      level: 'success',
+      text: previous
+        ? `우리 회사를 교체했습니다: ${previous.corpName} → ${item.corpName}`
+        : `우리 회사를 지정했습니다: ${item.corpName}`,
+    });
+    refresh();
+  }
+
+  async function addPeer(item: CompanySearchItem) {
+    const body: CorpCodeRequest = { corpCode: item.corpCode };
+    const data = await mutate<WorkspaceDTO>('add-peer', 'select', () =>
+      apiRequest<WorkspaceDTO>('/api/admin/workspace/peers', { method: 'POST', body }),
+    );
+    if (data === undefined) return;
+    setSelected(null);
+    setSearchKey((k) => k + 1);
+    setFeedback({
+      area: 'select',
+      level: 'success',
+      text: `경쟁사로 추가했습니다: ${item.corpName} (과거 공시 수집 작업이 등록되었습니다)`,
+    });
+    refresh();
+  }
+
+  async function removePeer(member: Member) {
+    const data = await mutate<WorkspaceDTO>(`remove-${member.corpCode}`, 'peers', () =>
+      apiRequest<WorkspaceDTO>(
+        `/api/admin/workspace/peers/${encodeURIComponent(member.corpCode)}`,
+        { method: 'DELETE' },
+      ),
+    );
+    setConfirmRemove(null);
+    if (data === undefined) return;
+    setFeedback({
+      area: 'peers',
+      level: 'success',
+      text: `경쟁사에서 제외했습니다: ${member.corpName} (구성 변경 이력에 남습니다)`,
+      focus: true,
+    });
+    refresh();
+  }
+
+  async function seedDemo() {
+    setSeedResult(null);
+    const data = await mutate<SeedDemoResponse>('seed-demo', 'tools', () =>
+      apiRequest<SeedDemoResponse>('/api/admin/workspace/seed-demo', { method: 'POST' }),
+    );
+    if (data === undefined || data === null) return;
+    setSeedResult(data);
+    setFeedback({
+      area: 'tools',
+      level: 'success',
+      text: `데모 워크스페이스를 구성했습니다: ${data.resolved.length}곳 등록, ${data.unresolved.length}곳 미확인`,
+    });
+    refresh();
+  }
+
+  async function syncMaster() {
+    const data = await mutate<JobAcceptedResponse>('master-sync', 'tools', () =>
+      apiRequest<JobAcceptedResponse>('/api/admin/master/sync', { method: 'POST' }),
+    );
+    if (data === undefined) return;
+    setFeedback({
+      area: 'tools',
+      level: 'success',
+      text: `회사 마스터 동기화 작업을 등록했습니다${data ? ` (작업 번호 ${data.jobId})` : ''}. 워커가 실행 중이어야 처리되며, 완료까지 몇 분 걸릴 수 있습니다.`,
+    });
+    refresh();
+  }
+
+  function renderFeedback(area: FeedbackArea) {
+    if (!feedback || feedback.area !== area) return null;
+    return (
+      <div ref={feedbackRef} tabIndex={-1} className="mt-3 rounded-md outline-none">
+        <Notice
+          level={feedback.level === 'error' ? 'error' : 'success'}
+          role={feedback.level === 'error' ? 'alert' : 'status'}
+        >
+          {feedback.text}
+        </Notice>
+      </div>
+    );
+  }
+
+  const our = workspace.our;
+  const selectedIsOur = selected !== null && our?.corpCode === selected.corpCode;
+
+  return (
+    <div className="space-y-6">
+      {/* 회사 검색 및 지정 */}
+      <section
+        aria-labelledby="select-heading"
+        className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5"
+      >
+        <h2 id="select-heading" className="text-lg font-semibold">
+          회사 검색
+        </h2>
+        <p className="mt-1 mb-4 text-sm text-slate-600">
+          회사를 검색해 선택한 뒤 우리 회사로 지정하거나 경쟁사로 추가하세요. 상장사가 먼저
+          표시됩니다.
+        </p>
+        <CompanySearch
+          key={searchKey}
+          label="회사명 또는 종목코드"
+          description="회사명 일부 또는 종목코드 6자리(영문·숫자)로 검색합니다."
+          onSelect={(item) => {
+            setSelected(item);
+            setFeedback(null);
+          }}
+        />
+
+        {selected ? (
+          <div
+            className="mt-4 rounded-md border border-brand-100 bg-brand-50/60 p-3"
+            aria-labelledby="selected-heading"
+            role="group"
+          >
+            <h3 id="selected-heading" className="text-sm font-semibold text-slate-700">
+              선택한 회사
+            </h3>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              <span className="font-semibold text-slate-900">{selected.corpName}</span>
+              <MarketBadge corpCls={selected.corpCls} />
+              {selected.membership ? (
+                <Badge tone="brand">현재 {ROLE_LABELS[selected.membership]}</Badge>
+              ) : null}
+            </div>
+            <CompanyCodes stockCode={selected.stockCode} corpCode={selected.corpCode} />
+            {our && !selectedIsOur ? (
+              <p className="mt-2 text-xs text-slate-700">
+                우리 회사로 지정하면 현재 우리 회사({our.corpName})는 구성 변경 이력으로 옮겨집니다.
+                기존 알림의 역할 표시는 유지됩니다.
+              </p>
+            ) : null}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                busy={busyAction === 'set-our'}
+                disabled={busy}
+                onClick={() => void setOurCompany(selected)}
+              >
+                {our ? '우리 회사로 교체' : '우리 회사로 지정'}
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                busy={busyAction === 'add-peer'}
+                disabled={busy}
+                onClick={() => void addPeer(selected)}
+              >
+                경쟁사로 추가
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setSelected(null);
+                  setSearchKey((k) => k + 1);
+                }}
+              >
+                선택 취소
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        {renderFeedback('select')}
+      </section>
+
+      <WorkspaceSections
+        workspace={workspace}
+        peerActions={(m) =>
+          confirmRemove === m.corpCode ? (
+            <>
+              <Button
+                size="sm"
+                variant="danger"
+                busy={busyAction === `remove-${m.corpCode}`}
+                disabled={busy}
+                onClick={() => void removePeer(m)}
+                aria-label={`${m.corpName} 경쟁사 제외 확인`}
+              >
+                제외 확인
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => setConfirmRemove(null)}
+                aria-label={`${m.corpName} 경쟁사 제외 취소`}
+              >
+                취소
+              </Button>
+            </>
+          ) : (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => {
+                setConfirmRemove(m.corpCode);
+                setFeedback(null);
+              }}
+              aria-label={`${m.corpName} 경쟁사에서 제외`}
+            >
+              제외
+            </Button>
+          )
+        }
+        peersFooter={renderFeedback('peers')}
+      />
+
+      <MembershipHistory history={workspace.history} />
+
+      {/* 데이터 관리 */}
+      <section
+        aria-labelledby="tools-heading"
+        className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5"
+      >
+        <h2 id="tools-heading" className="text-lg font-semibold">
+          데이터 관리
+        </h2>
+        <div className="mt-3 grid gap-4 md:grid-cols-2">
+          <div className="space-y-2">
+            <h3 className="text-sm font-semibold">회사 마스터 동기화</h3>
+            <MasterInfo rowCount={masterRowCount} lastSyncAt={masterLastSyncAt} />
+            <p className="text-xs text-slate-600">
+              OpenDART 고유번호 목록(약 12만 개 회사)을 내려받아 갱신합니다. 작업은 워커가 처리하며,
+              내용이 같으면 변경 없이 끝납니다.
+            </p>
+            <Button
+              variant="secondary"
+              busy={busyAction === 'master-sync'}
+              disabled={busy}
+              onClick={() => void syncMaster()}
+            >
+              마스터 동기화 실행
+            </Button>
+          </div>
+          <div className="space-y-2">
+            <h3 className="text-sm font-semibold">데모 워크스페이스</h3>
+            <p className="text-xs text-slate-600">
+              엘앤에프를 우리 회사로, 에코프로비엠·포스코퓨처엠·코스모신소재·에코프로·LG화학을
+              경쟁사로 등록합니다. 비어 있는 워크스페이스에서만 실행할 수 있습니다.
+            </p>
+            <Button
+              variant="secondary"
+              busy={busyAction === 'seed-demo'}
+              disabled={busy}
+              onClick={() => void seedDemo()}
+            >
+              데모 구성 적용
+            </Button>
+          </div>
+        </div>
+        {renderFeedback('tools')}
+        {seedResult ? <SeedResult result={seedResult} /> : null}
+      </section>
+    </div>
+  );
+}
+
+function SeedResult({ result }: { result: SeedDemoResponse }) {
+  return (
+    <div className="mt-4 grid gap-4 md:grid-cols-2">
+      <div>
+        <h3 className="text-sm font-semibold">등록된 회사 ({result.resolved.length})</h3>
+        {result.resolved.length === 0 ? (
+          <p className="mt-1 text-sm text-slate-600">없음</p>
+        ) : (
+          <ul className="mt-1 space-y-1 text-sm">
+            {result.resolved.map((r) => (
+              <li key={r.corpCode} className="flex flex-wrap items-center gap-1.5">
+                <span>{r.name}</span>
+                <RoleBadge role={r.role} />
+                <span className="text-xs text-slate-600 tabular-nums">고유번호 {r.corpCode}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div>
+        <h3 className="text-sm font-semibold">확인 필요 ({result.unresolved.length})</h3>
+        {result.unresolved.length === 0 ? (
+          <p className="mt-1 text-sm text-slate-600">없음</p>
+        ) : (
+          <ul className="mt-1 space-y-2 text-sm">
+            {result.unresolved.map((u) => (
+              <li key={u.name}>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span>{u.name}</span>
+                  <Badge tone="warning">{UNRESOLVED_REASON_LABELS[u.reason]}</Badge>
+                </div>
+                {u.candidates.length > 0 ? (
+                  <ul className="mt-1 ml-4 list-disc text-xs text-slate-700">
+                    {u.candidates.map((c) => (
+                      <li key={c.corpCode}>
+                        {c.corpName} · 종목코드 {c.stockCode ?? '비상장'} · 고유번호 {c.corpCode}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        {result.unresolved.length > 0 ? (
+          <p className="mt-2 text-xs text-slate-600">
+            확인이 필요한 회사는 위 검색에서 직접 찾아 추가하세요.
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}

@@ -12,6 +12,7 @@
 import { z } from 'zod';
 import { ConfigError } from '../shared/errors';
 import { registerSecret } from '../shared/logger';
+import { parseScryptHash } from '../shared/scrypt-format';
 
 if (typeof window !== 'undefined') {
   throw new Error('env 모듈은 서버에서만 사용할 수 있습니다.');
@@ -162,10 +163,18 @@ export const webEnvSchema = commonEnvSchema.extend({
       .regex(
         /^scrypt:\d+:\d+:\d+:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/,
         '`pnpm hash-password` 로 생성한 값이어야 합니다.',
-      ),
+      )
+      // 파라미터 범위·salt/hash 길이까지 기동 시점에 검증한다 (값은 메시지에 포함하지 않음)
+      .refine((v) => parseScryptHash(v) !== null, {
+        message:
+          'scrypt 파라미터 또는 salt/hash 길이가 허용 범위를 벗어났습니다. `pnpm hash-password` 로 다시 생성하세요.',
+      }),
   ),
   SESSION_SECRET: z.preprocess(emptyToUndefined, z.string().min(32, '32자 이상이어야 합니다.')),
   SESSION_TTL_HOURS: int(12, 1, 24 * 30),
+  // 앞단에서 X-Forwarded-For 를 덧붙이는 신뢰하는 리버스 프록시 수.
+  // 0(기본)이면 프록시 헤더를 무시하고 IP별 제한 없이 전역 상한(15분 100회)만 적용한다.
+  TRUSTED_PROXY_HOPS: int(0, 0, 10),
 });
 
 /** 워커 프로세스 전용 (외부 호출에 필요한 모든 비밀값) */
@@ -182,8 +191,8 @@ export const workerEnvSchema = commonEnvSchema
     DART_RETRY_BASE_MS: int(1000, 0),
     LIST_PAGE_COUNT: int(100, 1, 100),
 
-    // 원문
-    DOCUMENT_NOT_FOUND_RETRY_MIN: intList('10,60,240'),
+    // 원문: 접수 24시간 미만 공시의 014 재시도 간격(분) — 10분, 30분, 2시간, 6시간, 24시간 (ADR-015)
+    DOCUMENT_NOT_FOUND_RETRY_MIN: intList('10,30,120,360,1440'),
     DOCUMENT_MAX_ZIP_MB: int(50, 1, 500),
 
     // Slack (비어 있으면 비활성)

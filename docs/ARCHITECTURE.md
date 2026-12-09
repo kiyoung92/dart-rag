@@ -2,7 +2,7 @@
 
 최종 수정: 2026-12-02
 
-상태: Phase 1 승인된 설계(2026-12-01). 구현 전이며 아래 내용은 모두 "계획"이다.
+상태: Phase 1 승인된 설계(2026-12-01). M0–M1 구현 완료(2026-12-02): 작업 큐, OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, 보안 헤더, 설정 UI. 폴링/분류/알림/문서/요약(M2 이후)은 아직 "계획"이다.
 
 ## 시스템 구성도
 
@@ -65,12 +65,17 @@ sequenceDiagram
 
 `sending`을 커밋하고 시도 횟수 증가 → 2xx면 `sent` → 확정 실패(비 2xx, 요청 전 연결 실패)는 `failed`(≤3회 재시도) → 모호한 실패(요청 후 타임아웃/소켓 오류)와 `sending` 상태 lease 만료는 `unknown`(재전송 안 함). 메시지는 mrkdwn 이스케이프(`&`,`<`,`>`)하며 LLM 요약은 Slack에 보내지 않는다.
 
-### 인증 및 인가
+### 인증 및 인가 (M1 구현)
 
-- `POST /api/auth/login`: `ADMIN_USERNAME`과 `ADMIN_PASSWORD_HASH`(scrypt, 상수 시간 비교), IP 해시당 15분 5회 실패 제한.
-- 세션: 32바이트 랜덤 토큰, HttpOnly, SameSite=Strict 쿠키(`APP_BASE_URL`이 https이면 Secure), TTL `SESSION_TTL_HOURS`, DB에는 sha256만 저장.
-- `requireAdmin(req)`: 세션 없음/무효 → 401, `Origin`/`Sec-Fetch-Site`가 동일 출처가 아니면 403(CSRF).
-- 보안 헤더: `src/proxy.ts`에서 요청별 nonce CSP, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy`.
+- `POST /api/auth/login`: `ADMIN_USERNAME`과 `ADMIN_PASSWORD_HASH`(scrypt, 상수 시간 비교). scrypt 검증은 전역 동시성 2건으로 제한하고 초과 시 503 `server_busy`(ADR-024).
+- 세션: 32바이트 랜덤 토큰, HttpOnly, SameSite=Strict 쿠키(`APP_BASE_URL`이 https이면 Secure), TTL `SESSION_TTL_HOURS`. DB에는 `HMAC-SHA256(SESSION_SECRET, 토큰)`만 저장(ADR-021). 로거는 세션 토큰 계열 키를 마스킹한다.
+- `requireAdmin(req)`: 세션 없음/무효 → 401. CSRF: `Sec-Fetch-Site`/`Origin`이 동일 출처가 아니면 403, GET/HEAD가 아닌 요청은 `X-Requested-With: fetch` 헤더가 없으면 403(로그인/로그아웃 포함, `assertSameOrigin`).
+- 로그인 throttle(ADR-023): 시도는 `login_attempt`에 기록. `TRUSTED_PROXY_HOPS`(기본 0)가 0이면 `X-Forwarded-For`/`X-Real-IP`를 무시하고 상수 키 `direct` → IP별 제한 없이 전역 15분 100회 실패 상한만 적용. ≥1이면 XFF 오른쪽에서 N번째 항목(`net.isIP` 검증, 실패 시 `unknown`)의 HMAC 해시 기준 IP별 15분 5회 + 전역 100회. 초과 시 429 `too_many_attempts` + `Retry-After`, 로그 `auth.login_throttled`에 `scope: 'ip'|'global'`.
+  - 트레이드오프: 로그인 엔드포인트에 접근 가능하면 전역 상한 소진으로 관리자 잠금(DoS)이 가능하다. 로컬 우선에서는 허용하고 break-glass `pnpm auth:clear-throttle [--all]`로 해제한다. 공개 노출 전에 IP 허용 목록 또는 MFA를 추가해야 한다.
+  - 워커 tick이 만료된 `admin_session`과 24시간 지난 `login_attempt`를 삭제한다.
+- 부팅 시 웹 env 검증: `src/instrumentation.ts`의 `register()`가 Node 런타임에서 `getWebEnv()`를 호출한다. 잘못된 env(예: 형식이 잘못된 `ADMIN_PASSWORD_HASH`, 짧은 `SESSION_SECRET`)이면 값을 출력하지 않고 오류를 로깅한 뒤 `process.exit(1)`. `next build`는 런타임 env를 요구하지 않는다(서버 시작 시에만 검증).
+- 보안 헤더(`src/proxy.ts`, Next 16 proxy 규약): 요청별 nonce CSP, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy`, `APP_BASE_URL`이 https이면 `Strict-Transport-Security: max-age=31536000`. `pnpm start`는 `next start -H 127.0.0.1`로 loopback에만 바인딩한다.
+- 모듈 경계(ESLint `no-restricted-imports`, M1 구현): `src/app/api`, `src/server`, `src/proxy.ts`는 `@/core/opendart`와 `@/worker`를 import할 수 없다(웹은 외부 호출 금지, AC27). 정적 테스트 `tests/unit/server/no-outbound-static.test.ts`가 추가로 확인한다.
 
 ### 읽기 모델
 
@@ -82,7 +87,7 @@ sequenceDiagram
 
 - `src/core/**`: 도메인(서버 전용). `src/app`, `src/components`, `src/server`를 import하면 안 됨.
 - `src/db/**`: Drizzle 스키마/클라이언트. `src/lib/**`는 `src/core`, `src/db`를 import하면 안 됨.
-- `src/components`, `src/app`(api 제외)은 `src/server/queries`, `src/server/auth/session`(getSession), `src/server/contracts`, `src/lib`만 import 가능. ESLint `no-restricted-imports`로 강제 예정.
+- `src/components`, `src/app`(api 제외)은 `src/server/queries`, `src/server/auth/session`(getSession), `src/server/contracts`, `src/lib`만 import 가능. ESLint `no-restricted-imports`로 강제(M1 구현).
 - 변경은 Route Handler만 사용(Server Action 미사용): 실제 401/403 상태 코드와 안정적인 JSON 계약.
 - 모든 HTTP 클라이언트는 `fetch`를 주입받음(테스트에서 가짜 fetch 교체). 시계/sleep도 주입.
 - 오류 본문 공통 형식: `{ "error": { "code": string, "message": string }}`(메시지는 한국어). 입력/응답/LLM 출력은 zod로 검증.
@@ -98,6 +103,17 @@ sequenceDiagram
 - 보존 정책: 성공 job 14일, 실패/dead job 60일(`JOB_RETENTION_SUCCEEDED_DAYS`, `JOB_RETENTION_FAILED_DAYS`). 스케줄러 tick(30초)마다 최대 1000건씩 배치 삭제한다.
 - 백필 dedupe 키는 `backfill:<memberId>`이다. M1의 백필 핸들러는 `memberId`가 더 이상 활성 회원이 아니면 아무 작업도 하지 않아야(no-op) 한다.
 - 인덱스는 [데이터 모델](DATA_MODEL.md) 참고.
+
+### OpenDART 클라이언트 코어 (M1 구현, 워커 전용)
+
+`src/core/opendart/{client,status-codes,guard,ledger,retry,types,mask}.ts`. `fetch`/시계/sleep 주입. 모든 호출은 guard(`dart_halt` 확인 + `backfill`/`document` 소프트 상한)를 통과하고 HTTP 시도마다 `api_call_ledger` 1행을 기록한다(용도는 코드에서 검증). `900`/5xx/네트워크 오류는 `DART_MAX_RETRIES`까지 재시도. 키는 `crtfc_key=***`로 마스킹. ZIP 매직이 아닌 응답은 XML/JSON 상태로 파싱. `clearExpiredDartHalt`는 구현되었으나 스케줄러 연결은 M2.
+
+### 회사 마스터와 워크스페이스 (M1 구현)
+
+- `master.sync` 작업(워커 `dart` 레인): corpCode ZIP(fflate) → CORPCODE.xml SAX 파싱(htmlparser2) → sha256이 직전 성공과 같으면 건너뜀, 아니면 1,000건 배치 upsert(`IS DISTINCT FROM`), 삭제 없음. 1시간 넘게 `running`인 행은 `abandoned`로 실패 처리.
+- 검색(`src/core/master/search.ts`): 이름 ILIKE(trigram) + 6자 영숫자 종목코드 정확 일치, 최대 20건. 쿼리 계획 테스트로 trigram/`stock_code` 인덱스 사용 확인.
+- 워크스페이스(`src/core/workspace/service.ts`): `pg_advisory_xact_lock(hashtext('workspace'))` 하에서 규칙 강제. 우리 회사 교체는 기존 회원 자격 종료와 신규 생성을 한 트랜잭션에서 수행(AC32). 회원 추가/재추가 시 `backfill.company`를 `backfill:<memberId>` dedupe로 enqueue한다. **M1에는 핸들러가 등록되어 있지 않으므로(러너는 핸들러가 있는 큐만 claim) 작업은 M2 핸들러 구현 전까지 `queued`로 남는다.**
+- 데모 시드(`demo-seed.ts`): 상장사 중 정확한 이름으로 해석(엘앤에프=우리 회사; 에코프로비엠, 포스코퓨처엠, 코스모신소재, 에코프로, LG화학=경쟁사).
 
 ### 보안 구현 메모 (M0)
 
@@ -121,8 +137,8 @@ OpenDART 상태 코드 처리:
 | `000`                   | 정상                                                                                                          |
 | `013`                   | 성공, 빈 목록(AC13)                                                                                           |
 | `014`                   | 문서 없음(NotFound)                                                                                           |
-| `020`                   | `dart_halt{rate_limited}`, 다음 KST 일자 + `DART_QUOTA_RESET_HOUR_KST` + 5분까지 모든 호출 거부(AC14)         |
-| `800`                   | `maintenance` halt, 다음 폴링 슬롯까지 후 재개(AC15)                                                          |
+| `020`                   | `dart_halt{rate_limited}`, `now` 이후 처음 도래하는 KST `DART_QUOTA_RESET_HOUR_KST`:00 + 5분까지 모든 호출 거부(AC14, ADR-022)         |
+| `800`                   | `maintenance` halt, 10분 후 재개(AC15, ADR-022)                                                               |
 | `010`/`011`/`012`/`901` | `config_error` halt(만료 없음), 배너 "OpenDART 인증키 설정 오류 — 관리자 확인 필요", 메시지에 키 미포함(AC16) |
 | `021`/`100`/`101`       | 해당 회사의 재시도 불가 요청 오류                                                                             |
 | `900`/5xx/네트워크      | 재시도 가능                                                                                                   |

@@ -1,5 +1,6 @@
 // 워커 프로세스 진입점.
 // - 작업 실행기(runner)를 레인별로 기동한다 (dart: 동시성 1, side: WORKER_SIDE_CONCURRENCY).
+// - 기동 시 OpenDART 키 지문이 config_error halt 의 지문과 다르면(키 교체) halt 를 해제한다.
 // - WORKER_TICK_SEC 마다 스케줄러 tick 을 실행한다 (현재: 만료 리스 회수·완료 작업 정리.
 //   M2 에서 폴링/마스터 동기화 등록 추가).
 // - SIGTERM/SIGINT 수신 시 새 작업 클레임을 멈추고 실행 중 작업을 기다린 뒤 DB 풀을 닫고 종료한다.
@@ -7,17 +8,17 @@
 import os from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { getWorkerEnv } from '../core/config/env';
-import { createRunner, type HandlerRegistry } from '../core/jobs/runner';
+import { createRunner } from '../core/jobs/runner';
+import { createOpenDartClient } from '../core/opendart/client';
+import { clearConfigErrorIfKeyChanged } from '../core/opendart/guard';
 import { systemClock } from '../core/shared/clock';
 import { createLogger } from '../core/shared/logger';
 import { realSleep } from '../core/shared/sleep';
 import { closeDb, getDb } from '../db/client';
+import { createHandlers } from './handlers';
 import { tick } from './scheduler';
 
 const SHUTDOWN_GRACE_MS = 25_000;
-
-/** M1~M4 에서 큐별 핸들러가 여기에 등록된다 (src/worker/handlers.ts) */
-const handlers: HandlerRegistry = {};
 
 async function main(): Promise<void> {
   const env = getWorkerEnv();
@@ -28,6 +29,26 @@ async function main(): Promise<void> {
     onError: (err) => logger.warn('db.pool_error', { err }),
   });
   const workerId = `${os.hostname()}:${process.pid}:${randomBytes(3).toString('hex')}`;
+
+  // OpenDART 클라이언트 (워커만 외부 호출을 한다). 키는 로그에 남지 않도록 등록·마스킹된다.
+  const dartClient = createOpenDartClient({
+    db,
+    fetch: globalThis.fetch,
+    clock,
+    sleep: realSleep,
+    logger: logger.child({ component: 'opendart' }),
+    apiKey: env.OPENDART_API_KEY,
+    baseUrl: env.OPENDART_BASE_URL,
+    timeoutMs: env.DART_HTTP_TIMEOUT_MS,
+    maxRetries: env.DART_MAX_RETRIES,
+    retryBaseMs: env.DART_RETRY_BASE_MS,
+    softCap: env.DART_DAILY_SOFT_CAP,
+    quotaResetHourKst: env.DART_QUOTA_RESET_HOUR_KST,
+  });
+  if (await clearConfigErrorIfKeyChanged(db, dartClient.keyFingerprint)) {
+    logger.info('worker.config_error_halt_cleared', { reason: 'key_changed' });
+  }
+  const handlers = createHandlers({ db, client: dartClient });
 
   const runner = createRunner({
     db,

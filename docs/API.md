@@ -1,42 +1,46 @@
 # API 명세
 
-최종 수정: 2026-12-01
+최종 수정: 2026-12-02
 
-상태: 승인된 Phase 1 계약(계획). 아직 구현되지 않았다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
+상태: M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
 
 ## 공통 규칙
 
 - 오류 본문(모든 라우트): `{ "error": { "code": string, "message": string } }`, `message`는 한국어.
-- 인증: 관리자 세션 쿠키(HttpOnly, SameSite=Strict). 인증이 필요한 라우트에서 세션이 없거나 무효이면 401, `Origin`/`Sec-Fetch-Site`가 동일 출처가 아니면 403.
+- 인증: 관리자 세션 쿠키(HttpOnly, SameSite=Strict). 인증이 필요한 라우트에서 세션이 없거나 무효이면 401.
+- CSRF(구현됨, ADR-024): `Sec-Fetch-Site`가 `same-origin`이 아니거나(GET은 `none`도 허용) `Origin`이 `APP_BASE_URL`/요청 origin과 다르면 403 `forbidden`. **GET/HEAD가 아닌 모든 요청(로그인/로그아웃 포함)은 `X-Requested-With: fetch` 헤더가 필수이며 없으면 403 `forbidden`.** curl 등 비브라우저 클라이언트도 이 헤더를 붙여야 한다. 앱의 `src/components/api-client.ts`는 모든 요청에 자동으로 붙인다.
+- 모든 응답은 `Cache-Control: no-store`. 본문은 `application/json`, 최대 16 KiB, zod 검증 실패는 400 `invalid_input`. 알 수 없는 오류는 500 `internal_error`(상세는 로그에만), 설정 오류는 500 `config_error`.
+- 오류 코드(`ApiErrorCode`, `src/server/contracts.ts`): `invalid_input`, `unauthorized`, `forbidden`, `invalid_credentials`, `too_many_attempts`, `server_busy`, `conflict` 등 + 라우트별 코드.
 - 페이지네이션: 읽기 모델(RSC)에서 오프셋 방식, 페이지당 50건. 피드 URL 파라미터: `company`(반복), `role`(`our|peer`), `category`(반복), `amend=1`, `from`, `to`(YYYY-MM-DD KST), `alertOnly=1`, `former=1`, `page`. `parseFeedQuery`/`serializeFeedQuery`는 `src/lib/feed-query.ts`.
 - 버전 관리: 없음(Phase 1).
 - 읽기 모델은 HTTP API가 아니라 `src/server/queries/*` 서버 함수이며 DTO는 `src/server/contracts.ts`에 정의한다: `getFeed`, `getAlerts`, `getFilingDetail`, `getSource`, `getWorkspace`, `getStatus`, `getBanners`, `getUnreadCount`, `getSession`.
 
 ## 엔드포인트
 
-### POST /api/auth/login
+### POST /api/auth/login (구현됨, M1)
 
-- 인증: 없음
-- 요청: `{username, password}`
-- 응답: 204 + Set-Cookie
-- 에러: 400 `invalid_input`, 401 `invalid_credentials`, 429 `too_many_attempts` (IP 해시당 15분 5회 실패)
-- 예시: (구현 후 기록)
+- 인증: 없음 (동일 출처 + `X-Requested-With: fetch` 필요)
+- 요청: `{username, password}` (strict, 비밀번호 최대 길이 제한)
+- 응답: 204 + Set-Cookie (세션 쿠키, `APP_BASE_URL`이 https이면 Secure)
+- 에러: 400 `invalid_input`, 401 `invalid_credentials`, 403 `forbidden`(교차 출처 또는 헤더 누락), 429 `too_many_attempts`(+ `Retry-After: 900`), 503 `server_busy`(scrypt 동시 검증 2건 초과, `Retry-After: 5`)
+- 제한: `TRUSTED_PROXY_HOPS=0`(기본)이면 IP별 제한 없음, 전역 15분 100회 실패 상한만 적용. ≥1이면 `X-Forwarded-For` 오른쪽에서 N번째 항목 기준 IP별 15분 5회 + 전역 100회([ADR-023](DECISIONS.md)). 해제: `pnpm auth:clear-throttle [--all]`.
+- 예시: `curl -X POST -H 'Content-Type: application/json' -H 'X-Requested-With: fetch' -d '{"username":"...","password":"..."}' $APP_BASE_URL/api/auth/login`
 
-### POST /api/auth/logout
+### POST /api/auth/logout (구현됨, M1)
 
-- 인증: 세션(없으면 no-op)
+- 인증: 세션 없어도 됨(세션이 없으면 no-op). 동일 출처 + `X-Requested-With: fetch` 필요
 - 요청: 없음
-- 응답: 204
-- 에러: 없음
-- 예시: (구현 후 기록)
+- 응답: 204 (세션 삭제, 쿠키 제거)
+- 에러: 403 `forbidden`
+- 예시: 위와 같은 헤더로 POST
 
-### GET /api/auth/session
+### GET /api/auth/session (구현됨, M1)
 
 - 인증: 없음
 - 요청: 없음
 - 응답: 200 `{authenticated: boolean}`
 - 에러: 없음
-- 예시: (구현 후 기록)
+- 예시: `curl $APP_BASE_URL/api/auth/session` → `{"authenticated":false}`
 
 ### GET /api/alerts/unread-count
 
@@ -46,52 +50,52 @@
 - 에러: 없음
 - 예시: (구현 후 기록)
 
-### GET /api/admin/companies/search
+### GET /api/admin/companies/search (구현됨, M1)
 
 - 인증: 관리자
-- 요청: 쿼리 `q`(1–50자), `limit`(≤20)
-- 응답: 200 `{items: [{corpCode, corpName, stockCode: string|null, isListed, membership: 'our'|'peer'|null}]}`
-- 에러: 400, 401, 403
+- 요청: 쿼리 `q`(trim 후 1–50자), `limit`(1–20, 기본 20)
+- 응답: 200 `{items: [{corpCode, corpName, stockCode: string|null, corpCls: 'Y'|'K'|'N'|'E'|null, isListed, membership: 'our'|'peer'|null}]}` — 정확 일치 > 접두 > 포함 순, 상장사 우선. `corpCls`는 M2 전까지 대부분 null.
+- 에러: 400 `invalid_input`, 401 `unauthorized`, 403 `forbidden`
 - 예시: (구현 후 기록)
 
-### PUT /api/admin/workspace/our-company
+### PUT /api/admin/workspace/our-company (구현됨, M1)
 
-- 인증: 관리자
+- 인증: 관리자 (`X-Requested-With: fetch` 필요)
 - 요청: `{corpCode}`
 - 응답: 200 `WorkspaceDTO` (기존 우리 회사 회원 자격을 원자적으로 종료, AC32)
-- 에러: 404 `corp_not_found`, 409 `is_current_peer`, 409 `already_our_company`
+- 에러: 400 `invalid_input`, 401, 403, 404 `corp_not_found`, 409 `is_current_peer`, 409 `already_our_company`
 - 예시: (구현 후 기록)
 
-### POST /api/admin/workspace/peers
+### POST /api/admin/workspace/peers (구현됨, M1)
 
-- 인증: 관리자
+- 인증: 관리자 (`X-Requested-With: fetch` 필요)
 - 요청: `{corpCode}`
-- 응답: 201 `WorkspaceDTO` (백필 enqueue)
-- 에러: 404 `corp_not_found`, 409 `duplicate_peer`, 409 `is_our_company`, 409 `peer_limit_reached`
+- 응답: 201 `WorkspaceDTO` (`backfill.company` 작업 enqueue, dedupe `backfill:<memberId>`; M1에는 핸들러가 없어 M2 전까지 `queued` 유지)
+- 에러: 400, 401, 403, 404 `corp_not_found`, 409 `duplicate_peer`, 409 `is_our_company`, 409 `peer_limit_reached`
 - 예시: (구현 후 기록)
 
-### DELETE /api/admin/workspace/peers/{corpCode}
+### DELETE /api/admin/workspace/peers/{corpCode} (구현됨, M1)
 
-- 인증: 관리자
-- 요청: 없음
-- 응답: 200 `WorkspaceDTO`
-- 에러: 404 `not_a_peer`
+- 인증: 관리자 (`X-Requested-With: fetch` 필요)
+- 요청: 경로 `corpCode`(8자리 숫자)
+- 응답: 200 `WorkspaceDTO` (이력은 보존, `effective_to`로 종료)
+- 에러: 400 `invalid_input`, 401, 403, 404 `not_a_peer`
 - 예시: (구현 후 기록)
 
-### POST /api/admin/workspace/seed-demo
+### POST /api/admin/workspace/seed-demo (구현됨, M1)
 
-- 인증: 관리자
+- 인증: 관리자 (`X-Requested-With: fetch` 필요)
 - 요청: 없음
 - 응답: 200 `{workspace: WorkspaceDTO, resolved: [{name, corpCode}], unresolved: [{name, reason: 'not_found'|'ambiguous', candidates}]}`
-- 에러: 409 `workspace_not_empty`, 412 `master_empty`
+- 에러: 401, 403, 409 `workspace_not_empty`, 412 `master_empty`
 - 예시: (구현 후 기록). 시드 이름: 엘앤에프(우리), 에코프로비엠, 포스코퓨처엠, 코스모신소재, 에코프로, LG화학 — 상장사 중 정확한 이름으로 해석.
 
-### POST /api/admin/master/sync
+### POST /api/admin/master/sync (구현됨, M1)
 
-- 인증: 관리자
+- 인증: 관리자 (`X-Requested-With: fetch` 필요)
 - 요청: 없음
-- 응답: 202 `{jobId}` (enqueue만)
-- 에러: 409 `already_running`
+- 응답: 202 `{jobId}` (enqueue만, 외부 호출은 워커가 수행)
+- 에러: 401, 403, 409 `already_running`(대기/실행 중 `master.sync` 존재)
 - 예시: (구현 후 기록)
 
 ### POST /api/admin/poll/run-now
@@ -141,3 +145,4 @@
 | 날짜       | 변경                                |
 | ---------- | ----------------------------------- |
 | 2026-12-01 | 승인된 Phase 1 계약 최초 기록(계획) |
+| 2026-12-02 | M1: 9개 라우트 구현(auth 3, 회사 검색, 우리 회사, 경쟁사 추가/제거, 데모 시드, 마스터 동기화). `X-Requested-With: fetch` 필수, 429 `Retry-After`, 503 `server_busy` 추가. 검색 응답에 `corpCls` 추가 |
