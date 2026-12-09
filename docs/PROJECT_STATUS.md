@@ -4,7 +4,7 @@
 
 ## 현재 목표
 
-- **M0, M1, M2 완료. M3(LLM 설정 UI) 구현·검증 완료(커밋 예정).** 다음은 M4(알림 자격/알림함, Slack). 스파이크 결과: [스파이크 결과](research/2026-12-02-opendart-spikes.md).
+- **M0, M1, M2 완료. M3(LLM 설정 UI) 구현·검증 완료(`0a97abd`).** 다음은 M4(알림 자격/알림함, Slack). 스파이크 결과: [스파이크 결과](research/2026-12-02-opendart-spikes.md).
 - 활성 기능 기록: [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 - 마일스톤 번호는 2026-12-02에 재배정되었다([ADR-026](DECISIONS.md)).
 
@@ -15,7 +15,7 @@
 | M0       | 스캐폴드(의존성, compose, env/로거, Drizzle, `jobs` 큐/러너/워커 골격, 스파이크 스크립트, 테스트 인프라)                                         | 완료 (`a83254e`)             |
 | M1       | 전체 Phase 1 DB 스키마(`0002`), OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, `contracts.ts`, 설정 UI                              | 완료 (`05cd709`)             |
 | M2       | 분류, 폴링, 백필, 영속화(알림 행만), 피드, 전체 상장사 시장(`corp_cls`) 일괄 갱신, 결과 모달(ResultDialog)                                      | 완료·검증됨, 98ec7e9       |
-| M3       | LLM 설정 UI(Ollama 텍스트 모델 선택, Claude/OpenAI 선택, API 키 UI 등록·암호화 저장, 워커 연결 테스트)                                          | 완료·검증됨 (커밋 예정)      |
+| M3       | LLM 설정 UI(Ollama 텍스트 모델 선택, Claude/OpenAI 선택, API 키 UI 등록·암호화 저장, 워커 연결 테스트)                                          | 완료·검증됨 (`0a97abd`)      |
 | M4       | 알림 자격/알림함, Slack, 공시 상세, 읽음 처리 (구 M3)                                                                                           | 계획 (다음)                  |
 | M5       | 문서 수집/추출, LLM 요약, 인용 원문 뷰어 (구 M4)                                                                                                | 계획                         |
 | M6       | 상태 페이지, 배너, 하드닝, 접근성(axe E2E), 전체 E2E (구 M5)                                                                                    | 계획                         |
@@ -36,14 +36,13 @@
 - 2026-12-02: M1 완료 및 검증(`05cd709`). 20개 테이블 스키마, OpenDART 코어, 마스터 동기화/검색, 워크스페이스, 관리자 인증, 설정/로그인 UI. ADR-019 ~ ADR-024 추가.
 - 2026-12-02: M2 구현 및 검증 완료(98ec7e9). 분류기(`CLASSIFIER_VERSION 1`), 폴링/백필/영속화/스케줄러, `/feed` 페이지, 시장 구분 일괄 갱신 배치, ResultDialog. 마이그레이션 없음(0000–0002 유지). ADR-025 ~ ADR-031 추가. 수동 확인 G10, G11 해결(아래 및 [스파이크 결과](research/2026-12-02-opendart-spikes.md)).
 
-- 2026-12-02: M3 구현 및 검증 완료(커밋 예정). LLM 설정 UI(제공자 선택, Ollama 텍스트 모델 목록 갱신, Claude/OpenAI API 키 암호화 저장, 워커 연결 테스트), 마이그레이션 `0003_llm_settings`, 신규 env `APP_ENCRYPTION_KEY`. ADR-027 구현 완료 처리, ADR-032 추가. 상세는 [M3 기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md).
+- 2026-12-02: M3 구현 및 검증 완료(`0a97abd`). LLM 설정 UI(제공자 선택, Ollama 텍스트 모델 목록 갱신, Claude/OpenAI API 키 암호화 저장, 워커 연결 테스트), 마이그레이션 `0003_llm_settings`, 신규 env `APP_ENCRYPTION_KEY`. ADR-027 구현 완료 처리, ADR-032 추가. 상세는 [M3 기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md).
 
 ## 다음 할 일
 
-1. M3 커밋(메인 세션, 해시는 커밋 후 기록).
-2. M4 계획 수립: 알림 자격/알림함, Slack, 공시 상세, 읽음 처리.
-3. S5(G16) 실행: 로컬 Ollama에 `qwen3:8b`, `llama3.1:8b`, `exaone3.5:7.8b`, `qwen2.5:7b`(+ 임베딩 `bge-m3`)가 있어 이제 실행 가능. 사용자 수동 확인: G3, 상업적 사용 FAQ(G10 잔여).
-4. M5 구현 시 요약 파이프라인은 ADR-020 규약을 따르고, LLM 설정은 M3의 `resolveProviderConfig`(DB > env 우선순위)를 재사용한다.
+1. M4 계획 수립: 알림 자격/알림함, Slack, 공시 상세, 읽음 처리.
+2. S5(G16) 실행: 로컬 Ollama에 `qwen3:8b`, `llama3.1:8b`, `exaone3.5:7.8b`, `qwen2.5:7b`(+ 임베딩 `bge-m3`)가 있어 이제 실행 가능. 사용자 수동 확인: G3, 상업적 사용 FAQ(G10 잔여).
+3. M5 구현 시 요약 파이프라인은 ADR-020 규약을 따르고, LLM 설정은 M3의 `resolveProviderConfig`(DB > env 우선순위)를 재사용한다.
 
 ## 이월 항목
 
