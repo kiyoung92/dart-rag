@@ -5,7 +5,7 @@
 ## 개요
 
 - 실행일: 2026-12-02 (KST), OpenDART 호출 총 143건. 원본 출력은 `spikes-output/`(gitignore 대상)에 있으며 문서에 복사하지 않는다.
-- 대상: S1(`corpCode.xml`), S2(`list.json`), S3(`document.xml`). S5(LLM, G16)는 LLM 키 또는 Ollama가 없어 미실행.
+- 대상: S1(`corpCode.xml`), S2(`list.json`), S3(`document.xml`). S5(LLM, G16)는 미실행(당시 LLM 키/Ollama 없음, 이후 로컬 Ollama 사용 가능).
 - 관련 기록: [Phase 1 기능 기록](../features/2026-12-01-phase1-disclosure-monitoring.md), [의사결정 기록](../DECISIONS.md)(ADR-013 ~ ADR-018).
 
 ## S1: corpCode.xml (G1 해결)
@@ -50,15 +50,26 @@
 
 G6(색인 지연)은 간접 관찰만 가능했다: 014 사례 1건으로 지연 재시도 정책을 정했다(ADR-015). 실제 지연 분포는 운영 중 `rcept_dt` 대비 `first_seen_at` 로깅으로 확인한다.
 
+## 수동 확인 결과 (G10, G11, 2026-12-02)
+
+- G11 해결: 뷰어 URL `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>`는 유효한 접수번호이면 해당 공시 페이지를 열고, 무효한 접수번호이면 "거부" 페이지를 반환한다. `DART_VIEWER_URL_TEMPLATE` 기본값으로 확정.
+- G10 부분 해결: 이용약관(https://opendart.fss.or.kr/intro/terms.do) 확인 결과
+  - 표시, 재배포, 상업적 이용, 저장을 금지하는 조항은 없고 출처 표기 의무도 없다.
+  - 제16조 ④: 저작권법·공공데이터법을 따른다. 제19조 ②: 인증키를 제3자가 사용하면 안 된다. 제23조: 정확성 면책.
+  - FAQ "공시정보를 상업적으로 사용해도 되나요?"는 본문을 읽을 수 없었다. 상업적 사용 전 사용자가 직접 확인해야 한다.
+  - UI는 "출처: 금융감독원 DART"를 표시한다.
+- 일일 호출 한도: 020 오류 문구에 "일반적으로 20,000건"으로 안내된다(앱 소프트 상한 기본 10,000건은 유지).
+- S5 실행 가능: 로컬 Ollama에 `qwen3:8b`, `llama3.1:8b`, `exaone3.5:7.8b`, `qwen2.5:7b`(+ 임베딩 `bge-m3`)가 있다.
+
 ## 미검증 항목
 
 | ID  | 상태 | 임시 처리 |
 | --- | ---- | --------- |
 | G3  | 020 응답을 유발하지 않고는 관찰 불가 | 초기화 시각 기본 00:00 KST, `DART_QUOTA_RESET_HOUR_KST`로 설정 |
 | G6  | 간접 관찰만 | 지연 재시도 + `first_seen_at` 로깅 |
-| G10 | 이용약관 미확인 | 사용자 확인 필요, 폴백은 원문 뷰어 관리자 전용 토글 |
-| G11 | 뷰어 URL 수동 확인 대기 | `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>`를 `DART_VIEWER_URL_TEMPLATE`로 템플릿화 |
-| G16 | S5 미실행(LLM 키/Ollama 없음) | `LLM_MAX_INPUT_CHARS` 절단, 일일 상한 유지 |
+| G10 | 부분 해결(위 "수동 확인 결과"). FAQ 상업적 사용 본문만 미확인 | 상업적 사용 전 사용자 확인, 폴백은 원문 뷰어 관리자 전용 토글 |
+| G11 | 해결(2026-12-02) | `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>`를 `DART_VIEWER_URL_TEMPLATE`로 템플릿화 |
+| G16 | S5 미실행(이제 로컬 Ollama 모델로 실행 가능) | `LLM_MAX_INPUT_CHARS` 절단, 일일 상한 유지 |
 
 ## 설계 결정 요약
 

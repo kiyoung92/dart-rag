@@ -4,7 +4,7 @@
 
 ## 개요
 
-상태: 진행 중 (M0, M1 완료. 다음 M2)
+상태: 진행 중 (M0, M1 완료. M2 구현·검증 완료, 커밋 예정. 다음 M3)
 
 OpenDART 공시를 우리 회사 1곳과 경쟁사 최대 10곳에 대해 주기적으로 폴링해 분류하고, 알림 카테고리 공시는 앱 내 알림과 (선택) Slack으로 알리며, 출처 인용이 검증된 LLM 요약을 비동기로 제공한다. 사용자는 한국 상장사 IR 팀 페르소나다. 사용자 승인일: 2026-12-01.
 
@@ -130,6 +130,8 @@ AC별 검증 방법(테스트 파일 매핑)은 [테스트 전략](../TESTING.md
 
 ### 마일스톤
 
+대체됨 (2026-12-02, [ADR-026](../DECISIONS.md)): 아래 표의 M3~M5 번호는 재배정되었다. 현재 번호: M2 수집+피드+시장 배치, M3 LLM 설정 UI(신규), M4 알림+Slack(구 M3), M5 문서+요약(구 M4), M6 상태/하드닝/접근성(구 M5). 아래 표는 원 계획을 보존한다.
+
 | 마일스톤 | 백엔드                                                                                                                         | 프론트엔드                                           | 테스트 (AC)                                  |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- | -------------------------------------------- |
 | M0       | 스캐폴드, 의존성, compose, env 스키마, 로거/마스킹, Drizzle 설정, `jobs` 큐/러너 골격, 워커 진입점(SIGTERM), 스파이크 스크립트 | —                                                    | 테스트 인프라, 큐 테스트                     |
@@ -202,6 +204,17 @@ AC별 검증 방법(테스트 파일 매핑)은 [테스트 전략](../TESTING.md
 
 M1 이월(M2 이후로 넘긴) 항목은 [프로젝트 현황](../PROJECT_STATUS.md)의 `M2 이월 항목`에 있다.
 
+### M2 (완료·검증, 2026-12-02, 커밋 예정)
+
+사용자 결정(2026-12-02): (1) 모든 상장사의 시장(`corp_cls`)을 일괄 갱신으로 채움([ADR-025](../DECISIONS.md)), (2) 마일스톤 재번호와 M3 LLM 설정 UI([ADR-026](../DECISIONS.md), [ADR-027](../DECISIONS.md)), Phase 3 방식([ADR-028](../DECISIONS.md)), (3) 작업 결과는 모달 ResultDialog([ADR-029](../DECISIONS.md)), (4) 피드 `role=peer&former=1`은 이전 경쟁사 포함([ADR-030](../DECISIONS.md)). 자기주식 알림은 결정 공시만([ADR-031](../DECISIONS.md)). 마이그레이션 없음(0000–0002 유지).
+
+- 분류 `src/core/classify/*`: `CLASSIFIER_VERSION` 1, CB/BW/EB 권 번호 선택적(`전환사채권발행결정` 등), `treasury_stock`은 결정 공시만, 대괄호 접두 제거 후 패딩 분리 정규화, 정정 원본 연결.
+- 수집 `src/core/ingestion/*`(`poll`, `backfill`, `persist`, `schedule`, `fetch-list`, `ingest-company`, `run-state`, `errors`): 폴링, 90일 백필(알림 없음, `paused_cap` 재개), 항목별 트랜잭션 영속화, 알림 행만 생성(Slack/요약 이음새 `onAlertCreated` 미사용), `corp.corp_cls` 업서트, 빈 `stock_code` NULL.
+- 스케줄러 `src/worker/scheduler.ts`, `handlers.ts`: `clearExpiredDartHalt` 연결, `master.sync` 자동, 시장 구분 enqueue, 멈춘 백필 재개 백오프(15분/1시간/6시간/24시간).
+- 시장 배치 `src/core/master/{market-sync,market-state,corp-cls}.ts`, `src/lib/market-sync-errors.ts`, 라우트 `src/app/api/admin/master/market-sync/route.ts`. 신규 env `MARKET_SYNC_INTERVAL_DAYS`(7), `MARKET_SYNC_MAX_COMPANY_CALLS`(1000). 원장 purpose `market_sync`. `getStatus`에 `marketLastSyncAt`, `marketUnknownListedCount`, `marketSync`, 회사별 `lastErrorClass` 추가.
+- 피드: `src/server/queries/feed.ts`(LEFT JOIN, 반개구간 멤버십, 50건 오프셋), `src/lib/feed-query.ts`, `src/lib/categories.ts`, `/feed` 페이지(URL 필터, 정규 URL 리다이렉트), 컴포넌트 `FeedFilters`, `FeedList`, `FeedCompanyCoverage`, `Pagination`, `MarketSyncInfo`, `ui/ResultDialog`. 설정 화면에 "시장 구분 갱신" 버튼, 상태 페이지에 시장 구분 섹션, 출처 문구 "출처: 금융감독원 DART".
+- 테스트: [테스트 전략](../TESTING.md)의 M2 표 참고.
+
 ## 검증 이력
 
 ### M0 1회차 및 수정 후 재검증 (2026-12-02)
@@ -226,15 +239,36 @@ M1 이월(M2 이후로 넘긴) 항목은 [프로젝트 현황](../PROJECT_STATUS
 - 남은 LOW 항목 수정: 주석 정리, `pnpm start -H 127.0.0.1`, README 비밀번호 안내, 테스트 격리.
 - 실패 사이클/debugger 호출: 없음.
 
+### M2 검증 (2026-12-02)
+
+1회차 (구현 후 전체 검증):
+- 정적 검사: `typecheck`, `lint`, `format:check`, `next build` 통과.
+- 테스트: 단위 489, 통합 737(2회 실행), E2E 142(2회 실행, 데스크톱 1280 + 모바일 375) 모두 통과.
+- 테스트 중 결함 1건 발견·수정: `전환사채발행결정`이 `기타`로 분류되던 문제(CB/BW/EB 권 번호 선택적 처리로 수정).
+- 브라우저 QA: `PASS`(Chrome, 375px은 에뮬레이션, axe는 CSP로 불가하여 수동 접근성 감사). 지적: 시장 구분 갱신 결과가 화면 아래에 표시되고 포커스를 잃음 → ResultDialog로 해결.
+- 리뷰 1회전: code-reviewer `No blocking findings`, security-reviewer `No security blockers`, db-reviewer `No DB blockers`. 수정 라운드 항목: 정규화 순서(접두 먼저, 알림 누락 방지), 자기주식 결정 공시만, 백필 재개 백오프, 시장 배치(Phase A 생략, `partial` 종료, 커서, 오류 코드 집합), `poll.ts` 슬롯 검사에 `startedAt >= slotStart`, 피드 폼 `key` 재마운트, 오류 코드 한국어 라벨, ResultDialog 도입.
+
+2회차 (수정 후 재검증):
+- 위 테스트/정적 검사 재통과, QA `PASS` 재실행, code/security/db 리뷰 모두 다시 통과(`No blocking findings` / `No security blockers` / `No DB blockers`).
+- 실패 사이클/debugger 호출: 없음(테스트 중 결함 1건은 같은 사이클에서 수정).
+
 ## 커밋
 
 M0: `a83254e` (문서 `1cc2718`).
 
-M1: `05cd709` (해시는 커밋 후 기록).
+M1: `05cd709`.
+
+M2: 커밋 예정(해시는 커밋 후 기록).
 
 ## 후속 작업
 
-M2 이월 항목(상세는 [프로젝트 현황](../PROJECT_STATUS.md)):
+M2 이월(상세는 [프로젝트 현황](../PROJECT_STATUS.md)): 시장 배치 커서가 halt/5회 연속 실패 중단 시에도 전진, `market_sync` 상태를 Phase A 직후와 양보 체크포인트에 저장, 피드 폼 `autoComplete="off"`, 미해소 상장사 부분 인덱스, `jobs (dedupe_key,id)` 종료 상태 부분 인덱스(M5 무렵), 피드 건수 LATERAL `EXPLAIN`, 공개 페이지 요청 제한(노출 전), axe E2E(M6).
+
+다음: M3 LLM 설정 UI(ADR-027, 마이그레이션 `0003`과 `APP_ENCRYPTION_KEY` 필요 → 계획 승인 필요), S5 실행(로컬 Ollama `qwen3:8b`, `llama3.1:8b`, `exaone3.5:7.8b`, `qwen2.5:7b`, 임베딩 `bge-m3` 사용 가능).
+
+M1 이월이던 항목 중 M2에서 해결된 것: 백필 핸들러, `corp_cls` 업서트, 빈 `stock_code` NULL, 피드 LEFT JOIN, `clearExpiredDartHalt` 연결, 반개구간 쿼리, 콤보박스 마우스 클릭 E2E, 러너 `loop_error`/워커 SIGTERM 테스트.
+
+(기록, M1 시점 이월 목록):
 
 - `backfill.company` 핸들러 구현(M1에서 enqueue된 작업이 처리됨. `running`/`paused_cap` 상태를 회귀시키지 않을 것)
 - `list.json` 항목으로 `corp.corp_cls` 업서트(비회원 회사의 시장 구분은 계속 unknown; 제품 결정 사용자 확인 대기)

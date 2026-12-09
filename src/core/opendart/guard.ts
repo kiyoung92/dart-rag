@@ -1,6 +1,6 @@
 // OpenDART 호출 가드: 모든 HTTP 시도 직전에 실행된다.
 // - halt(rate_limited / config_error / maintenance)가 유효하면 어떤 용도든 호출을 거부한다 (AC14–16).
-// - 일일 소프트 상한(오늘 KST 원장 전체 합계)에 도달하면 backfill/document 용도만 거부한다 (AC18).
+// - 일일 소프트 상한(오늘 KST 원장 전체 합계)에 도달하면 backfill/document/market_sync 용도만 거부한다 (AC18).
 //   정기 폴링(poll)과 마스터 동기화(master)는 020 을 받을 때까지 계속한다.
 
 import { eq, sql } from 'drizzle-orm';
@@ -18,8 +18,12 @@ import { addKstDays, kstDateTimeToUtc, toKstDate } from '../shared/kst';
 import { countDartCalls } from './ledger';
 import { DartHaltedError, DartSoftCapError } from './types';
 
-/** 소프트 상한의 영향을 받는 용도 */
-export const SOFT_CAP_PURPOSES: readonly DartCallPurpose[] = ['backfill', 'document'];
+/** 소프트 상한의 영향을 받는 용도 (정기 폴링·마스터 동기화는 계속한다) */
+export const SOFT_CAP_PURPOSES: readonly DartCallPurpose[] = [
+  'backfill',
+  'document',
+  'market_sync',
+];
 
 /** rate_limited 해제 시각에 더하는 여유 (계획: +5분) */
 export const RATE_LIMIT_MARGIN_MS = 5 * 60 * 1000;

@@ -1,13 +1,33 @@
 // 스케줄러 tick. 워커가 WORKER_TICK_SEC 마다 호출한다.
-// 현재(M1): 만료 리스 회수 + 보존 기간이 지난 완료 작업 배치 삭제
-//           + 만료된 관리자 세션·하루 지난 로그인 시도 기록 정리.
-// M2 에서 추가: isPollDue → poll.run 등록, master.sync 필요 여부 판단, 만료된 halt 해제.
+// 항상 수행:
+//   - 만료 리스 회수, 보존 기간이 지난 완료 작업 배치 삭제
+//   - 만료된 관리자 세션·하루 지난 로그인 시도 기록 정리
+//   - 만료된 DART halt(rate_limited/maintenance) 정리 (ADR-022, config_error 는 대상 아님)
+// schedule 설정이 있을 때(워커 본 실행) 추가로 작업을 등록한다. halt 가 유효하면 아무것도 등록하지 않는다:
+//   - poll.run: 현재 폴링 슬롯의 정기 폴링이 아직 없으면 (폴링 대상 회사가 있을 때만)
+//   - master.sync: 마지막 성공이 MASTER_SYNC_INTERVAL_DAYS 보다 오래되었거나 없으면 (재시도 간격 1시간)
+//   - master.market_sync: 마스터가 있고, 시장 구분 갱신의 마지막 성공이 MARKET_SYNC_INTERVAL_DAYS 보다
+//     오래되었거나 없으면 (재시도 간격 30분, 소프트 상한 도달 시 보류)
+//   - backfill.company 재개: 활성 구성원 중 백필이 끝나지 않았고(pending/running/paused_cap)
+//     활성 작업이 없으며 마지막 작업 종료 후 대기 시간이 지난 경우. 대기 시간은 최근 연속 실패 수에 따라
+//     15분 → 1시간 → 6시간 → 24시간 (소프트 상한 도달 시 보류 → 다음 KST 날 재개)
+// 모든 등록은 큐의 dedupe 키로 중복이 막힌다.
 
+import { and, eq, isNull, max, sql } from 'drizzle-orm';
 import { purgeExpiredSessions, purgeOldLoginAttempts } from '../core/auth/maintenance';
+import { duePollSlot, type PollScheduleConfig } from '../core/ingestion/schedule';
 import { purgeFinishedJobs, reapExpiredLeases } from '../core/jobs/queue';
+import { enqueueJob } from '../core/jobs/queues';
+import { readMarketSyncState } from '../core/master/market-state';
+import { clearExpiredDartHalt, getDartHalt } from '../core/opendart/guard';
+import { countDartCalls } from '../core/opendart/ledger';
 import type { Clock } from '../core/shared/clock';
+import { toKstDate } from '../core/shared/kst';
 import type { Logger } from '../core/shared/logger';
 import type { DbOrTx } from '../db/client';
+import { corpMasterSync } from '../db/schema/master';
+import { isDartHaltActive } from '../db/schema/ops';
+import { workspaceMember } from '../db/schema/workspace';
 
 export interface JobRetention {
   succeededDays: number;
@@ -19,6 +39,25 @@ export interface JobRetention {
 /** env 기본값과 같은 보존 기간 */
 export const DEFAULT_JOB_RETENTION: Readonly<JobRetention> = { succeededDays: 14, failedDays: 60 };
 
+const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
+
+/** master.sync 실패 후 재시도 간격 */
+export const MASTER_SYNC_RETRY_MS = 60 * MIN;
+/** master.market_sync 미완료(실패·중단·양보) 후 재시도 간격 */
+export const MARKET_SYNC_RETRY_MS = 30 * MIN;
+/** 백필 재개 전 마지막 작업 종료 후 대기 시간 */
+export const BACKFILL_RESUME_COOLDOWN_MS = 15 * MIN;
+
+/** 작업 등록 스케줄 설정 (워커 env 에서 만든다) */
+export interface SchedulerConfig {
+  poll: PollScheduleConfig;
+  masterSyncIntervalDays: number;
+  marketSyncIntervalDays: number;
+  /** DART_DAILY_SOFT_CAP */
+  softCap: number;
+}
+
 export interface TickDeps {
   db: DbOrTx;
   clock: Clock;
@@ -28,6 +67,8 @@ export interface TickDeps {
    * 생략 시 DEFAULT_JOB_RETENTION (env 기본값과 동일)
    */
   jobRetention?: JobRetention;
+  /** 생략하면 작업 등록(폴링·동기화·백필 재개)을 하지 않는다 (정리 작업만) */
+  schedule?: SchedulerConfig;
 }
 
 /** 스케줄러 tick 1회. 실패해도 다음 tick 에서 다시 시도한다. */
@@ -53,4 +94,168 @@ export async function tick(deps: TickDeps): Promise<void> {
   if (sessions > 0 || attempts > 0) {
     deps.logger.info('scheduler.purged_auth', { sessions, attempts });
   }
+
+  // 만료된 halt 정리 (ADR-022). 조건부 DELETE 한 문장이라 새 halt 와 경합하지 않는다
+  if (await clearExpiredDartHalt(deps.db, deps.clock.now())) {
+    deps.logger.info('scheduler.dart_halt_cleared');
+  }
+
+  if (deps.schedule) await scheduleJobs(deps, deps.schedule);
+}
+
+/** 작업 등록 (halt 가 유효하면 아무것도 등록하지 않는다) */
+export async function scheduleJobs(deps: TickDeps, cfg: SchedulerConfig): Promise<void> {
+  const now = deps.clock.now();
+  const halt = await getDartHalt(deps.db);
+  if (isDartHaltActive(halt, now)) return;
+
+  await enqueueDuePoll(deps, cfg, now);
+  await enqueueDueMasterSync(deps, cfg, now);
+  const softCapReached = (await countDartCalls(deps.db, toKstDate(now))) >= cfg.softCap;
+  if (!softCapReached) {
+    await enqueueDueMarketSync(deps, cfg, now);
+    await resumeStalledBackfills(deps, now);
+  }
+}
+
+/** 현재 슬롯의 정기 폴링 등록. 반환: 등록한 작업 ID (없으면 null) */
+export async function enqueueDuePoll(
+  deps: TickDeps,
+  cfg: SchedulerConfig,
+  now: Date,
+): Promise<number | null> {
+  const [target] = await deps.db
+    .select({ id: workspaceMember.id })
+    .from(workspaceMember)
+    .where(and(isNull(workspaceMember.effectiveTo), eq(workspaceMember.backfillStatus, 'done')))
+    .limit(1);
+  if (!target) return null;
+  const slot = await duePollSlot(deps.db, now, cfg.poll);
+  if (!slot) return null;
+  const res = await enqueueJob(
+    deps.db,
+    'poll.run',
+    { kind: 'scheduled', slotStart: slot.toISOString() },
+    { now },
+  );
+  if (res.deduped) return null;
+  deps.logger.info('scheduler.poll_enqueued', { jobId: res.id, slotStart: slot });
+  return res.id;
+}
+
+/** 마스터 동기화 등록 (주기 경과 또는 최초). 반환: 등록한 작업 ID (없으면 null) */
+export async function enqueueDueMasterSync(
+  deps: TickDeps,
+  cfg: SchedulerConfig,
+  now: Date,
+): Promise<number | null> {
+  const [okRow] = await deps.db
+    .select({ at: max(corpMasterSync.finishedAt) })
+    .from(corpMasterSync)
+    .where(sql`${corpMasterSync.status} in ('success', 'skipped')`);
+  const [anyRow] = await deps.db.select({ at: max(corpMasterSync.startedAt) }).from(corpMasterSync);
+  const lastOk = okRow?.at ?? null;
+  const lastAttempt = anyRow?.at ?? null;
+  if (lastOk && now.getTime() - lastOk.getTime() < cfg.masterSyncIntervalDays * DAY) return null;
+  if (lastAttempt && now.getTime() - lastAttempt.getTime() < MASTER_SYNC_RETRY_MS) return null;
+  const res = await enqueueJob(
+    deps.db,
+    'master.sync',
+    { reason: lastOk ? 'scheduled' : 'empty' },
+    { now },
+  );
+  if (res.deduped) return null;
+  deps.logger.info('scheduler.master_sync_enqueued', { jobId: res.id });
+  return res.id;
+}
+
+/** 시장 구분 일괄 갱신 등록 (MK3). 반환: 등록한 작업 ID (없으면 null) */
+export async function enqueueDueMarketSync(
+  deps: TickDeps,
+  cfg: SchedulerConfig,
+  now: Date,
+): Promise<number | null> {
+  // 마스터가 없으면 갱신할 대상이 없다
+  const [master] = await deps.db
+    .select({ id: corpMasterSync.id })
+    .from(corpMasterSync)
+    .where(sql`${corpMasterSync.status} in ('success', 'skipped')`)
+    .limit(1);
+  if (!master) return null;
+  const state = await readMarketSyncState(deps.db);
+  const lastSuccess = state?.lastSuccessAt ? Date.parse(state.lastSuccessAt) : null;
+  if (lastSuccess !== null && now.getTime() - lastSuccess < cfg.marketSyncIntervalDays * DAY) {
+    return null;
+  }
+  if (state && now.getTime() - Date.parse(state.startedAt) < MARKET_SYNC_RETRY_MS) return null;
+  const res = await enqueueJob(deps.db, 'master.market_sync', { reason: 'scheduled' }, { now });
+  if (res.deduped) return null;
+  deps.logger.info('scheduler.market_sync_enqueued', { jobId: res.id });
+  return res.id;
+}
+
+/**
+ * 최근 연속 실패(failed/dead) 횟수에 따른 백필 재개 대기 시간.
+ * 0회(정상 종료·소프트 상한·halt 후) 15분, 1회 1시간, 2회 6시간, 3회 이상 24시간.
+ * 영구 오류가 있는 회사의 백필이 15분마다 무한 반복되며 호출을 쓰지 않도록 한다.
+ */
+export function backfillResumeCooldownMs(recentFailures: number): number {
+  if (recentFailures <= 0) return BACKFILL_RESUME_COOLDOWN_MS;
+  if (recentFailures === 1) return 60 * MIN;
+  if (recentFailures === 2) return 6 * 60 * MIN;
+  return 24 * 60 * MIN;
+}
+
+/** 백오프 계산에 볼 최근 작업 수 */
+const BACKFILL_FAILURE_LOOKBACK = 3;
+
+/** 끝나지 않은 백필 재개 (소프트 상한 해제 후, halt 해제 후, 작업 소진 후). 반환: 등록한 작업 수 */
+export async function resumeStalledBackfills(deps: TickDeps, now: Date): Promise<number> {
+  const res = await deps.db.execute(sql`
+    SELECT m.id, m.corp_code
+    FROM workspace_member m
+    WHERE m.effective_to IS NULL
+      AND m.backfill_status IN ('pending', 'running', 'paused_cap')
+      AND NOT EXISTS (
+        SELECT 1 FROM jobs j
+        WHERE j.dedupe_key = 'backfill:' || m.id::text AND j.status IN ('queued', 'running')
+      )
+    ORDER BY m.id
+  `);
+  let enqueued = 0;
+  for (const row of res.rows as Array<{ id: unknown; corp_code: string }>) {
+    const memberId = Number(row.id);
+    const dedupeKey = `backfill:${memberId}`;
+    // 최근 완료 작업들: 맨 앞부터 연속된 failed/dead 수로 대기 시간을 정한다
+    const recent = await deps.db.execute(sql`
+      SELECT status, finished_at FROM jobs
+      WHERE dedupe_key = ${dedupeKey} AND status IN ('succeeded', 'failed', 'dead')
+      ORDER BY id DESC
+      LIMIT ${BACKFILL_FAILURE_LOOKBACK}
+    `);
+    const jobs = recent.rows as Array<{ status: string; finished_at: Date | string | null }>;
+    let failures = 0;
+    for (const j of jobs) {
+      if (j.status === 'failed' || j.status === 'dead') failures++;
+      else break;
+    }
+    const last = jobs[0]?.finished_at ? new Date(jobs[0].finished_at) : null;
+    const cooldown = backfillResumeCooldownMs(failures);
+    if (last && now.getTime() - last.getTime() < cooldown) continue;
+    const job = await enqueueJob(
+      deps.db,
+      'backfill.company',
+      { corpCode: row.corp_code, memberId },
+      { now },
+    );
+    if (!job.deduped) {
+      enqueued++;
+      deps.logger.info('scheduler.backfill_resumed', {
+        jobId: job.id,
+        memberId,
+        recentFailures: failures,
+      });
+    }
+  }
+  return enqueued;
 }

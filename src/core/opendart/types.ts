@@ -43,7 +43,8 @@ export interface DartListResponse {
 }
 
 export interface ListFilingsParams {
-  corpCode: string;
+  /** 생략하면 시장 전체 조회 (OpenDART 제약: 조회 기간 3개월 이내) */
+  corpCode?: string;
   /** 'YYYYMMDD' (KST) */
   bgnDe: string;
   /** 'YYYYMMDD' (KST) */
@@ -52,6 +53,15 @@ export interface ListFilingsParams {
   pageCount: number;
   /** 공시유형 (선택) */
   pblntfTy?: string;
+}
+
+/** company.json (기업개황) 중 사용하는 필드. 013(데이터 없음)이면 null 로 반환된다 */
+export interface DartCompanyInfo {
+  corpCode: string;
+  corpName: string;
+  /** 원문 그대로 (Y/K/N/E 외 값일 수 있으므로 저장 전에 검증) */
+  corpCls: string;
+  stockCode: string;
 }
 
 /** HTTP 시도 1회의 원시 결과 */

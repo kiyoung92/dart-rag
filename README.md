@@ -4,8 +4,8 @@ Disclosure monitoring for a listed Korean company and its peers, built on [OpenD
 Phase 1: poll OpenDART filings for "our company" and up to 10 peers, classify them, raise in-app and Slack alerts for
 major events, and generate LLM summaries whose every bullet is backed by a verified quote from the original filing.
 
-> Status: **M1 — company master and workspace configuration**. Polling, alerts, documents and summaries land in
-> M2–M4. This README will be finalized in M5.
+> Status: **M2 — ingestion, classification, feed and market (corp_cls) batch**. Next: M3 LLM settings UI,
+> M4 alerts + Slack, M5 documents + summaries, M6 status/hardening/a11y. This README will be finalized in M6.
 
 ## Architecture (short)
 
@@ -78,10 +78,30 @@ Then, in the browser (or with the API routes below):
    포스코퓨처엠, 코스모신소재, 에코프로, LG화학 as peers. It only works on an empty workspace. Alternatively search
    companies (`GET /api/admin/companies/search?q=`) by name or 6-character stock code and set them one by one.
 
-Adding a company enqueues a `backfill.company` job. In M1 no worker handler is registered for that queue, so the
-job simply stays `queued` (no OpenDART call) until the 90-day backfill handler arrives in M2.
+Adding a company enqueues a `backfill.company` job: the worker loads the last `BACKFILL_DAYS` (90) days of filings
+for that company with `is_backfill=true` and never raises alerts for them. Only after its backfill is `done` is a
+company included in regular polling.
 
-### Admin API (M1)
+### What the worker schedules (M2)
+
+The scheduler tick (`WORKER_TICK_SEC`) enqueues, unless a DART halt is active:
+
+- `poll.run` once per polling slot (KST peak `POLL_PEAK_*` every `POLL_PEAK_INTERVAL_MIN`, otherwise
+  `POLL_OFFPEAK_INTERVAL_MIN`). Each poll reads `list.json` per active, backfilled company for the last
+  `POLL_LOOKBACK_DAYS` days (all pages), stores new filings idempotently, and creates an in-app alert row for
+  alert categories (5% large-holding reports only for our company). Slack delivery and LLM summaries come later.
+- `master.sync` when the last successful company-master sync is older than `MASTER_SYNC_INTERVAL_DAYS`.
+- `master.market_sync` (market `corp_cls` batch) when its last success is older than `MARKET_SYNC_INTERVAL_DAYS`
+  (and right after a `master.sync` that changed data). Phase A reads market-wide `list.json` (`pblntf_ty=A`, last
+  ~3 months); phase B calls `company.json` for listed companies whose market is still unknown, at most
+  `MARKET_SYNC_MAX_COMPANY_CALLS` per run. It is paused by the daily soft cap (`DART_DAILY_SOFT_CAP`) like
+  backfills; regular polling continues.
+- Resumes unfinished backfills (after the soft cap resets on the next KST day, or after a halt clears).
+
+Expired `rate_limited` / `maintenance` halts are cleared by the tick; a `config_error` halt stays until the key is
+fixed.
+
+### Admin API (M1–M2)
 
 All admin routes require the admin session cookie (401 otherwise) and a same-origin request (403 for
 cross-origin `Origin` / `Sec-Fetch-Site`). Every non-GET/HEAD request to the admin routes and to
@@ -100,6 +120,7 @@ web UI does this automatically; with curl add `-H 'X-Requested-With: fetch'`. Er
 | `DELETE /api/admin/workspace/peers/{corpCode}` | 200 workspace                           | 404 `not_a_peer`                                                                     |
 | `POST /api/admin/workspace/seed-demo`          | 200 `{workspace, resolved, unresolved}` | 409 `workspace_not_empty`, 412 `master_empty`                                        |
 | `POST /api/admin/master/sync`                  | 202 `{jobId}`                           | 409 `already_running`                                                                |
+| `POST /api/admin/master/market-sync`           | 202 `{jobId}`                           | 409 `already_running`                                                                |
 
 DTO types live in `src/server/contracts.ts`.
 

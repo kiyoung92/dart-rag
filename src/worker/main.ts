@@ -1,8 +1,8 @@
 // 워커 프로세스 진입점.
 // - 작업 실행기(runner)를 레인별로 기동한다 (dart: 동시성 1, side: WORKER_SIDE_CONCURRENCY).
 // - 기동 시 OpenDART 키 지문이 config_error halt 의 지문과 다르면(키 교체) halt 를 해제한다.
-// - WORKER_TICK_SEC 마다 스케줄러 tick 을 실행한다 (현재: 만료 리스 회수·완료 작업 정리.
-//   M2 에서 폴링/마스터 동기화 등록 추가).
+// - WORKER_TICK_SEC 마다 스케줄러 tick 을 실행한다 (만료 리스 회수·완료 작업 정리·만료 halt 정리,
+//   정기 폴링·마스터 동기화·시장 구분 갱신 등록, 멈춘 백필 재개).
 // - SIGTERM/SIGINT 수신 시 새 작업 클레임을 멈추고 실행 중 작업을 기다린 뒤 DB 풀을 닫고 종료한다.
 
 import os from 'node:os';
@@ -16,7 +16,7 @@ import { createLogger } from '../core/shared/logger';
 import { realSleep } from '../core/shared/sleep';
 import { closeDb, getDb } from '../db/client';
 import { createHandlers } from './handlers';
-import { tick } from './scheduler';
+import { tick, type SchedulerConfig } from './scheduler';
 
 const SHUTDOWN_GRACE_MS = 25_000;
 
@@ -48,7 +48,31 @@ async function main(): Promise<void> {
   if (await clearConfigErrorIfKeyChanged(db, dartClient.keyFingerprint)) {
     logger.info('worker.config_error_halt_cleared', { reason: 'key_changed' });
   }
-  const handlers = createHandlers({ db, client: dartClient });
+  const handlers = createHandlers({
+    db,
+    client: dartClient,
+    config: {
+      poll: { lookbackDays: env.POLL_LOOKBACK_DAYS, pageCount: env.LIST_PAGE_COUNT },
+      backfill: { backfillDays: env.BACKFILL_DAYS, pageCount: env.LIST_PAGE_COUNT },
+      marketSync: {
+        maxCompanyCalls: env.MARKET_SYNC_MAX_COMPANY_CALLS,
+        pageCount: env.LIST_PAGE_COUNT,
+        intervalDays: env.MARKET_SYNC_INTERVAL_DAYS,
+      },
+    },
+  });
+  const schedule: SchedulerConfig = {
+    poll: {
+      peakDays: env.POLL_PEAK_DAYS,
+      peakStartMin: env.POLL_PEAK_START,
+      peakEndMin: env.POLL_PEAK_END,
+      peakIntervalMin: env.POLL_PEAK_INTERVAL_MIN,
+      offpeakIntervalMin: env.POLL_OFFPEAK_INTERVAL_MIN,
+    },
+    masterSyncIntervalDays: env.MASTER_SYNC_INTERVAL_DAYS,
+    marketSyncIntervalDays: env.MARKET_SYNC_INTERVAL_DAYS,
+    softCap: env.DART_DAILY_SOFT_CAP,
+  };
 
   const runner = createRunner({
     db,
@@ -75,6 +99,7 @@ async function main(): Promise<void> {
             succeededDays: env.JOB_RETENTION_SUCCEEDED_DAYS,
             failedDays: env.JOB_RETENTION_FAILED_DAYS,
           },
+          schedule,
         });
       } catch (err) {
         logger.error('scheduler.tick_failed', { err });

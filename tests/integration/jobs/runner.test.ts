@@ -785,3 +785,83 @@ describe('scheduler tick', () => {
     expect(logs).toEqual([]);
   });
 });
+
+// M1 이월: 루프 오류(runner.loop_error) — DB 연결 오류 등으로 클레임이 실패해도 루프가 죽지 않고 이어간다
+describe('createRunner: 클레임 실패 (runner.loop_error)', () => {
+  /** 처음 failures 번의 db.execute 를 연결 오류로 실패시키는 DB 프록시 */
+  function flakyDb(failures: number, message: string) {
+    let remaining = failures;
+    const proxy = new Proxy(db, {
+      get(target, prop, receiver) {
+        const value = Reflect.get(target, prop, receiver) as unknown;
+        if (prop === 'execute') {
+          return (...args: unknown[]) => {
+            if (remaining > 0) {
+              remaining--;
+              return Promise.reject(new Error(message));
+            }
+            return (value as (...a: unknown[]) => unknown).apply(target, args);
+          };
+        }
+        return typeof value === 'function'
+          ? (value as (...a: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    });
+    return proxy as typeof db;
+  }
+
+  it('클레임이 실패하면 error 로그를 남기고 루프를 이어가 이후 작업을 처리한다 (과도한 반복 없음)', async () => {
+    const { id } = await enqueueJob(db, 'master.sync', {}, { now: T0 });
+    const handled: number[] = [];
+    const runner = createRunner({
+      ...deps({ 'master.sync': async (ctx) => void handled.push(ctx.job.id) }, 'flaky-worker'),
+      db: flakyDb(3, 'connect ECONNREFUSED 127.0.0.1:5432'),
+      sleep: realSleep,
+      idlePollMs: 10,
+      lanes: [{ name: 'dart', concurrency: 1 }],
+    });
+    runner.start();
+    await waitFor(async () => (await getJob(db, id!))?.status === 'succeeded');
+    await runner.stop(2000);
+    expect(handled).toEqual([id]);
+    const loopErrors = logs.filter((l) => l.record.msg === 'runner.loop_error');
+    expect(loopErrors).toHaveLength(3); // 실패 횟수만큼만 기록 (대기 후 재시도)
+    expect(loopErrors.every((l) => l.level === 'error')).toBe(true);
+    expect(loopErrors[0]!.record).toMatchObject({ lane: 'dart', slot: 0 });
+    expect(runner.running).toBe(false);
+  });
+
+  it('오류 로그에서 접속 문자열의 비밀번호는 마스킹된다', async () => {
+    const runner = createRunner({
+      ...deps({ 'master.sync': async () => {} }, 'flaky-worker'),
+      db: flakyDb(1, 'connection failed: postgres://dart:example-password@db.internal:5432/dart_api'),
+      sleep: realSleep,
+      idlePollMs: 10,
+      lanes: [{ name: 'dart', concurrency: 1 }],
+    });
+    runner.start();
+    await waitFor(() => logs.some((l) => l.record.msg === 'runner.loop_error'));
+    await runner.stop(2000);
+    const raw = logs
+      .filter((l) => l.record.msg === 'runner.loop_error')
+      .map((l) => l.raw)
+      .join('\n');
+    expect(raw).not.toContain('example-password');
+    expect(raw).toContain('db.internal');
+  });
+
+  it('클레임이 계속 실패해도 stop 은 정상 종료한다', async () => {
+    const runner = createRunner({
+      ...deps({ 'master.sync': async () => {} }, 'flaky-worker'),
+      db: flakyDb(1_000_000, 'terminating connection'),
+      sleep: realSleep,
+      idlePollMs: 10,
+      lanes: [{ name: 'dart', concurrency: 1 }],
+    });
+    runner.start();
+    await waitFor(() => logs.filter((l) => l.record.msg === 'runner.loop_error').length >= 2);
+    await runner.stop(2000);
+    expect(runner.running).toBe(false);
+  });
+});

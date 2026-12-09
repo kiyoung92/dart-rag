@@ -12,7 +12,7 @@
 4. 활성 기능 기록: [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 5. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
 
-주의: M0(스캐폴딩)과 M1(마스터/워크스페이스 설정: 전체 스키마, OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, 설정/로그인 UI)은 2026-12-02 기준 완료·검증되었다(M1 커밋은 `PROJECT_STATUS.md` 참고). M2 이후(폴링, 피드, 알림, 문서, 요약)는 "계획"이며 알림함/피드/상태 페이지는 플레이스홀더다.
+주의: M0, M1은 완료(`a83254e`, `05cd709`). M2(분류, 폴링, 백필, 영속화, `/feed`, 시장 구분 일괄 갱신, ResultDialog)는 2026-12-02 구현·검증 완료이며 커밋 예정이다. 마일스톤은 M3 LLM 설정 UI, M4 알림+Slack, M5 문서+요약, M6 상태/하드닝으로 재번호되었다(ADR-026). 알림함과 상태 페이지는 여전히 플레이스홀더(상태 페이지는 시장 구분 섹션만 있음)다.
 
 ## 프로젝트 개요
 
@@ -57,7 +57,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 
 ## 명령어
 
-M1 완료(2026-12-02) 기준. "검증됨"은 M0 검증에서 실제 실행되어 통과한 항목이다.
+M2 완료(2026-12-02, 커밋 예정) 기준. "검증됨"은 M0 검증에서 실제 실행되어 통과한 항목이다.
 
 | 용도                                 | 명령어                                                                            | 검증 여부                                                              |
 | ------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -69,16 +69,16 @@ M1 완료(2026-12-02) 기준. "검증됨"은 M0 검증에서 실제 실행되어
 | 관리자 비밀번호 해시 생성            | `pnpm hash-password` (대화형 프롬프트 권장)                                       | 검증됨                                                                 |
 | 웹 개발 서버                         | `pnpm dev` (http://localhost:3000)                                                | 별도 검증 기록 없음 (E2E는 `next build` + `next start`)                |
 | 워커 개발 실행                       | `pnpm dev:worker`                                                                 | 미검증                                                                 |
-| 웹 빌드                              | `pnpm build`                                                                      | 검증됨 (M1 통과)                                                       |
+| 웹 빌드                              | `pnpm build`                                                                      | 검증됨 (M2 통과)                                                       |
 | 워커 빌드                            | `pnpm build:worker`                                                               | 검증됨                                                                 |
 | 프로덕션 실행                        | `pnpm start`(= `next start -H 127.0.0.1`, loopback만 바인딩), `pnpm start:worker` | `pnpm start` 검증됨(E2E), `start:worker` 미검증                        |
 | 로그인 throttle 비상 해제            | `pnpm auth:clear-throttle [--all]` (`scripts/clear-login-throttle.ts`)            | 구현됨 (`auth-maintenance.test.ts` 가 테스트 DB 로 직접 실행 검증)      |
 | 린트                                 | `pnpm lint`                                                                       | 검증됨                                                                 |
 | 포맷                                 | `pnpm format` / `pnpm format:check`                                               | `format:check` 검증됨                                                  |
 | 타입체크                             | `pnpm typecheck`                                                                  | 검증됨                                                                 |
-| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (306/306)                                                       |
-| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (524/524, 반복 실행 안정)                                       |
-| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (38/38, 데스크톱 1280 + 모바일 375)                             |
+| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (489, M2)                                                       |
+| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (737, 2회 실행, M2)                                       |
+| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (142, 2회 실행, 데스크톱 1280 + 모바일 375, M2)                             |
 | 스파이크(실제 API 사용, `.env` 필요) | `pnpm spike:corpcode`, `pnpm spike:list`, `pnpm spike:document`, `pnpm spike:llm` | 미실행 (`OPENDART_API_KEY`가 `.env`에 필요)                            |
 
 참고: `docs/`는 `.prettierignore`에 등록되었다(과거 prettier가 문서를 재포맷한 적이 있음).
@@ -87,7 +87,7 @@ M1 완료(2026-12-02) 기준. "검증됨"은 M0 검증에서 실제 실행되어
 
 ## 디렉터리 구조
 
-(단일 패키지. M1까지 `core/{config,shared,jobs,opendart,master,workspace,auth}`, `server/{auth,queries}`, `app/{api,login,settings,status,feed}`, `components`, `lib`, `proxy.ts`, `instrumentation*.ts` 구현됨)
+(단일 패키지. M2까지 `core/{config,shared,jobs,opendart,master,workspace,auth,classify,ingestion}`, `server/{auth,queries(feed,status,workspace)}`, `app/{api,login,settings,status,feed}`, `components`(+`ui/ResultDialog.tsx`), `lib`(`feed-query.ts`, `categories.ts`, `market-sync-errors.ts`, `kst-format.ts`), `worker/{scheduler,handlers}`, `proxy.ts`, `instrumentation*.ts` 구현됨. 분류는 `src/core/classify`, 수집은 `src/core/ingestion`(poll/backfill/persist/schedule), 시장 배치는 `src/core/master/{market-sync,market-state,corp-cls}.ts`)
 
 | 경로                                         | 역할                                                                                                                                                                                    |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -113,7 +113,7 @@ M1 완료(2026-12-02) 기준. "검증됨"은 M0 검증에서 실제 실행되어
 - 공통: `DART_DB_PORT`(compose 호스트 포트, 기본 54339), `DATABASE_URL`, `TEST_DATABASE_URL`, `APP_BASE_URL`, `DART_VIEWER_URL_TEMPLATE`(G11 템플릿), `LOG_LEVEL`
 - 웹 전용: `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`(`pnpm hash-password` 출력, 부팅 시 형식 검증), `SESSION_SECRET`(32바이트 이상, 세션 토큰/IP 해시용 HMAC 키), `SESSION_TTL_HOURS`, `TRUSTED_PROXY_HOPS`(정수 ≥0, 기본 0. 0이면 XFF 무시·전역 상한만, ≥1이면 XFF 오른쪽 N번째 항목 기준 IP별 제한. ADR-023)
 - 워커 / OpenDART: `OPENDART_API_KEY`(워커 전용, 웹 env 스키마에는 없음), `OPENDART_BASE_URL`, `DART_DAILY_SOFT_CAP`, `DART_QUOTA_RESET_HOUR_KST`, `DART_HTTP_TIMEOUT_MS`, `DART_MAX_RETRIES`, `DART_RETRY_BASE_MS`
-- 폴링: `POLL_PEAK_DAYS`, `POLL_PEAK_START`, `POLL_PEAK_END`, `POLL_PEAK_INTERVAL_MIN`, `POLL_OFFPEAK_INTERVAL_MIN`, `POLL_LOOKBACK_DAYS`, `BACKFILL_DAYS`, `LIST_PAGE_COUNT`, `MASTER_SYNC_INTERVAL_DAYS`
+- 폴링: `POLL_PEAK_DAYS`, `POLL_PEAK_START`, `POLL_PEAK_END`, `POLL_PEAK_INTERVAL_MIN`, `POLL_OFFPEAK_INTERVAL_MIN`, `POLL_LOOKBACK_DAYS`, `BACKFILL_DAYS`, `LIST_PAGE_COUNT`, `MASTER_SYNC_INTERVAL_DAYS`, `MARKET_SYNC_INTERVAL_DAYS`(시장 구분 일괄 갱신 주기, 기본 7일), `MARKET_SYNC_MAX_COMPANY_CALLS`(실행당 `company.json` 호출 상한, 기본 1000)
 - 문서: `DOCUMENT_NOT_FOUND_RETRY_MIN`, `DOCUMENT_MAX_ZIP_MB`
 - Slack: `SLACK_WEBHOOK_URL`(비어 있으면 비활성), `SLACK_MAX_RETRIES`
 - LLM 공통: `LLM_PROVIDER`(`ollama|anthropic|openai|none`, `mock`은 테스트 전용), `LLM_DAILY_CAP`, `LLM_MAX_INPUT_CHARS`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_MS`
@@ -122,6 +122,7 @@ M1 완료(2026-12-02) 기준. "검증됨"은 M0 검증에서 실제 실행되어
 - Ollama: `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_NUM_CTX`
 - 워커 런타임: `JOB_RETENTION_SUCCEEDED_DAYS`, `JOB_RETENTION_FAILED_DAYS`, `WORKER_TICK_SEC`, `WORKER_SIDE_CONCURRENCY`
 - 테스트 전용: `ALLOW_MOCK_LLM`
+- 계획(M3, 미구현): `APP_ENCRYPTION_KEY`(DB에 저장되는 LLM API 키의 AES-256-GCM 암호화 키, ADR-027). 위 LLM/Anthropic/OpenAI/Ollama env는 M3에서 UI 설정으로 대체/보완될 수 있다.
 
 ## 외부 연동 서비스
 
@@ -130,7 +131,7 @@ M1 완료(2026-12-02) 기준. "검증됨"은 M0 검증에서 실제 실행되어
 | OpenDART (`https://opendart.fss.or.kr/api/...`) | 워커만 호출. 모든 호출은 `api_call_ledger`에 기록, 가드(halt + soft cap) 통과 필수 |
 | LLM (Ollama 로컬 / Anthropic / OpenAI)          | 워커만 호출. 제공자 중립 인터페이스, 인용문 검증은 자체 코드                       |
 | Slack Incoming Webhook                          | 워커만 호출. 선택(환경 변수), 요약문은 전송하지 않음, 최대 1회 전송                |
-| DART 뷰어 링크                                  | 외부 링크만 제공(호출 없음). URL 템플릿은 G11 확인 대기                            |
+| DART 뷰어 링크                                  | 외부 링크만 제공(호출 없음). URL `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>` 확인됨(G11) |
 
 ## OpenDART 확인된 사실
 
@@ -145,7 +146,7 @@ M1 완료(2026-12-02) 기준. "검증됨"은 M0 검증에서 실제 실행되어
 
 ## 미검증 항목 (G1–G16)
 
-2026-12-02 스파이크 S1–S3로 G1, G2, G4, G5, G14가 해결되었고([결과](research/2026-12-02-opendart-spikes.md)) G7은 결정되었다. G3, G6, G10, G11, G16은 미검증(표의 방법/폴백 열은 원래 계획이며, 해결 항목은 ADR-013 ~ ADR-018 참고). 각 항목은 M0 스파이크에서 검증하고 폴백을 둔다. 설계는 가정된 답에 의존하지 않는다.
+2026-12-02 스파이크 S1–S3로 G1, G2, G4, G5, G14가 해결되었고([결과](research/2026-12-02-opendart-spikes.md)) G7은 결정되었다. G3, G6, G16은 미검증(G10, G11은 2026-12-02 수동 확인으로 해결/부분 해결)(표의 방법/폴백 열은 원래 계획이며, 해결 항목은 ADR-013 ~ ADR-018 참고). 각 항목은 M0 스파이크에서 검증하고 폴백을 둔다. 설계는 가정된 답에 의존하지 않는다.
 
 | ID  | 내용                                                                 | 검증 방법 / 폴백                                                                                            |
 | --- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -156,8 +157,8 @@ M1 완료(2026-12-02) 기준. "검증됨"은 M0 검증에서 실제 실행되어
 | G5  | 제3자 5% 보고서가 발행사 `corp_code`로 조회되는지                    | 스파이크 S2. 폴백: `pblntf_ty=D` corp_code 없는 추가 폴링                                                   |
 | G6  | 공시 색인 지연(문서 014 가능성)                                      | `document.fetch` 지연 재시도, `rcept_dt` 대비 `first_seen_at` 로깅                                          |
 | G7  | DS005 구조화 데이터 사용 여부                                        | 결정: Phase 1은 `report_nm` 분류만 사용, DS005는 Phase 3/4로 연기                                           |
-| G10 | 이용약관(원문 저장·표시, LLM 처리 허용 여부)                         | 사용자 수동 확인. 폴백: 원문 뷰어를 관리자 전용으로 토글                                                    |
-| G11 | DART 뷰어 URL 형식                                                   | 수동 확인(`https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>`), `DART_VIEWER_URL_TEMPLATE`로 템플릿화 |
+| G10 | 이용약관(원문 저장·표시, LLM 처리 허용 여부)                         | 부분 해결(2026-12-02): 금지 조항/출처 표기 의무 없음, FAQ "상업적 사용" 본문은 사용자 확인 필요. 폴백: 원문 뷰어를 관리자 전용으로 토글 |
+| G11 | DART 뷰어 URL 형식                                                   | 해결(2026-12-02): `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>` 유효하면 공시 페이지, 무효하면 "거부". `DART_VIEWER_URL_TEMPLATE`로 템플릿화 |
 | G14 | 페이징 중 정렬 안정성                                                | 스파이크 S2. 겹치는 조회 기간 + 멱등 upsert + `total_count` 변동 시 1페이지 재조회                          |
 | G16 | 대형 공시의 LLM 컨텍스트/비용                                        | 스파이크 S5. `LLM_MAX_INPUT_CHARS` 절단, 일일 상한                                                          |
 | G8  | 최대주주 변동이 `list.json`에 거래소공시(`pblntf_ty` I)로 나타나는지 | 미해결 (Phase 4 전 확인)                                                                                    |
@@ -182,6 +183,9 @@ M1 완료(2026-12-02) 기준. "검증됨"은 M0 검증에서 실제 실행되어
 | 알림 카테고리     | 알림 대상으로 분류된 공시 종류(예: 유상증자, 감자, 대량보유 등)        |
 | 대량보유          | 주식등의대량보유상황보고서(5% 보고). 우리 회사 대상일 때만 알림        |
 | halt              | OpenDART 호출 중단 상태(`rate_limited`, `config_error`, `maintenance`) |
-| soft cap          | 일일 호출 소프트 상한(`DART_DAILY_SOFT_CAP`). 백필/문서 호출만 차단    |
+| soft cap          | 일일 호출 소프트 상한(`DART_DAILY_SOFT_CAP`). 백필/문서/`market_sync` 호출만 차단 |
+| `corp_cls`        | 시장 구분 Y(유가) K(코스닥) N(코넥스) E(기타). 일괄 갱신 배치로 채움   |
+| `market_sync`     | 시장 구분 일괄 갱신 작업(`master.market_sync`)과 원장 purpose (ADR-025) |
+| ResultDialog      | 작업 결과를 알리는 모달 컴포넌트(`<dialog>`, ADR-029)                  |
 | 인용(citation)    | LLM 요약 불릿이 가리키는 원문 문단과 인용문                            |
 | 아웃박스          | 같은 트랜잭션에서 작업(job)을 enqueue하는 패턴                         |

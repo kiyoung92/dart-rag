@@ -19,6 +19,10 @@ export const queuePayloadSchemas = {
   'master.sync': z.object({
     reason: z.enum(['scheduled', 'manual', 'empty']).default('scheduled'),
   }),
+  /** 시장 구분(corp_cls) 일괄 갱신: list.json 시장 전체 + company.json (M2) */
+  'master.market_sync': z.object({
+    reason: z.enum(['scheduled', 'manual', 'after_master_sync']).default('scheduled'),
+  }),
   /** 정기/수동 폴링 1회 */
   'poll.run': z.object({
     kind: z.enum(['scheduled', 'manual']),
@@ -63,6 +67,8 @@ export interface QueueDefinition<Q extends QueueName> {
   backoffMaxMs: number;
   /** 활성 작업 중복 방지 키. null 이면 중복 허용 */
   dedupeKey: (payload: QueuePayload<Q>) => string | null;
+  /** 기본 우선순위 (클수록 먼저 클레임). 생략 시 0 */
+  priority?: number;
 }
 
 const MIN = 60_000;
@@ -76,6 +82,17 @@ export const queueDefinitions: { [Q in QueueName]: QueueDefinition<Q> } = {
     backoffMaxMs: 60 * MIN,
     dedupeKey: () => 'master.sync',
   },
+  'master.market_sync': {
+    lane: 'dart',
+    // 실패해도 스케줄러가 다음 주기(또는 재시도 간격 후)에 다시 등록하므로 큐 재시도는 하지 않는다
+    maxAttempts: 1,
+    leaseMs: 10 * MIN,
+    backoffBaseMs: 5 * MIN,
+    backoffMaxMs: 60 * MIN,
+    dedupeKey: () => 'master.market_sync',
+    // 같은 dart 레인에서 정기 폴링이 먼저 클레임되도록 낮은 우선순위
+    priority: -10,
+  },
   'poll.run': {
     lane: 'dart',
     // 폴링은 다음 슬롯이 곧 다시 실행되므로 재시도하지 않는다 (회사별 재시도는 클라이언트 내부에서 처리)
@@ -84,6 +101,8 @@ export const queueDefinitions: { [Q in QueueName]: QueueDefinition<Q> } = {
     backoffBaseMs: MIN,
     backoffMaxMs: 10 * MIN,
     dedupeKey: () => 'poll',
+    // 정기 폴링이 백필·시장 구분 갱신보다 먼저 클레임되도록 (알림 지연 최소화)
+    priority: 10,
   },
   'backfill.company': {
     lane: 'dart',
@@ -155,7 +174,7 @@ export async function enqueueJob<Q extends QueueName>(
   return enqueue(db, queue, parsed, {
     now: options.now,
     runAfter: options.runAfter,
-    priority: options.priority,
+    priority: options.priority ?? def.priority,
     maxAttempts: options.maxAttempts ?? def.maxAttempts,
     dedupeKey,
   });

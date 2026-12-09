@@ -11,14 +11,16 @@ import {
   apiCallLedger,
   isDartHaltActive,
   parseDartHaltValue,
+  parseMarketSyncValue,
   systemState,
   type DartHaltValue,
 } from '@/db/schema/ops';
 import { llmCall } from '@/db/schema/summaries';
 import { workspaceMember } from '@/db/schema/workspace';
+import { countUnknownListedCorps } from '@/core/master/corp-cls';
 import { toKstDate } from '@/core/shared/kst';
 import { formatKstDateTime } from '@/lib/kst-format';
-import type { Banner, CompanyStatusDTO, DartHaltDTO, StatusDTO } from '../contracts';
+import type { Banner, CompanyStatusDTO, DartHaltDTO, MarketSyncDTO, StatusDTO } from '../contracts';
 import { getServerDeps } from '../deps';
 
 export const HALT_MESSAGES: Record<DartHaltValue['reason'], string> = {
@@ -121,6 +123,28 @@ function toHaltDTO(halt: DartHaltValue): DartHaltDTO {
   };
 }
 
+async function readMarketSync(
+  db: DbOrTx,
+): Promise<{ dto: MarketSyncDTO | null; lastSuccessAt: string | null }> {
+  const [row] = await db
+    .select({ value: systemState.value })
+    .from(systemState)
+    .where(eq(systemState.key, SYSTEM_STATE_KEYS.marketSync));
+  const v = row ? parseMarketSyncValue(row.value) : null;
+  if (!v) return { dto: null, lastSuccessAt: null };
+  return {
+    dto: {
+      status: v.status,
+      startedAt: v.startedAt,
+      finishedAt: v.finishedAt,
+      updatedCount: v.updatedCount,
+      remainingUnknown: v.remainingUnknown,
+      error: v.error,
+    },
+    lastSuccessAt: v.lastSuccessAt,
+  };
+}
+
 async function countCorps(db: DbOrTx): Promise<number> {
   const [row] = await db.select({ n: count() }).from(corp);
   return Number(row?.n ?? 0);
@@ -215,7 +239,16 @@ export async function getStatus(db?: DbOrTx): Promise<StatusDTO> {
     backfillStatus: r.backfillStatus,
   }));
 
-  const [halt, masterRowCount, dartCallsToday, lastSuccess, llmRow, syncRow] = await Promise.all([
+  const [
+    halt,
+    masterRowCount,
+    dartCallsToday,
+    lastSuccess,
+    llmRow,
+    syncRow,
+    marketSync,
+    marketUnknownListedCount,
+  ] = await Promise.all([
     readHalt(d, now),
     countCorps(d),
     countDartCallsToday(d, today),
@@ -227,6 +260,8 @@ export async function getStatus(db?: DbOrTx): Promise<StatusDTO> {
       .where(inArray(corpMasterSync.status, ['success', 'skipped']))
       .orderBy(desc(corpMasterSync.finishedAt))
       .limit(1),
+    readMarketSync(d),
+    countUnknownListedCorps(d),
   ]);
 
   const isConfigured = companies.some((c) => c.role === 'our');
@@ -242,6 +277,9 @@ export async function getStatus(db?: DbOrTx): Promise<StatusDTO> {
     llmProvider: env.LLM_PROVIDER,
     masterLastSyncAt: syncRow[0]?.finishedAt ? syncRow[0].finishedAt.toISOString() : null,
     masterRowCount,
+    marketLastSyncAt: marketSync.lastSuccessAt,
+    marketUnknownListedCount,
+    marketSync: marketSync.dto,
     slackEnabled: null,
     isConfigured,
     banners: computeBanners({

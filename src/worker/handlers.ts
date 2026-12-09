@@ -1,19 +1,45 @@
-// 워커 큐 핸들러 레지스트리.
-// M1: master.sync (회사 마스터 동기화) 만 등록한다.
-// backfill.company 는 의도적으로 등록하지 않는다: 실행기는 핸들러가 있는 큐만 클레임하므로
-// 워크스페이스 변경이 등록한 백필 작업은 M2 의 실제 핸들러가 들어올 때까지 queued 로 남는다.
-// M2–M4 에서 backfill.company, poll.run, document.fetch, notify.slack, summary.generate 가 추가된다.
+// 워커 큐 핸들러 레지스트리 (dart 레인).
+// - master.sync: 회사 마스터 동기화. 실제로 바뀐 내용이 있으면(success) master.market_sync 를 이어서 등록한다
+// - master.market_sync: 시장 구분(corp_cls) 일괄 갱신
+// - poll.run: 정기/수동 폴링
+// - backfill.company: 구성원 추가/재추가 시 과거 공시 백필
+// M4 에서 document.fetch, notify.slack, summary.generate 가 추가된다.
+// 새 알림 직후 같은 트랜잭션에서 실행할 아웃박스 훅(onAlertCreated)은 M4 에서 연결한다 (M2 는 알림 행만 생성).
 
+import { runBackfill, type BackfillConfig } from '../core/ingestion/backfill';
+import { runPoll, type PollConfig } from '../core/ingestion/poll';
+import { markCompanyFailure } from '../core/ingestion/run-state';
+import type { AlertCreatedHook } from '../core/ingestion/persist';
 import type { HandlerRegistry, JobHandler } from '../core/jobs/runner';
 import { NonRetryableJobError } from '../core/jobs/runner';
+import { enqueueJob } from '../core/jobs/queues';
+import { runMarketSync, type MarketSyncConfig } from '../core/master/market-sync';
 import { runMasterSync } from '../core/master/sync';
 import type { OpenDartClient } from '../core/opendart/client';
 import { DartError } from '../core/opendart/types';
 import type { Db } from '../db/client';
 
+/** 작업 실행 파라미터 (워커 env 에서 만든다) */
+export interface WorkerJobConfig {
+  poll: PollConfig;
+  backfill: BackfillConfig;
+  marketSync: MarketSyncConfig;
+}
+
+/** env 기본값과 같은 설정 */
+export const DEFAULT_WORKER_JOB_CONFIG: Readonly<WorkerJobConfig> = {
+  poll: { lookbackDays: 7, pageCount: 100 },
+  backfill: { backfillDays: 90, pageCount: 100 },
+  marketSync: { maxCompanyCalls: 1000, pageCount: 100, intervalDays: 7 },
+};
+
 export interface HandlerDeps {
   db: Db;
   client: OpenDartClient;
+  /** 생략 시 DEFAULT_WORKER_JOB_CONFIG */
+  config?: WorkerJobConfig;
+  /** 새 알림 아웃박스 훅 (M4) */
+  onAlertCreated?: AlertCreatedHook;
 }
 
 /** 재시도해도 소용없는 OpenDART 오류(halt, 요청 오류 등)는 즉시 실패로 돌린다 */
@@ -26,10 +52,85 @@ function toJobError(err: unknown): unknown {
 
 export function createMasterSyncHandler(deps: HandlerDeps): JobHandler<'master.sync'> {
   return async ({ clock, logger, signal }) => {
+    let result;
     try {
-      await runMasterSync({ db: deps.db, client: deps.client, clock, logger, signal });
+      result = await runMasterSync({ db: deps.db, client: deps.client, clock, logger, signal });
     } catch (err) {
       throw toJobError(err);
+    }
+    if (result.status === 'success') {
+      const job = await enqueueJob(
+        deps.db,
+        'master.market_sync',
+        { reason: 'after_master_sync' },
+        { now: clock.now() },
+      );
+      logger.info('master.market_sync_enqueued', { jobId: job.id, deduped: job.deduped });
+    }
+  };
+}
+
+export function createMarketSyncHandler(deps: HandlerDeps): JobHandler<'master.market_sync'> {
+  const config = deps.config ?? DEFAULT_WORKER_JOB_CONFIG;
+  return async ({ clock, logger, signal }) => {
+    // 중단(halt·소프트 상한·양보)은 실행 기록(system_state)에 남기고 작업은 정상 종료한다.
+    // 스케줄러가 재시도 간격 후 다시 등록한다
+    await runMarketSync(
+      { db: deps.db, client: deps.client, clock, logger, signal },
+      config.marketSync,
+    );
+  };
+}
+
+export function createPollHandler(deps: HandlerDeps): JobHandler<'poll.run'> {
+  const config = deps.config ?? DEFAULT_WORKER_JOB_CONFIG;
+  return async ({ payload, clock, logger, signal }) => {
+    // 회사별 실패·halt 는 poll_run/poll_company_run 에 기록되므로 작업 자체는 정상 종료한다
+    await runPoll(
+      {
+        db: deps.db,
+        client: deps.client,
+        clock,
+        logger,
+        signal,
+        onAlertCreated: deps.onAlertCreated,
+      },
+      config.poll,
+      {
+        kind: payload.kind,
+        slotStart: payload.slotStart ? new Date(payload.slotStart) : null,
+      },
+    );
+  };
+}
+
+export function createBackfillHandler(deps: HandlerDeps): JobHandler<'backfill.company'> {
+  const config = deps.config ?? DEFAULT_WORKER_JOB_CONFIG;
+  return async ({ payload, clock, logger, signal }) => {
+    let res;
+    try {
+      res = await runBackfill(
+        { db: deps.db, client: deps.client, clock, logger, signal },
+        config.backfill,
+        { corpCode: payload.corpCode, memberId: payload.memberId },
+      );
+    } catch (err) {
+      // 예상하지 못한 실패(DB 오류 등)도 회사 상태(company_poll_state.last_error_class)에 남겨
+      // 상태 화면(getStatus companies[].lastErrorClass)에서 보이게 한다. 기록 실패는 원래 오류를 가리지 않는다
+      await markCompanyFailure(
+        deps.db,
+        payload.corpCode,
+        clock.now(),
+        'internal_error',
+        null,
+      ).catch(() => undefined);
+      throw err;
+    }
+    // 실패(재시도 후에도 네트워크/5xx, 요청 오류 등)만 작업 실패로 돌린다. 이 경우 회사 상태에는
+    // ingestCompany 가 이미 오류 분류를 기록했다. 반복 실패 시 스케줄러가 재개 간격을 늘린다 (1h → 6h → 24h).
+    // halt·소프트 상한은 구성원 상태로 남기고 스케줄러가 해제 후 다시 등록한다
+    if (res.outcome === 'failed') {
+      throw toJobError(res.error ?? new Error('백필 실패'));
     }
   };
 }
@@ -37,5 +138,8 @@ export function createMasterSyncHandler(deps: HandlerDeps): JobHandler<'master.s
 export function createHandlers(deps: HandlerDeps): HandlerRegistry {
   return {
     'master.sync': createMasterSyncHandler(deps),
+    'master.market_sync': createMarketSyncHandler(deps),
+    'poll.run': createPollHandler(deps),
+    'backfill.company': createBackfillHandler(deps),
   };
 }

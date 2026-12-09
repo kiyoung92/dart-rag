@@ -1,0 +1,476 @@
+{
+  "_comment": "OpenDART list.json 의 실제 report_nm (스파이크 S2, 2026-12-02 수집, 공개 공시 제목만 포함, 인증키 없음). 카테고리·정정·종속회사 라벨은 사람이 계획 §5 정의로 판단했다(분류기 출력 복사 아님). 일부 항목은 원문의 후행 공백 패딩을 그대로 유지한다.",
+  "source": "spikes-output/s2-list (gitignored) 에서 선별",
+  "labelledBy": "human",
+  "items": [
+    {
+      "reportNm": "회사분할합병결정",
+      "category": "split_merger",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "[기재정정]회사분할합병결정",
+      "category": "split_merger",
+      "isAmendment": true,
+      "isSubsidiary": false,
+      "prefixes": ["기재정정"]
+    },
+    {
+      "reportNm": "회사분할결정",
+      "category": "split",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(회사분할결정)",
+      "category": "split",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "[첨부추가]주요사항보고서(회사분할결정)",
+      "category": "split",
+      "isAmendment": true,
+      "isSubsidiary": false,
+      "prefixes": ["첨부추가"]
+    },
+    {
+      "reportNm": "회사합병결정",
+      "category": "merger",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(회사합병결정)",
+      "category": "merger",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "[기재정정]주요사항보고서(회사합병결정)",
+      "category": "merger",
+      "isAmendment": true,
+      "isSubsidiary": false,
+      "prefixes": ["기재정정"]
+    },
+    {
+      "reportNm": "[첨부정정]주요사항보고서(회사합병결정)",
+      "category": "merger",
+      "isAmendment": true,
+      "isSubsidiary": false,
+      "prefixes": ["첨부정정"]
+    },
+    {
+      "reportNm": "[정정명령부과][기재정정]주요사항보고서(회사합병결정)",
+      "category": "merger",
+      "isAmendment": true,
+      "isSubsidiary": false,
+      "prefixes": ["정정명령부과", "기재정정"]
+    },
+    {
+      "reportNm": "주식교환ㆍ이전결정",
+      "category": "share_exchange",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "[기재정정]주요사항보고서(주식교환ㆍ이전결정)",
+      "category": "share_exchange",
+      "isAmendment": true,
+      "isSubsidiary": false,
+      "prefixes": ["기재정정"]
+    },
+    {
+      "reportNm": "주요사항보고서(자기주식취득결정)",
+      "category": "treasury_stock",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(자기주식처분결정)",
+      "category": "treasury_stock",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(자기주식취득신탁계약체결결정)",
+      "category": "treasury_stock",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(자기주식취득신탁계약해지결정)",
+      "category": "treasury_stock",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "[기재정정]주요사항보고서(자기주식취득결정)",
+      "category": "treasury_stock",
+      "isAmendment": true,
+      "isSubsidiary": false,
+      "prefixes": ["기재정정"]
+    },
+    {
+      "reportNm": "[연장결정]주요사항보고서(자기주식취득신탁계약체결결정)",
+      "category": "treasury_stock",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": ["연장결정"]
+    },
+    {
+      "reportNm": "주요사항보고서(영업정지)",
+      "category": "distress",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(부도발생)",
+      "category": "distress",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(회생절차개시신청)",
+      "category": "distress",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "회생절차개시결정",
+      "category": "distress",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "[기재정정]주요사항보고서(회생절차개시신청)",
+      "category": "distress",
+      "isAmendment": true,
+      "isSubsidiary": false,
+      "prefixes": ["기재정정"]
+    },
+    {
+      "reportNm": "감자결정",
+      "category": "capital_reduction",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(감자결정)",
+      "category": "capital_reduction",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "[정정명령부과]주요사항보고서(감자결정)",
+      "category": "capital_reduction",
+      "isAmendment": true,
+      "isSubsidiary": false,
+      "prefixes": ["정정명령부과"]
+    },
+    {
+      "reportNm": "해산사유발생",
+      "category": "dissolution",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(해산사유발생)",
+      "category": "dissolution",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "유상증자결정",
+      "category": "rights_offering",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(유상증자결정)",
+      "category": "rights_offering",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(유무상증자결정)",
+      "category": "rights_offering",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "[기재정정]주요사항보고서(유상증자결정)",
+      "category": "rights_offering",
+      "isAmendment": true,
+      "isSubsidiary": false,
+      "prefixes": ["기재정정"]
+    },
+    {
+      "reportNm": "유상증자결정(종속회사의주요경영사항)              ",
+      "category": "rights_offering",
+      "isAmendment": false,
+      "isSubsidiary": true,
+      "prefixes": []
+    },
+    {
+      "reportNm": "[기재정정]유상증자결정(종속회사의주요경영사항)              ",
+      "category": "rights_offering",
+      "isAmendment": true,
+      "isSubsidiary": true,
+      "prefixes": ["기재정정"]
+    },
+    {
+      "reportNm": "주요사항보고서(전환사채권발행결정)",
+      "category": "convertible_bond",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(신주인수권부사채권발행결정)",
+      "category": "convertible_bond",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(교환사채권발행결정)",
+      "category": "convertible_bond",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "[첨부정정]주요사항보고서(전환사채권발행결정)",
+      "category": "convertible_bond",
+      "isAmendment": true,
+      "isSubsidiary": false,
+      "prefixes": ["첨부정정"]
+    },
+    {
+      "reportNm": "전환사채발행결정",
+      "category": "convertible_bond",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주식등의대량보유상황보고서(일반)",
+      "category": "large_holding",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주식등의대량보유상황보고서(약식)",
+      "category": "large_holding",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "[기재정정]주식등의대량보유상황보고서(일반)",
+      "category": "large_holding",
+      "isAmendment": true,
+      "isSubsidiary": false,
+      "prefixes": ["기재정정"]
+    },
+    {
+      "reportNm": "사업보고서 (2025.12)",
+      "category": "periodic_report",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "반기보고서 (2026.06)",
+      "category": "periodic_report",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "분기보고서 (2026.03)",
+      "category": "periodic_report",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "[기재정정]사업보고서 (2025.12)",
+      "category": "periodic_report",
+      "isAmendment": true,
+      "isSubsidiary": false,
+      "prefixes": ["기재정정"]
+    },
+    {
+      "reportNm": "임원ㆍ주요주주특정증권등소유상황보고서",
+      "category": "insider_ownership",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "최대주주등소유주식변동신고서              ",
+      "category": "insider_ownership",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "기업설명회(IR)개최              ",
+      "category": "investor_relations",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "기업설명회(IR)개최(안내공시)              ",
+      "category": "investor_relations",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(무상증자결정)",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "단일판매ㆍ공급계약체결              ",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "[기재정정]단일판매ㆍ공급계약체결              ",
+      "category": "other",
+      "isAmendment": true,
+      "isSubsidiary": false,
+      "prefixes": ["기재정정"]
+    },
+    {
+      "reportNm": "영업양수결정",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(유형자산양도결정)",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "현금ㆍ현물배당결정(자회사의 주요경영사항)              ",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": true,
+      "prefixes": []
+    },
+    {
+      "reportNm": "권리락              (유상증자)",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "유상증자최종발행가액확정              ",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주주총회소집공고",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "증권신고서(지분증권)",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "[발행조건확정]증권신고서(지분증권)",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": ["발행조건확정"]
+    },
+    {
+      "reportNm": "기타경영사항(자율공시)              (배당기준일 변경 안내)",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "타법인주식및출자증권취득결정              ",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "풍문또는보도에대한해명              ",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "주요사항보고서(소송등의제기)",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "전환사채(해외전환사채포함)발행후만기전사채취득              ",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    },
+    {
+      "reportNm": "자기주식처분결과보고서",
+      "category": "other",
+      "isAmendment": false,
+      "isSubsidiary": false,
+      "prefixes": []
+    }
+  ]
+}

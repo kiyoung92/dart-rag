@@ -1,8 +1,9 @@
-// 상태 화면 (M1 최소 구현: 호출 수·중단 상태·마스터 동기화·회사별 수집 상태). 전체 구현은 M5.
+// 상태 화면 (최소 구현: 호출 수·중단 상태·마스터 동기화·시장 구분 갱신·회사별 수집 상태). 전체 구현은 M6.
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { getStatus } from '@/server/queries/status';
 import { formatKstDateTime, toIsoAttribute } from '@/lib/kst-format';
+import { MarketSyncInfo } from '@/components/MarketSyncInfo';
 import { PageHeader } from '@/components/PageHeader';
 import { StatusTable } from '@/components/StatusTable';
 import { Badge } from '@/components/ui/Badge';
@@ -29,7 +30,7 @@ export default async function StatusPage() {
     <>
       <PageHeader
         title="상태"
-        description="OpenDART 호출량과 수집 상태를 확인합니다. 자세한 운영 지표는 이후 마일스톤(M5)에서 추가됩니다."
+        description="OpenDART 호출량과 수집 상태를 확인합니다. 자세한 운영 지표는 이후 마일스톤(M6)에서 추가됩니다."
       />
 
       {halt ? (
@@ -86,6 +87,19 @@ export default async function StatusPage() {
             </span>
           </StatCard>
         </dl>
+      </section>
+
+      <section aria-labelledby="market-heading" className="mb-8">
+        <h2 id="market-heading" className="mb-3 text-lg font-semibold">
+          시장 구분 갱신
+        </h2>
+        <div className="rounded-lg border border-slate-200 bg-white p-4">
+          <MarketSyncInfo
+            lastSyncAt={status.marketLastSyncAt}
+            unknownListedCount={status.marketUnknownListedCount}
+            lastRun={status.marketSync}
+          />
+        </div>
       </section>
 
       <section aria-labelledby="companies-heading">

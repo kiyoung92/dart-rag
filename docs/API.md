@@ -2,7 +2,7 @@
 
 최종 수정: 2026-12-02
 
-상태: M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
+상태: M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
 
 ## 공통 규칙
 
@@ -98,6 +98,14 @@
 - 에러: 401, 403, 409 `already_running`(대기/실행 중 `master.sync` 존재)
 - 예시: (구현 후 기록)
 
+### POST /api/admin/master/market-sync (구현됨, M2)
+
+- 인증: 관리자 (`X-Requested-With: fetch` 필요)
+- 요청: 없음
+- 응답: 202 `{jobId}` (`master.market_sync` enqueue만, 웹은 OpenDART를 호출하지 않음. 실행은 워커가 Phase A/B로 수행, ADR-025)
+- 에러: 401, 403, 409 `already_running`(대기/실행 중인 `master.market_sync` 존재)
+- 예시: `curl -X POST -H 'X-Requested-With: fetch' -H 'Origin: <APP_BASE_URL>' -b <세션 쿠키> <APP_BASE_URL>/api/admin/master/market-sync` → `202 {"jobId": <number>}`
+
 ### POST /api/admin/poll/run-now
 
 - 인증: 관리자
@@ -132,13 +140,14 @@
 
 ## 읽기 모델 DTO (요약)
 
-- `FeedItemDTO` = `{rceptNo, corpCode, corpName, role: 'our'|'peer'|'former', category, categoryLabel, isAlertCategory, reportNm, isAmendment, originalRceptNo|null, rceptDt, flrNm, hasAlert, isBackfill, dartViewerUrl}`
+- `FeedItemDTO` = `{rceptNo, corpCode, corpName, role: 'our'|'peer'|'former', category, categoryLabel, isAlertCategory, reportNm, isAmendment, originalRceptNo|null, rceptDt, flrNm, hasAlert, isBackfill, dartViewerUrl}`(M2 구현: `reportNmDetail`, 시장 `corpCls` 등 추가 필드는 `src/server/contracts.ts`가 기준). `dartViewerUrl` = `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>`(G11 확인)
+- 피드 필터 `role=peer&former=1`은 종료된 경쟁사 포함(ADR-030). `getFeed`는 빈 상태용 회사별 `lastSuccessAt`도 반환(AC13). 쿼리 구현 `src/server/queries/feed.ts`, URL 파싱 `src/lib/feed-query.ts`, 카테고리 라벨 `src/lib/categories.ts`
 - `getFeed(q) → {items, page, pageSize: 50, total}`
 - `getAlerts({page, unreadOnly, former}) → {items: AlertDTO[], total, unreadCount}`
 - `getFilingDetail(rceptNo) → {filing, alert|null, summary|null, original|null}` — 요약은 `{status, label, bullets:[{text, citations:[{id, fileName, paraId, quote}]}], provider, modelUsed, promptVersion, generatedAt}`
 - `getSource(rceptNo, citationId?) → {files:[{fileName, paragraphs}], highlight|null, status}`
 - `getWorkspace() → {our, peers, history, isConfigured}`
-- `getStatus()` → 회사별 폴링 상태, 오늘 DART 호출 수, soft cap, halt, LLM 호출 수/상한/제공자, 마스터 마지막 동기화, Slack 활성 여부, 배너 목록
+- `getStatus()` → 회사별 폴링 상태, 오늘 DART 호출 수, soft cap, halt, LLM 호출 수/상한/제공자, 마스터 마지막 동기화, 시장 구분 마지막 갱신(`marketLastSyncAt`)과 미확인 상장사 수(`marketUnknownListedCount`)와 오류 코드(`MARKET_SYNC_ERROR_CODES`), 회사별 `lastErrorClass`, Slack 활성 여부, 배너 목록
 
 ## 변경 이력
 
@@ -146,3 +155,4 @@
 | ---------- | ----------------------------------- |
 | 2026-12-01 | 승인된 Phase 1 계약 최초 기록(계획) |
 | 2026-12-02 | M1: 9개 라우트 구현(auth 3, 회사 검색, 우리 회사, 경쟁사 추가/제거, 데모 시드, 마스터 동기화). `X-Requested-With: fetch` 필수, 429 `Retry-After`, 503 `server_busy` 추가. 검색 응답에 `corpCls` 추가 |
+| 2026-12-02 | M2: `POST /api/admin/master/market-sync` 추가(202/409). 피드 읽기 모델 구현, `getStatus`에 시장 구분 필드 추가 |
