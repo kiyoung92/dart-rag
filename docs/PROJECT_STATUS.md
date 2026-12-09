@@ -4,7 +4,7 @@
 
 ## 현재 목표
 
-- **2026-12-03: M4 이전 하드닝 배치 구현·검증·리뷰 완료, 커밋 예정([ADR-034](DECISIONS.md) ~ [ADR-039](DECISIONS.md)).** 마이그레이션 `0005_audit_rate_limit`(`admin_audit_log`, `rate_limit_bucket`), DB 기반 요청 제한(429 `rate_limited`), 재추가 catch-up 백필 창, OpenDART https/응답·ZIP 상한, `pnpm dev` loopback 바인딩, 선택형 pre-commit 훅. 업그레이드는 새 코드 시작 **전에** `pnpm db:migrate`. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "하드닝 배치" 절.
+- **2026-12-03: M4 이전 하드닝 배치 구현·검증·리뷰 완료, `38bdae0`([ADR-034](DECISIONS.md) ~ [ADR-039](DECISIONS.md)).** 마이그레이션 `0005_audit_rate_limit`(`admin_audit_log`, `rate_limit_bucket`), DB 기반 요청 제한(429 `rate_limited`), 재추가 catch-up 백필 창, OpenDART https/응답·ZIP 상한, `pnpm dev` loopback 바인딩, 선택형 pre-commit 훅. 업그레이드는 새 코드 시작 **전에** `pnpm db:migrate`. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "하드닝 배치" 절.
 - **2026-12-03: 관심 회사 단일 목록 전환 구현·검증 완료(`e80468a`, [ADR-033](DECISIONS.md)).** "우리 회사/경쟁사" 모델 제거, 마이그레이션 `0004_watchlist`. 업그레이드는 반드시 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작 순서.
 - **M0, M1, M2 완료. M3(LLM 설정 UI) 구현·검증 완료(`8cd77c5`).** 다음은 M4(알림 자격/알림함, Slack). 스파이크 결과: [스파이크 결과](research/2026-12-02-opendart-spikes.md).
 - 활성 기능 기록: [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
@@ -32,7 +32,7 @@
 
 ## 최근 완료
 
-- 2026-12-03: 하드닝 배치 구현·검증·리뷰 완료(커밋 예정). 감사 로그 `admin_audit_log`, DB 기반 요청 제한(관리자 변경 60/분, 연결 테스트 10/시간 제공자별, 429 `rate_limited`, fail closed), 재추가 catch-up 백필, `OPENDART_BASE_URL` https/loopback과 응답·ZIP 상한, `pnpm dev` loopback 바인딩, 선택형 pre-commit 훅, 0004/0005 수동 롤백 SQL 테스트 검증, `APP_ENCRYPTION_KEY` 없는 서버 E2E(포트 3101). 이전 이월 항목 다수 해소(아래 "하드닝 배치에서 이월").
+- 2026-12-03: 하드닝 배치 구현·검증·리뷰 완료(`38bdae0`). 감사 로그 `admin_audit_log`, DB 기반 요청 제한(관리자 변경 60/분, 연결 테스트 10/시간 제공자별, 429 `rate_limited`, fail closed), 재추가 catch-up 백필, `OPENDART_BASE_URL` https/loopback과 응답·ZIP 상한, `pnpm dev` loopback 바인딩, 선택형 pre-commit 훅, 0004/0005 수동 롤백 SQL 테스트 검증, `APP_ENCRYPTION_KEY` 없는 서버 E2E(포트 3101). 이전 이월 항목 다수 해소(아래 "하드닝 배치에서 이월").
 - 2026-12-01: Phase 1 요구사항 및 기술 계획 사용자 승인(ADR-010 포함 모두 승인 확인). 문서 세트 초기 작성.
 - 2026-12-02: M0 완료 및 검증. 리뷰 결과(수정 1회전 후): code-reviewer `No blocking findings`, security-reviewer `No security blockers`, db-reviewer `No DB blockers`. 커밋 해시: `9d828f0`.
 - 2026-12-02: 스파이크 S1–S3 실행 및 기록(G1, G2, G4, G5, G14 해결). ADR-013 ~ ADR-018 추가, AC1/AC24 문구 갱신.
@@ -46,7 +46,7 @@
 
 ## 다음 할 일
 
-0. 하드닝 배치 커밋 후 이 문서, 기능 기록, `REQUIREMENTS.md`의 "커밋 예정"을 해시로 교체. 개발 DB(`dart_api`)는 `pg_dump`($HOME 경로) 후 `pnpm db:migrate`로 `0005`를 적용한 다음 새 코드를 시작한다.
+0. 하드닝 배치 커밋 후 이 문서, 기능 기록, `REQUIREMENTS.md`의 "`38bdae0`"을 해시로 교체. 개발 DB(`dart_api`)는 `pg_dump`($HOME 경로) 후 `pnpm db:migrate`로 `0005`를 적용한 다음 새 코드를 시작한다.
 1. M4 계획 수립: 알림 자격/알림함, Slack, 공시 상세, 읽음 처리. 알림 역할 라벨은 더 이상 없다(ADR-033, AC9 수정).
 2. S5(G16) 실행: 로컬 Ollama에 `qwen3:8b`, `llama3.1:8b`, `exaone3.5:7.8b`, `qwen2.5:7b`(+ 임베딩 `bge-m3`)가 있어 이제 실행 가능. 사용자 수동 확인: G3, 상업적 사용 FAQ(G10 잔여).
 3. M5 구현 시 요약 파이프라인은 ADR-020 규약을 따르고, LLM 설정은 M3의 `resolveProviderConfig`(DB > env 우선순위)를 재사용한다.
