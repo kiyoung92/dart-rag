@@ -1,0 +1,8 @@
+pnpm-lock.yaml
+drizzle/meta/
+.next/
+dist/
+spikes-output/
+playwright-report/
+test-results/
+docs/
