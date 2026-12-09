@@ -277,20 +277,29 @@ describe('워커 스키마: 필수 키', () => {
   });
 });
 
-describe('LLM 제공자 조건부 필수', () => {
+describe('LLM 제공자 (M3, ADR-027: 키·모델은 설정 화면(DB)에서도 지정하므로 env 누락이 기동을 막지 않는다)', () => {
+  // 변경 전에는 제공자 키·모델이 없으면 기동 오류였다. M3 에서 요구가 바뀌어 사용 시점(missing_key/missing_model)에 보고한다.
   it.each([
-    ['anthropic', {}, ['ANTHROPIC_API_KEY']],
-    ['openai', {}, ['OPENAI_API_KEY', 'OPENAI_MODEL']],
-    ['openai', { OPENAI_API_KEY: 'sk-example-openai-key-0000' }, ['OPENAI_MODEL']],
-    ['ollama', {}, ['OLLAMA_MODEL']],
-  ] as const)('LLM_PROVIDER=%s 일 때 누락 키: %j → %j', (provider, extra, missing) => {
-    const msg = configErrorMessage(() =>
-      parseWorkerEnv({ ...baseWorker, LLM_PROVIDER: provider, ...extra }),
-    );
-    for (const key of missing) expect(msg).toContain(key);
+    ['anthropic', {}],
+    ['openai', {}],
+    ['openai', { OPENAI_API_KEY: 'sk-example-openai-key-0000' }],
+    ['ollama', {}],
+  ] as const)('LLM_PROVIDER=%s 이고 키·모델이 없어도 워커가 기동한다: %j', (provider, extra) => {
+    const env = parseWorkerEnv({ ...baseWorker, LLM_PROVIDER: provider, ...extra });
+    expect(env.LLM_PROVIDER).toBe(provider);
+    // 누락 값은 undefined 로 남는다 (사용 시점에 missing_key / missing_model)
+    if (provider === 'openai') expect(env.OPENAI_MODEL).toBeUndefined();
+    if (provider === 'ollama') expect(env.OLLAMA_MODEL).toBeUndefined();
+    if (provider === 'anthropic') expect(env.ANTHROPIC_API_KEY).toBeUndefined();
   });
 
-  it('필수 키가 채워지면 각 제공자가 통과한다', () => {
+  it('Anthropic 모델은 env 가 없으면 기본값(claude-opus-5-5)이다', () => {
+    expect(parseWorkerEnv({ ...baseWorker, LLM_PROVIDER: 'anthropic' }).ANTHROPIC_MODEL).toBe(
+      'claude-opus-5-5',
+    );
+  });
+
+  it('필수 키가 채워지면 각 제공자가 그대로 통과한다', () => {
     expect(
       parseWorkerEnv({ ...baseWorker, LLM_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'sk-ant-example-key' })
         .LLM_PROVIDER,
@@ -329,6 +338,83 @@ describe('LLM 제공자 조건부 필수', () => {
     expect(() =>
       parseWorkerEnv({ ...baseWorker, LLM_PROVIDER: 'mock', NODE_ENV: 'production' }),
     ).toThrow(ConfigError);
+  });
+});
+
+describe('APP_ENCRYPTION_KEY (M3, LS6)', () => {
+  const B64 = Buffer.alloc(32, 0x41).toString('base64'); // 44자, 합성 값
+  const HEX = Buffer.alloc(32, 0x42).toString('hex'); // 64자, 합성 값
+
+  it('웹·워커 스키마에만 있고 공통 스키마에는 없다', () => {
+    expect(Object.keys(webEnvSchema.shape)).toContain('APP_ENCRYPTION_KEY');
+    expect(Object.keys(workerEnvSchema.shape)).toContain('APP_ENCRYPTION_KEY');
+    expect(Object.keys(commonEnvSchema.shape)).not.toContain('APP_ENCRYPTION_KEY');
+  });
+
+  it('웹 스키마에 새로 추가된 비밀은 APP_ENCRYPTION_KEY 뿐이다 (다른 외부 서비스 키는 여전히 없음)', () => {
+    const keys = Object.keys(webEnvSchema.shape);
+    for (const forbidden of [
+      'OPENDART_API_KEY',
+      'ANTHROPIC_API_KEY',
+      'OPENAI_API_KEY',
+      'SLACK_WEBHOOK_URL',
+    ]) {
+      expect(keys).not.toContain(forbidden);
+    }
+    const extra = keys.filter((k) => !Object.keys(commonEnvSchema.shape).includes(k)).sort();
+    expect(extra).toEqual([
+      'ADMIN_PASSWORD_HASH',
+      'ADMIN_USERNAME',
+      'APP_ENCRYPTION_KEY',
+      'SESSION_SECRET',
+      'SESSION_TTL_HOURS',
+      'TRUSTED_PROXY_HOPS',
+    ]);
+  });
+
+  it('미설정·빈 값이어도 웹과 워커가 기동한다 (키 저장만 412)', () => {
+    expect(parseWebEnv(baseWeb).APP_ENCRYPTION_KEY).toBeUndefined();
+    expect(parseWorkerEnv(baseWorker).APP_ENCRYPTION_KEY).toBeUndefined();
+    expect(parseWebEnv({ ...baseWeb, APP_ENCRYPTION_KEY: '' }).APP_ENCRYPTION_KEY).toBeUndefined();
+    expect(
+      parseWorkerEnv({ ...baseWorker, APP_ENCRYPTION_KEY: '   ' }).APP_ENCRYPTION_KEY,
+    ).toBeUndefined();
+  });
+
+  it('base64(44자)와 hex(64자) 형식을 받아들인다', () => {
+    expect(parseWebEnv({ ...baseWeb, APP_ENCRYPTION_KEY: B64 }).APP_ENCRYPTION_KEY).toBe(B64);
+    expect(parseWorkerEnv({ ...baseWorker, APP_ENCRYPTION_KEY: HEX }).APP_ENCRYPTION_KEY).toBe(HEX);
+  });
+
+  it.each([
+    ['짧은 값', 'too-short'],
+    ['base64 길이 부족', Buffer.alloc(16, 1).toString('base64')],
+    ['hex 63자', 'a'.repeat(63)],
+    ['hex 65자', 'a'.repeat(65)],
+    ['base64 패딩 없음', Buffer.alloc(32, 0x41).toString('base64').slice(0, 43)],
+    ['허용되지 않는 문자', `${'!'.repeat(43)}=`],
+    ['64자 비 hex', 'z'.repeat(64)],
+  ])(
+    '형식 오류는 기동 오류이고 변수 이름만 담고 값은 담지 않는다 (웹·워커 공통): %s',
+    (_n, bad) => {
+      for (const parse of [
+        () => parseWebEnv({ ...baseWeb, APP_ENCRYPTION_KEY: bad }),
+        () => parseWorkerEnv({ ...baseWorker, APP_ENCRYPTION_KEY: bad }),
+      ]) {
+        const msg = configErrorMessage(parse);
+        expect(msg).toContain('APP_ENCRYPTION_KEY');
+        expect(msg).not.toContain(bad);
+      }
+    },
+  );
+
+  it('파싱 후 값이 로거 마스킹 대상으로 등록된다 (웹·워커)', () => {
+    parseWebEnv({ ...baseWeb, APP_ENCRYPTION_KEY: B64 });
+    expect(maskString(`key=${B64}`)).toBe(`key=${MASK}`);
+    clearRegisteredSecrets();
+    expect(maskString(`key=${HEX}`)).toBe(`key=${HEX}`);
+    parseWorkerEnv({ ...baseWorker, APP_ENCRYPTION_KEY: HEX });
+    expect(maskString(`key=${HEX}`)).toBe(`key=${MASK}`);
   });
 });
 

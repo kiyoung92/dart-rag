@@ -1,14 +1,19 @@
 // 워커 프로세스 진입점.
 // - 작업 실행기(runner)를 레인별로 기동한다 (dart: 동시성 1, side: WORKER_SIDE_CONCURRENCY).
 // - 기동 시 OpenDART 키 지문이 config_error halt 의 지문과 다르면(키 교체) halt 를 해제한다.
+// - LLM 설정 작업(모델 목록 새로고침·연결 테스트)을 side 레인에서 처리한다 (M3).
+//   env 의 LLM 키·모델이 비어 있어도 기동은 막지 않고 경고만 남긴다 (설정 화면에서 지정 가능).
 // - WORKER_TICK_SEC 마다 스케줄러 tick 을 실행한다 (만료 리스 회수·완료 작업 정리·만료 halt 정리,
 //   정기 폴링·마스터 동기화·시장 구분 갱신 등록, 멈춘 백필 재개).
+// - 기동 직후 markWorkerProcess() 로 워커 프로세스임을 표시한다 (LLM API 키 복호화 런타임 경계).
 // - SIGTERM/SIGINT 수신 시 새 작업 클레임을 멈추고 실행 중 작업을 기다린 뒤 DB 풀을 닫고 종료한다.
 
 import os from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { getWorkerEnv } from '../core/config/env';
 import { createRunner } from '../core/jobs/runner';
+import { markWorkerProcess } from '../core/llm/runtime';
+import type { LlmWorkerDeps } from '../core/llm/types';
 import { createOpenDartClient } from '../core/opendart/client';
 import { clearConfigErrorIfKeyChanged } from '../core/opendart/guard';
 import { systemClock } from '../core/shared/clock';
@@ -20,7 +25,26 @@ import { tick, type SchedulerConfig } from './scheduler';
 
 const SHUTDOWN_GRACE_MS = 25_000;
 
+/** env LLM_PROVIDER 에 필요한데 비어 있는 변수 이름 목록 */
+function missingLlmEnv(env: ReturnType<typeof getWorkerEnv>): string[] {
+  switch (env.LLM_PROVIDER) {
+    case 'anthropic':
+      return env.ANTHROPIC_API_KEY ? [] : ['ANTHROPIC_API_KEY'];
+    case 'openai':
+      return [
+        ...(env.OPENAI_API_KEY ? [] : ['OPENAI_API_KEY']),
+        ...(env.OPENAI_MODEL ? [] : ['OPENAI_MODEL']),
+      ];
+    case 'ollama':
+      return env.OLLAMA_MODEL ? [] : ['OLLAMA_MODEL'];
+    default:
+      return [];
+  }
+}
+
 async function main(): Promise<void> {
+  // 가장 먼저 워커 프로세스로 표시한다 (API 키 복호화는 이 표식이 있을 때만 허용된다)
+  markWorkerProcess();
   const env = getWorkerEnv();
   const logger = createLogger({ level: env.LOG_LEVEL, bindings: { proc: 'worker' } });
   const clock = systemClock;
@@ -48,9 +72,30 @@ async function main(): Promise<void> {
   if (await clearConfigErrorIfKeyChanged(db, dartClient.keyFingerprint)) {
     logger.info('worker.config_error_halt_cleared', { reason: 'key_changed' });
   }
+  // LLM 설정 작업 의존성. 비밀값은 로거 마스킹 대상으로 이미 등록되어 있다 (env 파싱 시)
+  const llm: LlmWorkerDeps = {
+    fetch: globalThis.fetch,
+    ollamaBaseUrl: env.OLLAMA_BASE_URL,
+    encryptionKeyRaw: env.APP_ENCRYPTION_KEY,
+    env: {
+      provider: env.LLM_PROVIDER,
+      anthropicModel: env.ANTHROPIC_MODEL,
+      anthropicKey: env.ANTHROPIC_API_KEY,
+      openaiModel: env.OPENAI_MODEL,
+      openaiKey: env.OPENAI_API_KEY,
+      ollamaModel: env.OLLAMA_MODEL,
+    },
+  };
+  const missingEnv = missingLlmEnv(env);
+  if (missingEnv.length > 0) {
+    // 변수 이름만 남긴다 (값 없음). 설정 화면(DB)에 값이 있으면 그 값을 쓴다
+    logger.warn('llm.env_incomplete', { provider: env.LLM_PROVIDER, missing: missingEnv });
+  }
+
   const handlers = createHandlers({
     db,
     client: dartClient,
+    llm,
     config: {
       poll: { lookbackDays: env.POLL_LOOKBACK_DAYS, pageCount: env.LIST_PAGE_COUNT },
       backfill: { backfillDays: env.BACKFILL_DAYS, pageCount: env.LIST_PAGE_COUNT },
@@ -112,7 +157,7 @@ async function main(): Promise<void> {
   logger.info('worker.started', {
     workerId,
     tickSec: env.WORKER_TICK_SEC,
-    llmProvider: env.LLM_PROVIDER,
+    llmEnvProvider: env.LLM_PROVIDER,
   });
 
   let shuttingDown = false;

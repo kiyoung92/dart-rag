@@ -84,6 +84,23 @@ M0 결과(2026-12-02): 단위 133/133, 통합 111/111(연속 3회 통과). E2E �
 
 M1 결과(2026-12-02): 단위 306/306, 통합 524/524(여러 번 반복 실행 안정), E2E 38/38(데스크톱 1280 + 모바일 375). `typecheck`, `lint`, `format:check`, `next build` 통과.
 
+## 현재 테스트 파일 (M3 추가)
+
+| 위치 | 내용 |
+| ---- | ---- |
+| `tests/unit/llm/{secret-box,ollama-models,errors,runtime}.test.ts` | 암호화 왕복/AAD/변조/키 ID/키 파싱, Ollama capabilities 분류, 오류 분류, 런타임 가드 `markWorkerProcess()`(미표시 시 `decrypt_not_allowed_outside_worker`) |
+| `tests/unit/lib/llm-settings.test.ts`, `tests/unit/db/llm-state-parse.test.ts` | 정규식/라벨 완전성, `parseLlmOllamaModelsValue` 방어적 파싱 |
+| `tests/unit/server/decrypt-boundary-lint.test.ts` | 복호화 경계(웹/UI/`core/llm-settings`/`lib`에서 `core/llm` import 금지: `/./`, `/../`, `//`, 백틱 `import()` 우회 포함, `createDecipheriv`/`openApiKey`/`resolveProviderConfig` 금지) |
+| `tests/unit/server/no-outbound-static.test.ts`(수정) | 라우트 수 10 → 15, `core/llm/` import 및 복호화 식별자 금지 |
+| `tests/unit/config/env.test.ts`, `tests/unit/shared/logger-mask.test.ts`(수정) | 부팅 검증 완화(의도된 계약 변경, `mock` 게이트 유지), `APP_ENCRYPTION_KEY` 형식/선택/마스킹 |
+| `tests/integration/llm/{settings-routes,job-routes,models-refresh,connection-test,resolve,public-settings,settings-read-order}.test.ts` | 7개 연산의 인증/CSRF/400/404/409/412, DB에 평문 없음, 응답/로그에 키 없음, 외부 호출 0, 작업 dedupe와 페이로드, 모델 목록 갱신(capabilities, `/api/show` 폴백, 실패 시 이전 목록 유지, 단조 가드), 연결 테스트(제공자별 성공/오류, `missing_key`는 호출 없음, revision 가드, 중단 시 결과 미기록, `llm_call` 없음), 우선순위 매트릭스, 방문자 읽기 전용, 읽기 순서 |
+| `tests/integration/worker/llm-handlers.test.ts` | `createHandlers`에 `llm`이 있으면 side 레인 큐 2개 등록 |
+| `tests/integration/db/schema-constraints.test.ts`, `tests/integration/queries/status.test.ts`(수정) | 새 CHECK 제약, 유효 제공자(DB > env) |
+| `tests/e2e/llm-settings.spec.ts`, `tests/e2e/support/{llm-data,env,ui}.ts` | 방문자 읽기 전용, 제공자 적용/새로고침 유지, Ollama 선택 상자(completion 모델만), 워커 결과를 시뮬레이션해 ResultDialog 확인, 키 저장/삭제(평문이 HTML/응답에 없음), 외부 요청 없음, 375px 가로 스크롤 없음 |
+| `tests/support/{llm-fixtures,web}.ts` | Ollama/Anthropic/OpenAI 응답 픽스처(실제 Ollama 형태, 키를 되울리는 401 본문 포함), `installWebDeps` 옵션 |
+
+M3 결과(2026-12-02, 최종 수정 라운드 기준): 단위 744, 통합 1011, E2E 222. E2E 헬퍼 `waitForHydrated`/`fillHydrated`(`tests/e2e/support/ui.ts`)가 하이드레이션 완료를 기다린 뒤 입력하여 `llm-settings.spec.ts`의 불안정(첫 입력이 하이드레이션 전에 사라짐)을 해소했다.
+
 ## 현재 테스트 파일 (M2 추가)
 
 | 위치 | 내용 |
@@ -124,6 +141,14 @@ M2 결과(2026-12-02): 단위 489, 통합 737(2회 실행), E2E 142(2회 실행,
 5. 배너: halt, 키 설정 오류, 점검, 소프트 상한, 폴링 지연, 마스터 없음, 워크스페이스 미구성, Slack 비활성.
 6. 375px 및 1280px에서 가로 스크롤 없음, 키보드만으로 주요 흐름 수행.
 
+### M3 QA 시나리오 추가
+
+- 설정 화면 "LLM 설정": 제공자 라디오 적용 후 새로고침 유지, 현재 적용 제공자와 출처(DB/.env) 표시, 상태 페이지 라벨.
+- Ollama: "모델 목록 새로고침"(워커 필요) → 텍스트 생성 모델만 선택 상자에 표시, 모델 저장, "연결 테스트" 결과(ResultDialog + 인라인 텍스트).
+- Claude/OpenAI: API 키 저장(마지막 4자만 표시, 입력 비움)/삭제, `APP_ENCRYPTION_KEY` 없음 안내, 연결 테스트 `missing_key` 안내.
+- 워커 SIGTERM 중단 시 UI가 "결과를 받지 못함"을 표시하는지.
+- 방문자 화면은 읽기 전용(콤보박스/키/테스트 결과 없음), 키보드 조작, 375px/1280px 가로 스크롤 없음.
+
 ### M2 QA 시나리오 추가
 
 7. `/feed`: 역할/카테고리/정정/기간/알림만/이전 경쟁사 필터가 URL에 반영되고 새로고침·뒤로 가기에서 유지, 50건 페이지네이션, 정규 URL 리다이렉트, 필터 초기화 후 입력값 갱신.
@@ -137,9 +162,11 @@ M2 결과(2026-12-02): 단위 489, 통합 737(2회 실행), E2E 142(2회 실행,
 
 ## 불안정 테스트
 
-알려진 불안정 테스트 없음(M1·M2 통합/E2E 2회 이상 반복 실행 안정). M1 리뷰 2회전에서 테스트 격리 문제를 수정했다.
+알려진 불안정 테스트 없음(M1·M2 통합/E2E 2회 이상 반복 실행 안정). M1 리뷰 2회전에서 테스트 격리 문제를 수정했다. M3: `llm-settings.spec.ts`의 하이드레이션 전 입력 경쟁은 `fillHydrated` 헬퍼로 해소했다. 잔여(수용): `tests/e2e/support/ui.ts`의 공유 `expectResultDialog`가 포커스 안정화 경쟁(focus-settle) 헬퍼를 공유한다.
 
 ## 브라우저 QA 이력과 한계
+
+- M3: QA `PASS` 3회전. 실제 워커 + 로컬 Ollama로 모델 목록 새로고침과 연결 테스트를 수행했고 워커 SIGTERM 중단 시 결과 미기록과 "결과를 받지 못함" 안내를 확인했다. `APP_ENCRYPTION_KEY`가 없을 때의 UI(키 입력 비활성 + 안내)는 QA로만 검증했고 자동 E2E는 없다. 클라우드 제공자 연결 테스트는 모의 fetch 통합 테스트가 담당한다.
 
 - M1: 전체 QA + 수정 후 표적 재QA 모두 `PASS`.
 - 한계 1: Chrome 창을 500px 아래로 줄일 수 없어 375px은 에뮬레이션으로 확인했다(실기기 아님).

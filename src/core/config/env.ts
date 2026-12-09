@@ -3,6 +3,9 @@
 // - webEnv: 웹 프로세스 전용 (관리자 인증 관련)
 // - workerEnv: 워커 전용. OpenDART 인증키, LLM 키, Slack 웹훅은 오직 여기에만 존재한다.
 //   웹 프로세스는 외부 호출을 하지 않으므로 이 값들을 읽을 이유가 없다 (AC27, AC30).
+// - APP_ENCRYPTION_KEY (M3, ADR-027): 설정 화면에서 저장하는 LLM API 키의 AES-256-GCM 키.
+//   웹은 암호화만(src/core/llm-settings/secret-box.ts), 복호화는 워커만(src/core/llm/decrypt.ts) 한다.
+//   선택 항목이다 — 없으면 키 저장이 412 로 거부되고 워커는 저장된 키를 쓰지 않는다.
 //
 // 참고: 이 모듈은 워커(Node)와 테스트(Vitest)에서도 로드되므로 'server-only' 를 import 하지 않는다
 // ('server-only' 는 react-server 조건이 없는 일반 Node 에서 import 시 예외를 던진다).
@@ -107,6 +110,23 @@ const intList = (def: string) =>
       .transform((v) => v.split(',').map((s) => Number(s.trim()))),
   );
 
+/**
+ * APP_ENCRYPTION_KEY: 32바이트 키의 표준 base64(44자) 또는 hex(64자). 비어 있으면 미설정.
+ * 형식이 틀리면 기동 오류 (메시지에 값을 넣지 않는다)
+ */
+export const APP_ENCRYPTION_KEY_RE = /^(?:[A-Za-z0-9+/]{43}=|[0-9A-Fa-f]{64})$/;
+
+const encryptionKey = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .regex(
+      APP_ENCRYPTION_KEY_RE,
+      '32바이트 키의 base64(44자) 또는 hex(64자)여야 합니다. `openssl rand -base64 32` 로 생성하세요.',
+    )
+    .optional(),
+);
+
 // ---------------------------------------------------------------------------
 // 스키마
 // ---------------------------------------------------------------------------
@@ -177,6 +197,8 @@ export const webEnvSchema = commonEnvSchema.extend({
   // 앞단에서 X-Forwarded-For 를 덧붙이는 신뢰하는 리버스 프록시 수.
   // 0(기본)이면 프록시 헤더를 무시하고 IP별 제한 없이 전역 상한(15분 100회)만 적용한다.
   TRUSTED_PROXY_HOPS: int(0, 0, 10),
+  // LLM API 키 암호화 키 (웹은 암호화만 한다)
+  APP_ENCRYPTION_KEY: encryptionKey,
 });
 
 /** 워커 프로세스 전용 (외부 호출에 필요한 모든 비밀값) */
@@ -204,6 +226,8 @@ export const workerEnvSchema = commonEnvSchema
     SLACK_MAX_RETRIES: int(3, 0, 10),
 
     // LLM 공통
+    // 설정 화면에서 저장한 API 키의 복호화 키 (웹과 같은 값)
+    APP_ENCRYPTION_KEY: encryptionKey,
     LLM_MAX_INPUT_CHARS: int(30000, 1000),
     LLM_MAX_OUTPUT_TOKENS: int(2000, 100),
     LLM_TIMEOUT_MS: int(120000, 1000),
@@ -234,27 +258,15 @@ export const workerEnvSchema = commonEnvSchema
     JOB_RETENTION_FAILED_DAYS: int(60, 1, 3650),
   })
   .superRefine((env, ctx) => {
-    const need = (key: string, message: string) =>
-      ctx.addIssue({ code: 'custom', path: [key], message });
-    switch (env.LLM_PROVIDER) {
-      case 'anthropic':
-        if (!env.ANTHROPIC_API_KEY)
-          need('ANTHROPIC_API_KEY', 'LLM_PROVIDER=anthropic 이면 필수입니다.');
-        break;
-      case 'openai':
-        if (!env.OPENAI_API_KEY) need('OPENAI_API_KEY', 'LLM_PROVIDER=openai 이면 필수입니다.');
-        if (!env.OPENAI_MODEL) need('OPENAI_MODEL', 'LLM_PROVIDER=openai 이면 필수입니다.');
-        break;
-      case 'ollama':
-        if (!env.OLLAMA_MODEL) need('OLLAMA_MODEL', 'LLM_PROVIDER=ollama 이면 필수입니다.');
-        break;
-      case 'mock':
-        if (env.NODE_ENV !== 'test' && !env.ALLOW_MOCK_LLM) {
-          need('LLM_PROVIDER', 'mock 은 NODE_ENV=test 또는 ALLOW_MOCK_LLM=1 일 때만 허용됩니다.');
-        }
-        break;
-      default:
-        break;
+    // M3 (ADR-027): 제공자 키·모델은 설정 화면(DB)에서도 지정할 수 있으므로 env 에 없다고 기동을 막지 않는다.
+    // 누락은 사용 시점에 missing_key / missing_model 로 보고되고, 워커가 기동 시 llm.env_incomplete 를 경고한다.
+    // mock 제공자의 허용 조건만 기동 시점에 강제한다.
+    if (env.LLM_PROVIDER === 'mock' && env.NODE_ENV !== 'test' && !env.ALLOW_MOCK_LLM) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['LLM_PROVIDER'],
+        message: 'mock 은 NODE_ENV=test 또는 ALLOW_MOCK_LLM=1 일 때만 허용됩니다.',
+      });
     }
   });
 
@@ -288,6 +300,7 @@ function registerEnvSecrets(env: Record<string, unknown>): void {
     'SLACK_WEBHOOK_URL',
     'SESSION_SECRET',
     'ADMIN_PASSWORD_HASH',
+    'APP_ENCRYPTION_KEY',
   ]) {
     const v = env[key];
     if (typeof v === 'string') registerSecret(v);

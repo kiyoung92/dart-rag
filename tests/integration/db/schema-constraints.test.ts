@@ -208,3 +208,249 @@ describe('인덱스와 제약 존재 확인', () => {
     );
   });
 });
+
+// M3 (0003_llm_settings): 서비스 코드를 우회한 직접 쓰기에도 DB 가 막는다
+describe('llm_settings (0003)', () => {
+  it('허용된 활성 제공자는 저장되고 mock·알 수 없는 값은 CHECK 로 거부된다', async () => {
+    for (const p of ['none', 'ollama', 'anthropic', 'openai']) {
+      await db.execute(sql`DELETE FROM llm_settings`);
+      await db.execute(sql`INSERT INTO llm_settings (id, active_provider) VALUES (1, ${p})`);
+    }
+    for (const bad of ['mock', 'gpt', '']) {
+      await db.execute(sql`DELETE FROM llm_settings`);
+      await expectPg(
+        db.execute(sql`INSERT INTO llm_settings (id, active_provider) VALUES (1, ${bad})`),
+        '23514',
+        'llm_settings_active_provider_chk',
+      );
+    }
+  });
+
+  it('싱글턴: id 가 1 이 아니면 거부되고, 같은 id 의 두 번째 행은 PK 로 거부된다', async () => {
+    await expectPg(
+      db.execute(sql`INSERT INTO llm_settings (id, active_provider) VALUES (2, 'none')`),
+      '23514',
+      'llm_settings_singleton_chk',
+    );
+    await db.execute(sql`INSERT INTO llm_settings (id, active_provider) VALUES (1, 'none')`);
+    await expectPg(
+      db.execute(sql`INSERT INTO llm_settings (id, active_provider) VALUES (1, 'ollama')`),
+      '23505',
+    );
+  });
+
+  it('active_provider 는 NOT NULL', async () => {
+    await expectPg(db.execute(sql`INSERT INTO llm_settings (id) VALUES (1)`), '23502');
+  });
+});
+
+describe('llm_provider_config (0003)', () => {
+  const iv = '\\x' + '11'.repeat(12);
+  const tag = '\\x' + '22'.repeat(16);
+  const ct = '\\x' + '33'.repeat(30);
+  const KEY_ID = '0123456789abcdef';
+
+  /** 키 컬럼 7개를 모두 채운 INSERT (일부만 덮어써 CHECK 를 검증한다) */
+  const insertKey = (
+    over: Partial<{
+      provider: string;
+      iv: string;
+      tag: string;
+      ct: string;
+      version: number;
+      keyId: string;
+      last4: string;
+    }> = {},
+  ) => {
+    const v = {
+      provider: 'anthropic',
+      iv,
+      tag,
+      ct,
+      version: 1,
+      keyId: KEY_ID,
+      last4: 'abcd',
+      ...over,
+    };
+    return db.execute(sql`
+      INSERT INTO llm_provider_config
+        (provider, api_key_ciphertext, api_key_iv, api_key_tag, api_key_version, api_key_key_id, api_key_last4, api_key_updated_at)
+      VALUES (${v.provider}, ${v.ct}::bytea, ${v.iv}::bytea, ${v.tag}::bytea, ${v.version}, ${v.keyId}, ${v.last4}, now())
+    `);
+  };
+
+  it('제공자는 ollama/anthropic/openai 만 허용한다', async () => {
+    for (const p of ['ollama', 'anthropic', 'openai']) {
+      await db.execute(sql`INSERT INTO llm_provider_config (provider) VALUES (${p})`);
+    }
+    await expectPg(
+      db.execute(sql`INSERT INTO llm_provider_config (provider) VALUES ('mock')`),
+      '23514',
+      'llm_provider_config_provider_chk',
+    );
+    await expectPg(
+      db.execute(sql`INSERT INTO llm_provider_config (provider) VALUES ('anthropic')`),
+      '23505',
+    );
+  });
+
+  it('기본값: revision 0, 모델·키·테스트 결과 없음', async () => {
+    await db.execute(sql`INSERT INTO llm_provider_config (provider) VALUES ('openai')`);
+    const row = (await db.execute(sql`SELECT * FROM llm_provider_config`)).rows[0] as Record<
+      string,
+      unknown
+    >;
+    expect(row.revision).toBe(0);
+    expect(row.model).toBeNull();
+    expect(row.api_key_ciphertext).toBeNull();
+    expect(row.last_test_at).toBeNull();
+  });
+
+  it('모델 길이: 1–200자 또는 NULL (빈 문자열·201자 거부)', async () => {
+    await db.execute(sql`INSERT INTO llm_provider_config (provider, model) VALUES ('openai', 'a')`);
+    await db.execute(
+      sql`INSERT INTO llm_provider_config (provider, model) VALUES ('anthropic', ${'a'.repeat(200)})`,
+    );
+    await expectPg(
+      db.execute(sql`INSERT INTO llm_provider_config (provider, model) VALUES ('ollama', '')`),
+      '23514',
+      'llm_provider_config_model_len_chk',
+    );
+    await expectPg(
+      db.execute(
+        sql`UPDATE llm_provider_config SET model = ${'a'.repeat(201)} WHERE provider = 'openai'`,
+      ),
+      '23514',
+      'llm_provider_config_model_len_chk',
+    );
+  });
+
+  it('revision 은 음수가 될 수 없다', async () => {
+    await expectPg(
+      db.execute(sql`INSERT INTO llm_provider_config (provider, revision) VALUES ('openai', -1)`),
+      '23514',
+      'llm_provider_config_revision_chk',
+    );
+  });
+
+  it('암호화된 키 7개 컬럼을 모두 채우면 저장된다', async () => {
+    await insertKey();
+    const row = (await db.execute(sql`SELECT api_key_last4 AS l FROM llm_provider_config`))
+      .rows[0] as { l: string };
+    expect(row.l).toBe('abcd');
+  });
+
+  it('키 컬럼은 전부 NULL 이거나 전부 채워져야 한다 (일부만 채우면 거부)', async () => {
+    await expectPg(
+      db.execute(sql`
+        INSERT INTO llm_provider_config (provider, api_key_ciphertext, api_key_iv)
+        VALUES ('anthropic', ${ct}::bytea, ${iv}::bytea)`),
+      '23514',
+      'llm_provider_config_api_key_all_or_none_chk',
+    );
+    await insertKey({ provider: 'openai' });
+    await expectPg(
+      db.execute(
+        sql`UPDATE llm_provider_config SET api_key_last4 = NULL WHERE provider = 'openai'`,
+      ),
+      '23514',
+      'llm_provider_config_api_key_all_or_none_chk',
+    );
+  });
+
+  it.each([
+    ['IV 11바이트', { iv: '\\x' + '11'.repeat(11) }],
+    ['IV 13바이트', { iv: '\\x' + '11'.repeat(13) }],
+    ['태그 15바이트', { tag: '\\x' + '22'.repeat(15) }],
+    ['태그 17바이트', { tag: '\\x' + '22'.repeat(17) }],
+    ['암호문 19바이트', { ct: '\\x' + '33'.repeat(19) }],
+    ['암호문 513바이트', { ct: '\\x' + '33'.repeat(513) }],
+    ['버전 2', { version: 2 }],
+    ['키 ID 대문자', { keyId: '0123456789ABCDEF' }],
+    ['키 ID 15자', { keyId: '0123456789abcde' }],
+    ['키 ID 17자', { keyId: '0123456789abcdef0' }],
+    ['last4 3자', { last4: 'abc' }],
+    ['last4 5자', { last4: 'abcde' }],
+  ])('키 형태 CHECK: %s 는 거부된다', async (_n, over) => {
+    await expectPg(insertKey(over), '23514', 'llm_provider_config_api_key_shape_chk');
+  });
+
+  it('암호문 경계값(20, 512바이트)은 허용된다', async () => {
+    await insertKey({ provider: 'anthropic', ct: '\\x' + '33'.repeat(20) });
+    await insertKey({ provider: 'openai', ct: '\\x' + '33'.repeat(512) });
+  });
+
+  it('Ollama 행에는 API 키를 저장할 수 없다', async () => {
+    await expectPg(
+      insertKey({ provider: 'ollama' }),
+      '23514',
+      'llm_provider_config_ollama_no_key_chk',
+    );
+  });
+
+  it('마지막 테스트 결과: job id / ok / at 은 전부 NULL 이거나 전부 채워져야 한다', async () => {
+    await db.execute(sql`INSERT INTO llm_provider_config (provider) VALUES ('openai')`);
+    await expectPg(
+      db.execute(
+        sql`UPDATE llm_provider_config SET last_test_job_id = 1, last_test_ok = true WHERE provider = 'openai'`,
+      ),
+      '23514',
+      'llm_provider_config_test_all_or_none_chk',
+    );
+    await db.execute(sql`
+      UPDATE llm_provider_config SET last_test_job_id = 1, last_test_ok = false, last_test_at = now(),
+        last_test_error_code = 'auth_failed', last_test_http_status = 401, last_test_latency_ms = 0,
+        last_test_key_source = 'db' WHERE provider = 'openai'`);
+  });
+
+  it('테스트 결과의 키 출처는 db/env 만, 지연 시간은 음수가 될 수 없다', async () => {
+    await db.execute(sql`INSERT INTO llm_provider_config (provider) VALUES ('openai')`);
+    await expectPg(
+      db.execute(sql`UPDATE llm_provider_config SET last_test_key_source = 'file'`),
+      '23514',
+      'llm_provider_config_test_key_source_chk',
+    );
+    await expectPg(
+      db.execute(sql`UPDATE llm_provider_config SET last_test_latency_ms = -1`),
+      '23514',
+      'llm_provider_config_test_latency_chk',
+    );
+  });
+
+  it('CHECK 이름이 계획한 대로 존재한다', async () => {
+    const names = async (table: string) =>
+      (
+        await db.execute(
+          sql`SELECT conname AS n FROM pg_constraint WHERE conrelid = ${table}::regclass`,
+        )
+      ).rows.map((r) => (r as { n: string }).n);
+    expect(await names('llm_provider_config')).toEqual(
+      expect.arrayContaining([
+        'llm_provider_config_provider_chk',
+        'llm_provider_config_model_len_chk',
+        'llm_provider_config_revision_chk',
+        'llm_provider_config_api_key_all_or_none_chk',
+        'llm_provider_config_api_key_shape_chk',
+        'llm_provider_config_ollama_no_key_chk',
+        'llm_provider_config_test_all_or_none_chk',
+        'llm_provider_config_test_key_source_chk',
+        'llm_provider_config_test_latency_chk',
+      ]),
+    );
+    expect(await names('llm_settings')).toEqual(
+      expect.arrayContaining(['llm_settings_singleton_chk', 'llm_settings_active_provider_chk']),
+    );
+  });
+
+  it('truncateAll 이 새 테이블도 비운다 (테스트 격리)', async () => {
+    await db.execute(sql`INSERT INTO llm_settings (id, active_provider) VALUES (1, 'none')`);
+    await db.execute(sql`INSERT INTO llm_provider_config (provider) VALUES ('openai')`);
+    await truncateAll(db);
+    expect((await db.execute(sql`SELECT count(*)::int AS n FROM llm_settings`)).rows[0]).toEqual({
+      n: 0,
+    });
+    expect(
+      (await db.execute(sql`SELECT count(*)::int AS n FROM llm_provider_config`)).rows[0],
+    ).toEqual({ n: 0 });
+  });
+});

@@ -292,3 +292,40 @@ describe('createLogger 출력', () => {
     expect(lines).toHaveLength(1);
   });
 });
+
+describe('암호화 키 필드 마스킹 (M3, LS8)', () => {
+  it.each([
+    'APP_ENCRYPTION_KEY',
+    'encryptionKey',
+    'encryption_key',
+    'encryption-key',
+    'EncryptionKey',
+  ])('%s 필드의 값은 통째로 가린다', (key) => {
+    expect(isSensitiveKey(key)).toBe(true);
+    expect((maskValue({ [key]: 'whatever-value-123' }) as Record<string, unknown>)[key]).toBe(MASK);
+  });
+
+  it('중첩 객체 안의 encryptionKey 도 가린다', () => {
+    const out = maskValue({
+      deps: { encryptionKeyRaw: 'raw-b64-value', ollamaBaseUrl: 'http://x' },
+    });
+    expect(JSON.stringify(out)).not.toContain('raw-b64-value');
+    expect(JSON.stringify(out)).toContain('http://x');
+  });
+
+  it('암호화와 무관한 LLM 필드명(model, provider, keySource)은 가리지 않는다', () => {
+    for (const key of ['model', 'provider', 'keySource', 'errorCode', 'latencyMs', 'keyId']) {
+      expect(isSensitiveKey(key), key).toBe(false);
+    }
+  });
+
+  it('Anthropic/OpenAI 벤더 키와 등록된 키 원문을 로그 문자열에서 가린다', () => {
+    const plain = 'example-plain-key-0000001234567890';
+    registerSecret(plain);
+    const out = maskString(
+      `401 invalid key ${plain} / sk-ant-example-key-0000000000000000000000 / sk-proj-example-key-000000000000000000000`,
+    );
+    expect(out).not.toContain(plain);
+    expect(out).not.toContain('example-key-0000');
+  });
+});

@@ -8,6 +8,8 @@ export const E2E_ADMIN_USERNAME = 'e2e-admin';
 /** 테스트 전용 비밀번호 (실제 계정과 무관) */
 export const E2E_ADMIN_PASSWORD = 'example-password-e2e-0123456789';
 export const E2E_SESSION_SECRET = 'example-session-secret-e2e-0123456789abcdef-0123';
+/** 테스트 전용 합성 APP_ENCRYPTION_KEY (base64 32바이트, 실제 값과 무관) */
+export const E2E_ENCRYPTION_KEY = Buffer.alloc(32, 0x5e).toString('base64');
 export const E2E_TEST_DATABASE_URL =
   process.env.TEST_DATABASE_URL?.trim() || 'postgres://dart:dart@localhost:54339/dart_api_test';
 
@@ -38,5 +40,7 @@ export function e2eWebServerEnv(): Record<string, string> {
     OPENAI_API_KEY: '',
     SLACK_WEBHOOK_URL: '',
     LLM_PROVIDER: 'none',
+    // M3: 화면에서 저장하는 LLM API 키의 암호화 키 (테스트 전용 합성 값)
+    APP_ENCRYPTION_KEY: E2E_ENCRYPTION_KEY,
   };
 }

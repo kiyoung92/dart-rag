@@ -63,7 +63,8 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
   it('src/app/api 의 라우트는 서버 의존성 주입점(runRoute)과 관리자 가드를 사용한다', () => {
     const routes = serverSide.filter((f) => f.endsWith('route.ts'));
     // M2: POST /api/admin/master/market-sync 라우트가 추가되어 9 → 10
-    expect(routes.length).toBe(10);
+    // M3: /api/admin/llm/** 라우트 5개(settings, providers/[provider], api-key, test, models/refresh)가 추가되어 10 → 15
+    expect(routes.length).toBe(15);
     for (const f of routes) {
       const code = stripComments(read(f));
       expect(code, rel(f)).toContain('runRoute');
@@ -80,5 +81,261 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
       if (!mutating) continue;
       expect(/requireAdmin\(req\)|assertSameOrigin\(req\)/.test(code), rel(f)).toBe(true);
     }
+  });
+});
+
+// M3 (LS5, ADR-027): 웹은 API 키를 암호화만 하고 복호화하지 않는다.
+// 복호화 모듈(src/core/llm)은 워커 전용이며 웹 코드·UI·src/core/llm-settings 는 import 할 수 없다.
+const llmSettingsModule = listTs(path.join(ROOT, 'src/core/llm-settings'));
+const llmWorkerModule = listTs(path.join(ROOT, 'src/core/llm'));
+// 웹 경로: API 라우트, 서버 읽기 모델, UI(src/app, src/components), 공용 lib, 공용 암호화 전용 모듈, 프록시
+const webPaths = [
+  ...new Set([...allWeb, ...llmSettingsModule, path.join(ROOT, 'src/proxy.ts')]),
+].filter((f) => !f.includes(`${path.sep}core${path.sep}llm${path.sep}`));
+
+const LLM_WORKER_DIR = path.join(ROOT, 'src/core/llm');
+// src/worker 를 불러오면 main() 의 markWorkerProcess() 로 런타임 복호화 가드가 풀리므로 함께 금지한다
+const WORKER_DIR = path.join(ROOT, 'src/worker');
+const SPECIFIER_PATTERNS = [
+  // import x from '…' / export … from '…' / import '…' (백틱은 정적 import 에서는 문법 오류지만 보수적으로 함께 잡는다)
+  /\b(?:from|import)\s*['"`]([^'"`\n]+)['"`]/g,
+  // import('…') / import(`…`) / require('…') / require(`…`)
+  /\b(?:import|require)\s*\(\s*['"`]([^'"`\n]+)['"`]\s*\)/g,
+];
+
+/** import 경로 문자열을 실제 파일 경로로 푼다 (`@/` → src/, 상대 경로 → 파일 기준). 외부 패키지는 null */
+function resolveSpecifier(fromFile: string, spec: string): string | null {
+  if (spec.startsWith('@/')) return path.resolve(ROOT, 'src', spec.slice(2));
+  if (spec.startsWith('.')) return path.resolve(path.dirname(fromFile), spec);
+  return null;
+}
+
+/** 코드의 import 경로 중 src/core/llm 하위로 해석되는 것 (경로 중간의 `.`/`..` 포함) */
+function resolvedLlmImports(fromFile: string, code: string): string[] {
+  const hits: string[] = [];
+  for (const re of SPECIFIER_PATTERNS) {
+    for (const m of code.matchAll(re)) {
+      const spec = m[1]!;
+      const resolved = resolveSpecifier(fromFile, spec);
+      if (
+        resolved !== null &&
+        [LLM_WORKER_DIR, WORKER_DIR].some(
+          (dir) => resolved === dir || resolved.startsWith(dir + path.sep),
+        )
+      ) {
+        hits.push(spec);
+      }
+    }
+  }
+  return hits;
+}
+
+describe('웹은 복호화하지 않는다 (LS5)', () => {
+  // src/core/llm 및 src/core/llm/* (core/llm-settings 는 해당하지 않는다)
+  const decryptModuleImport = new RegExp(
+    String.raw`(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"\x60](?:[^'"\x60]*core\/llm|(?:\.\.?\/)+llm)(?:\/[^'"\x60]*)?['"\x60]`,
+  );
+
+  it('대상 파일이 충분히 수집되었다 (정적 검사가 비어 있지 않다)', () => {
+    expect(llmSettingsModule.map(rel)).toEqual(
+      expect.arrayContaining([
+        'src/core/llm-settings/repository.ts',
+        'src/core/llm-settings/secret-box.ts',
+      ]),
+    );
+    expect(llmWorkerModule.map(rel)).toEqual(
+      expect.arrayContaining(['src/core/llm/decrypt.ts', 'src/core/llm/jobs.ts']),
+    );
+    expect(webPaths.length).toBeGreaterThan(allWeb.length);
+  });
+
+  it('import 정규식은 core/llm 하위를 잡고 core/llm-settings 는 잡지 않는다 (검사기 자체 검증)', () => {
+    for (const bad of [
+      `import { openApiKey } from '@/core/llm/decrypt';`,
+      `import x from "../../core/llm/jobs";`,
+      `import x from '../llm/decrypt';`,
+      `const m = await import('@/core/llm/resolve');`,
+      `import x from '@/core/llm';`,
+      'const m = await import(`@/core/llm/resolve`);',
+      'const r = require(`../llm/decrypt`);',
+    ]) {
+      expect(decryptModuleImport.test(bad), bad).toBe(true);
+    }
+    for (const ok of [
+      `import { encryptApiKey } from '@/core/llm-settings/secret-box';`,
+      `import x from '../llm-settings/repository';`,
+      `import x from '@/lib/llm-settings';`,
+      'const m = await import(`@/core/llm-settings/secret-box`);',
+    ]) {
+      expect(decryptModuleImport.test(ok), ok).toBe(false);
+    }
+  });
+
+  it('import 경로 해석기는 `..`·`.` 우회를 실제 경로로 풀어 core/llm 하위를 잡는다 (검사기 자체 검증)', () => {
+    const from = path.join(ROOT, 'src/core/llm-settings/repository.ts');
+    const bad = [
+      `import x from '@/core/llm-settings/../llm/resolve';`,
+      `import x from '@/core/./llm/resolve';`,
+      `import x from '@/core/../core/llm/decrypt';`,
+      `import x from '../llm-settings/../llm/decrypt';`,
+      `import x from '../llm/decrypt';`,
+      `export { x } from '../../core/llm/jobs';`,
+      `const m = await import('@/core/x/../llm');`,
+      `import '@/core/llm/jobs';`,
+      `const r = require('./../llm/decrypt');`,
+      // R2/T1: 빈 세그먼트·`./` 중간 세그먼트·백틱 지정자
+      `import { x } from '@/core//llm/decrypt';`,
+      `import { x } from '../.././core/llm/decrypt';`,
+      'const m = await import(`@/core/llm/resolve`);',
+      'const m = await import(`../llm/decrypt`);',
+      'const r = require(`@/core//llm/jobs`);',
+      // 표현식이 있는 템플릿도 접두어가 core/llm 이면 잡는다
+      'const m = await import(`@/core/llm/${name}`);',
+      // 워커 진입점 동적 import (markWorkerProcess 실행으로 런타임 가드 무력화)
+      "const m = await import('@/worker/main');",
+      'const m = await import(`../../worker/main`);',
+    ];
+    for (const code of bad) {
+      expect(resolvedLlmImports(from, code), code).not.toEqual([]);
+    }
+    const ok = [
+      `import x from '@/core/llm-settings/repository';`,
+      `import x from '../llm-settings/repository';`,
+      `import x from '@/core/llm-settings/../shared/clock';`,
+      `import x from '@/lib/llm-settings';`,
+      `import x from 'node:crypto';`,
+      // 정상 지정자 (이름에 점이 있거나 숨김 이름, `./` 시작, 외부 패키지)
+      `import x from '@/lib/a.b';`,
+      `import x from './.hidden';`,
+      `import x from './secret-box';`,
+      `import x from 'next/font/google';`,
+      'const m = await import(`@/core/llm-settings/secret-box`);',
+      'const m = await import(`@/lib/llm-settings`);',
+    ];
+    for (const code of ok) {
+      expect(resolvedLlmImports(from, code), code).toEqual([]);
+    }
+  });
+
+  it('웹 코드·UI·core/llm-settings 의 import 경로를 실제 경로로 해석해도 src/core/llm 하위로 가지 않는다 (우회 방지)', () => {
+    const offenders = webPaths
+      .flatMap((f) =>
+        resolvedLlmImports(f, stripComments(read(f))).map((spec) => `${rel(f)} -> ${spec}`),
+      )
+      .sort();
+    expect(offenders).toEqual([]);
+  });
+
+  it('웹 코드·UI·core/llm-settings 어디에서도 core/llm(복호화·워커 전용) 모듈을 import 하지 않는다', () => {
+    const offenders = webPaths
+      .filter((f) => decryptModuleImport.test(stripComments(read(f))))
+      .map(rel);
+    expect(offenders).toEqual([]);
+  });
+
+  it('웹 코드·UI·core/llm-settings 어디에도 createDecipheriv / openApiKey / resolveProviderConfig 가 없다', () => {
+    const banned = /\b(createDecipheriv|openApiKey|ApiKeyDecryptError|resolveProviderConfig)\b/;
+    const offenders = webPaths.filter((f) => banned.test(stripComments(read(f)))).map(rel);
+    expect(offenders).toEqual([]);
+  });
+
+  it('금지 식별자 정규식은 resolveProviderConfig 를 잡고 비슷한 이름은 잡지 않는다 (검사기 자체 검증)', () => {
+    const banned = /\b(createDecipheriv|openApiKey|ApiKeyDecryptError|resolveProviderConfig)\b/;
+    for (const bad of [
+      `const c = await resolveProviderConfig(db, 'openai', deps);`,
+      `import { resolveProviderConfig } from './x';`,
+      `x.resolveProviderConfig()`,
+    ]) {
+      expect(banned.test(bad), bad).toBe(true);
+    }
+    for (const ok of [`resolveProviderConfigs`, `myresolveProviderConfig`, `resolveProvider`]) {
+      expect(banned.test(ok), ok).toBe(false);
+    }
+  });
+
+  it('markWorkerProcess() 호출은 워커 진입점(src/worker/main.ts) 한 곳뿐이고 main() 의 맨 처음이다 (R1)', () => {
+    const srcFiles = listTs(path.join(ROOT, 'src'));
+    const callers = srcFiles
+      .filter((f) => /\bmarkWorkerProcess\s*\(/.test(stripComments(read(f))))
+      // 정의 파일(runtime.ts)은 제외
+      .filter((f) => rel(f) !== 'src/core/llm/runtime.ts')
+      .map(rel);
+    expect(callers).toEqual(['src/worker/main.ts']);
+    const main = stripComments(read(path.join(ROOT, 'src/worker/main.ts')));
+    const body = main.slice(main.indexOf('async function main()'));
+    const firstStatement = body.slice(body.indexOf('{') + 1).trimStart();
+    expect(firstStatement.startsWith('markWorkerProcess();')).toBe(true);
+    // 웹 경로에서는 표식 API 자체를 참조하지 않는다
+    const offenders = webPaths
+      .filter((f) =>
+        /\b(markWorkerProcess|isWorkerProcess|assertWorkerProcess)\b/.test(stripComments(read(f))),
+      )
+      .map(rel);
+    expect(offenders).toEqual([]);
+  });
+
+  it('openApiKey 와 resolveProviderConfig 는 첫 문장에서 워커 표식을 확인한다 (R1)', () => {
+    const decrypt = stripComments(read(path.join(ROOT, 'src/core/llm/decrypt.ts')));
+    const resolve = stripComments(read(path.join(ROOT, 'src/core/llm/resolve.ts')));
+    const firstOf = (code: string, header: RegExp) => {
+      const m = header.exec(code);
+      expect(m, String(header)).not.toBeNull();
+      return code
+        .slice(m!.index + m![0].length)
+        .trimStart()
+        .split('\n')[0]!;
+    };
+    expect(firstOf(decrypt, /export function openApiKey\([^)]*\)[^{]*\{/)).toContain(
+      'assertWorkerProcess()',
+    );
+    expect(
+      firstOf(resolve, /export async function resolveProviderConfig\([^)]*\)[^{]*\{/),
+    ).toContain('assertWorkerProcess()');
+  });
+
+  it('복호화는 src/core/llm/decrypt.ts 한 곳에만 있다 (양성 대조)', () => {
+    const holders = [...llmWorkerModule, ...llmSettingsModule]
+      .filter((f) => /\bcreateDecipheriv\b/.test(stripComments(read(f))))
+      .map(rel);
+    expect(holders).toEqual(['src/core/llm/decrypt.ts']);
+  });
+
+  it('core/llm-settings 는 외부 호출(fetch)과 LLM SDK 를 사용하지 않는다', () => {
+    const offenders = llmSettingsModule
+      .filter((f) => {
+        const code = stripComments(read(f));
+        return /\bfetch\s*\(/.test(code) || /from\s+['"](@anthropic-ai|openai)/.test(code);
+      })
+      .map(rel);
+    expect(offenders).toEqual([]);
+  });
+
+  it('웹 경로에서 외부 서비스 비밀 변수 이름(ANTHROPIC_API_KEY 등)을 참조하지 않는다 (core/llm-settings 포함)', () => {
+    const pattern = /(ANTHROPIC_API_KEY|OPENAI_API_KEY|OPENDART_API_KEY|SLACK_WEBHOOK_URL)/;
+    const offenders = webPaths.filter((f) => pattern.test(stripComments(read(f)))).map(rel);
+    expect(offenders).toEqual([]);
+  });
+
+  it('LLM 라우트는 연결 테스트·모델 새로고침을 작업 등록(enqueueJob)으로만 처리하고 페이로드에 키를 넣지 않는다', () => {
+    const llmRoutes = serverSide.filter((f) =>
+      f.includes(`${path.sep}admin${path.sep}llm${path.sep}`),
+    );
+    expect(llmRoutes.map(rel).sort()).toEqual([
+      'src/app/api/admin/llm/models/refresh/route.ts',
+      'src/app/api/admin/llm/providers/[provider]/api-key/route.ts',
+      'src/app/api/admin/llm/providers/[provider]/route.ts',
+      'src/app/api/admin/llm/providers/[provider]/test/route.ts',
+      'src/app/api/admin/llm/settings/route.ts',
+    ]);
+    const enqueuing = llmRoutes.filter((f) => /enqueueJob\(/.test(stripComments(read(f))));
+    expect(enqueuing.map(rel).sort()).toEqual([
+      'src/app/api/admin/llm/models/refresh/route.ts',
+      'src/app/api/admin/llm/providers/[provider]/test/route.ts',
+    ]);
+    // api-key 라우트는 작업을 등록하지 않는다 (키는 암호화해 DB 에만 쓴다)
+    const keyRoute = read(
+      path.join(ROOT, 'src/app/api/admin/llm/providers/[provider]/api-key/route.ts'),
+    );
+    expect(stripComments(keyRoute)).not.toMatch(/enqueueJob/);
   });
 });

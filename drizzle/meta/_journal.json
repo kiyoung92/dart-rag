@@ -22,6 +22,13 @@
       "when": 1796146471622,
       "tag": "0002_phase1_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796188358046,
+      "tag": "0003_llm_settings",
+      "breakpoints": true
     }
   ]
 }
