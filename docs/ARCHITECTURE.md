@@ -1,8 +1,8 @@
 # 아키텍처
 
-최종 수정: 2026-12-02
+최종 수정: 2026-12-03
 
-상태: Phase 1 승인된 설계(2026-12-01). M0–M3 구현 완료(2026-12-02; M3은 LLM 설정/연결 테스트와 워커 side 레인 LLM 작업): 작업 큐, OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, 보안 헤더, 설정 UI. 폴링/분류/알림/문서/요약(M2 이후)은 아직 "계획"이다.
+상태: Phase 1 승인된 설계(2026-12-01). 2026-12-03 "우리 회사/경쟁사" 모델을 단일 "관심 회사" 목록으로 전환([ADR-033](DECISIONS.md)). M0–M3 구현 완료(2026-12-02; M3은 LLM 설정/연결 테스트와 워커 side 레인 LLM 작업): 작업 큐, OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, 보안 헤더, 설정 UI. 폴링/분류/알림/문서/요약(M2 이후)은 아직 "계획"이다.
 
 ## 시스템 구성도
 
@@ -49,7 +49,7 @@ sequenceDiagram
 ```
 
 - 회사별 try/catch, 네트워크/타임아웃/HTTP 5xx/`900`은 지수 백오프 + 지터로 ≤3회 재시도, 다른 회사는 계속 진행(AC17).
-- 알림 자격: 알림 카테고리 AND (카테고리 ≠ 대량보유 OR 역할 = our) AND 활성 회원(순수 함수).
+- 알림 자격(순수 함수 `isAlertEligible`, 2026-12-03 ADR-033): 백필이면 거절 → 활성 멤버십이 없으면 거절 → 알림 카테고리가 아니면 거절 → 카테고리가 대량보유이고 멤버십 `largeHoldingAlert`가 꺼져 있으면 거절 → 그 외 허용. 멤버십은 영속화 트랜잭션 안에서 처리 시점 기준(`activeMemberAt`, 반개구간)으로 읽으므로 설정 변경은 이후 처리되는 공시부터 적용되고 기존 알림은 재평가하지 않는다. (이전 규칙 "역할 = our"는 대체됨)
 - 백필(`backfill.company`)은 90일을 `is_backfill=true`로 적재하며 알림을 만들지 않고, 완료 전에는 정기 폴링 대상이 아니다.
 
 ### 문서 및 요약
@@ -125,7 +125,7 @@ flowchart LR
 ### 읽기 모델
 
 - RSC 페이지가 `src/server/queries/*`를 직접 호출(M2: `/feed`는 `getFeed`, URL 필터는 `src/lib/feed-query.ts`, 비정규 URL은 정규 형태로 리다이렉트). 피드 정렬 `rcept_dt DESC, rcept_no DESC`, 페이지당 50건, 오프셋 페이지네이션.
-- 기본은 활성 회원만 표시, `former=1`이면 종료된 회원 포함. 읽지 않음 개수는 현재 활성 회원의 미읽음 알림.
+- 기본은 활성 관심 회사만 표시, `former=1`이면 종료된 회사("이전 관심 회사", `isFormer`) 포함. 역할 필터는 없다(2026-12-03). 읽지 않음 개수는 현재 활성 회원의 미읽음 알림.
 - 날짜 표시는 `src/lib/kst-format.ts`(`Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul'})`)로 통일.
 
 ## 레이어 구조와 컨벤션
@@ -157,8 +157,8 @@ flowchart LR
 
 - `master.sync` 작업(워커 `dart` 레인): corpCode ZIP(fflate) → CORPCODE.xml SAX 파싱(htmlparser2) → sha256이 직전 성공과 같으면 건너뜀, 아니면 1,000건 배치 upsert(`IS DISTINCT FROM`), 삭제 없음. 1시간 넘게 `running`인 행은 `abandoned`로 실패 처리.
 - 검색(`src/core/master/search.ts`): 이름 ILIKE(trigram) + 6자 영숫자 종목코드 정확 일치, 최대 20건. 쿼리 계획 테스트로 trigram/`stock_code` 인덱스 사용 확인.
-- 워크스페이스(`src/core/workspace/service.ts`): `pg_advisory_xact_lock(hashtext('workspace'))` 하에서 규칙 강제. 우리 회사 교체는 기존 회원 자격 종료와 신규 생성을 한 트랜잭션에서 수행(AC32). 회원 추가/재추가 시 `backfill.company`를 `backfill:<memberId>` dedupe로 enqueue한다. M2에서 `backfill.company` 핸들러가 등록되어 대기 중이던 작업이 처리된다.
-- 데모 시드(`demo-seed.ts`): 상장사 중 정확한 이름으로 해석(엘앤에프=우리 회사; 에코프로비엠, 포스코퓨처엠, 코스모신소재, 에코프로, LG화학=경쟁사).
+- 워크스페이스(`src/core/workspace/service.ts`, 2026-12-03 ADR-033): `pg_advisory_xact_lock(hashtext('workspace'))` 하에서 `addCompany`/`removeCompany`/`setLargeHoldingAlert`를 수행한다. 추가 검사 순서는 회사 존재(404) → 이미 활성(409 `already_watched`) → 활성 수 ≥ `MAX_WATCHED_COMPANIES`(11, 409 `watchlist_limit_reached`) → 삽입 + `backfill.company`를 `backfill:<memberId>` dedupe로 enqueue(같은 트랜잭션). 한도는 추가 시에만 검사하고 기존 행은 줄이지 않는다. 설정 변경은 값이 바뀔 때만 쓰고 `workspace.large_holding_alert_set`을 로깅(멱등). 로그 이벤트: `workspace.company_added`, `workspace.company_removed`. 폴링 대상은 활성 + 백필 완료 회사를 `effective_from, id` 순으로 조회한다. (이전의 우리 회사 교체/경쟁사 규칙은 대체됨)
+- 데모 시드(`demo-seed.ts`): 상장사 중 정확한 이름으로 해석한 6개 동등 회사(엘앤에프, 에코프로비엠, 포스코퓨처엠, 코스모신소재, 에코프로, LG화학), 모두 기본값(대량보유 알림 꺼짐).
 
 ### 보안 구현 메모 (M0)
 

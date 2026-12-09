@@ -124,11 +124,48 @@ test.describe('결과 대화상자', () => {
   }) => {
     const combo = page.getByRole('combobox', { name: '회사명 또는 종목코드' });
     await combo.fill('200000');
-    await page.getByRole('option').filter({ hasText: '경쟁후보1' }).first().click();
-    await page.getByRole('button', { name: '우리 회사로 지정' }).click();
+    await page.getByRole('option').filter({ hasText: '후보회사1' }).first().click();
+    await page.getByRole('button', { name: '관심 회사로 추가' }).click();
     await page.getByRole('dialog').getByRole('button', { name: '확인' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     // 새로고침(router.refresh)이 끝난 뒤 포커스가 정해지므로 잠시 기다린다
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.tagName ?? 'NONE'), { timeout: 5000 })
+      .not.toMatch(/^(BODY|NONE)$/);
+  });
+
+  test('WL12: 대량보유 알림 토글 결과도 모달로 알리고 닫으면 토글 버튼으로 포커스가 돌아온다 (ADR-029)', async ({
+    page,
+  }) => {
+    await page.request.post('/api/admin/workspace/companies', {
+      headers: { 'x-requested-with': 'fetch' },
+      data: { corpCode: '00398701' },
+    });
+    await page.reload();
+    const toggle = page.getByRole('button', { name: '엘앤에프 대량보유 알림' });
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await toggle.click();
+    const dialog = page.getByRole('dialog', { name: /^완료 대량보유 알림 설정/ });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('엘앤에프의 대량보유(5%) 보고 알림을 켰습니다');
+    await dialog.getByRole('button', { name: '확인' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(toggle).toBeFocused();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('WL12: 제외 확인 후 카드가 사라져도 포커스가 body 로 빠지지 않는다', async ({ page }) => {
+    await page.request.post('/api/admin/workspace/companies', {
+      headers: { 'x-requested-with': 'fetch' },
+      data: { corpCode: '00398701' },
+    });
+    await page.reload();
+    await page.getByRole('button', { name: '엘앤에프 관심 회사에서 제외', exact: true }).click();
+    await page.getByRole('button', { name: '엘앤에프 관심 회사에서 제외 확인' }).click();
+    const dialog = page.getByRole('dialog', { name: /^완료 관심 회사 제외/ });
+    await expect(dialog).toContainText('관심 회사에서 제외했습니다: 엘앤에프');
+    await dialog.getByRole('button', { name: '확인' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect
       .poll(() => page.evaluate(() => document.activeElement?.tagName ?? 'NONE'), { timeout: 5000 })
       .not.toMatch(/^(BODY|NONE)$/);

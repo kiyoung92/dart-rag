@@ -32,20 +32,30 @@ const run = (h: ReturnType<typeof createIngestHarness>, cfg = POLL) =>
 
 describe('AC6: 회사별 호출 형태', () => {
   it('활성 구성원마다 corp_code, bgn_de(오늘−7일), end_de(오늘), page_count=100 으로 호출한다', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1 });
     await seedMember(db, { n: 2 });
     const h = createIngestHarness({ db });
     const res = await run(h);
     expect(res).toMatchObject({ status: 'success', companies: 2, succeeded: 2, failed: 0 });
     const calls = h.listCalls();
-    expect(calls.map((c) => c.corpCode)).toEqual([code(1), code(2)]); // 우리 회사 먼저
+    expect(calls.map((c) => c.corpCode)).toEqual([code(1), code(2)]);
     for (const c of calls) {
       expect(c).toMatchObject({ bgnDe: '20260224', endDe: '20260303', pageNo: 1, pageCount: 100 });
     }
   });
 
+  it('WL16: 폴링 순서는 설정과 무관하게 등록 시각(effective_from), 같으면 id 순이다', async () => {
+    await seedMember(db, { n: 3, from: '2026-01-03T00:00:00Z' });
+    await seedMember(db, { n: 2, from: '2026-01-02T00:00:00Z', largeHoldingAlert: true });
+    await seedMember(db, { n: 4, from: '2026-01-02T00:00:00Z' }); // 같은 시각: id(삽입 순) 순
+    await seedMember(db, { n: 1, from: '2026-01-01T00:00:00Z' });
+    const h = createIngestHarness({ db });
+    await run(h);
+    expect(h.listCalls().map((c) => c.corpCode)).toEqual([code(1), code(2), code(4), code(3)]);
+  });
+
   it('조회 기간은 KST 날짜 기준이다 (UTC 날짜와 다른 시각)', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
     // 2026-03-03T16:30Z = KST 2026-03-04 01:30
     const h = createIngestHarness({ db, start: '2026-03-03T16:30:00.000Z' });
     await run(h);
@@ -53,14 +63,14 @@ describe('AC6: 회사별 호출 형태', () => {
   });
 
   it('lookbackDays 설정을 따른다', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
     const h = createIngestHarness({ db });
     await run(h, { lookbackDays: 3, pageCount: 50 });
     expect(h.listCalls()[0]).toMatchObject({ bgnDe: '20260228', endDe: '20260303', pageCount: 50 });
   });
 
   it('폴링 대상은 활성 + 백필 완료 구성원뿐이다 (종료·백필 전·paused_cap 제외)', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
     await seedMember(db, { n: 2, backfill: 'pending' });
     await seedMember(db, { n: 3, to: '2026-02-01T00:00:00Z' }); // 종료된 구성원
     await seedMember(db, { n: 4, backfill: 'paused_cap' });
@@ -80,7 +90,7 @@ describe('AC6: 회사별 호출 형태', () => {
 
 describe('AC6: 3페이지 응답 전체 수집', () => {
   it('total_page=3 이면 1,2,3 페이지를 순서대로 모두 가져와 전 항목을 저장한다', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
     const h = createIngestHarness({ db });
     const mk = (i: number) => listItem(1, { rcept_no: `2026030200000${i}`, rcept_dt: '20260302' });
     h.onList(paged([[mk(1), mk(2)], [mk(3), mk(4)], [mk(5)]]));
@@ -93,7 +103,7 @@ describe('AC6: 3페이지 응답 전체 수집', () => {
   });
 
   it('API 순서와 무관하게 저장한다 (같은 날 rcept_no 순서가 뒤섞여도 전부 저장)', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
     const h = createIngestHarness({ db });
     h.onList(
       paged([
@@ -114,7 +124,7 @@ describe('AC6: 3페이지 응답 전체 수집', () => {
   });
 
   it('페이지 사이에 같은 rcept_no 가 겹쳐도 한 번만 저장한다', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
     const h = createIngestHarness({ db });
     const a = listItem(1, { rcept_no: '20260302000001' });
     const b = listItem(1, { rcept_no: '20260302000002' });
@@ -124,7 +134,7 @@ describe('AC6: 3페이지 응답 전체 수집', () => {
   });
 
   it('rcept_dt 는 API 값이 권위다 (rcept_no 날짜와 달라도 그대로 저장, 조회 창에도 rcept_dt 를 쓴다)', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
     const h = createIngestHarness({ db });
     h.onList(paged([[listItem(1, { rcept_no: '20260301000440', rcept_dt: '20260303' })]]));
     await run(h);
@@ -133,7 +143,7 @@ describe('AC6: 3페이지 응답 전체 수집', () => {
   });
 
   it('형식이 잘못된 항목은 버리고 나머지는 저장한다 (회사 수집은 성공)', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
     const h = createIngestHarness({ db });
     h.onList(
       paged([
@@ -152,7 +162,7 @@ describe('AC6: 3페이지 응답 전체 수집', () => {
 
 describe('G14: total_count 변동 시 1페이지 재읽기', () => {
   it('페이징 도중 total_count 가 바뀌면 1페이지를 한 번만 다시 읽고 이어서 끝까지 읽는다', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
     const h = createIngestHarness({ db });
     let call = 0;
     h.onList((q) => {
@@ -179,7 +189,7 @@ describe('G14: total_count 변동 시 1페이지 재읽기', () => {
   });
 
   it('total_count 가 계속 바뀌어도 재읽기는 1회뿐이다 (무한 루프 없음)', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
     const h = createIngestHarness({ db });
     let total = 300;
     h.onList((q) => {
@@ -202,7 +212,7 @@ describe('G14: total_count 변동 시 1페이지 재읽기', () => {
 
 describe('페이징 도중 실패', () => {
   it('2페이지가 계속 5xx 면 1페이지 항목은 저장하고 그 회사만 실패로 기록한다', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
     await seedMember(db, { n: 2 });
     const h = createIngestHarness({ db });
     h.onList((q) => {
@@ -229,7 +239,7 @@ describe('페이징 도중 실패', () => {
 
 describe('원장 용도', () => {
   it('정기 폴링 호출은 purpose=poll, corp_code 가 기록된다', async () => {
-    await seedMember(db, { n: 1, role: 'our' });
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
     const h = createIngestHarness({ db });
     await run(h);
     const rows = await db

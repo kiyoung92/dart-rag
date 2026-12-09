@@ -1,8 +1,8 @@
 # API 명세
 
-최종 수정: 2026-12-02
+최종 수정: 2026-12-03
 
-상태: M3까지 15개 라우트 구현(M3에서 `/api/admin/llm/*` 5개 라우트 파일, 7개 연산 추가). M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
+상태: 2026-12-03 관심 회사 전환으로 워크스페이스 라우트 교체(라우트 파일 삭제 3 + 추가 2, 라우트 파일 15 → 14개, 연산은 삭제 3 + 추가 3, [ADR-033](DECISIONS.md)). M3까지 15개 라우트 구현(M3에서 `/api/admin/llm/*` 5개 라우트 파일, 7개 연산 추가). M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
 
 ## 공통 규칙
 
@@ -10,8 +10,8 @@
 - 인증: 관리자 세션 쿠키(HttpOnly, SameSite=Strict). 인증이 필요한 라우트에서 세션이 없거나 무효이면 401.
 - CSRF(구현됨, ADR-024): `Sec-Fetch-Site`가 `same-origin`이 아니거나(GET은 `none`도 허용) `Origin`이 `APP_BASE_URL`/요청 origin과 다르면 403 `forbidden`. **GET/HEAD가 아닌 모든 요청(로그인/로그아웃 포함)은 `X-Requested-With: fetch` 헤더가 필수이며 없으면 403 `forbidden`.** curl 등 비브라우저 클라이언트도 이 헤더를 붙여야 한다. 앱의 `src/components/api-client.ts`는 모든 요청에 자동으로 붙인다.
 - 모든 응답은 `Cache-Control: no-store`. 본문은 `application/json`, 최대 16 KiB, zod 검증 실패는 400 `invalid_input`. 알 수 없는 오류는 500 `internal_error`(상세는 로그에만), 설정 오류는 500 `config_error`.
-- 오류 코드(`ApiErrorCode`, `src/server/contracts.ts`): `invalid_input`, `unauthorized`, `forbidden`, `invalid_credentials`, `too_many_attempts`, `server_busy`, `conflict` 등 + 라우트별 코드. M3 추가: `model_not_available`(409), `encryption_not_configured`(412).
-- 페이지네이션: 읽기 모델(RSC)에서 오프셋 방식, 페이지당 50건. 피드 URL 파라미터: `company`(반복), `role`(`our|peer`), `category`(반복), `amend=1`, `from`, `to`(YYYY-MM-DD KST), `alertOnly=1`, `former=1`, `page`. `parseFeedQuery`/`serializeFeedQuery`는 `src/lib/feed-query.ts`.
+- 오류 코드(`ApiErrorCode`, `src/server/contracts.ts`): `invalid_input`, `unauthorized`, `forbidden`, `invalid_credentials`, `too_many_attempts`, `server_busy`, `conflict` 등 + 라우트별 코드. 2026-12-03: 워크스페이스 역할 오류 코드 6개(`is_current_peer`, `already_our_company`, `duplicate_peer`, `is_our_company`, `peer_limit_reached`, `not_a_peer`) 삭제, `already_watched`(409), `watchlist_limit_reached`(409), `not_watched`(404) 추가. M3 추가: `model_not_available`(409), `encryption_not_configured`(412).
+- 페이지네이션: 읽기 모델(RSC)에서 오프셋 방식, 페이지당 50건. 피드 URL 파라미터: `company`(반복), `category`(반복), `amend=1`, `from`, `to`(YYYY-MM-DD KST), `alertOnly=1`, `former=1`, `page`. 알 수 없는 `role` 파라미터(과거 `our|peer`)는 무시되고 정규 URL 리다이렉트로 제거된다(2026-12-03). `parseFeedQuery`/`serializeFeedQuery`는 `src/lib/feed-query.ts`.
 - 버전 관리: 없음(Phase 1).
 - 읽기 모델은 HTTP API가 아니라 `src/server/queries/*` 서버 함수이며 DTO는 `src/server/contracts.ts`에 정의한다: `getFeed`, `getAlerts`, `getFilingDetail`, `getSource`, `getWorkspace`, `getStatus`, `getBanners`, `getUnreadCount`, `getSession`.
 
@@ -54,41 +54,43 @@
 
 - 인증: 관리자
 - 요청: 쿼리 `q`(trim 후 1–50자), `limit`(1–20, 기본 20)
-- 응답: 200 `{items: [{corpCode, corpName, stockCode: string|null, corpCls: 'Y'|'K'|'N'|'E'|null, isListed, membership: 'our'|'peer'|null}]}` — 정확 일치 > 접두 > 포함 순, 상장사 우선. `corpCls`는 M2 전까지 대부분 null.
+- 응답: 200 `{items: [{corpCode, corpName, stockCode: string|null, corpCls: 'Y'|'K'|'N'|'E'|null, isListed, isWatched: boolean}]}`(2026-12-03: `membership` 삭제, `isWatched` 추가) — 정확 일치 > 접두 > 포함 순, 상장사 우선. `corpCls`는 M2 전까지 대부분 null.
 - 에러: 400 `invalid_input`, 401 `unauthorized`, 403 `forbidden`
 - 예시: (구현 후 기록)
 
-### PUT /api/admin/workspace/our-company (구현됨, M1)
+### POST /api/admin/workspace/companies (구현됨, 2026-12-03)
 
 - 인증: 관리자 (`X-Requested-With: fetch` 필요)
-- 요청: `{corpCode}`
-- 응답: 200 `WorkspaceDTO` (기존 우리 회사 회원 자격을 원자적으로 종료, AC32)
-- 에러: 400 `invalid_input`, 401, 403, 404 `corp_not_found`, 409 `is_current_peer`, 409 `already_our_company`
-- 예시: (구현 후 기록)
+- 요청: `{corpCode}` (strict, 8자리 숫자)
+- 응답: 201 `WorkspaceDTO` (새 멤버십은 `largeHoldingAlert=false`. 같은 트랜잭션에서 `backfill.company` 작업 enqueue, dedupe `backfill:<memberId>`)
+- 에러: 400 `invalid_input`, 401, 403, 404 `corp_not_found`, 409 `already_watched`(이미 활성), 409 `watchlist_limit_reached`(활성 11곳 이상. 추가 시에만 검사하며 기존 행은 줄이지 않음), 409 `conflict`(동시성 유니크 경쟁). 검사 순서: 회사 존재 → 이미 활성 → 한도
+- 예시: `curl -X POST -H 'Content-Type: application/json' -H 'X-Requested-With: fetch' -b <세션 쿠키> -d '{"corpCode":"00000000"}' $APP_BASE_URL/api/admin/workspace/companies` (값은 예시)
 
-### POST /api/admin/workspace/peers (구현됨, M1)
-
-- 인증: 관리자 (`X-Requested-With: fetch` 필요)
-- 요청: `{corpCode}`
-- 응답: 201 `WorkspaceDTO` (`backfill.company` 작업 enqueue, dedupe `backfill:<memberId>`; M1에는 핸들러가 없어 M2 전까지 `queued` 유지)
-- 에러: 400, 401, 403, 404 `corp_not_found`, 409 `duplicate_peer`, 409 `is_our_company`, 409 `peer_limit_reached`
-- 예시: (구현 후 기록)
-
-### DELETE /api/admin/workspace/peers/{corpCode} (구현됨, M1)
+### DELETE /api/admin/workspace/companies/{corpCode} (구현됨, 2026-12-03)
 
 - 인증: 관리자 (`X-Requested-With: fetch` 필요)
 - 요청: 경로 `corpCode`(8자리 숫자)
-- 응답: 200 `WorkspaceDTO` (이력은 보존, `effective_to`로 종료)
-- 에러: 400 `invalid_input`, 401, 403, 404 `not_a_peer`
-- 예시: (구현 후 기록)
+- 응답: 200 `WorkspaceDTO` (이력은 보존, `effective_to`로 종료. 모든 활성 회사를 제외할 수 있다)
+- 에러: 400 `invalid_input`, 401, 403, 404 `not_watched`
+- 예시: 위와 같은 헤더로 DELETE
+
+### PATCH /api/admin/workspace/companies/{corpCode} (구현됨, 2026-12-03)
+
+- 인증: 관리자 (`X-Requested-With: fetch` 필요, PATCH도 비 GET/HEAD라 CSRF 헤더 대상)
+- 요청: `{largeHoldingAlert: boolean}` (strict, 다른 키/비불리언은 400)
+- 응답: 200 `WorkspaceDTO` (멱등: 같은 값이면 200이며 쓰기/로그 없음). 변경은 이후 처리되는 공시부터 적용되고 기존 알림은 바뀌지 않는다.
+- 에러: 400 `invalid_input`, 401, 403, 404 `not_watched`(활성 멤버십 없음)
+- 예시: `{"largeHoldingAlert":true}`
+
+삭제된 라우트(2026-12-03, 호출하면 404): `PUT /api/admin/workspace/our-company`, `POST /api/admin/workspace/peers`, `DELETE /api/admin/workspace/peers/{corpCode}`. 대체됨 (2026-12-03, [ADR-033](DECISIONS.md)). 이전 설계(M1)는 변경 이력 참고.
 
 ### POST /api/admin/workspace/seed-demo (구현됨, M1)
 
 - 인증: 관리자 (`X-Requested-With: fetch` 필요)
 - 요청: 없음
-- 응답: 200 `{workspace: WorkspaceDTO, resolved: [{name, corpCode}], unresolved: [{name, reason: 'not_found'|'ambiguous', candidates}]}`
+- 응답: 200 `{workspace: WorkspaceDTO, resolved: [{name, corpCode}](2026-12-03: `role` 없음), unresolved: [{name, reason: 'not_found'|'ambiguous', candidates}]}`
 - 에러: 401, 403, 409 `workspace_not_empty`, 412 `master_empty`
-- 예시: (구현 후 기록). 시드 이름: 엘앤에프(우리), 에코프로비엠, 포스코퓨처엠, 코스모신소재, 에코프로, LG화학 — 상장사 중 정확한 이름으로 해석.
+- 예시: (구현 후 기록). 시드 이름(모두 동등, 대량보유 알림 꺼짐): 엘앤에프, 에코프로비엠, 포스코퓨처엠, 코스모신소재, 에코프로, LG화학 — 상장사 중 정확한 이름으로 해석.
 
 ### POST /api/admin/master/sync (구현됨, M1)
 
@@ -196,13 +198,13 @@
 
 ## 읽기 모델 DTO (요약)
 
-- `FeedItemDTO` = `{rceptNo, corpCode, corpName, role: 'our'|'peer'|'former', category, categoryLabel, isAlertCategory, reportNm, isAmendment, originalRceptNo|null, rceptDt, flrNm, hasAlert, isBackfill, dartViewerUrl}`(M2 구현: `reportNmDetail`, 시장 `corpCls` 등 추가 필드는 `src/server/contracts.ts`가 기준). `dartViewerUrl` = `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>`(G11 확인)
-- 피드 필터 `role=peer&former=1`은 종료된 경쟁사 포함(ADR-030). `getFeed`는 빈 상태용 회사별 `lastSuccessAt`도 반환(AC13). 쿼리 구현 `src/server/queries/feed.ts`, URL 파싱 `src/lib/feed-query.ts`, 카테고리 라벨 `src/lib/categories.ts`
+- `FeedItemDTO` = `{rceptNo, corpCode, corpName, isFormer: boolean, category, categoryLabel, isAlertCategory, reportNm, isAmendment, originalRceptNo|null, rceptDt, flrNm, hasAlert, isBackfill, dartViewerUrl}`(M2 구현: `reportNmDetail`, 시장 `corpCls` 등 추가 필드는 `src/server/contracts.ts`가 기준). `dartViewerUrl` = `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>`(G11 확인)
+- 피드 필터 `former=1`은 종료된 관심 회사("이전 관심 회사") 포함(ADR-030 의미 유지, 역할 필터는 ADR-033으로 삭제). `FeedCompanyDTO.role`도 `isFormer`로 바뀌었다. `AlertDTO.roleAtDetection`, `FilingDetailDTO.alert.roleAtDetection`, `CompanyStatusDTO.role`은 삭제되었다. `getFeed`는 빈 상태용 회사별 `lastSuccessAt`도 반환(AC13). 쿼리 구현 `src/server/queries/feed.ts`, URL 파싱 `src/lib/feed-query.ts`, 카테고리 라벨 `src/lib/categories.ts`
 - `getFeed(q) → {items, page, pageSize: 50, total}`
 - `getAlerts({page, unreadOnly, former}) → {items: AlertDTO[], total, unreadCount}`
 - `getFilingDetail(rceptNo) → {filing, alert|null, summary|null, original|null}` — 요약은 `{status, label, bullets:[{text, citations:[{id, fileName, paraId, quote}]}], provider, modelUsed, promptVersion, generatedAt}`
 - `getSource(rceptNo, citationId?) → {files:[{fileName, paragraphs}], highlight|null, status}`
-- `getWorkspace() → {our, peers, history, isConfigured}`
+- `getWorkspace() → {companies: Member[], history: Member[], isConfigured, companyLimit}` (`isConfigured` = 활성 회사 ≥1, `companyLimit` = 11, 활성 회사는 `effective_from, id` 순). `Member` = `{memberId, corpCode, corpName, stockCode, corpCls, largeHoldingAlert, effectiveFrom, effectiveTo, backfillStatus, backfillCompletedAt}`. 계약 상수(`src/server/contracts.ts`): `WATCHLIST_LIMIT=11`, `FORMER_WATCH_LABEL='이전 관심 회사'`, `LARGE_HOLDING_ALERT_LABELS={on:'대량보유 알림 켜짐', off:'대량보유 알림 꺼짐'}`, 요청 타입 `LargeHoldingAlertRequest`. 삭제: `Role`, `FeedRole`, `ROLE_LABELS`, `FEED_ROLE_LABELS`, `PEER_LIMIT`.
 - `getStatus()` → 회사별 폴링 상태, 오늘 DART 호출 수, soft cap, halt, LLM 호출 수/상한/제공자, 마스터 마지막 동기화, 시장 구분 마지막 갱신(`marketLastSyncAt`)과 미확인 상장사 수(`marketUnknownListedCount`)와 오류 코드(`MARKET_SYNC_ERROR_CODES`), 회사별 `lastErrorClass`, Slack 활성 여부, 배너 목록
 
 ## 변경 이력
@@ -213,3 +215,4 @@
 | 2026-12-02 | M1: 9개 라우트 구현(auth 3, 회사 검색, 우리 회사, 경쟁사 추가/제거, 데모 시드, 마스터 동기화). `X-Requested-With: fetch` 필수, 429 `Retry-After`, 503 `server_busy` 추가. 검색 응답에 `corpCls` 추가 |
 | 2026-12-02 | M2: `POST /api/admin/master/market-sync` 추가(202/409). 피드 읽기 모델 구현, `getStatus`에 시장 구분 필드 추가 |
 | 2026-12-02 | M3: `/api/admin/llm/*` 7개 연산 추가(설정 GET/PUT, 모델 PUT, API 키 PUT/DELETE, 연결 테스트 POST, 모델 목록 새로고침 POST). `ApiErrorCode`에 `model_not_available`(409), `encryption_not_configured`(412) 추가. `getStatus`의 `llmProvider`는 유효 제공자(DB > env), `llmProviderSource` 추가 |
+| 2026-12-03 | 관심 회사 전환(ADR-033, 파괴적 변경): `POST /api/admin/workspace/companies`, `DELETE`/`PATCH /api/admin/workspace/companies/{corpCode}` 추가. `PUT .../our-company`, `POST .../peers`, `DELETE .../peers/{corpCode}` 삭제(404). 역할 오류 코드 6개 삭제, `already_watched`/`watchlist_limit_reached`/`not_watched` 추가. 검색 응답 `membership` → `isWatched`. `WorkspaceDTO` `{our, peers, history, isConfigured, peerLimit}` → `{companies, history, isConfigured, companyLimit}`, `Member.role` → `largeHoldingAlert`, 피드/회사 DTO `role` → `isFormer`, 피드 `role` 파라미터 삭제(무시), `roleAtDetection`/`CompanyStatusDTO.role` 삭제, 데모 시드 `resolved`에서 `role` 삭제 |

@@ -15,7 +15,7 @@ import './globals.css';
 
 export const metadata: Metadata = {
   title: { default: APP_NAME, template: `%s | ${APP_NAME}` },
-  description: 'OpenDART 기반 자사·경쟁사 공시 모니터링 (IR 팀용)',
+  description: 'OpenDART 기반 관심 회사 공시 모니터링',
   robots: { index: false, follow: false },
 };
 

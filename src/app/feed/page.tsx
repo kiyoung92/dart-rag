@@ -36,13 +36,9 @@ function rawQueryString(sp: SearchParams): string {
   return params.toString();
 }
 
-/** 안내 대상 회사: 회사·역할 필터가 있으면 그 범위로 좁힌다 */
+/** 안내 대상 회사: 회사 필터가 있으면 그 범위로 좁힌다 */
 function companiesInScope(companies: FeedCompanyDTO[], q: FeedQueryShape): FeedCompanyDTO[] {
-  return companies.filter(
-    (c) =>
-      (q.companies.length === 0 || q.companies.includes(c.corpCode)) &&
-      (q.role === null || c.role === q.role),
-  );
+  return companies.filter((c) => q.companies.length === 0 || q.companies.includes(c.corpCode));
 }
 
 export default async function FeedPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
@@ -58,7 +54,7 @@ export default async function FeedPage({ searchParams }: { searchParams: Promise
   const end = start + feed.items.length - 1;
   const filtered = activeFilterCount(query) > 0;
   const scope = companiesInScope(feed.companies, query);
-  const noActiveMembers = !feed.companies.some((c) => c.role !== 'former');
+  const noActiveMembers = !feed.companies.some((c) => !c.isFormer);
 
   return (
     <>
@@ -103,7 +99,7 @@ export default async function FeedPage({ searchParams }: { searchParams: Promise
               <Link href="/settings" className="font-medium underline underline-offset-2">
                 설정
               </Link>
-              에서 우리 회사와 경쟁사를 지정하면 공시를 수집해 이곳에 보여 줍니다.
+              에서 관심 회사를 추가하면 공시를 수집해 이곳에 보여 줍니다.
             </p>
           </Notice>
         ) : filtered ? (

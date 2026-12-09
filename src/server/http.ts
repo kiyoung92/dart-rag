@@ -116,6 +116,9 @@ export const corpCodeSchema = z
 
 export const corpCodeBodySchema = z.object({ corpCode: corpCodeSchema }).strict();
 
+/** PATCH /api/admin/workspace/companies/{corpCode} 본문 (대량보유 알림 켜기/끄기) */
+export const largeHoldingAlertBodySchema = z.object({ largeHoldingAlert: z.boolean() }).strict();
+
 /**
  * Route Handler 본문을 실행하고 예외를 표준 오류 응답으로 바꾼다.
  * 사용: export async function POST(req: NextRequest) { return runRoute(async (deps) => { ... }); }

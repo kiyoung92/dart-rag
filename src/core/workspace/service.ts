@@ -1,32 +1,31 @@
-// 워크스페이스 구성 규칙 (AC3, AC32). 모든 변경은 서버에서 강제한다.
+// 워크스페이스 구성 규칙 = 관심 회사 단일 목록 (AC3, ADR-033). 모든 변경은 서버에서 강제한다.
 // - 모든 변경은 한 트랜잭션 안에서 pg_advisory_xact_lock(hashtext('workspace')) 를 잡고 수행한다
-//   (동시 요청이 와도 "경쟁사 ≤10", "우리 회사 1곳" 규칙이 깨지지 않음).
-// - 이력은 삭제하지 않는다. 제거/교체는 effective_to 를 채워 종료한다.
+//   (동시 요청이 와도 "활성 관심 회사 ≤11" 규칙이 깨지지 않음).
+// - 최대 수는 추가할 때만 검사한다. 기존 행을 자동으로 줄이거나 종료하지 않는다.
+// - 이력은 삭제하지 않는다. 제외는 effective_to 를 채워 종료한다.
 // - 구성원 추가(재추가 포함)는 같은 트랜잭션에서 backfill.company 작업을 등록한다
-//   (dedupe 키 backfill:<memberId>; 재추가는 새 memberId 이므로 새 작업).
+//   (dedupe 키 backfill:<memberId>; 재추가는 새 memberId 이므로 새 작업, 대량보유 알림 설정도 기본값으로 시작).
 // - 규칙 위반 시 AppError(코드, 한국어 메시지)를 던지며 저장된 구성은 바뀌지 않는다 (롤백).
 
 import { and, count, eq, isNull, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../../db/client';
 import { corp } from '../../db/schema/master';
-import { workspaceMember, type MemberRole } from '../../db/schema/workspace';
+import { workspaceMember } from '../../db/schema/workspace';
 import { enqueueJob } from '../jobs/queues';
 import { AppError, ConflictError, NotFoundError } from '../shared/errors';
 
-/** 경쟁사 최대 수 */
-export const MAX_PEERS = 10;
+/** 활성 관심 회사 최대 수 (src/server/contracts.ts 의 WATCHLIST_LIMIT 와 같아야 한다) */
+export const MAX_WATCHED_COMPANIES = 11;
+/** 새로 추가한 관심 회사의 5% 대량보유 알림 기본값 (꺼짐) */
+export const DEFAULT_LARGE_HOLDING_ALERT = false;
 
 const WORKSPACE_LOCK = 'workspace';
 
 export const WORKSPACE_ERROR_MESSAGES = {
   corp_not_found: '회사를 찾을 수 없습니다. 회사 마스터에 있는 회사인지 확인하세요.',
-  is_current_peer:
-    '현재 경쟁사로 등록된 회사입니다. 경쟁사에서 먼저 제거한 뒤 우리 회사로 지정하세요.',
-  already_our_company: '이미 우리 회사로 지정된 회사입니다.',
-  duplicate_peer: '이미 경쟁사로 등록된 회사입니다.',
-  is_our_company: '우리 회사는 경쟁사로 추가할 수 없습니다.',
-  peer_limit_reached: `경쟁사는 최대 ${MAX_PEERS}곳까지 등록할 수 있습니다.`,
-  not_a_peer: '현재 경쟁사로 등록되어 있지 않은 회사입니다.',
+  already_watched: '이미 관심 회사로 등록된 회사입니다.',
+  watchlist_limit_reached: `관심 회사는 최대 ${MAX_WATCHED_COMPANIES}곳까지 등록할 수 있습니다.`,
+  not_watched: '현재 관심 회사로 등록되어 있지 않은 회사입니다.',
   workspace_not_empty:
     '이미 워크스페이스가 구성되어 있습니다. 데모 구성은 빈 워크스페이스에서만 사용할 수 있습니다.',
   master_empty: '회사 마스터가 비어 있습니다. 먼저 마스터 동기화를 실행하세요.',
@@ -41,15 +40,13 @@ export interface WorkspaceActionContext {
 
 export interface MemberChangeResult {
   memberId: number;
-  /** 교체로 종료된 이전 우리 회사 구성원 */
-  endedMemberId: number | null;
   backfillJobId: number | null;
 }
 
 interface ActiveMember {
   id: number;
   corpCode: string;
-  role: MemberRole;
+  largeHoldingAlert: boolean;
 }
 
 async function lockWorkspace(tx: Tx): Promise<void> {
@@ -69,30 +66,18 @@ async function findActiveByCorp(tx: Tx, corpCode: string): Promise<ActiveMember 
     .select({
       id: workspaceMember.id,
       corpCode: workspaceMember.corpCode,
-      role: workspaceMember.role,
+      largeHoldingAlert: workspaceMember.largeHoldingAlert,
     })
     .from(workspaceMember)
     .where(and(eq(workspaceMember.corpCode, corpCode), isNull(workspaceMember.effectiveTo)));
   return row ?? null;
 }
 
-async function findActiveOur(tx: Tx): Promise<ActiveMember | null> {
-  const [row] = await tx
-    .select({
-      id: workspaceMember.id,
-      corpCode: workspaceMember.corpCode,
-      role: workspaceMember.role,
-    })
-    .from(workspaceMember)
-    .where(and(eq(workspaceMember.role, 'our'), isNull(workspaceMember.effectiveTo)));
-  return row ?? null;
-}
-
-async function countActivePeers(tx: Tx): Promise<number> {
+async function countActiveMembers(tx: Tx): Promise<number> {
   const [row] = await tx
     .select({ n: count() })
     .from(workspaceMember)
-    .where(and(eq(workspaceMember.role, 'peer'), isNull(workspaceMember.effectiveTo)));
+    .where(isNull(workspaceMember.effectiveTo));
   return Number(row?.n ?? 0);
 }
 
@@ -107,14 +92,14 @@ async function endMember(tx: Tx, memberId: number, now: Date): Promise<void> {
 async function insertMember(
   tx: Tx,
   corpCode: string,
-  role: MemberRole,
   ctx: WorkspaceActionContext,
+  opts: { largeHoldingAlert?: boolean } = {},
 ): Promise<{ memberId: number; backfillJobId: number | null }> {
   const [row] = await tx
     .insert(workspaceMember)
     .values({
       corpCode,
-      role,
+      largeHoldingAlert: opts.largeHoldingAlert ?? DEFAULT_LARGE_HOLDING_ALERT,
       effectiveFrom: ctx.now,
       backfillStatus: 'pending',
       createdBy: ctx.actor,
@@ -149,72 +134,68 @@ async function inWorkspaceTx<T>(db: Db, fn: (tx: Tx) => Promise<T>): Promise<T> 
 }
 
 /**
- * 우리 회사 지정/교체 (AC32). 기존 우리 회사 구성원은 같은 트랜잭션에서 종료된다.
- * 오류: 404 corp_not_found, 409 is_current_peer, 409 already_our_company
+ * 관심 회사 추가. 검사 순서: 회사 존재 → 이미 등록됨 → 최대 수.
+ * 오류: 404 corp_not_found, 409 already_watched, 409 watchlist_limit_reached
  */
-export async function setOurCompany(
+export async function addCompany(
   db: Db,
   corpCode: string,
   ctx: WorkspaceActionContext,
 ): Promise<MemberChangeResult> {
   return inWorkspaceTx(db, async (tx) => {
     await assertCorpExists(tx, corpCode);
-    const active = await findActiveByCorp(tx, corpCode);
-    if (active?.role === 'our') {
-      throw new ConflictError('already_our_company', WORKSPACE_ERROR_MESSAGES.already_our_company);
+    if (await findActiveByCorp(tx, corpCode)) {
+      throw new ConflictError('already_watched', WORKSPACE_ERROR_MESSAGES.already_watched);
     }
-    if (active?.role === 'peer') {
-      throw new ConflictError('is_current_peer', WORKSPACE_ERROR_MESSAGES.is_current_peer);
+    if ((await countActiveMembers(tx)) >= MAX_WATCHED_COMPANIES) {
+      throw new ConflictError(
+        'watchlist_limit_reached',
+        WORKSPACE_ERROR_MESSAGES.watchlist_limit_reached,
+      );
     }
-    const previous = await findActiveOur(tx);
-    if (previous) await endMember(tx, previous.id, ctx.now);
-    const { memberId, backfillJobId } = await insertMember(tx, corpCode, 'our', ctx);
-    return { memberId, endedMemberId: previous?.id ?? null, backfillJobId };
+    return insertMember(tx, corpCode, ctx);
   });
 }
 
 /**
- * 경쟁사 추가.
- * 오류: 404 corp_not_found, 409 duplicate_peer, 409 is_our_company, 409 peer_limit_reached
+ * 관심 회사 제외 (이력 보존: effective_to 설정).
+ * 오류: 404 not_watched
  */
-export async function addPeer(
-  db: Db,
-  corpCode: string,
-  ctx: WorkspaceActionContext,
-): Promise<MemberChangeResult> {
-  return inWorkspaceTx(db, async (tx) => {
-    await assertCorpExists(tx, corpCode);
-    const active = await findActiveByCorp(tx, corpCode);
-    if (active?.role === 'peer') {
-      throw new ConflictError('duplicate_peer', WORKSPACE_ERROR_MESSAGES.duplicate_peer);
-    }
-    if (active?.role === 'our') {
-      throw new ConflictError('is_our_company', WORKSPACE_ERROR_MESSAGES.is_our_company);
-    }
-    if ((await countActivePeers(tx)) >= MAX_PEERS) {
-      throw new ConflictError('peer_limit_reached', WORKSPACE_ERROR_MESSAGES.peer_limit_reached);
-    }
-    const { memberId, backfillJobId } = await insertMember(tx, corpCode, 'peer', ctx);
-    return { memberId, endedMemberId: null, backfillJobId };
-  });
-}
-
-/**
- * 경쟁사 제거 (이력 보존: effective_to 설정).
- * 오류: 404 not_a_peer
- */
-export async function removePeer(
+export async function removeCompany(
   db: Db,
   corpCode: string,
   ctx: WorkspaceActionContext,
 ): Promise<{ endedMemberId: number }> {
   return inWorkspaceTx(db, async (tx) => {
     const active = await findActiveByCorp(tx, corpCode);
-    if (!active || active.role !== 'peer') {
-      throw new NotFoundError('not_a_peer', WORKSPACE_ERROR_MESSAGES.not_a_peer);
-    }
+    if (!active) throw new NotFoundError('not_watched', WORKSPACE_ERROR_MESSAGES.not_watched);
     await endMember(tx, active.id, ctx.now);
     return { endedMemberId: active.id };
+  });
+}
+
+/**
+ * 활성 관심 회사의 5% 대량보유 알림 켜기/끄기. 같은 값이면 쓰지 않는다 (멱등).
+ * 변경은 이후 처리되는 공시부터 적용되며 이미 만들어진 알림은 바꾸지 않는다.
+ * 오류: 404 not_watched
+ */
+export async function setLargeHoldingAlert(
+  db: Db,
+  corpCode: string,
+  enabled: boolean,
+  ctx: WorkspaceActionContext,
+): Promise<{ memberId: number; changed: boolean }> {
+  // ctx 는 다른 변경 API 와 서명을 맞추기 위해 받는다 (설정 변경 이력은 별도로 저장하지 않음)
+  void ctx;
+  return inWorkspaceTx(db, async (tx) => {
+    const active = await findActiveByCorp(tx, corpCode);
+    if (!active) throw new NotFoundError('not_watched', WORKSPACE_ERROR_MESSAGES.not_watched);
+    if (active.largeHoldingAlert === enabled) return { memberId: active.id, changed: false };
+    await tx
+      .update(workspaceMember)
+      .set({ largeHoldingAlert: enabled })
+      .where(eq(workspaceMember.id, active.id));
+    return { memberId: active.id, changed: true };
   });
 }
 

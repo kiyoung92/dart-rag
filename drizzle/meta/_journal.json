@@ -29,6 +29,13 @@
       "when": 1796188358046,
       "tag": "0003_llm_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796228328349,
+      "tag": "0004_watchlist",
+      "breakpoints": true
     }
   ]
 }

@@ -14,7 +14,7 @@ export function ComingSoon({ feature, milestone }: { feature: string; milestone:
           <Link href="/settings" className="font-medium underline underline-offset-2">
             설정
           </Link>
-          에서 우리 회사와 경쟁사를 지정할 수 있습니다.
+          에서 관심 회사를 등록할 수 있습니다.
         </p>
       </Notice>
     </div>

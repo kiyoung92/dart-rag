@@ -1,8 +1,8 @@
 # 데이터 모델
 
-최종 수정: 2026-12-02
+최종 수정: 2026-12-03
 
-상태: M3에서 마이그레이션 `0003_llm_settings` 추가(`llm_settings`, `llm_provider_config` 2개 테이블 + `system_state` 키 `llm_ollama_models`). M2는 마이그레이션 없음. M1에서 전체 Phase 1 스키마(`drizzle/0002_phase1_schema.sql`, 20개 테이블 + M0의 `jobs`) 구현 완료. 아래 제약/인덱스는 구현 기준이며 계획과의 차이는 [ADR-019](DECISIONS.md)에 기록했다. 모든 테이블은 M1에서 일괄 생성한다(ADR-010; M3의 LLM 설정 테이블 2개 제외). 모든 타임스탬프는 UTC `timestamptz`, 영업일 날짜는 KST 기준 `date`. LLM 설정 테이블은 ER 다이어그램에 관계가 없다(독립 테이블).
+상태: 2026-12-03 관심 회사 전환으로 마이그레이션 `0004_watchlist` 추가(`workspace_member.large_holding_alert` 추가, `role`/`role_at_detection` 삭제, [ADR-033](DECISIONS.md)). M3에서 마이그레이션 `0003_llm_settings` 추가(`llm_settings`, `llm_provider_config` 2개 테이블 + `system_state` 키 `llm_ollama_models`). M2는 마이그레이션 없음. M1에서 전체 Phase 1 스키마(`drizzle/0002_phase1_schema.sql`, 20개 테이블 + M0의 `jobs`) 구현 완료. 아래 제약/인덱스는 구현 기준이며 계획과의 차이는 [ADR-019](DECISIONS.md)에 기록했다. 모든 테이블은 M1에서 일괄 생성한다(ADR-010; M3의 LLM 설정 테이블 2개 제외). 모든 타임스탬프는 UTC `timestamptz`, 영업일 날짜는 KST 기준 `date`. LLM 설정 테이블은 ER 다이어그램에 관계가 없다(독립 테이블).
 
 ## ER 다이어그램
 
@@ -28,18 +28,18 @@ erDiagram
 
 - `corp`: `corp_code char(8) PK`, `corp_name`, `corp_name_eng`, `stock_code char(6) null`(영숫자 6자, 예: `0001A0`; 공백은 null, ADR-013), `corp_cls char(1) null`(`Y/K/N/E`; corpCode.xml에 시장 정보가 없어 M2에서 폴링/백필의 `list.json` 항목과 `master.market_sync` 배치(ADR-025)로 채움, `IS DISTINCT FROM` 갱신), `modify_date date`, `first_seen_at`, `last_seen_at`(의미: **마지막으로 변경된 시각**, ADR-019). 체크: `corp_corp_code_chk`(`^[0-9]{8}$`), `corp_stock_code_chk`(null 또는 `^[0-9A-Z]{6}$`), `corp_corp_cls_chk`. 인덱스: `corp_stock_code_idx`(btree), `corp_name_trgm_idx`(GIN `corp_name gin_trgm_ops`). 검색: 이름 `ILIKE '%q%'`(trigram), 6자 영숫자이면 `stock_code` 대소문자 무시 정확 일치를 OR로 추가, 정확 일치 > 접두 > 포함 순, 상장사 우선, 최대 20건.
 - `corp_master_sync`: `id`, `started_at`, `finished_at`, `status`(체크 `running/success/skipped/failed`), `source_sha256`, `rows_total`, `inserted`, `updated`, `error_code`. 멱등(AC2): 직전 성공 sha256과 같으면 건너뛰고, 아니면 1,000건 배치 `ON CONFLICT (corp_code) DO UPDATE ... WHERE (cols) IS DISTINCT FROM (excluded cols)`. 파일에서 사라진 회사도 삭제하지 않는다. 1시간 넘게 `running`인 행은 다음 동기화 시작 시 `failed`(`error_code='abandoned'`)로 표시한다. 인덱스 `corp_master_sync_status_started_idx`.
-- `workspace_member`: `id`, `corp_code`(FK corp), `role` in (`our`,`peer`), `effective_from`, `effective_to null`, `backfill_status`(`pending`,`running`,`done`,`paused_cap`), `backfill_completed_at`, `created_by`. 제약:
-  - 부분 유니크 `workspace_member_active_corp_uq`: `(corp_code) WHERE effective_to IS NULL` (중복 금지, 우리 회사가 경쟁사도 겸할 수 없음)
-  - 부분 유니크 `workspace_member_active_our_uq`: `(role) WHERE role='our' AND effective_to IS NULL` (우리 회사 최대 1; 계획의 `((true))` 식 대신 `(role)`, ADR-019)
-  - 체크 `workspace_member_effective_range_chk`: `effective_to IS NULL OR effective_to >= effective_from`(계획은 `>`, ADR-019), `workspace_member_role_chk`, `workspace_member_backfill_status_chk`
+- `workspace_member`(관심 회사 멤버십, 2026-12-03 `0004` 이후): `id`, `corp_code`(FK corp), `large_holding_alert boolean NOT NULL DEFAULT false`(5% 대량보유 알림 설정, 멤버십 행에 저장. 제외 후 재추가하면 새 행이라 기본값으로 초기화), `effective_from`, `effective_to null`, `backfill_status`(`pending`,`running`,`done`,`paused_cap`), `backfill_completed_at`, `created_by`. 역할(`role`) 컬럼은 없다. 제약:
+  - 부분 유니크 `workspace_member_active_corp_uq`: `(corp_code) WHERE effective_to IS NULL` (같은 회사 중복 활성 금지)
+  - 체크 `workspace_member_effective_range_chk`: `effective_to IS NULL OR effective_to >= effective_from`(계획은 `>`, ADR-019), `workspace_member_backfill_status_chk`
   - 인덱스 `workspace_member_corp_idx`: `(corp_code, effective_from)`. "t 시점에 활성" 조회는 반개구간 `effective_from <= t AND (effective_to IS NULL OR t < effective_to)`.
   - FK `corp_code → corp`(NO ACTION)
-  - "경쟁사 ≤10", "구성 후 우리 회사 정확히 1"은 `pg_advisory_xact_lock(hashtext('workspace'))` 하의 서비스 트랜잭션에서 강제(AC3). 이력은 삭제하지 않고 `effective_to`로 종료.
+  - "활성 관심 회사 ≤11"은 `pg_advisory_xact_lock(hashtext('workspace'))` 하의 서비스 트랜잭션에서 **추가 시에만** 강제(AC3, `MAX_WATCHED_COMPANIES`). 기존 행은 자동으로 줄이지 않는다. 이력은 삭제하지 않고 `effective_to`로 종료.
+  - 삭제된 객체(`0004`): 컬럼 `role`, 체크 `workspace_member_role_chk`, 부분 유니크 `workspace_member_active_our_uq`(대체됨, ADR-019 항목).
 
 ### 공시/알림
 
 - `filing`(`rcept_dt`는 API 값을 사용하며 `rcept_no`에서 유도하지 않음 — ADR-016; `corp_cls`는 `list.json`/`company.json`에서 취득 — ADR-013): `rcept_no char(14) PK`(체크 `filing_rcept_no_chk` `^[0-9]{14}$`), `corp_code`(체크 8자리 숫자; **corp FK 없음**, ADR-019), `corp_name`, `stock_code char(6) null`(corp와 같은 체크; 수집 시 공백은 NULL로 정규화해야 함), `corp_cls`(체크 `Y/K/N/E`), `report_nm`(원문), `report_nm_detail text null`(패딩 뒤 자유 텍스트 접미, ADR-014), `base_report_nm`, `prefixes text[]`, `is_amendment bool`, `original_rcept_no null`(휴리스틱, 값이 있으면 14자리 숫자 체크), `category text`, `classifier_version`, `flr_nm`, `rcept_dt date`, `rm`, `is_backfill bool`, `first_seen_at`, `first_seen_poll_run_id`(FK `poll_run`, ON DELETE SET NULL), `raw jsonb`. 인덱스: `filing_feed_idx` `(rcept_dt DESC, rcept_no DESC)`, `filing_corp_feed_idx` `(corp_code, rcept_dt DESC, rcept_no DESC)`, `filing_corp_base_nm_idx` `(corp_code, base_report_nm, rcept_no)`, `filing_category_idx` `(category)`, `filing_first_seen_poll_run_idx` `(first_seen_poll_run_id)`. 피드 쿼리는 `corp`에 LEFT JOIN하거나 `filing.corp_name`을 사용한다.
-- `alert`: `id`, `rcept_no UNIQUE`(FK filing, AC7), `corp_code`, `role_at_detection`, `category`, `created_at`, `read_at null`(워크스페이스 단위 읽음 상태). 체크 `alert_role_chk`(`our/peer`). 인덱스 `alert_rcept_no_uq`(유니크), `alert_created_idx` `(created_at DESC)`, `alert_unread_idx` `(created_at DESC) WHERE read_at IS NULL`(ADR-019), `alert_corp_idx`. FK `rcept_no → filing`.
+- `alert`: `id`, `rcept_no UNIQUE`(FK filing, AC7), `corp_code`, `category`, `created_at`, `read_at null`(워크스페이스 단위 읽음 상태). `role_at_detection` 컬럼과 체크 `alert_role_chk`는 `0004`에서 삭제되었다(감지 시점 역할 기록 없음). 알림 생성 자격은 처리 시점의 멤버십 `large_holding_alert`로 판정하며 기존 알림은 재평가하지 않는다. 인덱스 `alert_rcept_no_uq`(유니크), `alert_created_idx` `(created_at DESC)`, `alert_unread_idx` `(created_at DESC) WHERE read_at IS NULL`(ADR-019), `alert_corp_idx`. FK `rcept_no → filing`.
 - `notification_delivery`: `id`, `alert_id`, `channel`(`slack`), `status`(`pending`,`sending`,`sent`,`failed`,`unknown`,`skipped`), `attempts`, `last_error`, `sent_at`. `UNIQUE (alert_id, channel)`(`notification_delivery_alert_channel_uq`). 체크: `channel='slack'`, status 집합. FK `alert_id → alert` ON DELETE CASCADE.
 
 ### 폴링 상태
@@ -97,6 +97,39 @@ Phase 2: `document_chunk`(+ `embedding vector`), `qa_question`, `qa_answer`. Pha
 | 2026-12-02 | (M2) 없음 | M2는 스키마 변경 없음. `api_call_ledger.purpose`에 `market_sync` 값과 `system_state` 키 `market_sync` 추가는 코드 수준 | 해당 없음 |
 | 2026-12-02 | `drizzle/0002_phase1_schema.sql` | 나머지 전체 Phase 1 스키마(20개 테이블, 체크/부분 유니크/trigram 인덱스) | 전진 전용 (로컬은 `docker compose down -v`로 재생성) |
 | 2026-12-02 | `drizzle/0003_llm_settings.sql` (+ `drizzle/meta/0003_snapshot.json`, 저널 항목 1개) | 신규 테이블 `llm_settings`, `llm_provider_config`(CHECK 포함). 기존 테이블 잠금/백필 없음, 빈 테이블이면 M2 동작(env 폴백) | 전진 전용. 수동 롤백: `DROP TABLE llm_provider_config, llm_settings; DELETE FROM system_state WHERE key='llm_ollama_models';` + 코드 되돌리기. UI로 저장한 API 키는 사라지며 다시 입력해야 한다(env 키는 폴백으로 유지). 로컬은 `docker compose down -v`도 가능 |
+| 2026-12-03 | `drizzle/0004_watchlist.sql` (+ `drizzle/meta/0004_snapshot.json`, 저널 항목 1개) | `workspace_member.large_holding_alert boolean NOT NULL DEFAULT false` 추가 → `UPDATE ... SET large_holding_alert = true WHERE role='our'`(종료된 이력 포함, `peer`는 기본값 false) → `workspace_member_active_our_uq`, `workspace_member_role_chk`, `workspace_member.role`, `alert_role_chk`, `alert.role_at_detection` 삭제. 모든 행 보존. 한 트랜잭션(drizzle `migrate()`). 테이블이 작아 잠금 부담 낮음 | 전진 전용. 1차 롤백: 마이그레이션 전 `pg_dump` 복원 + 이전 커밋(업그레이드 순서: 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작). 로컬 대안: `docker compose down -v` 후 재마이그레이션. 수동 롤백 SQL은 아래(손실 있음, 미검증) |
+
+### 0004 수동 롤백 SQL (손실 있음, 미검증)
+
+DB 리뷰(LOW) 지적에 따라 기록한다. **테스트되지 않았다.** 1차 롤백은 `pg_dump` 복원이며 이 SQL은 백업이 없을 때의 근사 복원이다. `alert.role_at_detection`의 원래 값은 복구할 수 없고 감지 시점 멤버십으로 추정한다. 이전 코드로 되돌려도 `pnpm db:migrate`가 `0004`를 다시 적용하지 않도록 마지막 단계에서 `drizzle.__drizzle_migrations`의 0004 행을 지운다.
+
+```sql
+BEGIN;
+-- workspace_member.role 복원: 켜짐 → 'our', 꺼짐 → 'peer'
+ALTER TABLE workspace_member ADD COLUMN role text;
+UPDATE workspace_member SET role = CASE WHEN large_holding_alert THEN 'our' ELSE 'peer' END;
+-- 활성 'our'가 2곳 이상이면 아래 유니크 인덱스 생성이 실패한다. 하나만 남기고 직접 'peer'로 고친다.
+--   SELECT id, corp_code FROM workspace_member WHERE role='our' AND effective_to IS NULL;
+ALTER TABLE workspace_member ALTER COLUMN role SET NOT NULL;
+ALTER TABLE workspace_member ADD CONSTRAINT workspace_member_role_chk CHECK (role IN ('our','peer'));
+CREATE UNIQUE INDEX workspace_member_active_our_uq ON workspace_member (role) WHERE role = 'our' AND effective_to IS NULL;
+ALTER TABLE workspace_member DROP COLUMN large_holding_alert;
+-- alert.role_at_detection 복원(근사): 감지 시각에 활성이던 멤버십의 역할, 없으면 'peer'
+ALTER TABLE alert ADD COLUMN role_at_detection text;
+UPDATE alert a SET role_at_detection = COALESCE((
+  SELECT m.role FROM workspace_member m
+  WHERE m.corp_code = a.corp_code AND m.effective_from <= a.created_at
+    AND (m.effective_to IS NULL OR a.created_at < m.effective_to)
+  ORDER BY m.effective_from DESC, m.id DESC LIMIT 1), 'peer');
+ALTER TABLE alert ALTER COLUMN role_at_detection SET NOT NULL;
+ALTER TABLE alert ADD CONSTRAINT alert_role_chk CHECK (role_at_detection IN ('our','peer'));
+-- 마이그레이션 기록 삭제(해시/created_at으로 0004 행만 확인한 뒤 실행)
+--   SELECT id, hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id DESC LIMIT 1;
+DELETE FROM drizzle.__drizzle_migrations WHERE id = (SELECT max(id) FROM drizzle.__drizzle_migrations);
+COMMIT;
+```
+
+위 SQL의 제약/인덱스 정의는 `0002` 스키마(ADR-019)에 맞춘 것이며 실제 실행 전에 `\d workspace_member`로 이름과 식을 확인해야 한다.
 
 ### jobs 인덱스와 보존 (M0 구현)
 

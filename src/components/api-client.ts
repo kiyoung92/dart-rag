@@ -23,7 +23,11 @@ function isApiErrorBody(value: unknown): value is ApiErrorBody {
 
 export async function apiRequest<T = null>(
   path: string,
-  init: { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: unknown; signal?: AbortSignal } = {},
+  init: {
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+    body?: unknown;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<ApiResult<T>> {
   // 상대 경로(동일 출처)만 허용
   if (!path.startsWith('/')) throw new Error('apiRequest 는 동일 출처 경로만 허용합니다.');

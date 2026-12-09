@@ -23,8 +23,8 @@ const BASE = '주요사항보고서(유상증자결정)';
 beforeEach(async () => {
   await truncateAll(db);
   await seedCorps(db, 2);
-  await seedMember(db, { n: 1, role: 'our' });
-  await seedMember(db, { n: 2, role: 'peer' });
+  await seedMember(db, { n: 1, largeHoldingAlert: true });
+  await seedMember(db, { n: 2 });
 });
 afterAll(async () => close());
 

@@ -1,11 +1,12 @@
-// M1 E2E: 설정 화면 (AC3 서버 강제 규칙의 UI 표시, AC32 우리 회사 교체, AC27 방문자/비인증).
+// M1 E2E: 설정 화면 (AC3 서버 강제 규칙의 UI 표시, WL12 관심 회사 추가/제외/대량보유 알림 토글, AC27 방문자/비인증, WL8 예전 라우트 404).
 // 웹 서버: next build && next start (전용 테스트 DB, 테스트 전용 관리자 해시, 외부 키 없음).
 // 합성 마스터는 globalSetup 에서 적재된다. 실제 OpenDART/LLM/Slack 호출은 없다.
 import { expect, test, type Page } from '@playwright/test';
 import { sql, type SQL } from 'drizzle-orm';
 import { createTestDb } from '../support/db';
+import { LNF, addMember } from './support/feed-data';
 import { E2E_ADMIN_PASSWORD, E2E_ADMIN_USERNAME, E2E_BASE_URL } from './support/env';
-import { expectResultDialog } from './support/ui';
+import { expectResultDialog, waitForHydrated } from './support/ui';
 
 const { db, close } = createTestDb({ max: 2 });
 
@@ -53,7 +54,42 @@ test.describe('방문자 (AC27)', () => {
     await expect(page.getByRole('combobox')).toHaveCount(0);
     await expect(page.getByRole('button', { name: '마스터 동기화 실행' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: '데모 구성 적용' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /경쟁사로 추가|우리 회사로/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /관심 회사로 추가/ })).toHaveCount(0);
+  });
+
+  test('WL12: 방문자도 관심 회사 목록과 대량보유 알림 상태 텍스트를 보지만 조작 컨트롤은 없다', async ({
+    page,
+  }) => {
+    await addMember(db, LNF.code, { largeHoldingAlert: true });
+    await addMember(db, '01160363');
+    await page.goto('/settings');
+    await expect(page.getByRole('heading', { name: '관심 회사', level: 2 })).toBeVisible();
+    await expect(page.getByTestId('companies-count')).toHaveText('2 / 11곳');
+    const section = page.getByRole('region', { name: '관심 회사' });
+    const lnf = section.getByRole('listitem').filter({ hasText: '엘앤에프' });
+    await expect(lnf.getByText('대량보유 알림 켜짐', { exact: true })).toBeVisible();
+    const eco = section.getByRole('listitem').filter({ hasText: '에코프로비엠' });
+    await expect(eco.getByText('대량보유 알림 꺼짐', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /대량보유 알림|제외|추가/ })).toHaveCount(0);
+    await expect(page.locator('[aria-pressed]')).toHaveCount(0);
+  });
+
+  test('WL11: 방문자 화면(설정, 피드, 상태, 홈)과 meta description 에 예전 용어가 없다', async ({
+    page,
+  }) => {
+    await addMember(db, LNF.code, { largeHoldingAlert: true });
+    for (const path of ['/', '/feed', '/status', '/settings']) {
+      await page.goto(path);
+      const text = await page.locator('body').innerText();
+      expect(text, path).not.toMatch(/우리 회사|경쟁사|자사/);
+      const description = await page.locator('meta[name="description"]').getAttribute('content');
+      expect(description ?? '', path).not.toMatch(/우리 회사|경쟁사|자사/);
+    }
+    await page.goto('/');
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute(
+      'content',
+      'OpenDART 기반 관심 회사 공시 모니터링',
+    );
   });
 
   test('방문자 탐색은 앱 출처 밖으로 요청을 보내지 않는다 (외부 호출 0)', async ({ page }) => {
@@ -81,9 +117,13 @@ test.describe('방문자 (AC27)', () => {
 
 test.describe('AC27: 변경 API 인증/출처 검사', () => {
   const routes = [
-    { method: 'PUT', path: '/api/admin/workspace/our-company', data: { corpCode: '00398701' } },
-    { method: 'POST', path: '/api/admin/workspace/peers', data: { corpCode: '01160363' } },
-    { method: 'DELETE', path: '/api/admin/workspace/peers/01160363', data: undefined },
+    { method: 'POST', path: '/api/admin/workspace/companies', data: { corpCode: '00398701' } },
+    { method: 'DELETE', path: '/api/admin/workspace/companies/00398701', data: undefined },
+    {
+      method: 'PATCH',
+      path: '/api/admin/workspace/companies/00398701',
+      data: { largeHoldingAlert: true },
+    },
     { method: 'POST', path: '/api/admin/workspace/seed-demo', data: undefined },
     { method: 'POST', path: '/api/admin/master/sync', data: undefined },
   ] as const;
@@ -233,111 +273,381 @@ test.describe('로그인 화면', () => {
   });
 });
 
-test.describe('설정 편집 (AC3 / AC32)', () => {
+test.describe('설정 편집 (AC3 / WL12)', () => {
   test.beforeEach(async ({ page }) => {
     await loginViaUi(page);
   });
 
-  test('우리 회사를 지정하고 다른 회사로 교체하면 이전 회사는 이력으로 이동한다 (AC32)', async ({
+  const companiesSection = (page: Page) => page.getByRole('region', { name: '관심 회사' });
+  const card = (page: Page, name: string) =>
+    companiesSection(page).getByRole('listitem').filter({ hasText: name });
+  const flagOf = async (corpCode: string) =>
+    (
+      (
+        await db.execute(
+          sql`SELECT large_holding_alert AS v FROM workspace_member WHERE corp_code = ${corpCode} AND effective_to IS NULL`,
+        )
+      ).rows[0] as { v: boolean } | undefined
+    )?.v;
+
+  test('관심 회사 한 곳을 추가하면 목록·개수·백필 작업이 반영되고 대량보유 알림은 꺼짐이다 (WL2, WL12)', async ({
+    page,
+  }) => {
+    await expect(companiesSection(page).getByRole('heading', { name: '관심 회사' })).toBeVisible();
+    await expect(page.getByTestId('companies-count')).toHaveText('0 / 11곳');
+    await expect(page.getByText('등록된 관심 회사가 없습니다.')).toBeVisible();
+    // 단일 "관심 회사로 추가" 동작만 있고 역할 선택 UI 는 없다
+    await pickCompany(page, '066970', '엘앤에프');
+    await expect(page.getByRole('button', { name: '관심 회사로 추가' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '선택 취소' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /우리 회사|경쟁사/ })).toHaveCount(0);
+
+    await page.getByRole('button', { name: '관심 회사로 추가' }).click();
+    await expectResultDialog(page, '완료', '관심 회사로 추가했습니다: 엘앤에프', {
+      title: '관심 회사 추가',
+    });
+    await expect(page.getByTestId('companies-count')).toHaveText('1 / 11곳');
+    const c = card(page, '엘앤에프');
+    await expect(c.getByText('대량보유 알림 꺼짐', { exact: true })).toBeVisible();
+    await expect(c.getByRole('button', { name: '엘앤에프 대량보유 알림' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(await flagOf('00398701')).toBe(false);
+    const queued = (await db.execute(
+      sql`SELECT queue, dedupe_key FROM jobs WHERE queue = 'backfill.company'`,
+    )) as { rows: Array<{ queue: string; dedupe_key: string }> };
+    expect(queued.rows).toHaveLength(1);
+  });
+
+  test('대량보유 알림 토글: aria-pressed·텍스트 배지·DB 가 함께 바뀌고 새로고침 후에도 유지된다 (WL6, WL12)', async ({
     page,
   }) => {
     await pickCompany(page, '066970', '엘앤에프');
-    await page.getByRole('button', { name: '우리 회사로 지정' }).click();
-    await expectResultDialog(page, '완료', '우리 회사를 지정했습니다: 엘앤에프');
-    await expect(page.getByRole('heading', { name: /우리 회사/ }).first()).toBeVisible();
+    await page.getByRole('button', { name: '관심 회사로 추가' }).click();
+    await expectResultDialog(page, '완료', '관심 회사로 추가했습니다');
+    const toggle = page.getByRole('button', { name: '엘앤에프 대량보유 알림' });
 
-    await pickCompany(page, '005070', '코스모신소재');
-    await page.getByRole('button', { name: '우리 회사로 교체' }).click();
-    await expectResultDialog(page, '완료', '우리 회사를 교체했습니다: 엘앤에프 → 코스모신소재');
+    await toggle.click();
+    await expectResultDialog(
+      page,
+      '완료',
+      '엘앤에프의 대량보유(5%) 보고 알림을 켰습니다. 이후 수집되는 공시부터 적용됩니다.',
+      { title: '대량보유 알림 설정' },
+    );
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(
+      card(page, '엘앤에프').getByText('대량보유 알림 켜짐', { exact: true }),
+    ).toBeVisible();
+    expect(await flagOf('00398701')).toBe(true);
 
-    // 서버 상태: 활성 우리 회사 1곳 + 종료된 이력 1건
-    const rows = (
-      await db.execute(
-        sql`SELECT corp_code, effective_to IS NULL AS active FROM workspace_member WHERE role = 'our' ORDER BY id`,
-      )
-    ).rows as Array<{ corp_code: string; active: boolean }>;
-    expect(rows).toEqual([
-      { corp_code: '00398701', active: false },
-      { corp_code: '00129989', active: true },
-    ]);
-    // 화면의 구성 변경 이력에도 이전 회사가 보인다
-    await expect(page.getByRole('heading', { name: /구성 변경 이력/ })).toBeVisible();
-    await expect(page.getByText('엘앤에프').first()).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('button', { name: '엘앤에프 대량보유 알림' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(
+      card(page, '엘앤에프').getByText('대량보유 알림 켜짐', { exact: true }),
+    ).toBeVisible();
+
+    await page.getByRole('button', { name: '엘앤에프 대량보유 알림' }).click();
+    await expectResultDialog(page, '완료', '대량보유(5%) 보고 알림을 껐습니다');
+    await expect(page.getByRole('button', { name: '엘앤에프 대량보유 알림' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(await flagOf('00398701')).toBe(false);
   });
 
-  test('중복/우리 회사/현재 경쟁사 규칙 위반은 서버 오류 메시지를 보여주고 구성은 그대로다', async ({
+  test('토글은 키보드(Enter/Space)로 조작할 수 있고 버튼 이름은 회사명을 포함한다', async ({
     page,
   }) => {
     await pickCompany(page, '066970', '엘앤에프');
-    await page.getByRole('button', { name: '우리 회사로 지정' }).click();
-    await expectResultDialog(page, '완료', '우리 회사를 지정했습니다');
-
-    await pickCompany(page, '200000', '경쟁후보1');
-    await page.getByRole('button', { name: '경쟁사로 추가' }).click();
-    await expectResultDialog(page, '완료', '경쟁사로 추가했습니다: 경쟁후보1');
-
-    // 같은 회사를 다시 경쟁사로 추가 → duplicate_peer
-    await pickCompany(page, '200000', '경쟁후보1');
-    await page.getByRole('button', { name: '경쟁사로 추가' }).click();
-    await expectResultDialog(page, '오류', '이미 경쟁사로 등록된 회사입니다.');
-
-    // 우리 회사를 경쟁사로 → is_our_company
-    await pickCompany(page, '066970', '엘앤에프');
-    await page.getByRole('button', { name: '경쟁사로 추가' }).click();
-    await expectResultDialog(page, '오류', '우리 회사는 경쟁사로 추가할 수 없습니다.');
-
-    // 현재 경쟁사를 우리 회사로 교체 → is_current_peer
-    await pickCompany(page, '200000', '경쟁후보1');
-    await page.getByRole('button', { name: '우리 회사로 교체' }).click();
-    await expectResultDialog(page, '오류', '현재 경쟁사로 등록된 회사입니다.');
-
-    const rows = (
-      await db.execute(
-        sql`SELECT corp_code, role FROM workspace_member WHERE effective_to IS NULL ORDER BY id`,
-      )
-    ).rows as Array<{ corp_code: string; role: string }>;
-    expect(rows).toEqual([
-      { corp_code: '00398701', role: 'our' },
-      { corp_code: '00000001', role: 'peer' },
-    ]);
+    await page.getByRole('button', { name: '관심 회사로 추가' }).click();
+    await expectResultDialog(page, '완료', '관심 회사로 추가했습니다');
+    const toggle = page.getByRole('button', { name: '엘앤에프 대량보유 알림' });
+    // 추가 직후 router.refresh() 동안은 버튼이 비활성이므로 활성화·하이드레이션을 기다린 뒤 키보드로 조작한다
+    await expect(toggle).toBeEnabled();
+    await waitForHydrated(toggle);
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expectResultDialog(page, '완료', '알림을 켰습니다');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(toggle).toBeEnabled();
+    await toggle.focus();
+    await page.keyboard.press('Space');
+    await expectResultDialog(page, '완료', '알림을 껐습니다');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   });
 
-  test('경쟁사는 10곳까지이며 11번째는 서버 메시지와 함께 거부된다', async ({ page }) => {
-    // 10곳은 같은 세션의 API 로 채운다 (UI 반복을 줄임)
-    for (let i = 1; i <= 10; i++) {
-      const res = await page.request.post('/api/admin/workspace/peers', {
+  test('PATCH 반복은 멱등이고 비불리언/추가 키는 400, 등록되지 않은 회사는 404 not_watched (WL6)', async ({
+    page,
+  }) => {
+    const r = page.request;
+    await r.post('/api/admin/workspace/companies', {
+      headers: CSRF,
+      data: { corpCode: '00398701' },
+    });
+    const path = '/api/admin/workspace/companies/00398701';
+    for (let i = 0; i < 2; i++) {
+      const res = await r.patch(path, { headers: CSRF, data: { largeHoldingAlert: true } });
+      expect(res.status()).toBe(200);
+      const body = (await res.json()) as { companies: Array<{ largeHoldingAlert: boolean }> };
+      expect(body.companies[0]!.largeHoldingAlert).toBe(true);
+    }
+    for (const data of [{ largeHoldingAlert: 'yes' }, { largeHoldingAlert: true, extra: 1 }, {}]) {
+      const res = await r.patch(path, { headers: CSRF, data });
+      expect(res.status()).toBe(400);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe('invalid_input');
+    }
+    const missing = await r.patch('/api/admin/workspace/companies/01160363', {
+      headers: CSRF,
+      data: { largeHoldingAlert: true },
+    });
+    expect(missing.status()).toBe(404);
+    expect(((await missing.json()) as { error: { code: string } }).error.code).toBe('not_watched');
+    expect(await flagOf('00398701')).toBe(true);
+  });
+
+  test('이미 관심 회사인 회사를 다시 추가하면 서버 오류 메시지를 보여 주고 구성은 그대로다 (WL4)', async ({
+    page,
+  }) => {
+    await pickCompany(page, '066970', '엘앤에프');
+    await page.getByRole('button', { name: '관심 회사로 추가' }).click();
+    await expectResultDialog(page, '완료', '관심 회사로 추가했습니다: 엘앤에프');
+
+    await pickCompany(page, '066970', '엘앤에프');
+    await expect(
+      page.getByRole('group', { name: '선택한 회사' }).getByText('관심 회사', { exact: true }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: '관심 회사로 추가' }).click();
+    await expectResultDialog(page, '오류', '이미 관심 회사로 등록된 회사입니다.');
+    const n = await scalarN(
+      sql`SELECT count(*)::int AS n FROM workspace_member WHERE effective_to IS NULL`,
+    );
+    expect(n).toBe(1);
+  });
+
+  test('관심 회사는 11곳까지이며 12번째는 서버 메시지와 함께 거부된다 (WL3)', async ({ page }) => {
+    // 11곳은 같은 세션의 API 로 채운다 (UI 반복을 줄임)
+    for (let i = 1; i <= 11; i++) {
+      const res = await page.request.post('/api/admin/workspace/companies', {
         headers: CSRF,
         data: { corpCode: String(i).padStart(8, '0') },
       });
       expect(res.status()).toBe(201);
     }
     await page.reload();
-    await pickCompany(page, '200010', '경쟁후보11');
-    await page.getByRole('button', { name: '경쟁사로 추가' }).click();
-    await expectResultDialog(page, '오류', '경쟁사는 최대 10곳까지 등록할 수 있습니다.');
+    await expect(page.getByTestId('companies-count')).toHaveText('11 / 11곳');
+    await pickCompany(page, '200011', '후보회사12');
+    await expect(
+      page.getByText(
+        '관심 회사가 최대 11곳까지 등록되어 있습니다. 추가하려면 먼저 한 곳을 제외하세요.',
+      ),
+    ).toBeVisible();
+    await page.getByRole('button', { name: '관심 회사로 추가' }).click();
+    await expectResultDialog(page, '오류', '관심 회사는 최대 11곳까지 등록할 수 있습니다.');
     const n = await scalarN(
-      sql`SELECT count(*)::int AS n FROM workspace_member WHERE role='peer' AND effective_to IS NULL`,
+      sql`SELECT count(*)::int AS n FROM workspace_member WHERE effective_to IS NULL`,
     );
-    expect(n).toBe(10);
+    expect(n).toBe(11);
+
+    // 한 곳을 제외하면 추가할 수 있다 (자동 제외는 없다)
+    await page.getByRole('button', { name: '후보회사1 관심 회사에서 제외', exact: true }).click();
+    await page.getByRole('button', { name: '후보회사1 관심 회사에서 제외 확인' }).click();
+    await expectResultDialog(page, '완료', '관심 회사에서 제외했습니다: 후보회사1');
+    await pickCompany(page, '200011', '후보회사12');
+    await page.getByRole('button', { name: '관심 회사로 추가' }).click();
+    await expectResultDialog(page, '완료', '관심 회사로 추가했습니다: 후보회사12');
+    await expect(page.getByTestId('companies-count')).toHaveText('11 / 11곳');
   });
 
-  test('경쟁사 제외는 확인 단계를 거치고 이력에 남는다', async ({ page }) => {
-    await pickCompany(page, '200001', '경쟁후보2');
-    await page.getByRole('button', { name: '경쟁사로 추가' }).click();
-    await expectResultDialog(page, '완료', '경쟁사로 추가했습니다: 경쟁후보2');
+  test('11곳이 모두 보여도 가로 스크롤이 없다 (375/1280)', async ({ page }) => {
+    for (let i = 1; i <= 11; i++) {
+      await page.request.post('/api/admin/workspace/companies', {
+        headers: CSRF,
+        data: { corpCode: String(i).padStart(8, '0') },
+      });
+    }
+    await page.reload();
+    await expect(page.getByTestId('companies-count')).toHaveText('11 / 11곳');
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
 
-    await page.getByRole('button', { name: '경쟁후보2 경쟁사에서 제외' }).click();
-    await page.getByRole('button', { name: '경쟁후보2 경쟁사 제외 확인' }).click();
-    await expectResultDialog(page, '완료', '경쟁사에서 제외했습니다: 경쟁후보2');
-    const rows = (
+  test('제외는 확인 단계를 거치고(취소 가능) 이력에 남으며, 재추가하면 대량보유 알림은 꺼짐으로 시작한다 (WL5)', async ({
+    page,
+  }) => {
+    await pickCompany(page, '200001', '후보회사2');
+    await page.getByRole('button', { name: '관심 회사로 추가' }).click();
+    await expectResultDialog(page, '완료', '관심 회사로 추가했습니다: 후보회사2');
+    await page.getByRole('button', { name: '후보회사2 대량보유 알림' }).click();
+    await expectResultDialog(page, '완료', '알림을 켰습니다');
+    expect(await flagOf('00000002')).toBe(true);
+
+    // 취소하면 아무 것도 바뀌지 않는다
+    await page.getByRole('button', { name: '후보회사2 관심 회사에서 제외', exact: true }).click();
+    await page.getByRole('button', { name: '후보회사2 관심 회사에서 제외 취소' }).click();
+    await expect(
+      page.getByRole('button', { name: '후보회사2 관심 회사에서 제외', exact: true }),
+    ).toBeVisible();
+    expect(await flagOf('00000002')).toBe(true);
+
+    await page.getByRole('button', { name: '후보회사2 관심 회사에서 제외', exact: true }).click();
+    await page.getByRole('button', { name: '후보회사2 관심 회사에서 제외 확인' }).click();
+    await expectResultDialog(page, '완료', '관심 회사에서 제외했습니다: 후보회사2', {
+      title: '관심 회사 제외',
+    });
+    const ended = (
       await db.execute(
-        sql`SELECT effective_to IS NOT NULL AS ended FROM workspace_member WHERE corp_code = '00000002'`,
+        sql`SELECT effective_to IS NOT NULL AS ended, large_holding_alert AS v FROM workspace_member WHERE corp_code = '00000002'`,
       )
-    ).rows as Array<{ ended: boolean }>;
-    expect(rows).toEqual([{ ended: true }]);
+    ).rows as Array<{ ended: boolean; v: boolean }>;
+    expect(ended).toEqual([{ ended: true, v: true }]); // 이력 행은 보존
+    await expect(page.getByRole('heading', { name: '구성 변경 이력' })).toBeVisible();
+    await expect(
+      page.getByRole('region', { name: '구성 변경 이력' }).getByText('후보회사2'),
+    ).toBeVisible();
+    await expect(page.getByTestId('companies-count')).toHaveText('0 / 11곳');
+
+    // 재추가: 새 행, 알림 설정은 기본값(꺼짐)
+    await pickCompany(page, '200001', '후보회사2');
+    await page.getByRole('button', { name: '관심 회사로 추가' }).click();
+    await expectResultDialog(page, '완료', '관심 회사로 추가했습니다: 후보회사2');
+    await expect(
+      card(page, '후보회사2').getByText('대량보유 알림 꺼짐', { exact: true }),
+    ).toBeVisible();
+    expect(await flagOf('00000002')).toBe(false);
   });
 
-  test('데모 구성: 6곳이 등록되고, 다시 실행하면 서버 메시지로 거부된다', async ({ page }) => {
+  test('이전에 "우리 회사" 였던 것처럼 처음 등록한 회사도 다른 회사와 똑같이 제외할 수 있다 (WL5)', async ({
+    page,
+  }) => {
+    for (const code of ['00398701', '01160363']) {
+      await page.request.post('/api/admin/workspace/companies', {
+        headers: CSRF,
+        data: { corpCode: code },
+      });
+    }
+    await page.reload();
+    await page.getByRole('button', { name: '엘앤에프 관심 회사에서 제외', exact: true }).click();
+    await page.getByRole('button', { name: '엘앤에프 관심 회사에서 제외 확인' }).click();
+    await expectResultDialog(page, '완료', '관심 회사에서 제외했습니다: 엘앤에프');
+    await expect(page.getByTestId('companies-count')).toHaveText('1 / 11곳');
+  });
+
+  test('WL12 포커스: 제외를 키보드로 누르면 취소로, 취소를 누르면 그 카드의 제외로 포커스가 이동한다', async ({
+    page,
+  }) => {
+    for (const code of ['00398701', '01160363']) {
+      await page.request.post('/api/admin/workspace/companies', {
+        headers: CSRF,
+        data: { corpCode: code },
+      });
+    }
+    await page.reload();
+    const toggle = page.getByRole('button', { name: '엘앤에프 대량보유 알림' });
+    const remove = page.getByRole('button', { name: '엘앤에프 관심 회사에서 제외', exact: true });
+    const cancel = page.getByRole('button', { name: '엘앤에프 관심 회사에서 제외 취소' });
+    await expect(toggle).toBeEnabled();
+    await waitForHydrated(toggle);
+    await toggle.focus();
+    await page.keyboard.press('Tab'); // 토글 다음 컨트롤 = 제외
+    await expect(remove).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(cancel).toBeFocused();
+    await expect(page.locator('#company-remove-00398701')).toHaveCount(0); // 확인 단계에서는 제외 버튼이 사라짐
+    await page.keyboard.press('Enter'); // 취소
+    await expect(remove).toBeFocused();
+    await expect(cancel).toHaveCount(0);
+    // 다른 회사 카드의 제외 버튼에는 영향이 없다
+    await expect(
+      page.getByRole('button', { name: '에코프로비엠 관심 회사에서 제외', exact: true }),
+    ).not.toBeFocused();
+    await expect(page.getByTestId('companies-count')).toHaveText('2 / 11곳');
+    expect(await flagOf('00398701')).toBe(false);
+  });
+
+  test('WL12 포커스: 제외 확인 후 결과 대화상자를 닫으면 포커스가 BODY 가 아니라 관심 회사 섹션 안에 있다', async ({
+    page,
+  }) => {
+    for (const code of ['00398701', '01160363']) {
+      await page.request.post('/api/admin/workspace/companies', {
+        headers: CSRF,
+        data: { corpCode: code },
+      });
+    }
+    await page.reload();
+    const remove = page.getByRole('button', { name: '엘앤에프 관심 회사에서 제외', exact: true });
+    await expect(remove).toBeEnabled();
+    await waitForHydrated(remove);
+    await remove.focus();
+    await page.keyboard.press('Enter');
+    const cancel = page.getByRole('button', { name: '엘앤에프 관심 회사에서 제외 취소' });
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press('Shift+Tab'); // 제외 확인
+    await expect(
+      page.getByRole('button', { name: '엘앤에프 관심 회사에서 제외 확인' }),
+    ).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expectResultDialog(page, '완료', '관심 회사에서 제외했습니다: 엘앤에프');
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const el = document.activeElement;
+            if (!el || el === document.body) return 'BODY';
+            return el.closest('section[aria-labelledby="companies-heading"]')
+              ? 'IN_SECTION'
+              : 'OUTSIDE';
+          }),
+        { timeout: 5000 },
+      )
+      .toBe('IN_SECTION');
+    await expect(page.getByTestId('companies-count')).toHaveText('1 / 11곳');
+  });
+
+  test('WL8: 예전 our-company / peers 라우트는 관리자 세션이 있어도 404 이다', async ({ page }) => {
+    const r = page.request;
+    const old = [
+      { method: 'PUT', path: '/api/admin/workspace/our-company', data: { corpCode: '00398701' } },
+      { method: 'POST', path: '/api/admin/workspace/peers', data: { corpCode: '01160363' } },
+      { method: 'DELETE', path: '/api/admin/workspace/peers/01160363', data: undefined },
+    ] as const;
+    for (const o of old) {
+      const res = await r.fetch(o.path, { method: o.method, data: o.data, headers: CSRF });
+      expect(res.status(), `${o.method} ${o.path}`).toBe(404);
+    }
+    const n = await scalarN(
+      sql`SELECT (SELECT count(*) FROM workspace_member)::int + (SELECT count(*) FROM jobs)::int AS n`,
+    );
+    expect(n).toBe(0);
+  });
+
+  test('WL11: 관리자 설정 화면에 예전 용어(우리 회사/경쟁사/자사)가 없다 (빈 상태와 채운 상태)', async ({
+    page,
+  }) => {
+    const scan = async (label: string) => {
+      const text = await page.locator('body').innerText();
+      expect(text, label).not.toMatch(/우리 회사|경쟁사|자사/);
+    };
+    await scan('empty');
+    await pickCompany(page, '066970', '엘앤에프');
+    await scan('selected');
+    await page.getByRole('button', { name: '관심 회사로 추가' }).click();
+    await expectResultDialog(page, '완료', '관심 회사로 추가했습니다: 엘앤에프');
+    await scan('filled');
+    await expect(page.getByRole('heading', { level: 1, name: '설정' })).toBeVisible();
+    await expect(
+      page.getByText('모니터링할 관심 회사를 최대 11곳까지 등록하고', { exact: false }),
+    ).toBeVisible();
+  });
+
+  test('데모 구성: 6곳이 모두 대량보유 알림 꺼짐으로 등록되고, 다시 실행하면 서버 메시지로 거부된다 (WL15)', async ({
+    page,
+  }) => {
     await page.getByRole('button', { name: '데모 구성 적용' }).click();
     await expectResultDialog(
       page,
@@ -348,6 +658,15 @@ test.describe('설정 편집 (AC3 / AC32)', () => {
       sql`SELECT count(*)::int AS n FROM workspace_member WHERE effective_to IS NULL`,
     );
     expect(n).toBe(6);
+    const on = await scalarN(
+      sql`SELECT count(*)::int AS n FROM workspace_member WHERE effective_to IS NULL AND large_holding_alert`,
+    );
+    expect(on).toBe(0);
+    await expect(page.getByTestId('companies-count')).toHaveText('6 / 11곳');
+    await expect(page.getByText('대량보유 알림 꺼짐', { exact: true })).toHaveCount(6);
+    await expect(page.getByText('대량보유 알림 켜짐', { exact: true })).toHaveCount(0);
+    // 시드 결과 목록은 이름과 고유번호만 보여 준다 (역할 배지 없음)
+    await expect(page.getByRole('heading', { name: '등록된 회사 (6)' })).toBeVisible();
 
     await page.getByRole('button', { name: '데모 구성 적용' }).click();
     await expectResultDialog(page, '오류', '이미 워크스페이스가 구성되어 있습니다.');
@@ -377,7 +696,7 @@ test.describe('설정 편집 (AC3 / AC32)', () => {
 
   test('회사 검색은 키보드(화살표/Enter)로 선택할 수 있다', async ({ page }) => {
     const combo = page.getByRole('combobox', { name: '회사명 또는 종목코드' });
-    await combo.fill('경쟁후보');
+    await combo.fill('후보회사');
     await expect(page.getByRole('option').first()).toBeVisible();
     await combo.press('ArrowDown');
     await combo.press('Enter');

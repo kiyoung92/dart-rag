@@ -1,10 +1,10 @@
-// AC3 / 데모 시드: 고정 마스터 픽스처에서 6개 시드(엘앤에프 + 경쟁사 5)를 상장사 정확 이름으로 해석
+// AC3 / WL15 / 데모 시드: 고정 마스터 픽스처에서 6개 시드(역할 구분 없음)를 상장사 정확 이름으로 해석
 import { isNull } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { syncCorpMasterFromZip } from '@/core/master/sync';
 import { noopLogger } from '@/core/shared/logger';
 import { seedDemoWorkspace, DEMO_SEED } from '@/core/workspace/demo-seed';
-import { addPeer, setOurCompany } from '@/core/workspace/service';
+import { addCompany } from '@/core/workspace/service';
 import { corp } from '@/db/schema/master';
 import { jobs } from '@/db/schema/ops';
 import { workspaceMember } from '@/db/schema/workspace';
@@ -33,24 +33,26 @@ const activeMembers = () =>
 const queued = () => db.select().from(jobs).orderBy(jobs.id);
 
 describe('demo seed', () => {
-  it('고정 마스터에서 6개 시드를 모두 해석한다 (엘앤에프 our, 나머지 peer)', async () => {
+  it('고정 마스터에서 6개 시드를 모두 해석한다 (역할 없음, {name, corpCode} 만 반환)', async () => {
     await loadMaster();
     const res = await seedDemoWorkspace(db, ctx());
     expect(res.unresolved).toEqual([]);
     expect(res.resolved).toEqual([
-      { name: '엘앤에프', corpCode: '00398701', role: 'our' },
-      { name: '에코프로비엠', corpCode: '01160363', role: 'peer' },
-      { name: '포스코퓨처엠', corpCode: '00155276', role: 'peer' },
-      { name: '코스모신소재', corpCode: '00129989', role: 'peer' },
-      { name: '에코프로', corpCode: '00536541', role: 'peer' },
-      { name: 'LG화학', corpCode: '00356361', role: 'peer' },
+      { name: '엘앤에프', corpCode: '00398701' },
+      { name: '에코프로비엠', corpCode: '01160363' },
+      { name: '포스코퓨처엠', corpCode: '00155276' },
+      { name: '코스모신소재', corpCode: '00129989' },
+      { name: '에코프로', corpCode: '00536541' },
+      { name: 'LG화학', corpCode: '00356361' },
     ]);
-    expect(DEMO_SEED.our).toBe(DEMO_CORP_CODES.our.name);
+    for (const r of res.resolved) expect(r).not.toHaveProperty('role');
+    expect([...DEMO_SEED]).toEqual(DEMO_CORP_CODES.map((c) => c.name));
 
     const members = await activeMembers();
     expect(members).toHaveLength(6);
-    expect(members.filter((m) => m.role === 'our').map((m) => m.corpCode)).toEqual(['00398701']);
-    expect(members.filter((m) => m.role === 'peer')).toHaveLength(5);
+    expect(members.map((m) => m.corpCode)).toEqual(DEMO_CORP_CODES.map((c) => c.code));
+    // 사용자 결정 4: 6곳 모두 대량보유 알림 기본값(꺼짐), 특별한 한 곳 없음
+    expect(members.every((m) => m.largeHoldingAlert === false)).toBe(true);
     // 함정 데이터(같은 이름의 비상장사, 이름이 비슷한 상장사)는 선택되지 않는다
     expect(members.map((m) => m.corpCode)).not.toContain('00000111');
     expect(members.map((m) => m.corpCode)).not.toContain('00000112');
@@ -78,21 +80,13 @@ describe('demo seed', () => {
     expect([await activeMembers(), await queued()]).toEqual(before);
   });
 
-  it('우리 회사 하나만 있어도 workspace_not_empty', async () => {
+  it('관심 회사가 한 곳만 있어도 workspace_not_empty', async () => {
     await loadMaster();
-    await setOurCompany(db, '00129989', ctx());
+    await addCompany(db, '00129989', ctx());
     await expect(seedDemoWorkspace(db, ctx())).rejects.toMatchObject({
       code: 'workspace_not_empty',
     });
     expect(await activeMembers()).toHaveLength(1);
-  });
-
-  it('경쟁사만 있어도 workspace_not_empty', async () => {
-    await loadMaster();
-    await addPeer(db, '00129989', ctx());
-    await expect(seedDemoWorkspace(db, ctx())).rejects.toMatchObject({
-      code: 'workspace_not_empty',
-    });
   });
 
   it('마스터가 비어 있으면 412 master_empty', async () => {
@@ -106,7 +100,7 @@ describe('demo seed', () => {
 
   it('활성 구성원이 0이면 과거 이력(종료된 구성원)이 있어도 실행된다', async () => {
     await loadMaster();
-    const { memberId } = await setOurCompany(db, '00129989', ctx());
+    const { memberId } = await addCompany(db, '00129989', ctx());
     await db.update(workspaceMember).set({ effectiveTo: new Date(clock.now().getTime() + 1000) });
     clock.advance(2000);
     const res = await seedDemoWorkspace(db, ctx());
@@ -138,11 +132,29 @@ describe('demo seed', () => {
     expect((await activeMembers()).map((m) => m.corpCode)).not.toContain('00000200');
   });
 
-  it('우리 회사가 해석되지 않아도 나머지는 경쟁사로 구성된다 (구성 위반 없음)', async () => {
+  it('첫 번째 시드 회사가 해석되지 않아도 나머지는 그대로 관심 회사로 구성된다 (특별한 회사 없음)', async () => {
     await loadMaster(demoMasterRows().filter((r) => r.corpName !== '엘앤에프' || !r.stockCode));
     const res = await seedDemoWorkspace(db, ctx());
     expect(res.unresolved.map((u) => u.name)).toEqual(['엘앤에프']);
-    expect((await activeMembers()).every((m) => m.role === 'peer')).toBe(true);
+    const members = await activeMembers();
+    expect(members).toHaveLength(5);
+    expect(members.every((m) => m.largeHoldingAlert === false)).toBe(true);
+  });
+
+  it('시드 목록이 11곳을 넘으면 11곳까지만 등록한다 (한도)', async () => {
+    await loadMaster([
+      ...demoMasterRows(),
+      ...Array.from({ length: 8 }, (_, i) => ({
+        corpCode: String(900 + i).padStart(8, '0'),
+        corpName: `추가상장${i}`,
+        stockCode: String(700_000 + i),
+      })),
+    ]);
+    const seed = [...DEMO_SEED, ...Array.from({ length: 8 }, (_, i) => `추가상장${i}`)];
+    expect(seed).toHaveLength(14);
+    const res = await seedDemoWorkspace(db, ctx(), seed);
+    expect(res.resolved).toHaveLength(11);
+    expect(await activeMembers()).toHaveLength(11);
   });
 
   it('비상장사만 이름이 같을 때는 상장사가 아니므로 not_found', async () => {

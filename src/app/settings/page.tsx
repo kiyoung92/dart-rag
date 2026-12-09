@@ -1,4 +1,4 @@
-// 설정 화면: 워크스페이스(우리 회사 1곳 + 경쟁사 0~10곳) 구성.
+// 설정 화면: 워크스페이스(관심 회사 0~11곳, 회사별 대량보유 알림 설정) 구성.
 // 관리자는 편집할 수 있고, 방문자는 같은 내용을 읽기 전용으로 본다 (편집 컨트롤 없음, AC27).
 // LLM 설정(M3): 관리자는 제공자·모델·API 키·연결 테스트를 관리하고, 방문자는 제공자와 모델만 본다.
 import type { Metadata } from 'next';
@@ -34,7 +34,7 @@ export default async function SettingsPage() {
     <>
       <PageHeader
         title="설정"
-        description={`모니터링할 우리 회사 1곳과 경쟁사 최대 ${workspace.peerLimit}곳을 지정하고, 공시 요약에 사용할 LLM 을 설정합니다.`}
+        description={`모니터링할 관심 회사를 최대 ${workspace.companyLimit}곳까지 등록하고, 공시 요약에 사용할 LLM 을 설정합니다.`}
       />
 
       {isAdmin ? (

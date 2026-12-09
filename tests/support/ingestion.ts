@@ -3,7 +3,7 @@
 import { asc, sql } from 'drizzle-orm';
 import type { Db } from '@/db/client';
 import { corp, corpMasterSync, type CorpCls } from '@/db/schema/master';
-import { workspaceMember, type BackfillStatus, type MemberRole } from '@/db/schema/workspace';
+import { workspaceMember, type BackfillStatus } from '@/db/schema/workspace';
 import { processNextJob, queuesForLane } from '@/core/jobs/runner';
 import { noopLogger } from '@/core/shared/logger';
 import type { SchedulerConfig } from '@/worker/scheduler';
@@ -159,7 +159,8 @@ export async function seedMember(
   db: Db,
   o: {
     n: number;
-    role?: MemberRole;
+    /** 5% 대량보유 알림 설정 (기본 꺼짐) */
+    largeHoldingAlert?: boolean;
     from?: string;
     to?: string | null;
     backfill?: BackfillStatus;
@@ -169,7 +170,7 @@ export async function seedMember(
     .insert(workspaceMember)
     .values({
       corpCode: code(o.n),
-      role: o.role ?? 'peer',
+      largeHoldingAlert: o.largeHoldingAlert ?? false,
       effectiveFrom: new Date(o.from ?? '2026-01-01T00:00:00Z'),
       effectiveTo: o.to ? new Date(o.to) : null,
       backfillStatus: o.backfill ?? 'done',
