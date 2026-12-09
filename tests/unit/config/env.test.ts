@@ -144,6 +144,44 @@ describe('웹 스키마: 비밀 키 비포함 (AC27, AC30)', () => {
     );
   });
 
+  it('형식은 맞지만 파라미터/길이가 범위를 벗어난 ADMIN_PASSWORD_HASH 는 값을 노출하지 않고 실패한다', () => {
+    const tooWeak = formatScryptHash(
+      { N: 2 ** 10, r: 8, p: 1 },
+      Buffer.alloc(16, 7),
+      Buffer.alloc(64, 8),
+    );
+    const shortSalt = formatScryptHash(SCRYPT_DEFAULTS, Buffer.alloc(4, 7), Buffer.alloc(64, 8));
+    const notPowerOfTwo = `scrypt:${2 ** 14 + 1}:8:1:${Buffer.alloc(16, 7).toString('base64url')}:${Buffer.alloc(64, 8).toString('base64url')}`;
+    for (const bad of [
+      tooWeak,
+      shortSalt,
+      notPowerOfTwo,
+      'plaintext-password-123',
+      'scrypt:x:y:z:a:b',
+    ]) {
+      const msg = configErrorMessage(() => parseWebEnv({ ...baseWeb, ADMIN_PASSWORD_HASH: bad }));
+      expect(msg).toContain('ADMIN_PASSWORD_HASH');
+      expect(msg).not.toContain(bad);
+      // salt/hash 본문 조각도 메시지에 들어가면 안 된다
+      const body = bad.split(':').slice(-1)[0]!;
+      expect(msg).not.toContain(body);
+    }
+  });
+
+  it('잘못된 ADMIN_PASSWORD_HASH 오류는 직렬화된 오류 전체에서도 값을 포함하지 않는다', () => {
+    const bad = 'my-plaintext-admin-password';
+    let caught: unknown;
+    try {
+      parseWebEnv({ ...baseWeb, ADMIN_PASSWORD_HASH: bad });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ConfigError);
+    const err = caught as Error;
+    expect(`${err.message}\n${err.stack ?? ''}`).not.toContain(bad);
+    expect(JSON.stringify(err, Object.getOwnPropertyNames(err))).not.toContain(bad);
+  });
+
   it('테스트용 해시 고정값이 기본 파라미터의 유효한 형식이다', () => {
     const parsed = parseScryptHash(SCRYPT_HASH);
     expect(parsed).toMatchObject({ N: 2 ** 17, r: 8, p: 1 });
@@ -176,7 +214,8 @@ describe('워커 스키마: 필수 키', () => {
     expect(env.SLACK_WEBHOOK_URL).toBeUndefined();
     expect(env.LLM_PROVIDER).toBe('none');
     expect(env.WORKER_TICK_SEC).toBe(30);
-    expect(env.DOCUMENT_NOT_FOUND_RETRY_MIN).toEqual([10, 60, 240]);
+    // ADR-015: 접수 24시간 미만 공시의 014 재시도 간격 (10분, 30분, 2시간, 6시간, 24시간)
+    expect(env.DOCUMENT_NOT_FOUND_RETRY_MIN).toEqual([10, 30, 120, 360, 1440]);
     expect(env.OPENDART_BASE_URL).toBe('https://opendart.fss.or.kr/api');
   });
 

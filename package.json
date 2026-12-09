@@ -12,7 +12,7 @@
     "dev:worker": "tsx watch --env-file-if-exists=.env src/worker/main.ts",
     "build": "next build",
     "build:worker": "tsup",
-    "start": "next start",
+    "start": "next start -H 127.0.0.1",
     "start:worker": "node --env-file-if-exists=.env dist/worker.js",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file-if-exists=.env scripts/migrate.ts",
@@ -28,7 +28,8 @@
     "spike:list": "tsx --env-file-if-exists=.env scripts/spikes/s2-list.ts",
     "spike:document": "tsx --env-file-if-exists=.env scripts/spikes/s3-document.ts",
     "spike:llm": "tsx --env-file-if-exists=.env scripts/spikes/s5-llm.ts",
-    "hash-password": "tsx scripts/hash-password.ts"
+    "hash-password": "tsx scripts/hash-password.ts",
+    "auth:clear-throttle": "tsx --env-file-if-exists=.env scripts/clear-login-throttle.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

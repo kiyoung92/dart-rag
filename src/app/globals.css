@@ -1,0 +1,31 @@
+@import 'tailwindcss';
+
+/* 디자인 토큰: 차분한 IR 업무 도구 톤. 텍스트 대비는 WCAG AA(4.5:1) 이상 */
+@theme {
+  --font-sans:
+    'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', system-ui, -apple-system,
+    'Segoe UI', sans-serif;
+  --color-brand-50: #eef4ff;
+  --color-brand-100: #dbe6fe;
+  --color-brand-600: #1d4ed8;
+  --color-brand-700: #1e40af;
+  --color-brand-800: #1e3a8a;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-slate-50 font-sans text-slate-900 antialiased;
+    /* 긴 회사명·코드가 작은 화면에서 가로 스크롤을 만들지 않도록 */
+    overflow-wrap: anywhere;
+  }
+
+  /* 키보드 포커스는 항상 보이게 (마우스 클릭 시에는 브라우저 휴리스틱에 따름) */
+  :focus-visible {
+    outline: 3px solid var(--color-brand-600);
+    outline-offset: 2px;
+  }
+}

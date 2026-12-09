@@ -1,0 +1,415 @@
+// Phase 1 프런트엔드 ↔ 백엔드 계약 (DTO 타입과 공용 상수).
+// - Route Handler 의 요청/응답 본문과 src/server/queries/* 읽기 모델의 반환 타입을 정의한다.
+// - 이 파일은 타입과 순수 상수만 담는다. 서버 전용 모듈을 import 하지 않으므로
+//   클라이언트 컴포넌트에서도 import 할 수 있다.
+// - 모든 날짜/시각 문자열: 시각은 ISO 8601(UTC, 예: '2026-12-02T01:23:45.000Z'),
+//   영업일 날짜는 KST 기준 'YYYY-MM-DD'. 화면 표시는 src/lib/kst-format.ts 를 사용한다.
+
+// ---------------------------------------------------------------------------
+// 공통
+// ---------------------------------------------------------------------------
+
+/** 워크스페이스 역할 */
+export type Role = 'our' | 'peer';
+/** 피드 표시용 역할 (former = 현재는 구성원이 아님) */
+export type FeedRole = Role | 'former';
+/** 시장 구분: Y=유가증권, K=코스닥, N=코넥스, E=기타. list.json 수집 전에는 null */
+export type CorpCls = 'Y' | 'K' | 'N' | 'E';
+export type BackfillStatus = 'pending' | 'running' | 'done' | 'paused_cap';
+
+export const ROLE_LABELS: Record<Role, string> = { our: '자사', peer: '경쟁사' };
+export const FEED_ROLE_LABELS: Record<FeedRole, string> = {
+  our: '자사',
+  peer: '경쟁사',
+  former: '이전 경쟁사',
+};
+export const CORP_CLS_LABELS: Record<CorpCls, string> = {
+  Y: '유가증권',
+  K: '코스닥',
+  N: '코넥스',
+  E: '기타',
+};
+export const BACKFILL_STATUS_LABELS: Record<BackfillStatus, string> = {
+  pending: '백필 대기',
+  running: '백필 중',
+  done: '백필 완료',
+  paused_cap: '백필 대기(호출 한도)',
+};
+
+/** 경쟁사 최대 수 */
+export const PEER_LIMIT = 10;
+/** 회사 검색 최대 결과 수 */
+export const COMPANY_SEARCH_MAX_LIMIT = 20;
+/** 회사 검색어 길이 */
+export const COMPANY_SEARCH_QUERY_MIN = 1;
+export const COMPANY_SEARCH_QUERY_MAX = 50;
+/** 피드·알림 페이지 크기 */
+export const PAGE_SIZE = 50;
+
+// ---------------------------------------------------------------------------
+// 오류
+// ---------------------------------------------------------------------------
+
+/** 모든 Route Handler 의 오류 코드 */
+export type ApiErrorCode =
+  | 'invalid_input'
+  | 'invalid_credentials'
+  | 'too_many_attempts'
+  | 'server_busy'
+  | 'unauthorized'
+  | 'forbidden'
+  | 'not_found'
+  | 'conflict'
+  | 'corp_not_found'
+  | 'is_current_peer'
+  | 'already_our_company'
+  | 'duplicate_peer'
+  | 'is_our_company'
+  | 'peer_limit_reached'
+  | 'not_a_peer'
+  | 'workspace_not_empty'
+  | 'master_empty'
+  | 'already_running'
+  | 'dart_halted'
+  | 'not_config_error'
+  | 'config_error'
+  | 'internal_error';
+
+/** 오류 응답 본문. message 는 한국어이며 화면에 그대로 표시할 수 있다. */
+export interface ApiErrorBody {
+  error: { code: ApiErrorCode; message: string };
+}
+
+// ---------------------------------------------------------------------------
+// 인증
+// ---------------------------------------------------------------------------
+
+/** POST /api/auth/login 요청 (성공: 204 + Set-Cookie) */
+export interface LoginRequest {
+  username: string;
+  password: string;
+}
+
+/** GET /api/auth/session 응답 */
+export interface SessionResponse {
+  authenticated: boolean;
+}
+
+/** getSession() (RSC) 반환 */
+export interface SessionInfo {
+  isAdmin: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// 회사 검색 / 워크스페이스
+// ---------------------------------------------------------------------------
+
+/** GET /api/admin/companies/search?q=&limit= 의 항목 */
+export interface CompanySearchItem {
+  corpCode: string;
+  corpName: string;
+  /** 영숫자 6자 종목코드, 비상장사는 null */
+  stockCode: string | null;
+  /** 시장 구분 (아직 모르면 null) */
+  corpCls: CorpCls | null;
+  isListed: boolean;
+  /** 현재 워크스페이스 역할 */
+  membership: Role | null;
+}
+
+export interface CompanySearchResponse {
+  items: CompanySearchItem[];
+}
+
+/** 워크스페이스 구성원 (현재 또는 이력) */
+export interface Member {
+  memberId: number;
+  corpCode: string;
+  corpName: string;
+  stockCode: string | null;
+  corpCls: CorpCls | null;
+  role: Role;
+  /** ISO 시각 */
+  effectiveFrom: string;
+  /** ISO 시각. null 이면 현재 활성 */
+  effectiveTo: string | null;
+  backfillStatus: BackfillStatus;
+  backfillCompletedAt: string | null;
+}
+
+/** getWorkspace() 및 워크스페이스 변경 API 응답 */
+export interface WorkspaceDTO {
+  our: Member | null;
+  peers: Member[];
+  /** 종료된 구성원 이력 (effectiveTo 내림차순) */
+  history: Member[];
+  /** 우리 회사가 설정되어 있으면 true */
+  isConfigured: boolean;
+  peerLimit: number;
+}
+
+/** PUT /api/admin/workspace/our-company, POST /api/admin/workspace/peers 요청 */
+export interface CorpCodeRequest {
+  corpCode: string;
+}
+
+export interface SeedCandidate {
+  corpCode: string;
+  corpName: string;
+  stockCode: string | null;
+}
+
+/** POST /api/admin/workspace/seed-demo 응답 */
+export interface SeedDemoResponse {
+  workspace: WorkspaceDTO;
+  resolved: Array<{ name: string; corpCode: string; role: Role }>;
+  unresolved: Array<{
+    name: string;
+    reason: 'not_found' | 'ambiguous';
+    candidates: SeedCandidate[];
+  }>;
+}
+
+/** 작업 등록 API(마스터 동기화, 즉시 폴링) 202 응답 */
+export interface JobAcceptedResponse {
+  jobId: number;
+}
+
+// ---------------------------------------------------------------------------
+// 피드 / 알림 / 공시 상세 (M2–M4 에서 구현, 계약은 지금 고정)
+// ---------------------------------------------------------------------------
+
+/** 공시 카테고리 키 (분류 규칙 표는 M2 의 src/core/classification) */
+export type CategoryKey = string;
+
+export interface FeedItemDTO {
+  rceptNo: string;
+  corpCode: string;
+  corpName: string;
+  role: FeedRole;
+  category: CategoryKey;
+  categoryLabel: string;
+  isAlertCategory: boolean;
+  /** 정규화된 보고서명 (공백 정리, 접두 포함) */
+  reportNm: string;
+  /** 패딩 뒤 자유 텍스트 접미 */
+  reportNmDetail: string | null;
+  /** 대괄호 접두 (예: ['기재정정']) — 라벨로 표시 */
+  prefixes: string[];
+  isAmendment: boolean;
+  /** 종속회사/자회사 주요경영사항 변형이면 true ("종속회사" 배지) */
+  isSubsidiary: boolean;
+  /** 정정 공시의 추정 원본 */
+  originalRceptNo: string | null;
+  /** KST 'YYYY-MM-DD' */
+  rceptDt: string;
+  flrNm: string | null;
+  hasAlert: boolean;
+  isBackfill: boolean;
+  dartViewerUrl: string;
+}
+
+/** 피드 URL 쿼리 (src/lib/feed-query.ts 가 파싱/직렬화) */
+export interface FeedQuery {
+  companies: string[];
+  role: Role | null;
+  categories: CategoryKey[];
+  amend: boolean;
+  /** KST 'YYYY-MM-DD' */
+  from: string | null;
+  to: string | null;
+  alertOnly: boolean;
+  former: boolean;
+  /** 1부터 */
+  page: number;
+}
+
+export interface FeedPage {
+  items: FeedItemDTO[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
+export type SummaryStatus =
+  | 'queued'
+  | 'waiting_source'
+  | 'generating'
+  | 'ready'
+  | 'no_source'
+  | 'validation_failed'
+  | 'cap_exceeded'
+  | 'failed'
+  | 'disabled';
+
+/** 요약 상태별 화면 문구 */
+export const SUMMARY_STATUS_LABELS: Record<SummaryStatus, string> = {
+  queued: '요약 생성 중',
+  waiting_source: '요약 생성 중',
+  generating: '요약 생성 중',
+  ready: '요약 완료',
+  no_source: '원문 없음',
+  validation_failed: '요약 검증 실패 — 원문 확인',
+  cap_exceeded: '요약 한도 초과',
+  failed: '요약 실패',
+  disabled: '요약 비활성',
+};
+
+/** 모든 요약에 표시해야 하는 라벨 (AC23) */
+export const AI_SUMMARY_LABEL = 'AI 생성 요약 — 원문을 확인하세요';
+
+export interface AlertDTO {
+  id: number;
+  rceptNo: string;
+  corpCode: string;
+  corpName: string;
+  /** 감지 당시 역할 (AC32: 교체 후에도 유지) */
+  roleAtDetection: Role;
+  /** 현재 해당 회사가 구성원이 아니면 true */
+  isFormer: boolean;
+  category: CategoryKey;
+  categoryLabel: string;
+  reportNm: string;
+  reportNmDetail: string | null;
+  prefixes: string[];
+  isAmendment: boolean;
+  isSubsidiary: boolean;
+  originalRceptNo: string | null;
+  rceptDt: string;
+  flrNm: string | null;
+  createdAt: string;
+  readAt: string | null;
+  summaryStatus: SummaryStatus | null;
+  dartViewerUrl: string;
+}
+
+export interface AlertsQuery {
+  page: number;
+  unreadOnly: boolean;
+  former: boolean;
+}
+
+export interface AlertsPage {
+  items: AlertDTO[];
+  page: number;
+  pageSize: number;
+  total: number;
+  unreadCount: number;
+}
+
+/** GET /api/alerts/unread-count 응답 */
+export interface UnreadCountResponse {
+  count: number;
+}
+
+export interface CitationDTO {
+  id: number;
+  fileName: string;
+  paraId: string;
+  quote: string;
+}
+
+export interface SummaryDTO {
+  status: SummaryStatus;
+  /** SUMMARY_STATUS_LABELS[status] */
+  label: string;
+  bullets: Array<{ text: string; citations: CitationDTO[] }>;
+  provider: string | null;
+  modelUsed: string | null;
+  promptVersion: string | null;
+  generatedAt: string | null;
+}
+
+export interface FilingDetailDTO {
+  filing: FeedItemDTO;
+  alert: { id: number; createdAt: string; readAt: string | null; roleAtDetection: Role } | null;
+  summary: SummaryDTO | null;
+  original: { rceptNo: string; reportNm: string; rceptDt: string } | null;
+}
+
+export type ParagraphKind = 'heading' | 'para' | 'table_row';
+
+export type SourceStatus = 'pending' | 'fetched' | 'not_found' | 'extract_failed' | 'deferred_cap';
+
+export interface SourceDTO {
+  rceptNo: string;
+  status: SourceStatus | null;
+  files: Array<{
+    fileName: string;
+    paragraphs: Array<{ paraId: string; kind: ParagraphKind; text: string }>;
+  }>;
+  /** 인용 하이라이트 (문단 기준 상대 오프셋) */
+  highlight: { fileName: string; paraId: string; charStart: number; charEnd: number } | null;
+  dartViewerUrl: string;
+}
+
+// ---------------------------------------------------------------------------
+// 상태 / 배너
+// ---------------------------------------------------------------------------
+
+export type HaltReason = 'rate_limited' | 'config_error' | 'maintenance';
+
+export interface DartHaltDTO {
+  reason: HaltReason;
+  /** ISO 시각. config_error 는 null (관리자 해제 전까지) */
+  until: string | null;
+  dartStatus: string | null;
+  /** halt 를 일으킨 OpenDART 응답 메시지 (저장 시 마스킹된 값 그대로, 인증키 미포함). 없으면 null */
+  dartMessage: string | null;
+  /** 한국어 설명 (인증키 미포함) */
+  message: string;
+}
+
+export interface CompanyStatusDTO {
+  corpCode: string;
+  corpName: string;
+  role: Role;
+  lastSuccessAt: string | null;
+  lastAttemptAt: string | null;
+  lastErrorClass: string | null;
+  lastDartStatus: string | null;
+  consecutiveFailures: number;
+  backfillStatus: BackfillStatus;
+}
+
+export type BannerLevel = 'info' | 'warning' | 'error';
+
+export type BannerId =
+  | 'master_missing'
+  | 'workspace_unconfigured'
+  | 'dart_config_error'
+  | 'dart_rate_limited'
+  | 'dart_maintenance'
+  | 'soft_cap_reached'
+  | 'poll_stale'
+  | 'slack_disabled';
+
+export interface Banner {
+  id: BannerId;
+  level: BannerLevel;
+  /** 한국어 문구 */
+  message: string;
+  detail: string | null;
+  /** 관련 화면 경로 (예: '/settings') */
+  href: string | null;
+}
+
+export interface StatusDTO {
+  companies: CompanyStatusDTO[];
+  /** 오늘(KST) OpenDART 호출 수 (원장 기준, 재시도 포함) */
+  dartCallsToday: number;
+  softCap: number;
+  softCapReached: boolean;
+  halt: DartHaltDTO | null;
+  llmCallsToday: number;
+  llmDailyCap: number;
+  llmProvider: string;
+  /** ISO 시각. 성공한 동기화가 없으면 null */
+  masterLastSyncAt: string | null;
+  /** 회사 마스터 행 수 */
+  masterRowCount: number;
+  /** 웹 프로세스는 Slack 설정을 알 수 없다 — 워커가 보고하기 전에는 null */
+  slackEnabled: boolean | null;
+  isConfigured: boolean;
+  banners: Banner[];
+}

@@ -1,0 +1,63 @@
+// 설정 화면: 워크스페이스(우리 회사 1곳 + 경쟁사 0~10곳) 구성.
+// 관리자는 편집할 수 있고, 방문자는 같은 내용을 읽기 전용으로 본다 (편집 컨트롤 없음, AC27).
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { getSession } from '@/server/auth/session';
+import { getStatus } from '@/server/queries/status';
+import { getWorkspace } from '@/server/queries/workspace';
+import { MasterInfo } from '@/components/MasterInfo';
+import { MembershipHistory } from '@/components/MembershipHistory';
+import { PageHeader } from '@/components/PageHeader';
+import { WorkspaceEditor } from '@/components/WorkspaceEditor';
+import { WorkspaceSections } from '@/components/WorkspaceSections';
+import { Notice } from '@/components/ui/Notice';
+
+export const metadata: Metadata = { title: '설정' };
+
+export default async function SettingsPage() {
+  const [{ isAdmin }, workspace, status] = await Promise.all([
+    getSession(),
+    getWorkspace(),
+    getStatus(),
+  ]);
+
+  return (
+    <>
+      <PageHeader
+        title="설정"
+        description={`모니터링할 우리 회사 1곳과 경쟁사 최대 ${workspace.peerLimit}곳을 지정합니다.`}
+      />
+
+      {isAdmin ? (
+        <WorkspaceEditor
+          workspace={workspace}
+          masterRowCount={status.masterRowCount}
+          masterLastSyncAt={status.masterLastSyncAt}
+        />
+      ) : (
+        <div className="space-y-6">
+          <Notice level="info" title="읽기 전용 화면입니다.">
+            <p>
+              워크스페이스를 바꾸려면{' '}
+              <Link href="/login" className="font-medium underline underline-offset-2">
+                관리자로 로그인
+              </Link>
+              하세요.
+            </p>
+          </Notice>
+          <WorkspaceSections workspace={workspace} />
+          <MembershipHistory history={workspace.history} />
+          <section
+            aria-labelledby="master-heading"
+            className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5"
+          >
+            <h2 id="master-heading" className="mb-3 text-lg font-semibold">
+              회사 마스터
+            </h2>
+            <MasterInfo rowCount={status.masterRowCount} lastSyncAt={status.masterLastSyncAt} />
+          </section>
+        </div>
+      )}
+    </>
+  );
+}

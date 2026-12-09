@@ -12,7 +12,7 @@
 4. 활성 기능 기록: [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 5. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
 
-주의: M0(스캐폴딩)은 2026-12-02 기준 완료·검증되었다. M1 이후 구조와 기능은 아직 "계획"이며, `src/app`(UI)은 아직 없다.
+주의: M0(스캐폴딩)과 M1(마스터/워크스페이스 설정: 전체 스키마, OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, 설정/로그인 UI)은 2026-12-02 기준 완료·검증되었다(M1 커밋은 `PROJECT_STATUS.md` 참고). M2 이후(폴링, 피드, 알림, 문서, 요약)는 "계획"이며 알림함/피드/상태 페이지는 플레이스홀더다.
 
 ## 프로젝트 개요
 
@@ -57,7 +57,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 
 ## 명령어
 
-M0 완료(2026-12-01) 기준. "검증됨"은 M0 검증에서 실제 실행되어 통과한 항목이다.
+M1 완료(2026-12-02) 기준. "검증됨"은 M0 검증에서 실제 실행되어 통과한 항목이다.
 
 | 용도                                 | 명령어                                                                            | 검증 여부                                                              |
 | ------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -67,17 +67,18 @@ M0 완료(2026-12-01) 기준. "검증됨"은 M0 검증에서 실제 실행되어
 | 테스트 DB 마이그레이션               | `pnpm db:migrate:test`                                                            | 검증됨                                                                 |
 | 마이그레이션 생성                    | `pnpm db:generate`                                                                | 미검증                                                                 |
 | 관리자 비밀번호 해시 생성            | `pnpm hash-password` (대화형 프롬프트 권장)                                       | 검증됨                                                                 |
-| 웹 개발 서버                         | `pnpm dev` (http://localhost:3000)                                                | 미검증 (`src/app` 없음, M1 프론트엔드 이후)                            |
+| 웹 개발 서버                         | `pnpm dev` (http://localhost:3000)                                                | 별도 검증 기록 없음 (E2E는 `next build` + `next start`)                |
 | 워커 개발 실행                       | `pnpm dev:worker`                                                                 | 미검증                                                                 |
-| 웹 빌드                              | `pnpm build`                                                                      | 실패 확인: `src/app`이 생길 때(M1 프론트엔드)까지 `next build` 실패    |
+| 웹 빌드                              | `pnpm build`                                                                      | 검증됨 (M1 통과)                                                       |
 | 워커 빌드                            | `pnpm build:worker`                                                               | 검증됨                                                                 |
-| 프로덕션 실행                        | `pnpm start`, `pnpm start:worker`                                                 | 미검증                                                                 |
+| 프로덕션 실행                        | `pnpm start`(= `next start -H 127.0.0.1`, loopback만 바인딩), `pnpm start:worker` | `pnpm start` 검증됨(E2E), `start:worker` 미검증                        |
+| 로그인 throttle 비상 해제            | `pnpm auth:clear-throttle [--all]` (`scripts/clear-login-throttle.ts`)            | 구현됨 (`auth-maintenance.test.ts` 가 테스트 DB 로 직접 실행 검증)      |
 | 린트                                 | `pnpm lint`                                                                       | 검증됨                                                                 |
 | 포맷                                 | `pnpm format` / `pnpm format:check`                                               | `format:check` 검증됨                                                  |
 | 타입체크                             | `pnpm typecheck`                                                                  | 검증됨                                                                 |
-| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (133/133)                                                       |
-| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (111/111, 연속 3회)                                             |
-| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (스펙 없음, exit 0. 스펙이 있을 때만 webServer 기동)            |
+| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (306/306)                                                       |
+| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (524/524, 반복 실행 안정)                                       |
+| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (38/38, 데스크톱 1280 + 모바일 375)                             |
 | 스파이크(실제 API 사용, `.env` 필요) | `pnpm spike:corpcode`, `pnpm spike:list`, `pnpm spike:document`, `pnpm spike:llm` | 미실행 (`OPENDART_API_KEY`가 `.env`에 필요)                            |
 
 참고: `docs/`는 `.prettierignore`에 등록되었다(과거 prettier가 문서를 재포맷한 적이 있음).
@@ -86,7 +87,7 @@ M0 완료(2026-12-01) 기준. "검증됨"은 M0 검증에서 실제 실행되어
 
 ## 디렉터리 구조
 
-(계획. 단일 패키지)
+(단일 패키지. M1까지 `core/{config,shared,jobs,opendart,master,workspace,auth}`, `server/{auth,queries}`, `app/{api,login,settings,status,feed}`, `components`, `lib`, `proxy.ts`, `instrumentation*.ts` 구현됨)
 
 | 경로                                         | 역할                                                                                                                                                                                    |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -110,7 +111,7 @@ M0 완료(2026-12-01) 기준. "검증됨"은 M0 검증에서 실제 실행되어
 이름과 용도만 기록한다(값 금지). 전체 목록은 `.env.example`(계획)에 둔다.
 
 - 공통: `DART_DB_PORT`(compose 호스트 포트, 기본 54339), `DATABASE_URL`, `TEST_DATABASE_URL`, `APP_BASE_URL`, `DART_VIEWER_URL_TEMPLATE`(G11 템플릿), `LOG_LEVEL`
-- 웹 전용: `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`(`pnpm hash-password` 출력), `SESSION_SECRET`(32바이트 이상), `SESSION_TTL_HOURS`
+- 웹 전용: `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`(`pnpm hash-password` 출력, 부팅 시 형식 검증), `SESSION_SECRET`(32바이트 이상, 세션 토큰/IP 해시용 HMAC 키), `SESSION_TTL_HOURS`, `TRUSTED_PROXY_HOPS`(정수 ≥0, 기본 0. 0이면 XFF 무시·전역 상한만, ≥1이면 XFF 오른쪽 N번째 항목 기준 IP별 제한. ADR-023)
 - 워커 / OpenDART: `OPENDART_API_KEY`(워커 전용, 웹 env 스키마에는 없음), `OPENDART_BASE_URL`, `DART_DAILY_SOFT_CAP`, `DART_QUOTA_RESET_HOUR_KST`, `DART_HTTP_TIMEOUT_MS`, `DART_MAX_RETRIES`, `DART_RETRY_BASE_MS`
 - 폴링: `POLL_PEAK_DAYS`, `POLL_PEAK_START`, `POLL_PEAK_END`, `POLL_PEAK_INTERVAL_MIN`, `POLL_OFFPEAK_INTERVAL_MIN`, `POLL_LOOKBACK_DAYS`, `BACKFILL_DAYS`, `LIST_PAGE_COUNT`, `MASTER_SYNC_INTERVAL_DAYS`
 - 문서: `DOCUMENT_NOT_FOUND_RETRY_MIN`, `DOCUMENT_MAX_ZIP_MB`
