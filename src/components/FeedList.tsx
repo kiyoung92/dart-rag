@@ -2,6 +2,8 @@
 // - 보고서명 등 외부 텍스트는 React 텍스트 노드로만 렌더링한다 (HTML 해석 없음).
 // - 배지는 항상 텍스트를 포함한다 (색만으로 의미 전달 금지).
 // - DART 원문 링크는 새 탭으로 열고 rel="noopener noreferrer" 를 붙인다.
+// - "상세" 링크는 앱 안의 공시 상세(/filings/{rceptNo})로 이동한다 (M4 D5: 저장된 모든 공시).
+import Link from 'next/link';
 import type { FeedItemDTO } from '@/server/contracts';
 import { formatBusinessDate } from '@/lib/kst-format';
 import { MarketBadge } from './CompanyMeta';
@@ -13,7 +15,7 @@ const linkClass =
 
 /**
  * 추정 원본 공시의 DART 뷰어 URL.
- * 상세 화면(/filings/[rceptNo])이 생기기 전까지는 같은 뷰어 URL 규칙으로 원본 접수번호를 연다.
+ * 원본 공시가 앱에 저장되지 않았을 수 있으므로 같은 뷰어 URL 규칙으로 원본 접수번호를 연다 (피드·공시 상세 공용).
  * dartViewerUrl 은 서버가 템플릿의 {rcept_no} 자리에 접수번호를 넣어 만든 값이므로 그 부분만 바꾼다.
  */
 export function originalViewerUrl(item: FeedItemDTO): string | null {
@@ -84,6 +86,12 @@ function FeedListItem({ item }: { item: FeedItemDTO }) {
           <span className="tabular-nums">접수번호 {item.rceptNo}</span>
         </p>
         <div className="flex flex-wrap items-center gap-x-4">
+          <Link href={`/filings/${item.rceptNo}`} className={linkClass}>
+            상세
+            <span className="sr-only">
+              : {item.corpName} {item.reportNm}
+            </span>
+          </Link>
           <a
             href={item.dartViewerUrl}
             target="_blank"

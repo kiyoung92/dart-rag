@@ -1,4 +1,4 @@
-// 상태 화면 (최소 구현: 호출 수·중단 상태·마스터 동기화·시장 구분 갱신·회사별 수집 상태). 전체 구현은 M6.
+// 상태 화면 (최소 구현: 호출 수·중단 상태·마스터 동기화·시장 구분 갱신·Slack 전송·회사별 수집 상태). 전체 구현은 M6.
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { LLM_PROVIDER_LABELS } from '@/server/contracts';
@@ -6,6 +6,7 @@ import { getStatus } from '@/server/queries/status';
 import { formatKstDateTime, toIsoAttribute } from '@/lib/kst-format';
 import { MarketSyncInfo } from '@/components/MarketSyncInfo';
 import { PageHeader } from '@/components/PageHeader';
+import { SlackDeliveryStatus } from '@/components/SlackDeliveryStatus';
 import { StatusTable } from '@/components/StatusTable';
 import { Badge } from '@/components/ui/Badge';
 import { Notice } from '@/components/ui/Notice';
@@ -102,6 +103,13 @@ export default async function StatusPage() {
             lastRun={status.marketSync}
           />
         </div>
+      </section>
+
+      <section aria-labelledby="slack-heading" className="mb-8">
+        <h2 id="slack-heading" className="mb-3 text-lg font-semibold">
+          Slack 전송
+        </h2>
+        <SlackDeliveryStatus slack={status.slack} />
       </section>
 
       <section aria-labelledby="companies-heading">

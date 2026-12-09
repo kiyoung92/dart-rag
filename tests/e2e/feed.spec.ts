@@ -189,6 +189,36 @@ test.describe('기본 목록', () => {
     await expect(badges(item(page, ids.o3))).toHaveText(['기업설명회(IR)']);
   });
 
+  test('M4-19: 각 항목의 "상세" 링크는 앱 안의 공시 상세로 이동한다 (알림 없는 공시 포함)', async ({
+    page,
+  }) => {
+    await page.goto('/feed');
+    // 모든 항목에 상세 링크가 있다
+    for (const no of DEFAULT_ORDER) {
+      await expect(
+        item(page, no).getByRole('link', { name: /^상세/ }),
+        `${no} detail link`,
+      ).toHaveAttribute('href', `/filings/${no}`);
+      // 앱 안의 링크이므로 새 탭이 아니다
+      await expect(item(page, no).getByRole('link', { name: /^상세/ })).not.toHaveAttribute(
+        'target',
+        '_blank',
+      );
+    }
+    // 알림이 있는 공시 → 상세
+    await item(page, ids.o2).getByRole('link', { name: /^상세/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/filings/${ids.o2}$`));
+    await expect(page.getByTestId('filing-detail')).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(
+      '[기재정정]주요사항보고서(유상증자결정)',
+    );
+    // 알림이 없는 공시(IR) → 상세
+    await page.goto('/feed');
+    await item(page, ids.o3).getByRole('link', { name: /^상세/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/filings/${ids.o3}$`));
+    await expect(page.getByTestId('filing-detail')).toContainText('알림 대상 아님');
+  });
+
   test('DART 원문 링크와 추정 원본 링크는 새 탭 + rel=noopener noreferrer', async ({ page }) => {
     await page.goto('/feed');
     const o2 = item(page, ids.o2);

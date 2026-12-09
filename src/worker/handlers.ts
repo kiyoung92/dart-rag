@@ -4,8 +4,11 @@
 // - poll.run: 정기/수동 폴링
 // - backfill.company: 구성원 추가/재추가 시 과거 공시 백필
 // - llm.models_refresh / llm.connection_test (side 레인, M3): deps.llm 이 있을 때만 등록한다
-// M4 에서 document.fetch, notify.slack, summary.generate 가 추가된다.
-// 새 알림 직후 같은 트랜잭션에서 실행할 아웃박스 훅(onAlertCreated)은 M4 에서 연결한다 (M2 는 알림 행만 생성).
+// - notify.slack (side 레인, M4): 항상 등록한다. 웹훅이 없으면 남은 pending 행을 skipped 로 정리한다
+//   (deps.slack 이 없으면 Slack 비활성 기본값을 쓴다)
+// - 새 알림 아웃박스 훅(onAlertCreated): 지정하지 않으면 deps.slack 으로 Slack 아웃박스 훅을 만들어
+//   poll.run 에만 연결한다 (백필은 알림을 만들지 않는다)
+// M5 에서 document.fetch, summary.generate 가 추가된다.
 
 import { runBackfill, type BackfillConfig } from '../core/ingestion/backfill';
 import { runPoll, type PollConfig } from '../core/ingestion/poll';
@@ -18,6 +21,10 @@ import { runMarketSync, type MarketSyncConfig } from '../core/master/market-sync
 import { runMasterSync } from '../core/master/sync';
 import { runConnectionTestJob, runModelsRefreshJob } from '../core/llm/jobs';
 import type { LlmWorkerDeps } from '../core/llm/types';
+import { createAlertOutboxHook } from '../core/notifications/outbox';
+import { noopSlackPacer } from '../core/notifications/pacer';
+import { deliverSlackAlert } from '../core/notifications/slack-delivery';
+import { DEFAULT_SLACK_TIMEOUT_MS, type SlackWorkerDeps } from '../core/notifications/types';
 import type { OpenDartClient } from '../core/opendart/client';
 import { DartError } from '../core/opendart/types';
 import type { Db } from '../db/client';
@@ -41,8 +48,13 @@ export interface HandlerDeps {
   client: OpenDartClient;
   /** 생략 시 DEFAULT_WORKER_JOB_CONFIG */
   config?: WorkerJobConfig;
-  /** 새 알림 아웃박스 훅 (M4) */
+  /**
+   * 새 알림 아웃박스 훅 (M4). 생략하면 deps.slack 이 있을 때 Slack 아웃박스 훅을 만든다
+   * (deps.slack 도 없으면 훅 없음 — 알림 행만 생성)
+   */
   onAlertCreated?: AlertCreatedHook;
+  /** Slack 전송 의존성 (M4). 생략하면 notify.slack 은 웹훅 없음으로 처리한다 (skipped) */
+  slack?: SlackWorkerDeps;
   /** LLM 설정 작업 의존성 (M3). 생략하면 LLM 작업 핸들러를 등록하지 않는다 */
   llm?: LlmWorkerDeps;
 }
@@ -87,8 +99,19 @@ export function createMarketSyncHandler(deps: HandlerDeps): JobHandler<'master.m
   };
 }
 
+/** 지정한 훅, 없으면 deps.slack 으로 만든 Slack 아웃박스 훅 */
+function resolveAlertHook(deps: HandlerDeps): AlertCreatedHook | undefined {
+  if (deps.onAlertCreated) return deps.onAlertCreated;
+  if (!deps.slack) return undefined;
+  return createAlertOutboxHook({
+    slackEnabled: Boolean(deps.slack.webhookUrl),
+    slackMaxRetries: deps.slack.maxRetries,
+  });
+}
+
 export function createPollHandler(deps: HandlerDeps): JobHandler<'poll.run'> {
   const config = deps.config ?? DEFAULT_WORKER_JOB_CONFIG;
+  const onAlertCreated = resolveAlertHook(deps);
   return async ({ payload, clock, logger, signal }) => {
     // 회사별 실패·halt 는 poll_run/poll_company_run 에 기록되므로 작업 자체는 정상 종료한다
     await runPoll(
@@ -98,7 +121,7 @@ export function createPollHandler(deps: HandlerDeps): JobHandler<'poll.run'> {
         clock,
         logger,
         signal,
-        onAlertCreated: deps.onAlertCreated,
+        onAlertCreated,
       },
       config.poll,
       {
@@ -160,12 +183,34 @@ export function createConnectionTestHandler(
   };
 }
 
+/** Slack 비활성 기본 의존성 (웹훅 없음 → 남은 pending 행은 skipped, 외부 호출 없음) */
+function disabledSlackDeps(): SlackWorkerDeps {
+  return {
+    fetch: () => Promise.reject(new Error('Slack 비활성')),
+    webhookUrl: undefined,
+    maxRetries: 0,
+    appBaseUrl: 'http://localhost:3000',
+    dartViewerTemplate: 'https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}',
+    timeoutMs: DEFAULT_SLACK_TIMEOUT_MS,
+    pacer: noopSlackPacer,
+  };
+}
+
+export function createNotifySlackHandler(deps: HandlerDeps): JobHandler<'notify.slack'> {
+  const slack = deps.slack ?? disabledSlackDeps();
+  return async ({ payload, clock, logger, signal }) => {
+    // 재시도 대기는 RetryJobError(고정 메시지)로, 그 밖의 결과는 전송 행 상태로 남기고 정상 종료한다
+    await deliverSlackAlert({ db: deps.db, slack }, payload.alertId, { signal, clock, logger });
+  };
+}
+
 export function createHandlers(deps: HandlerDeps): HandlerRegistry {
   const registry: HandlerRegistry = {
     'master.sync': createMasterSyncHandler(deps),
     'master.market_sync': createMarketSyncHandler(deps),
     'poll.run': createPollHandler(deps),
     'backfill.company': createBackfillHandler(deps),
+    'notify.slack': createNotifySlackHandler(deps),
   };
   if (deps.llm) {
     const llmDeps = { ...deps, llm: deps.llm };

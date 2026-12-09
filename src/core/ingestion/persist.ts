@@ -4,7 +4,9 @@
 //      → 이미 있던 공시는 아무것도 바꾸지 않는다 (재추가된 관심 회사도 재알림 없음, AC5)
 //   3) 새 공시이고 백필이 아니며 알림 대상이면(카테고리·대량보유 알림 설정·활성 구성원) INSERT alert ... ON CONFLICT DO NOTHING
 //   4) 새 알림이면 onAlertCreated 훅을 같은 트랜잭션에서 호출한다 (아웃박스 연결 지점).
-//      M2 에서는 훅이 없다. M4(Slack 전송 notify.slack, 요약 summary.generate/document.fetch 등록)가 여기에 연결된다.
+//      M4: poll.run 이 Slack 아웃박스 훅(src/core/notifications/outbox.ts)을 연결한다
+//      (notification_delivery 행 + notify.slack 작업). 백필은 알림을 만들지 않으므로 훅도 호출되지 않는다.
+//      M5 에서 요약(summary.generate/document.fetch) 등록 훅이 덧붙는다.
 // - rcept_dt 는 API 값 그대로 사용하고 rcept_no 에서 유도하지 않는다 (ADR-016)
 // - 빈 stock_code 는 NULL 로 정규화한다 (ADR-019)
 
@@ -95,11 +97,13 @@ export interface CreatedAlert {
   rceptNo: string;
   corpCode: string;
   category: string;
+  /** 알림 생성 시각 (= alert.created_at, 주입 시계의 ctx.now) */
+  createdAt: Date;
 }
 
 /**
  * 새 알림이 생긴 직후 같은 트랜잭션에서 호출되는 훅 (트랜잭셔널 아웃박스 연결 지점).
- * M4: notify.slack 작업과 notification_delivery 행, filing_summary + document.fetch 작업을 여기서 등록한다.
+ * M4: notify.slack 작업과 notification_delivery 행을 등록한다. M5: filing_summary + document.fetch.
  */
 export type AlertCreatedHook = (tx: Tx, created: CreatedAlert) => Promise<void>;
 
@@ -208,6 +212,7 @@ export async function persistFiling(
         rceptNo: record.rceptNo,
         corpCode: record.corpCode,
         category: c.category,
+        createdAt: ctx.now,
       });
     }
     return { inserted: true, alertId: created.id };
