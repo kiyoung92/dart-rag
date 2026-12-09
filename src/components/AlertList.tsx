@@ -2,10 +2,11 @@
 // - 보고서명 등 외부 텍스트는 React 텍스트 노드로만 렌더링한다 (HTML 해석 없음).
 // - 배지는 항상 텍스트를 포함한다 (색만으로 의미 전달 금지). 안 읽은 항목은 "안 읽음" 배지 + 굵은 왼쪽 테두리로 표시한다.
 // - 읽음 상태 표시와 "읽음" 버튼은 관리자(isAdmin)에게만 렌더링한다. 방문자 데이터에는 readAt 이 항상 null 이다.
+// - 요약 행이 있는 항목은 요약 상태 텍스트 배지를 보여 준다 (M5 P6, M5-22). 요약 본문은 상세 화면에만 있다.
 // - "상세 보기"는 앱 안의 공시 상세로, DART 원문은 새 탭(rel="noopener noreferrer")으로 연다.
 import Link from 'next/link';
 import type { AlertDTO } from '@/server/contracts';
-import { READ_STATE_LABELS } from '@/server/contracts';
+import { READ_STATE_LABELS, SUMMARY_STATUS_LABELS } from '@/server/contracts';
 import { formatBusinessDate, formatKstDateTime, toIsoAttribute } from '@/lib/kst-format';
 import { FormerBadge } from './FormerBadge';
 import { MarkReadButton } from './MarkReadButton';
@@ -72,6 +73,11 @@ function AlertListItem({
         {item.isSubsidiary ? (
           <li>
             <Badge tone="neutral">종속회사</Badge>
+          </li>
+        ) : null}
+        {item.summaryStatus ? (
+          <li data-testid="alert-summary-status" data-summary-status={item.summaryStatus}>
+            <Badge tone="neutral">{SUMMARY_STATUS_LABELS[item.summaryStatus]}</Badge>
           </li>
         ) : null}
       </ul>

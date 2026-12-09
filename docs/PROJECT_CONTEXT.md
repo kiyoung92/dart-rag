@@ -1,6 +1,6 @@
 # 프로젝트 컨텍스트
 
-최종 수정: 2026-12-05
+최종 수정: 2026-12-10
 
 ## 새 세션 시작 가이드
 
@@ -13,7 +13,8 @@
 5. 2026-12-03 모델 변경(우리 회사/경쟁사 → 관심 회사)은 [ADR-033](DECISIONS.md)와 기능 기록의 "관심 회사 전환" 절 참고
 6. 2026-12-03 하드닝 배치(감사 로그, DB 요청 제한, catch-up 백필 등)는 [ADR-034~039](DECISIONS.md)와 기능 기록의 "하드닝 배치" 절 참고
 7. 2026-12-05 M4(알림함, Slack 전송, 공시 상세, 읽음 처리)는 [ADR-040~041](DECISIONS.md)과 기능 기록의 "M4" 절 참고
-8. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
+8. 2026-12-10 M5(문서 수집/추출, LLM 요약, 인용 원문 뷰어)는 [ADR-042~046](DECISIONS.md), 기능 기록의 "M5" 절, [S5 스파이크 결과](research/2026-12-09-s5-llm-spike.md) 참고
+9. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
 
 주의: 2026-12-03에 "우리 회사 + 경쟁사" 모델이 단일 "관심 회사" 목록(최대 11곳, 회사별 대량보유 알림 설정)으로 전환되었고 마이그레이션 `0004_watchlist`가 추가되었다(ADR-033). 이전 문서의 `our`/`peer` 표기는 대체된 이력이다. 공개 저장소이며 누구나 자기 키로 로컬 실행한다(README "Bring your own keys"). M0, M1은 완료(`9d828f0`, `d39520a`). M2(분류, 폴링, 백필, 영속화, `/feed`, 시장 구분 일괄 갱신, ResultDialog)는 2026-12-02 구현·검증 완료이며 bb10205이다. M3(LLM 설정 UI: 제공자 선택, Ollama 모델 목록, API 키 암호화 저장, 워커 연결 테스트)는 2026-12-02 구현·검증 완료(`8cd77c5`)다. M4(알림함 `/`, Slack 전송, 공시 상세 `/filings/[rceptNo]`, 관리자 전용 읽음 상태와 헤더 배지, 상태 페이지 Slack 섹션)는 2026-12-05 구현·검증·리뷰 완료이고 `2b83b9b`이며 다음은 M5다. LLM 설정은 DB가 env보다 우선한다([ADR-032](DECISIONS.md)). 마일스톤은 M3 LLM 설정 UI, M4 알림+Slack, M5 문서+요약, M6 상태/하드닝으로 재번호되었다(ADR-026). 알림함은 M4에서 구현되었고(`ComingSoon` 삭제) 상태 페이지는 시장 구분과 Slack 섹션이 있고 나머지는 M6이다.
 
@@ -80,16 +81,18 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | 린트                                 | `pnpm lint`                                                                       | 검증됨                                                                 |
 | 포맷                                 | `pnpm format` / `pnpm format:check`                                               | `format:check` 검증됨                                                  |
 | 타입체크                             | `pnpm typecheck`                                                                  | 검증됨                                                                 |
-| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (827, 하드닝 배치 2026-12-03)                                   |
-| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (1141, 하드닝 배치 2026-12-03)                                  |
-| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (262, 데스크톱 1280 + 모바일 375 + `no-encryption-key` 프로젝트(포트 3101), 하드닝 배치 2026-12-03, 첫 실행 1건 비재현 실패는 TESTING 참고) |
-| 스파이크(실제 API 사용, `.env` 필요) | `pnpm spike:corpcode`, `pnpm spike:list`, `pnpm spike:document`, `pnpm spike:llm` | 미실행 (`OPENDART_API_KEY`가 `.env`에 필요)                            |
+| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (1160, M5 2026-12-10)                                   |
+| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (1507, M5 2026-12-10)                                  |
+| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (446, 데스크톱 1280 + 모바일 375 + `no-encryption-key` 프로젝트(포트 3101), M5 2026-12-10) |
+| 스파이크(실제 API 사용, `.env` 필요) | `pnpm spike:corpcode`, `pnpm spike:list`, `pnpm spike:document`, `pnpm spike:llm` | `spike:corpcode/list/document`는 2026-12-02 실행됨. S5(LLM)는 2026-12-09 로컬 Ollama로 1회 실행(스크립트 임시 변형, 아래 "S5" 참고) |
 
 참고: `docs/`는 `.prettierignore`에 등록되었다(과거 prettier가 문서를 재포맷한 적이 있음).
 
 로컬 도구 확인됨: Node `v24.18.0`, pnpm `11.9.0`, Docker `28.5.1`.
 
 ## 디렉터리 구조
+
+(M5: `core/{documents,summaries}`와 `core/llm/generate*.ts`(워커 전용, 웹 임포트 금지), `server/queries/source.ts`, `app/filings/[rceptNo]/source`, `components/{SummarySection,SourceViewer,SourceHighlightFocus}`, 워커 레인 `dart`/`side`/`llm`)
 
 (단일 패키지. M2까지 `core/{config,shared,jobs,opendart,master,workspace,auth,classify,ingestion,audit,rate-limit}`, `server/{auth,queries(feed,status,workspace)}`, `app/{api,login,settings,status,feed,filings}`(M4: 알림함 `/`와 `filings/[rceptNo]`), `components`(+`ui/ResultDialog.tsx`), `lib`(`feed-query.ts`, `categories.ts`, `market-sync-errors.ts`, `kst-format.ts`), `worker/{scheduler,handlers}`, `core/notifications`(M4, 워커 전용 Slack 전송), `server/{alerts.ts,queries(alerts,filing)}`(M4), `proxy.ts`, `instrumentation*.ts` 구현됨. 분류는 `src/core/classify`, 수집은 `src/core/ingestion`(poll/backfill/persist/schedule), 시장 배치는 `src/core/master/{market-sync,market-state,corp-cls}.ts`)
 
@@ -119,10 +122,10 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 - 웹 전용: `ADMIN_MUTATION_RATE_LIMIT_PER_MIN`(관리자 변경 요청 전역 분당 한도, 정수 1–100000, 기본 60), `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR`(제공자별 연결 테스트 시간당 한도, 정수 1–100000, 기본 10), `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`(`pnpm hash-password` 출력, 부팅 시 형식 검증), `SESSION_SECRET`(32바이트 이상, 세션 토큰/IP 해시용 HMAC 키), `SESSION_TTL_HOURS`, `TRUSTED_PROXY_HOPS`(정수 ≥0, 기본 0. 0이면 XFF 무시·전역 상한만, ≥1이면 XFF 오른쪽 N번째 항목 기준 IP별 제한. ADR-023)
 - 워커 / OpenDART: `OPENDART_API_KEY`(워커 전용, 웹 env 스키마에는 없음), `OPENDART_BASE_URL`(https 또는 loopback http만 허용, ADR-037), `DART_DAILY_SOFT_CAP`, `DART_QUOTA_RESET_HOUR_KST`, `DART_HTTP_TIMEOUT_MS`, `DART_MAX_RETRIES`, `DART_RETRY_BASE_MS`
 - 폴링: `POLL_PEAK_DAYS`, `POLL_PEAK_START`, `POLL_PEAK_END`, `POLL_PEAK_INTERVAL_MIN`, `POLL_OFFPEAK_INTERVAL_MIN`, `POLL_LOOKBACK_DAYS`, `BACKFILL_DAYS`, `LIST_PAGE_COUNT`, `MASTER_SYNC_INTERVAL_DAYS`, `MARKET_SYNC_INTERVAL_DAYS`(시장 구분 일괄 갱신 주기, 기본 7일), `MARKET_SYNC_MAX_COMPANY_CALLS`(실행당 `company.json` 호출 상한, 기본 1000)
-- 문서: `DOCUMENT_NOT_FOUND_RETRY_MIN`, `DOCUMENT_MAX_ZIP_MB`
+- 문서: `DOCUMENT_NOT_FOUND_RETRY_MIN`, `DOCUMENT_MAX_ZIP_MB`(M5부터 응답 크기와 압축 해제 총 크기에 적용)
 - Slack: `SLACK_WEBHOOK_URL`(워커 전용, https만, 비어 있으면 비활성. M4부터 사용: 비활성이면 새 알림의 전송 행은 `skipped`), `SLACK_MAX_RETRIES`(기본 3, 0–10, 총 POST ≤ 1 + 값). Slack 메시지의 상세 링크는 `APP_BASE_URL`로 만들어지므로 기본값 `http://localhost:3000`에서는 로컬에서만 열린다. M4에서 새 환경 변수는 없다
-- LLM 공통: `LLM_PROVIDER`(`ollama|anthropic|openai|none`, `mock`은 테스트 전용), `LLM_DAILY_CAP`, `LLM_MAX_INPUT_CHARS`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_MS`
-- Anthropic: `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`(기본 `claude-opus-5-5`), `ANTHROPIC_EFFORT`, `ANTHROPIC_SERVER_FALLBACKS`
+- LLM 공통: `LLM_PROVIDER`(`ollama|anthropic|openai|none`, `mock`은 테스트 전용), `LLM_DAILY_CAP`, `LLM_MAX_INPUT_CHARS`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_MS`(M5에서 기본값 120000 → **300000**, [ADR-045](DECISIONS.md)). `LLM_DAILY_CAP`은 요약 호출(`llm_call`, `purpose=filing_summary`)만 센다(기본 50)
+- Anthropic: `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`(기본 `claude-opus-5-5`), `ANTHROPIC_EFFORT`, `ANTHROPIC_SERVER_FALLBACKS`(M5에서 기본값 true → **false**, 베타 조합이 실호출로 검증되기 전까지)
 - OpenAI: `OPENAI_API_KEY`, `OPENAI_MODEL`
 - Ollama: `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_NUM_CTX`
 - 워커 런타임: `JOB_RETENTION_SUCCEEDED_DAYS`, `JOB_RETENTION_FAILED_DAYS`, `WORKER_TICK_SEC`, `WORKER_SIDE_CONCURRENCY`
@@ -134,7 +137,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | 서비스                                          | 경계                                                                               |
 | ----------------------------------------------- | ---------------------------------------------------------------------------------- |
 | OpenDART (`https://opendart.fss.or.kr/api/...`) | 워커만 호출. 모든 호출은 `api_call_ledger`에 기록, 가드(halt + soft cap) 통과 필수 |
-| LLM (Ollama 로컬 / Anthropic / OpenAI)          | 워커만 호출. 제공자 중립 인터페이스, 인용문 검증은 자체 코드                       |
+| LLM (Ollama 로컬 / Anthropic / OpenAI)          | 워커만 호출(`src/core/llm/generate*.ts`, M5 요약 생성). 제공자 중립 인터페이스, 인용문 검증은 자체 코드(`src/core/summaries/validate.ts`). 요청에 도구 없음, 문서는 신뢰할 수 없는 데이터 구분자 사이에만 |
 | Slack Incoming Webhook                          | 워커만 호출(`src/core/notifications`). 선택(환경 변수), 알림마다 개별 메시지, 요약문은 전송하지 않음, 최대 1회 전송, 결과 불명은 재전송 안 함, M4 이전 알림은 전송 안 함 |
 | DART 뷰어 링크                                  | 외부 링크만 제공(호출 없음). URL `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>` 확인됨(G11) |
 
@@ -151,7 +154,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 
 ## 미검증 항목 (G1–G16)
 
-2026-12-02 스파이크 S1–S3로 G1, G2, G4, G5, G14가 해결되었고([결과](research/2026-12-02-opendart-spikes.md)) G7은 결정되었다. G3, G6, G16은 미검증(G10, G11은 2026-12-02 수동 확인으로 해결/부분 해결)(표의 방법/폴백 열은 원래 계획이며, 해결 항목은 ADR-013 ~ ADR-018 참고). 각 항목은 M0 스파이크에서 검증하고 폴백을 둔다. 설계는 가정된 답에 의존하지 않는다.
+2026-12-02 스파이크 S1–S3로 G1, G2, G4, G5, G14가 해결되었고([결과](research/2026-12-02-opendart-spikes.md)) G7은 결정되었다. G3, G6은 미검증이고 G16은 부분 해결(2026-12-09 S5)이다(G10, G11은 2026-12-02 수동 확인으로 해결/부분 해결)(표의 방법/폴백 열은 원래 계획이며, 해결 항목은 ADR-013 ~ ADR-018 참고). 각 항목은 M0 스파이크에서 검증하고 폴백을 둔다. 설계는 가정된 답에 의존하지 않는다.
 
 | ID  | 내용                                                                 | 검증 방법 / 폴백                                                                                            |
 | --- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -165,7 +168,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | G10 | 이용약관(원문 저장·표시, LLM 처리 허용 여부)                         | 부분 해결(2026-12-02): 금지 조항/출처 표기 의무 없음, FAQ "상업적 사용" 본문은 사용자 확인 필요. 폴백: 원문 뷰어를 관리자 전용으로 토글 |
 | G11 | DART 뷰어 URL 형식                                                   | 해결(2026-12-02): `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>` 유효하면 공시 페이지, 무효하면 "거부". `DART_VIEWER_URL_TEMPLATE`로 템플릿화 |
 | G14 | 페이징 중 정렬 안정성                                                | 스파이크 S2. 겹치는 조회 기간 + 멱등 upsert + `total_count` 변동 시 1페이지 재조회                          |
-| G16 | 대형 공시의 LLM 컨텍스트/비용                                        | 스파이크 S5. `LLM_MAX_INPUT_CHARS` 절단, 일일 상한                                                          |
+| G16 | 대형 공시의 LLM 컨텍스트/비용                                        | 부분 해결(2026-12-09, 실행됨: Ollama `qwen3:8b`, 공시 3건, [결과](research/2026-12-09-s5-llm-spike.md)). 한 요약 66–99초, 인용 정확 19/22, `think:false` 필요. Anthropic/OpenAI 형태는 미검증. `LLM_MAX_INPUT_CHARS` 절단, 일일 상한 유지 |
 | G8  | 최대주주 변동이 `list.json`에 거래소공시(`pblntf_ty` I)로 나타나는지 | 미해결 (Phase 4 전 확인)                                                                                    |
 | G9  | DS004/DS002 파라미터와 응답 형태                                     | 미해결 (Phase 4)                                                                                            |
 | G12 | 인증키 IP 제한 가능 여부(012)와 배포 IP에 대한 영향                  | 미해결                                                                                                      |
@@ -181,6 +184,9 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | `stock_code`      | 종목코드(영숫자 6자), 비상장사는 없음                                       |
 | `rcept_no`        | 접수번호(14자리), 공시 고유 키                                         |
 | `report_nm`       | 공시 보고서명                                                          |
+| `llm` 레인        | M5에서 추가된 워커 작업 레인(동시성 1). `summary.generate`만 실행해 요약이 한 번에 하나씩 돌고 `notify.slack`을 막지 않는다 |
+| 인용(citation)    | 요약 글머리표가 가리키는 원문 구절. 정규화 후 저장된 문단의 부분 문자열이어야 하며 `file_name`, `para_id`, `char_start/char_end`로 뷰어에서 하이라이트한다 |
+| `table_row`       | 추출기가 표의 한 행을 `셀 \| 셀 \| 셀` 형태의 한 문단으로 만든 종류(LLM이 보는 형식과 동일) |
 | IR                | Investor Relations                                                     |
 | 관심 회사         | 워크스페이스에서 모니터링하는 동등한 회사(활성 최대 11곳, 한도는 추가 시에만 검사). 이전의 우리 회사(`our`)/경쟁사(`peer`) 개념을 대체(2026-12-03, ADR-033) |
 | 이전 관심 회사    | 제외되어 멤버십이 종료된 회사. 공시는 피드의 "이전 관심 회사 포함"(`former=1`)으로 본다 |

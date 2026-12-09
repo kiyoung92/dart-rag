@@ -1,10 +1,12 @@
 // 워커 프로세스 진입점.
-// - 작업 실행기(runner)를 레인별로 기동한다 (dart: 동시성 1, side: WORKER_SIDE_CONCURRENCY).
+// - 작업 실행기(runner)를 레인별로 기동한다 (dart: 동시성 1, side: WORKER_SIDE_CONCURRENCY, llm: 동시성 1).
 // - 기동 시 OpenDART 키 지문이 config_error halt 의 지문과 다르면(키 교체) halt 를 해제한다.
 // - LLM 설정 작업(모델 목록 새로고침·연결 테스트)을 side 레인에서 처리한다 (M3).
 // - Slack 전송(notify.slack)을 side 레인에서 처리한다 (M4). 기동 시 Slack 사용 여부를
 //   system_state['slack_notify'] 에 보고한다 (URL 은 저장·로그하지 않고 사용 여부만).
 //   env 의 LLM 키·모델이 비어 있어도 기동은 막지 않고 경고만 남긴다 (설정 화면에서 지정 가능).
+// - 새 알림마다 원문 수집(document.fetch, dart 레인)과 요약 생성(summary.generate, llm 레인)을 처리한다 (M5).
+//   원문 응답·해제 크기 상한은 DOCUMENT_MAX_ZIP_MB, 요약 호출 상한은 LLM_DAILY_CAP.
 // - WORKER_TICK_SEC 마다 스케줄러 tick 을 실행한다 (만료 리스 회수·완료 작업 정리·만료 halt 정리,
 //   정기 폴링·마스터 동기화·시장 구분 갱신 등록, 멈춘 백필 재개).
 // - 기동 직후 markWorkerProcess() 로 워커 프로세스임을 표시한다 (LLM API 키 복호화 런타임 경계).
@@ -19,6 +21,11 @@ import { createSlackPacer } from '../core/notifications/pacer';
 import { reportSlackNotifyState } from '../core/notifications/state';
 import { DEFAULT_SLACK_TIMEOUT_MS, type SlackWorkerDeps } from '../core/notifications/types';
 import type { LlmWorkerDeps } from '../core/llm/types';
+import {
+  DEFAULT_DOCUMENT_MAX_ENTRIES,
+  DEFAULT_DOCUMENT_MAX_PARAGRAPHS,
+  type DocumentWorkerConfig,
+} from '../core/documents/fetch';
 import { createOpenDartClient } from '../core/opendart/client';
 import { clearConfigErrorIfKeyChanged } from '../core/opendart/guard';
 import { systemClock } from '../core/shared/clock';
@@ -29,6 +36,7 @@ import { createHandlers } from './handlers';
 import { tick, type SchedulerConfig } from './scheduler';
 
 const SHUTDOWN_GRACE_MS = 25_000;
+const MIB = 1024 * 1024;
 
 /** env LLM_PROVIDER 에 필요한데 비어 있는 변수 이름 목록 */
 function missingLlmEnv(env: ReturnType<typeof getWorkerEnv>): string[] {
@@ -51,6 +59,15 @@ async function main(): Promise<void> {
   // 가장 먼저 워커 프로세스로 표시한다 (API 키 복호화는 이 표식이 있을 때만 허용된다)
   markWorkerProcess();
   const env = getWorkerEnv();
+  // 원문 수집 설정 (M5). 응답 상한과 해제 총량 상한 모두 DOCUMENT_MAX_ZIP_MB
+  const documentMaxBytes = env.DOCUMENT_MAX_ZIP_MB * MIB;
+  const documents: DocumentWorkerConfig = {
+    notFoundRetryMin: env.DOCUMENT_NOT_FOUND_RETRY_MIN,
+    maxZipBytes: documentMaxBytes,
+    maxUnzippedBytes: documentMaxBytes,
+    maxEntries: DEFAULT_DOCUMENT_MAX_ENTRIES,
+    maxParagraphs: DEFAULT_DOCUMENT_MAX_PARAGRAPHS,
+  };
   const logger = createLogger({ level: env.LOG_LEVEL, bindings: { proc: 'worker' } });
   const clock = systemClock;
   const db = getDb({
@@ -73,6 +90,7 @@ async function main(): Promise<void> {
     retryBaseMs: env.DART_RETRY_BASE_MS,
     softCap: env.DART_DAILY_SOFT_CAP,
     quotaResetHourKst: env.DART_QUOTA_RESET_HOUR_KST,
+    documentMaxBytes,
   });
   if (await clearConfigErrorIfKeyChanged(db, dartClient.keyFingerprint)) {
     logger.info('worker.config_error_halt_cleared', { reason: 'key_changed' });
@@ -125,6 +143,17 @@ async function main(): Promise<void> {
     client: dartClient,
     llm,
     slack,
+    documents,
+    summary: {
+      envProvider: env.LLM_PROVIDER,
+      dailyCap: env.LLM_DAILY_CAP,
+      maxInputChars: env.LLM_MAX_INPUT_CHARS,
+      maxOutputTokens: env.LLM_MAX_OUTPUT_TOKENS,
+      timeoutMs: env.LLM_TIMEOUT_MS,
+      ollamaNumCtx: env.OLLAMA_NUM_CTX,
+      anthropicEffort: env.ANTHROPIC_EFFORT,
+      anthropicServerFallbacks: env.ANTHROPIC_SERVER_FALLBACKS,
+    },
     config: {
       poll: { lookbackDays: env.POLL_LOOKBACK_DAYS, pageCount: env.LIST_PAGE_COUNT },
       backfill: {
@@ -151,6 +180,7 @@ async function main(): Promise<void> {
     masterSyncIntervalDays: env.MASTER_SYNC_INTERVAL_DAYS,
     marketSyncIntervalDays: env.MARKET_SYNC_INTERVAL_DAYS,
     softCap: env.DART_DAILY_SOFT_CAP,
+    documents: { notFoundRetryMin: env.DOCUMENT_NOT_FOUND_RETRY_MIN },
   };
 
   const runner = createRunner({
@@ -163,6 +193,8 @@ async function main(): Promise<void> {
     lanes: [
       { name: 'dart', concurrency: 1 },
       { name: 'side', concurrency: env.WORKER_SIDE_CONCURRENCY },
+      // 요약 생성은 프로세스당 1건씩 (로컬 모델 중복 로드 방지, Slack 슬롯 비점유)
+      { name: 'llm', concurrency: 1 },
     ],
   });
 

@@ -101,7 +101,7 @@ describe('getAlerts: 목록 (M4-10)', () => {
       originalRceptNo: '20260101000001',
       rceptDt: '2026-03-02',
       flrNm: '엘앤에프',
-      summaryStatus: null, // 요약은 M5
+      summaryStatus: null, // 요약 행이 없는 알림은 null (M5-22: 행이 있으면 상태 값)
       dartViewerUrl: `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${a.rceptNo}`,
     });
     expect(item!.createdAt).toBe(new Date(clock.now().getTime() - 5 * MIN).toISOString());

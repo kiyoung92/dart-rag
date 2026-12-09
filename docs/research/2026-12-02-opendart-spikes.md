@@ -5,7 +5,7 @@
 ## 개요
 
 - 실행일: 2026-12-02 (KST), OpenDART 호출 총 143건. 원본 출력은 `spikes-output/`(gitignore 대상)에 있으며 문서에 복사하지 않는다.
-- 대상: S1(`corpCode.xml`), S2(`list.json`), S3(`document.xml`). S5(LLM, G16)는 미실행(당시 LLM 키/Ollama 없음, 이후 로컬 Ollama 사용 가능).
+- 대상: S1(`corpCode.xml`), S2(`list.json`), S3(`document.xml`). S5(LLM, G16)는 미실행(당시 LLM 키/Ollama 없음, 이후 로컬 Ollama 사용 가능). 대체됨 (2026-12-09, [S5 결과](2026-12-09-s5-llm-spike.md)): S5는 2026-12-09에 로컬 Ollama `qwen3:8b`로 1회 실행되었다.
 - 관련 기록: [Phase 1 기능 기록](../features/2026-12-01-phase1-disclosure-monitoring.md), [의사결정 기록](../DECISIONS.md)(ADR-013 ~ ADR-018).
 
 ## S1: corpCode.xml (G1 해결)
@@ -69,7 +69,7 @@ G6(색인 지연)은 간접 관찰만 가능했다: 014 사례 1건으로 지연
 | G6  | 간접 관찰만 | 지연 재시도 + `first_seen_at` 로깅 |
 | G10 | 부분 해결(위 "수동 확인 결과"). FAQ 상업적 사용 본문만 미확인 | 상업적 사용 전 사용자 확인, 폴백은 원문 뷰어 관리자 전용 토글 |
 | G11 | 해결(2026-12-02) | `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>`를 `DART_VIEWER_URL_TEMPLATE`로 템플릿화 |
-| G16 | S5 미실행(이제 로컬 Ollama 모델로 실행 가능) | `LLM_MAX_INPUT_CHARS` 절단, 일일 상한 유지 |
+| G16 | 대체됨 (2026-12-09, [S5 결과](2026-12-09-s5-llm-spike.md)): ~~S5 미실행(이제 로컬 Ollama 모델로 실행 가능)~~ 부분 해결 | `LLM_MAX_INPUT_CHARS` 절단, 일일 상한 유지 |
 
 ## 설계 결정 요약
 

@@ -1,10 +1,10 @@
 # Phase 1 공시 모니터링 및 알림
 
-최종 수정: 2026-12-05
+최종 수정: 2026-12-10
 
 ## 개요
 
-상태: 진행 중 (M0, M1, M2 완료. M3 구현·검증 완료, `8cd77c5`. 관심 회사 전환 구현·검증 완료 2026-12-03, `e80468a`. 하드닝 배치 `38bdae0`. M4 구현·검증·리뷰 완료 2026-12-05, `2b83b9b`. 다음 M5)
+상태: 진행 중 (M0, M1, M2 완료. M3 구현·검증 완료, `8cd77c5`. 관심 회사 전환 구현·검증 완료 2026-12-03, `e80468a`. 하드닝 배치 `38bdae0`. M4 구현·검증·리뷰 완료 2026-12-05, `2b83b9b`. M5 구현·검증·리뷰 완료 2026-12-10, 커밋 예정 — GitHub PR 번호는 병합 후 기록. 다음 M6)
 
 OpenDART 공시를 관심 회사 최대 11곳에 대해(2026-12-03 이전: 우리 회사 1곳 + 경쟁사 최대 10곳, 대체됨, [ADR-033](../DECISIONS.md)) 주기적으로 폴링해 분류하고, 알림 카테고리 공시는 앱 내 알림과 (선택) Slack으로 알리며, 출처 인용이 검증된 LLM 요약을 비동기로 제공한다. 사용자는 상장사 회사 집합을 추적하려는 누구나다(이전: 한국 상장사 IR 팀 페르소나, 대체됨, ADR-033). 사용자 승인일: 2026-12-01.
 
@@ -546,6 +546,99 @@ LLM 설정 UI([ADR-027](../DECISIONS.md), 최종 설계와 후속 결정은 [ADR
 - 운영 참고: `APP_BASE_URL` 기본값이 `http://localhost:3000`이라 Slack 상세 링크는 로컬에서만 열린다. 롤백은 코드 되돌리기뿐이다(마이그레이션 없음).
 - 다음: M5(문서 수집/추출, LLM 요약, 인용 원문 뷰어). 요약은 `composeAlertHooks`로 아웃박스 훅에 추가한다.
 
+## M5 문서 수집/추출, LLM 요약, 인용 원문 뷰어 (2026-12-09)
+
+상태: 완료 (구현·검증·리뷰 완료, 커밋 예정 — GitHub PR 번호는 병합 후 기록). 관련 결정: [ADR-042](../DECISIONS.md)(문서 수집), [ADR-043](../DECISIONS.md)(추출기 v1), [ADR-044](../DECISIONS.md)(요약 생성), [ADR-045](../DECISIONS.md)(제공자 요청 형태와 기본값), [ADR-046](../DECISIONS.md)(요약 표시와 원문 뷰어). 사용자 결정 P1–P9(2026-12-09). 마이그레이션과 새 의존성은 없다(`pnpm db:generate` 변경 없음).
+
+### 요구사항
+
+사용자 결정(2026-12-09, 모두 권장안 채택, P8은 권장안 가정):
+
+| ID | 결정 |
+| -- | ---- |
+| P1 | S5 스파이크: 설정에서 활성인 모델 1개, 실제 공시 ≤3건, 문자/토큰 수, 구조화 출력 유효성, 인용 통과율, 지연 시간을 기록 |
+| P2 | 새 알림(폴링으로 생성)마다 요약을 자동 생성, 한 번에 하나(`summary.generate` 동시성 1, `notify.slack`을 굶기지 않음), `LLM_DAILY_CAP`(기본 50)이 상한 |
+| P3 | M5 이전 알림과 제공자가 `none`일 때 만들어진 알림(상태 `disabled`)은 요약하지 않는다. 요약 행이 없으면 상세 페이지에 요약 섹션이 없다 |
+| P4 | 수동 재생성/재시도 없음. ADR-009의 `rcept_no`당 `llm_call` 1건 유지 |
+| P5 | 잘못된 인용은 버리고 인용이 없어진 글머리표도 버린다. 글머리표가 1개 이상 남으면 `ready` + "일부 항목은 인용 검증에 실패해 제외되었습니다", 아니면 `validation_failed` |
+| P6 | 요약 본문은 상세 페이지, 알림함 항목에는 요약 상태 문구만. Slack은 변경 없음(요약 없음) |
+| P7 | 뷰어는 인용된 파일(그 파일의 모든 문단)을 보여주고 스크롤+하이라이트, 여러 파일이면 파일 전환 |
+| P8 | `truncated=true`이면 "원문이 길어 앞부분만 요약에 사용했습니다" 표시(권장안 가정) |
+| P9 | 요약과 원문 뷰어 모두 공개(ADR-012), "출처: 금융감독원 DART" 표시 |
+
+인수 기준(M5-1 ~ M5-31)과 기존 AC 매핑. 전체 문구는 product-analyst 보고서(M5-1 ~ M5-31)가 원본이며 여기서는 요약한다.
+
+| ID | 내용 | 기존 AC |
+| -- | ---- | ------- |
+| M5-1 ~ M5-4 | 알림 생성 트랜잭션에서 `filing_summary`(queued) + `filing_document`(pending) + `document.fetch` 작업 1건, 제공자 `none`이면 `disabled`이고 작업 없음, LLM이 끝나지 않아도 `poll.run`과 알림은 영향 없음, 같은 `list.json` 반복에도 중복 없음 | AC19 |
+| M5-5 ~ M5-10 | 문서 수집·추출(ZIP 검증, 디코딩, 추출기 v1), 014 재시도 일정(+0, +10m, +40m, +2h40m, +8h40m, +32h40m 총 6회), 손상/한도 초과 ZIP은 `extract_failed`, 소프트 상한/halt 중 호출 0건 후 자동 재개 | AC24, AC18, AC14 |
+| M5-11 ~ M5-14 | 일일 상한 `cap_exceeded`, 호출 전 `pending` `llm_call`, 실패/타임아웃은 재시도 없음, 키/모델 누락은 `failed`이고 호출 0건 | AC22 |
+| M5-15 ~ M5-19 | 검증된 요약(글머리표 1–5, 인용 1–3, 인용 문구 5–300자 원문 부분 문자열), P5 규칙, 스키마 위반은 `validation_failed`, 입력 길이 절단, 도구 없는 요청과 프롬프트 주입 방어 | AC20 |
+| M5-20 | 워커가 죽어도 요약이 한 스윕 안에 `failed`, 재시도 요청 없음, "생성 중" 최대 기간 | AC19 |
+| M5-21 ~ M5-23 | 상세 페이지 요약 섹션, 알림함 상태 문구, 새로고침 시 최종 상태 | AC23 |
+| M5-24, M5-25 | 인용 → 뷰어(스크롤, `<mark>`, 포커스), 미수집 상태 문구와 DART 링크, 잘못된 번호는 404 | AC21 |
+| M5-26 ~ M5-28 | 리터럴 텍스트(XSS), 375/1280px 가로 스크롤 없음과 키보드/배지 텍스트, 웹 코드의 DART/LLM 호출 0건 | AC31, AC28/AC29, AC27 |
+| M5-29 | 관리자 "요약 생성" 버튼 | 구현 안 함(P4 결정, 해당 없음) |
+| M5-30 | API 키가 로그, `jobs.last_error`, `error_class`, `llm_call`, HTTP 응답에 나오지 않음 | AC30 |
+| M5-31 | 기존 단위/통합/E2E 통과, `db:generate` 변경 없음 | — |
+
+AC22 문구 수정: 원래 AC22는 "성공한 LLM 호출 최대 1회"였으나 ADR-009와 ADR-020은 상태와 무관하게 `rcept_no`당 `llm_call` 행 1건(부분 유니크 인덱스)을 강제한다. M5-12는 이 더 엄격한 형태를 쓴다. AC19–AC24의 원래 의도는 모두 유지된다(폐기된 것 없음). AC20의 "조작된 인용 → 검증 실패"는 P5에 따라 "인용 단위로 거부"로 구체화되었다. M4 D6/M4-13의 "요약 섹션 없음"은 M5-21이 대체한다.
+
+### 구현 계획
+
+플래그: `Security review: required`(사용자 상시 규칙, ZIP 처리/프롬프트 주입/키 처리), `DB review: required`(트랜잭션 잠금, 상한 예약, 스윕), `QA: required`(사용자에게 보이는 프런트엔드 변경). 소유권: backend-developer(코어, 워커, 쿼리, 계약, ESLint), frontend-developer(`src/components/**`, `src/app/**`), test-engineer(`tests/**`), documentation-manager(문서). 순서: 계약/쿼리(B6) → 프런트엔드 → 테스트 → QA → 리뷰 → 문서. 사용자 승인이 필요한 사항(마이그레이션, 새 의존성, 파괴적 API 변경)은 없었다. 설계 상세는 ADR-042 ~ ADR-046과 [아키텍처](../ARCHITECTURE.md)의 "문서 및 요약" 절을 본다.
+
+- 같은 작업 안에서 `RetryJobError`로 014 재시도, 작업별 `maxAttempts = schedule.length + 1 + 3`(기본 9).
+- "접수 후 24시간" 기준은 `rcept_dt`가 날짜뿐이므로 `rcept_dt` 다음 날 00:00 KST + 24시간 이전이면 "젊음"(`isYoung`).
+- `summary.generate`는 새 `llm` 레인(동시성 1).
+- 요약 생성 직전 `pg_advisory_xact_lock`으로 일일 상한 예약, `llm_call(pending)` 먼저 삽입.
+
+### 구현 내역
+
+- 코어(워커 전용): `src/core/documents/{normalize,decode,unzip,extract,fetch,sweep}.ts`, `src/core/summaries/{codes,hook,prompt,validate,generate,sweep}.ts`, `src/core/llm/{generate,generate-anthropic,generate-openai,generate-ollama,generate-mock}.ts`와 `src/core/llm/types.ts`(`StructuredGenerate*`), `src/core/opendart/{client,types}.ts`(`documentMaxBytes`, `DartResponseTooLargeError`), `src/core/jobs/queues.ts`(`llm` 레인, `document.fetch` 우선순위 5), `src/core/config/env.ts`와 `.env.example`(기본값 변경).
+- 워커: `src/worker/handlers.ts`(`document.fetch`/`summary.generate` 핸들러, 훅 조합), `src/worker/main.ts`(문서/요약 설정, `llm` 레인), `src/worker/scheduler.ts`(요약 스윕, 문서 재큐), `eslint.config.mjs`(웹 코드의 `core/documents|core/summaries` 임포트 금지).
+- 웹 읽기 모델/계약: `src/server/contracts.ts`(`SummaryDTO` 확장, `SourceDTO`, 새 상수), `src/server/queries/{filing,alerts,source}.ts`.
+- 프런트엔드: `src/components/{SummarySection,SourceViewer,SourceHighlightFocus}.tsx`(신규), `FilingDetail.tsx`, `AlertList.tsx`, `src/app/filings/[rceptNo]/source/page.tsx`(신규).
+- API: 새 HTTP 라우트 없음. 새 페이지 `GET /filings/{rceptNo}/source?cite=&file=`(공개). DTO 변경은 [API 명세](../API.md).
+- 데이터: 마이그레이션 없음(스키마는 `0002`에 이미 있음). `filing_summary.output_raw`는 `{v, text, validation}` 봉투로 저장.
+- 테스트: [테스트 전략](../TESTING.md)의 "M5" 표.
+- 계획 대비 편차(경미): (1) `DartInvalidResponseError.errorClass` 타입을 `string`으로 넓힘(값 불변), (2) `llm_call.model`은 요청한 모델, 실제 모델은 `filing_summary.model_used`에만 기록, (3) `validation_failed`에 "요약을 검증하지 못했습니다." 문구를 추가(계획은 라벨 + DART 안내).
+- 수정 사이클에서 추가: `SourceViewer.tsx`에 시각적으로 숨긴(`sr-only`) `<h2 id="source-paragraphs-title">원문 파일 {파일명}</h2>`을 두고 문단 `<section>`을 `aria-labelledby`로 연결(axe `heading-order` 해결, 제목 문단은 `<h3>` 유지).
+
+### 검증 이력
+
+#### 1회차 (구현 후)
+
+- test-engineer: 단위 1160, 통합 1507 통과. E2E 446 중 444 통과, 2 실패(같은 테스트의 데스크톱/모바일): `tests/e2e/summary.spec.ts` "M5-27: 접근성 검사(axe) — 하이라이트가 있는 뷰어", axe `heading-order`(뷰어의 `<h1>` 다음 문서 제목 문단이 `<h3>`). 두 번 재현되어 결정적이며 분류는 `introduced change`(프로덕션 결함). 단언은 약화하지 않았다. `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `db:generate` 변경 없음.
+
+#### 2회차 (수정 후 재검증)
+
+- 수정: frontend-developer가 `SourceViewer.tsx`에 `sr-only` `<h2>`를 추가해 제목 순서를 h1 → h2 → h3로 맞췄다. 기존 E2E가 `level: 3`/`H3`를 단언하므로 문서 제목 문단을 `<h2>`로 바꾸는 대안은 택하지 않았다. `summary.spec.ts` 66개 통과.
+- test-engineer(최종): 단위 1160, 통합 1507, E2E 446 통과(실패 0), `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `pnpm db:generate` "No schema changes". 판정 `Sufficient automated evidence`.
+- 브라우저 QA: `PASS`, 결함 없음, 권고 `Ready for acceptance`. 시나리오 A1–A14(상세 요약 섹션, 상태별 라벨, 요약 행 없음, 알림함 배지, 인용 → 뷰어 스크롤/단일 `<mark>`/포커스, 파일 전환, 미수집 상태, 404와 잘못된 쿼리 무시, XSS 리터럴, 375/1280 오버플로 없음, 키보드 경로, 콘솔/CSP 오류 0, 방문자와 관리자 동일, CSP 헤더)와 실제 실행 B1–B2.
+  - 실제 실행(P1 후속): 접수번호 `20260313000741`(유상증자결정), 로컬 Ollama `qwen3:8b`, 테스트 DB. OpenDART 호출 1회(`document.xml`), 문서 1파일/4,230자/91문단, 요약 생성 114.7초, 입력 토큰 4,123/출력 821, 최종 `ready`, 글머리표 5개/인용 13개, 인용 1건 제외(`droppedCitations=1`)로 "일부 항목" 안내 표시, `truncated=false`, `llm_call` 1행(succeeded), 두 작업 모두 1회차에 성공. 13개 인용 모두 1280/375px에서 `<mark>` 1개, 문구 일치, 포커스, 오버플로 0. 관찰: 글머리표 2가 "약 35,000억 원"인데 인용 원문 값은 35,000,016,135원(약 350억 원)이다. 인용 검증기는 인용이 원문에 그대로 있는지만 보므로 숫자 바꿔쓰기 오류는 잡지 못한다. AI 라벨이 이를 알린다.
+  - 한계: Chrome 확장의 창 크기 조정이 `innerWidth`를 바꾸지 못하고 CSP `frame-ancestors 'none'`으로 iframe 에뮬레이션도 불가해 375px 검사는 Playwright 번들 Chromium(뷰포트 375×800)으로 수행했다(1280px은 Chrome과 Playwright 모두). 정리 중 `pkill -f next-server`가 다른 로컬 Next.js 서버를 종료했을 수 있다(관찰되지 않음). 저장소 파일은 수정하지 않았다.
+- code-reviewer: `No blocking findings`. LOW 2건(후속 작업).
+- security-reviewer: `No security blockers`. LOW 2건(후속 작업).
+- db-reviewer: `No DB blockers`. LOW 4건(후속 작업).
+- 수정 사이클 1회(한도 5회 중), debugger 호출 없음, 같은 실패의 연속 재발 없음.
+
+### 커밋
+
+커밋 예정 — GitHub PR 번호는 병합 후 기록(`kiyoung92/dart-rag`: feature → develop squash, develop → main 병합 커밋).
+
+### 후속 작업
+
+M6과 [프로젝트 현황](../PROJECT_STATUS.md)의 "M5에서 이월"에 상세를 기록했다. 요약:
+
+- code F1: `generateMetadata`와 페이지 본문이 `getSource`를 두 번 호출(전체 문단 읽기 중복). 제목 전용 조회로 분리.
+- code F2: `deps.summary`+`deps.documents`만 있고 `deps.llm`이 없으면 훅은 연결되지만 `summary.generate`는 등록되지 않음(`main.ts`는 항상 `llm`을 넘겨 운영 영향 없음).
+- security F1: 추출기의 문단 수 상한이 파싱 후에 적용되어 큰 입력에서 메모리 부담(OOM) 가능. security F2: 공개 뷰어의 응답 크기 무제한, 요청 제한 없음.
+- DB 1: 스윕의 상태 전이 쌍(요약/`llm_call`)이 원자적이지 않음. DB 2: `persistExtraction`에 잠금/재확인 없음. DB 3: 문단 읽기 무제한. DB 4: 상태 스윕에 인덱스 없음, `zip_bytes` 영구 보관.
+- LLM의 숫자 바꿔쓰기 오류는 검증되지 않음. Anthropic/OpenAI 실제 요청 형태는 미검증. 비사고형 모델에서 `think:false`는 미검증.
+- M5-29(관리자 "요약 생성" 버튼)는 P4에 따라 구현하지 않음.
+- 다음: M6(상태 페이지, 배너, 하드닝, 접근성 axe E2E 전체).
+
 ## 커밋
 
 M0: `9d828f0` (문서 `ab2acd6`).
@@ -561,6 +654,8 @@ M3: `8cd77c5`.
 하드닝 배치(2026-12-03): `38bdae0`.
 
 M4(2026-12-05): `2b83b9b`.
+
+M5(2026-12-09): 커밋 예정 — GitHub PR 번호는 병합 후 기록.
 
 ## 후속 작업
 
