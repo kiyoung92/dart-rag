@@ -732,3 +732,58 @@ describe('admin_audit_log / rate_limit_bucket (0005)', () => {
     expect((await db.execute(sql`SELECT 1 FROM admin_audit_log`)).rows).toHaveLength(0);
   });
 });
+
+// M6 (마이그레이션 0006): 인덱스 정의와 플래너 사용. drizzle 의 .desc() 는 NULLS LAST 를 내지만
+// SQL 의 ORDER BY x DESC 는 NULLS FIRST 가 기본이라, NULLS LAST 인덱스는 정렬 키로 쓰이지 못한다 (회귀 방지)
+describe('0006 인덱스 (M6)', () => {
+  const defOf = async (name: string) => {
+    const res = await db.execute(sql`SELECT indexdef FROM pg_indexes WHERE indexname = ${name}`);
+    return (res.rows[0] as { indexdef?: string } | undefined)?.indexdef ?? null;
+  };
+
+  it('jobs_dedupe_key_terminal_idx: (dedupe_key, id DESC) 부분 인덱스 — 종료 상태 + dedupe_key 있음', async () => {
+    const def = await defOf('jobs_dedupe_key_terminal_idx');
+    expect(def).not.toBeNull();
+    expect(def).toMatch(/USING btree \(dedupe_key, id DESC\)/);
+    expect(def).not.toMatch(/NULLS LAST/);
+    // 술어: 종료 상태 3종 + dedupe_key IS NOT NULL (스케줄러 쿼리의 상태 목록과 같아야 플래너가 쓴다)
+    expect(def).toMatch(/WHERE .*status.*succeeded.*failed.*dead/s);
+    expect(def).toMatch(/dedupe_key IS NOT NULL/);
+    expect(def).not.toMatch(/queued|running/);
+  });
+
+  it('alert_created_id_idx: (created_at DESC, id DESC) 이고 NULLS LAST 가 아니다', async () => {
+    const def = await defOf('alert_created_id_idx');
+    expect(def).not.toBeNull();
+    expect(def).toMatch(/USING btree \(created_at DESC, id DESC\)/);
+    expect(def).not.toMatch(/NULLS LAST/);
+  });
+
+  it('대체된 alert_created_idx 는 없다 (alert_unread_idx 는 그대로)', async () => {
+    expect(await defOf('alert_created_idx')).toBeNull();
+    expect(await defOf('alert_unread_idx')).not.toBeNull();
+  });
+
+  it('스케줄러의 백필 재개 조회(종료 작업 최근 N건)가 부분 인덱스를 쓴다 (정렬 노드 없음)', async () => {
+    // 종료 작업이 많은 큐를 합성해 플래너가 인덱스를 고르게 한다 (본 DB 데이터는 truncateAll 로 비워진 상태)
+    await db.execute(sql`
+      INSERT INTO jobs (queue, status, dedupe_key, payload, finished_at)
+      SELECT 'backfill.company', CASE WHEN g % 7 = 0 THEN 'failed' ELSE 'succeeded' END,
+             'backfill:' || (g % 4000)::text, '{}'::jsonb, now()
+      FROM generate_series(1, 40000) g
+    `);
+    await db.execute(sql`ANALYZE jobs`);
+    const plan = await db.transaction(async (tx) => {
+      const res = await tx.execute(sql`
+        EXPLAIN (FORMAT JSON)
+        SELECT status, finished_at FROM jobs
+        WHERE dedupe_key = 'backfill:7' AND status IN ('succeeded', 'failed', 'dead')
+        ORDER BY id DESC
+        LIMIT 5
+      `);
+      return JSON.stringify((res.rows[0] as Record<string, unknown>)['QUERY PLAN']);
+    });
+    expect(plan).toContain('jobs_dedupe_key_terminal_idx');
+    expect(plan).not.toContain('"Node Type":"Sort"');
+  });
+});

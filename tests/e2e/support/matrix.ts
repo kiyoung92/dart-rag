@@ -1,0 +1,158 @@
+// 전 화면 교차 스펙(a11y / responsive / auth-mutations / key-leak / xss)이 공유하는 화면 목록과 시드 (M6, T2).
+// 화면: 알림함(/), 피드, 공시 상세(요약 포함), 원문 뷰어(인용), 설정, 상태, 로그인, 404.
+// 모든 화면을 방문자와 관리자로 점검한다 (/login 은 방문자만 — 관리자는 이미 로그인 상태라 이동한다).
+import { sql } from 'drizzle-orm';
+import type { Db } from '../../../src/db/client';
+import { addAlert, addDelivery, setSlackReport } from './alerts-data';
+import { ECO_BM, LNF, POSCO, addMember, rno } from './feed-data';
+import { resetStatusData, setHalt, setPollState } from './status-data';
+import { addSummaryFiling, seedDocument, seedSummary } from './summary-data';
+
+export type Audience = 'visitor' | 'admin';
+
+export interface MatrixPage {
+  name: string;
+  path: string;
+  audiences: Audience[];
+  /** 화면이 그려졌는지 기다릴 선택자 (main 안의 제목 등) */
+  ready: string;
+}
+
+export const LONG_REPORT = `주요사항보고서(유상증자결정) ${'매우긴보고서명'.repeat(12)}`;
+export const MAIN_FILE = '20260210000001.xml';
+
+export interface MatrixData {
+  rceptNo: string;
+  citationId: number;
+  pages: MatrixPage[];
+}
+
+/** 모든 화면을 채우는 시드: 관심 회사 11곳, 요약 ready 공시, 긴 보고서명 알림, Slack 문제 항목 10건, 수집 오류, 중단 */
+export async function seedMatrix(
+  db: Db,
+  opts: { halt?: boolean; stale?: boolean; slackIssues?: number } = {},
+): Promise<MatrixData> {
+  await resetStatusData(db);
+  const codes = [LNF.code, ECO_BM.code, POSCO.code];
+  for (const c of codes) await addMember(db, c, { largeHoldingAlert: c === LNF.code });
+  // 관심 회사 11곳 (회사별 수집 상태 표의 세로 길이)
+  const extra = await db.execute(
+    sql`SELECT corp_code FROM corp WHERE corp_name LIKE '후보회사%' ORDER BY corp_code LIMIT 8`,
+  );
+  for (const r of extra.rows as Array<{ corp_code: string }>) await addMember(db, r.corp_code);
+
+  const rceptNo = rno('2026-02-10', 1);
+  await addSummaryFiling(db, rceptNo);
+  const p1 = '보통주식 1,000,000주를 발행하며 발행가액은 5,000원입니다.';
+  const quote = '1,000,000주를 발행';
+  const start = p1.indexOf(quote);
+  await seedDocument(db, rceptNo, 'fetched', [
+    {
+      fileName: MAIN_FILE,
+      paragraphs: [
+        { kind: 'heading', text: '유상증자 결정' },
+        { kind: 'para', text: p1 },
+        {
+          kind: 'table_row',
+          text: `표행 | ${'가나다라마바사아자차'.repeat(15)} | ${'A1B2C3D4E5'.repeat(15)}`,
+        },
+      ],
+    },
+  ]);
+  const s = await seedSummary(db, rceptNo, {
+    status: 'ready',
+    provider: 'ollama',
+    modelUsed: 'qwen3:8b',
+    promptVersion: 'filing-summary@1',
+    completedAt: new Date('2026-02-10T05:30:00.000Z'),
+    bullets: [
+      {
+        text: '유상증자로 보통주 100만 주를 발행합니다.',
+        citations: [
+          {
+            fileName: MAIN_FILE,
+            paraId: 'p00001',
+            charStart: start,
+            charEnd: start + quote.length,
+            quote,
+          },
+        ],
+      },
+    ],
+  });
+  // 긴 보고서명 알림 (알림함·피드·상태 화면 가로 스크롤 점검)
+  await addAlert(db, {
+    rceptNo: rno('2026-02-11', 2),
+    corpCode: POSCO.code,
+    corpName: POSCO.name,
+    reportNm: LONG_REPORT,
+    rceptDt: '2026-02-11',
+    createdAt: new Date(Date.now() - 60_000),
+  });
+  // 수집 오류와 Slack 문제 항목 (관리자 화면에서만 보임)
+  await setPollState(db, LNF.code, {
+    successMinAgo: opts.stale ? 400 : 5,
+    errorClass: 'http_5xx',
+    dartStatus: '800',
+    failures: 2,
+  });
+  await setPollState(db, ECO_BM.code, { successMinAgo: opts.stale ? 500 : 6 });
+  await setSlackReport(db, { enabled: true });
+  const issues = opts.slackIssues ?? 10;
+  for (let i = 0; i < issues; i++) {
+    const id = await addAlert(db, {
+      rceptNo: rno('2026-02-12', 10 + i),
+      corpCode: LNF.code,
+      corpName: LNF.name,
+      reportNm: `${LONG_REPORT} ${i}`,
+      rceptDt: '2026-02-12',
+      createdAt: new Date(Date.now() - (100 + i) * 60_000),
+    });
+    await addDelivery(db, id, {
+      status: i % 2 ? 'failed' : 'unknown',
+      lastError: i % 2 ? 'http_404:no_service' : 'timeout',
+      updatedAt: new Date(Date.now() - (50 + i) * 60_000),
+    });
+  }
+  if (opts.halt) {
+    await setHalt(db, {
+      reason: 'config_error',
+      dartStatus: '010',
+      dartMessage: `등록되지 않은 인증키입니다 ${'긴응답메시지'.repeat(30)}`,
+    });
+  }
+  const citationId = s.citationIds[0]![0]!;
+  return {
+    rceptNo,
+    citationId,
+    pages: [
+      { name: '알림함', path: '/', audiences: ['visitor', 'admin'], ready: 'main h1' },
+      { name: '피드', path: '/feed', audiences: ['visitor', 'admin'], ready: 'main h1' },
+      {
+        name: '공시 상세',
+        path: `/filings/${rceptNo}`,
+        audiences: ['visitor', 'admin'],
+        ready: 'main h1',
+      },
+      {
+        name: '원문 뷰어(인용)',
+        path: `/filings/${rceptNo}/source?cite=${citationId}`,
+        audiences: ['visitor', 'admin'],
+        ready: '[data-testid="source-viewer"]',
+      },
+      { name: '설정', path: '/settings', audiences: ['visitor', 'admin'], ready: 'main h1' },
+      { name: '상태', path: '/status', audiences: ['visitor', 'admin'], ready: 'main h1' },
+      { name: '로그인', path: '/login', audiences: ['visitor'], ready: 'main h1, form' },
+      {
+        name: '404',
+        path: '/filings/99999999999999',
+        audiences: ['visitor', 'admin'],
+        ready: 'main',
+      },
+    ],
+  };
+}
+
+export function matrixCells(pages: MatrixPage[]): Array<{ page: MatrixPage; audience: Audience }> {
+  return pages.flatMap((page) => page.audiences.map((audience) => ({ page, audience })));
+}

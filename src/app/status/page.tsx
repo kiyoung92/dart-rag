@@ -1,11 +1,19 @@
-// 상태 화면 (최소 구현: 호출 수·중단 상태·마스터 동기화·시장 구분 갱신·Slack 전송·회사별 수집 상태). 전체 구현은 M6.
+// 상태 화면: 호출 수·중단 상태·마스터 동기화·문서·요약 처리 현황·시장 구분 갱신·Slack 전송·회사별 수집 상태.
+// - 세션을 읽어 관리자면 진단 정보를 포함한 상태를, 그 밖(세션 조회 실패 포함)에는 방문자용 상태를 받는다.
+//   방문자용 데이터는 서버(getStatus)에서 이미 비워져 있다 (M6, ADR-047). 화면에서 숨기는 것에 의존하지 않는다.
+// - 관리자에게는 OpenDART 응답 메시지(dartMessage, 텍스트로만 표시)와 "관리 작업" 섹션(지금 폴링·중단 해제)을 보여 준다.
+// - 클라이언트 컴포넌트에는 스칼라 값만 넘긴다 (RSC 페이로드에 DTO 전체를 싣지 않는다).
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
-import { LLM_PROVIDER_LABELS } from '@/server/contracts';
+import { ADMIN_DETAILS_HIDDEN_NOTICE, LLM_PROVIDER_LABELS } from '@/server/contracts';
+import { getSession } from '@/server/auth/session';
 import { getStatus } from '@/server/queries/status';
+import { formatBytes } from '@/lib/format-bytes';
 import { formatKstDateTime, toIsoAttribute } from '@/lib/kst-format';
+import { AdminStatusActions } from '@/components/AdminStatusActions';
 import { MarketSyncInfo } from '@/components/MarketSyncInfo';
 import { PageHeader } from '@/components/PageHeader';
+import { PipelineStatus } from '@/components/PipelineStatus';
 import { SlackDeliveryStatus } from '@/components/SlackDeliveryStatus';
 import { StatusTable } from '@/components/StatusTable';
 import { Badge } from '@/components/ui/Badge';
@@ -25,15 +33,24 @@ function StatCard({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export default async function StatusPage() {
-  const status = await getStatus();
+  const session = await getSession().catch(() => ({ isAdmin: false }));
+  const isAdmin = session.isAdmin;
+  const status = await getStatus({ includeAdminDetails: isAdmin });
   const halt = status.halt;
+  const showDiagnostics = isAdmin && status.adminDetails;
 
   return (
     <>
       <PageHeader
         title="상태"
-        description="OpenDART 호출량과 수집 상태를 확인합니다. 자세한 운영 지표는 이후 마일스톤(M6)에서 추가됩니다."
+        description="OpenDART 호출량, 공시 수집, 원문·요약 처리 상태를 확인합니다."
       />
+
+      {!showDiagnostics ? (
+        <p className="mb-6 text-sm text-slate-600" data-testid="admin-details-hidden">
+          {ADMIN_DETAILS_HIDDEN_NOTICE}
+        </p>
+      ) : null}
 
       {halt ? (
         <Notice level={halt.reason === 'config_error' ? 'error' : 'warning'} className="mb-6">
@@ -46,14 +63,37 @@ export default async function StatusPage() {
             </p>
           ) : null}
           {halt.dartStatus ? <p className="text-xs">OpenDART 상태 코드 {halt.dartStatus}</p> : null}
+          {showDiagnostics && halt.dartMessage ? (
+            <p className="text-xs break-words" data-testid="halt-dart-message">
+              OpenDART 응답 메시지: {halt.dartMessage}
+            </p>
+          ) : null}
         </Notice>
+      ) : null}
+
+      {isAdmin ? (
+        <section
+          aria-labelledby="admin-actions-heading"
+          className="mb-8"
+          data-testid="admin-actions"
+        >
+          <h2 id="admin-actions-heading" tabIndex={-1} className="mb-3 text-lg font-semibold">
+            관리 작업
+          </h2>
+          <div className="rounded-lg border border-slate-200 bg-white p-4">
+            <AdminStatusActions
+              haltReason={halt?.reason ?? null}
+              fallbackFocusId="admin-actions-heading"
+            />
+          </div>
+        </section>
       ) : null}
 
       <section aria-labelledby="summary-heading" className="mb-8">
         <h2 id="summary-heading" className="mb-3 text-lg font-semibold">
           요약
         </h2>
-        <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           <StatCard label="오늘 OpenDART 호출 (KST)">
             {numberFormat.format(status.dartCallsToday)} / {numberFormat.format(status.softCap)}
             {status.softCapReached ? (
@@ -82,6 +122,14 @@ export default async function StatusPage() {
               )}
             </span>
           </StatCard>
+          <StatCard label="보관 중인 원문 ZIP">
+            <span data-testid="zip-stored-bytes">
+              {formatBytes(status.pipeline.zipStoredBytes)}
+            </span>
+            <span className="block text-xs font-normal text-slate-600">
+              {numberFormat.format(status.pipeline.zipStoredCount)}개 파일
+            </span>
+          </StatCard>
           <StatCard label="오늘 LLM 호출">
             {numberFormat.format(status.llmCallsToday)} / {numberFormat.format(status.llmDailyCap)}
             <span className="block text-xs font-normal text-slate-600">
@@ -90,6 +138,13 @@ export default async function StatusPage() {
             </span>
           </StatCard>
         </dl>
+      </section>
+
+      <section aria-labelledby="pipeline-heading" className="mb-8">
+        <h2 id="pipeline-heading" className="mb-3 text-lg font-semibold">
+          문서·요약
+        </h2>
+        <PipelineStatus pipeline={status.pipeline} />
       </section>
 
       <section aria-labelledby="market-heading" className="mb-8">
@@ -109,7 +164,7 @@ export default async function StatusPage() {
         <h2 id="slack-heading" className="mb-3 text-lg font-semibold">
           Slack 전송
         </h2>
-        <SlackDeliveryStatus slack={status.slack} />
+        <SlackDeliveryStatus slack={status.slack} adminDetails={showDiagnostics} />
       </section>
 
       <section aria-labelledby="companies-heading">
@@ -117,7 +172,7 @@ export default async function StatusPage() {
           회사별 수집 상태
         </h2>
         <div className="rounded-lg border border-slate-200 bg-white p-4">
-          <StatusTable companies={status.companies} />
+          <StatusTable companies={status.companies} showErrors={showDiagnostics} />
         </div>
       </section>
     </>

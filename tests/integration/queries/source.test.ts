@@ -1,7 +1,13 @@
 // M5-24/M5-25: getSource — 인용 선택·하이라이트 범위, 파일 선택(P7), 상태별 응답, 404, 외부 인용 무시, 공개 읽기(외부 호출 없음)
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { sql } from 'drizzle-orm';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { citation } from '@/db/schema/summaries';
-import { getSource } from '@/server/queries/source';
+import {
+  SOURCE_VIEWER_MAX_CHARS,
+  SOURCE_VIEWER_MAX_PARAGRAPHS,
+  getSource,
+  getSourceTitle,
+} from '@/server/queries/source';
 import { createFakeClock } from '../../support/clock';
 import { createTestDb, truncateAll } from '../../support/db';
 import { seedCorps } from '../../support/ingestion';
@@ -348,5 +354,219 @@ describe('웹은 DB 만 읽는다', () => {
       globalThis.fetch = orig;
     }
     expect(called).toBe(0);
+  });
+});
+
+// M6-16 (ADR-050): 긴 파일은 상한 안의 연속 구간만 읽고, 인용 문단은 항상 포함한다
+describe('긴 파일 윈도우 (M6-16)', () => {
+  /** 문단 n 개짜리 큰 파일을 SQL 로 만든다. 각 문단의 글자 수는 len (정수 상수) */
+  async function seedBigFile(
+    n: number,
+    len: number,
+    fileName = MAIN,
+  ): Promise<{ rceptNo: string }> {
+    const a = await seedAlert(db, clock, {
+      corpCode: '00000001',
+      reportNm: '주요사항보고서(유상증자결정)',
+    });
+    await db.execute(sql`
+      INSERT INTO filing_document (rcept_no, status, created_at, updated_at, fetched_at, extractor_version)
+      VALUES (${a.rceptNo}, 'fetched', now(), now(), now(), 1)
+    `);
+    await db.execute(sql`
+      INSERT INTO document_file (rcept_no, file_name, seq, encoding, text_sha256, char_count)
+      VALUES (${a.rceptNo}, ${fileName}, 0, 'utf-8', ${'a'.repeat(64)}, ${n * (len + 1)})
+    `);
+    // 문단 텍스트 길이 = len, 오프셋은 문단 사이 줄바꿈 1자를 포함해 누적 (char_end - char_start = len)
+    await db.execute(sql`
+      INSERT INTO document_paragraph (rcept_no, file_name, para_id, seq, kind, text, char_start, char_end)
+      SELECT ${a.rceptNo}, ${fileName}, 'p' || lpad(g::text, 5, '0'), g, 'para',
+             lpad(g::text, ${len}::int, 'x'),
+             g * (${len}::int + 1), g * (${len}::int + 1) + ${len}::int
+      FROM generate_series(0, ${n - 1}) g
+    `);
+    return a;
+  }
+
+  it('상수: 문단 1500개 · 250,000자 (ADR-050)', () => {
+    expect(SOURCE_VIEWER_MAX_PARAGRAPHS).toBe(1500);
+    expect(SOURCE_VIEWER_MAX_CHARS).toBe(250_000);
+  });
+
+  it('상한 이하 파일은 전체를 돌려주고 truncated=false, shown=total', async () => {
+    const a = await seedFetched();
+    const dto = (await getSource(a.rceptNo, {}, db))!;
+    expect(dto.paragraphWindow).toEqual({ truncated: false, shown: 3, total: 3 });
+  });
+
+  it('상태가 fetched 가 아니면 paragraphWindow 는 {false, 0, 0}', async () => {
+    const a = await seedAlert(db, clock, { corpCode: '00000001' });
+    await seedDocument(db, a.rceptNo, 'not_found');
+    expect((await getSource(a.rceptNo, {}, db))!.paragraphWindow).toEqual({
+      truncated: false,
+      shown: 0,
+      total: 0,
+    });
+  });
+
+  it('문단 수 상한: 인용 없이 열면 파일 처음부터 1500개만, truncated=true 와 전체 수', async () => {
+    const a = await seedBigFile(4000, 40);
+    const dto = (await getSource(a.rceptNo, {}, db))!;
+    expect(dto.paragraphs).toHaveLength(SOURCE_VIEWER_MAX_PARAGRAPHS);
+    expect(dto.paragraphs[0]!.paraId).toBe('p00000');
+    expect(dto.paragraphs.at(-1)!.paraId).toBe('p01499');
+    expect(dto.paragraphWindow).toEqual({ truncated: true, shown: 1500, total: 4000 });
+    expect(dto.highlight).toBeNull();
+    // 파일 목록의 문단 수는 전체 기준
+    expect(dto.files[0]!.paragraphCount).toBe(4000);
+  });
+
+  it('인용 문단이 상한 밖(3000번째)이어도 윈도우에 포함되고 하이라이트가 유지된다', async () => {
+    const a = await seedBigFile(4000, 40);
+    const target = 'p03000';
+    const text = (
+      await db.execute(
+        sql`SELECT text FROM document_paragraph WHERE rcept_no = ${a.rceptNo} AND para_id = ${target}`,
+      )
+    ).rows[0] as { text: string };
+    const s = await seedSummary(db, a.rceptNo, {
+      status: 'ready',
+      provider: 'mock',
+      bullets: [
+        {
+          text: '요약',
+          citations: [
+            {
+              fileName: MAIN,
+              paraId: target,
+              charStart: 1,
+              charEnd: 5,
+              quote: text.text.slice(1, 5),
+            },
+          ],
+        },
+      ],
+    });
+    const dto = (await getSource(a.rceptNo, { cite: s.citationIds[0]![0]! }, db))!;
+    const ids = dto.paragraphs.map((p) => p.paraId);
+    expect(ids).toContain(target);
+    expect(ids.length).toBeLessThanOrEqual(SOURCE_VIEWER_MAX_PARAGRAPHS);
+    // 연속 구간 (seq 순서, 빠진 문단 없음)
+    const nums = ids.map((x) => Number(x.slice(1)));
+    expect(nums).toEqual(Array.from({ length: nums.length }, (_, k) => nums[0]! + k));
+    expect(dto.paragraphWindow).toMatchObject({ truncated: true, total: 4000, shown: ids.length });
+    expect(dto.highlight).toMatchObject({
+      paraId: target,
+      charStart: 1,
+      charEnd: 5,
+      fileName: MAIN,
+    });
+    // 인용 문단이 윈도우 중앙 부근 (앞뒤로 번갈아 넓힌다)
+    expect(nums[0]!).toBeGreaterThan(3000 - 1500);
+    expect(nums.at(-1)!).toBeLessThan(3000 + 1500);
+  });
+
+  it('인용이 파일의 마지막 문단이면 앞쪽으로만 넓혀 1500개를 채운다', async () => {
+    const a = await seedBigFile(2000, 30);
+    const s = await seedSummary(db, a.rceptNo, {
+      status: 'ready',
+      provider: 'mock',
+      bullets: [
+        {
+          text: '요약',
+          citations: [{ fileName: MAIN, paraId: 'p01999', charStart: 0, charEnd: 4, quote: 'q' }],
+        },
+      ],
+    });
+    const dto = (await getSource(a.rceptNo, { cite: s.citationIds[0]![0]! }, db))!;
+    expect(dto.paragraphs).toHaveLength(1500);
+    expect(dto.paragraphs.at(-1)!.paraId).toBe('p01999');
+    expect(dto.paragraphs[0]!.paraId).toBe('p00500');
+    expect(dto.highlight?.paraId).toBe('p01999');
+  });
+
+  it('글자 수 상한: 문단 1000자 × 400개(40만자) → 250,000자 이내로 자르고 문단 수는 1500 미만', async () => {
+    const a = await seedBigFile(400, 1000);
+    const dto = (await getSource(a.rceptNo, {}, db))!;
+    const chars = dto.paragraphs.reduce((n, p) => n + p.text.length, 0);
+    expect(chars).toBeLessThanOrEqual(SOURCE_VIEWER_MAX_CHARS);
+    expect(dto.paragraphs.length).toBe(250);
+    expect(dto.paragraphWindow).toEqual({ truncated: true, shown: 250, total: 400 });
+  });
+
+  it('범위를 넘는 인용(문단 길이 초과)은 하이라이트 없이 구간만 돌려준다', async () => {
+    const a = await seedBigFile(3000, 20);
+    const s = await seedSummary(db, a.rceptNo, {
+      status: 'ready',
+      provider: 'mock',
+      bullets: [
+        {
+          text: '요약',
+          citations: [{ fileName: MAIN, paraId: 'p02500', charStart: 0, charEnd: 999, quote: 'q' }],
+        },
+      ],
+    });
+    const dto = (await getSource(a.rceptNo, { cite: s.citationIds[0]![0]! }, db))!;
+    expect(dto.paragraphs.map((p) => p.paraId)).toContain('p02500');
+    expect(dto.highlight).toBeNull();
+    expect(dto.paragraphWindow.truncated).toBe(true);
+  });
+
+  it('텍스트 컬럼은 윈도우 구간만 읽는다 (전체 4000행 텍스트 조회 없음): 쿼리는 길이 조회 + 구간 조회', async () => {
+    const a = await seedBigFile(4000, 40);
+    const spy = vi.spyOn(db, 'execute');
+    await getSource(a.rceptNo, {}, db);
+    const texts = spy.mock.calls.map((c) => JSON.stringify(c[0]));
+    spy.mockRestore();
+    const withText = texts.filter((t) => /SELECT para_id, kind, text/.test(t));
+    expect(withText).toHaveLength(1);
+    expect(withText[0]).toMatch(/seq BETWEEN/);
+    const lengthQuery = texts.find((t) => /char_end - char_start/.test(t));
+    expect(lengthQuery).toBeDefined();
+    expect(lengthQuery).not.toMatch(/\btext\b/);
+  });
+
+  it('여러 파일: 선택한 파일 기준으로 윈도우가 계산된다 (다른 파일의 큰 문단 수에 영향받지 않음)', async () => {
+    const a = await seedBigFile(3000, 30, MAIN);
+    await db.execute(sql`
+      INSERT INTO document_file (rcept_no, file_name, seq, encoding, text_sha256, char_count)
+      VALUES (${a.rceptNo}, ${ATT}, 1, 'utf-8', ${'b'.repeat(64)}, 0)
+    `);
+    await db.execute(sql`
+      INSERT INTO document_paragraph (rcept_no, file_name, para_id, seq, kind, text, char_start, char_end)
+      VALUES (${a.rceptNo}, ${ATT}, 'p00000', 0, 'para', '첨부 한 문단', 0, 7)
+    `);
+    const dto = (await getSource(a.rceptNo, { file: ATT }, db))!;
+    expect(dto.selectedFile).toBe(ATT);
+    expect(dto.paragraphWindow).toEqual({ truncated: false, shown: 1, total: 1 });
+  });
+});
+
+describe('getSourceTitle (코드 F1: generateMetadata 가 getSource 전체를 읽지 않는다)', () => {
+  it('정규화된 보고서명만 돌려주고 쿼리는 1건, 원문 테이블을 읽지 않는다', async () => {
+    const a = await seedFetched();
+    const spy = vi.spyOn(db, 'execute');
+    const title = await getSourceTitle(a.rceptNo, db);
+    const calls = spy.mock.calls.map((c) => JSON.stringify(c[0]));
+    spy.mockRestore();
+    expect(title).toEqual({ reportNm: '주요사항보고서(유상증자결정)' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/report_nm/);
+    expect(calls[0]).not.toMatch(/document_paragraph|document_file|filing_document/);
+  });
+
+  it('정정 접두를 정규화 표시명으로 유지한다 (getSource 의 reportNm 과 같다)', async () => {
+    const a = await seedAlert(db, clock, {
+      corpCode: '00000001',
+      reportNm: '[기재정정]주요사항보고서(회사합병결정)',
+    });
+    const full = (await getSource(a.rceptNo, {}, db))!;
+    expect(await getSourceTitle(a.rceptNo, db)).toEqual({ reportNm: full.reportNm });
+  });
+
+  it('14자리 숫자가 아니거나 공시가 없으면 null', async () => {
+    expect(await getSourceTitle('abc', db)).toBeNull();
+    expect(await getSourceTitle("2026'; DROP TABLE filing;--", db)).toBeNull();
+    expect(await getSourceTitle('20260399999999', db)).toBeNull();
   });
 });

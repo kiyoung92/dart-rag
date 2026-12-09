@@ -455,9 +455,36 @@ export const SOURCE_STATUS_LABELS: Record<SourceStatus, string> = {
 /** 원문 뷰어에서 원문이 아직 없을 때(filing_document 행 없음 포함)의 문구 */
 export const SOURCE_NOT_FETCHED_LABEL = '원문이 아직 수집되지 않았습니다';
 
+/** 원문 수집 상태 화면 표시 순서 (상태 화면 "문서·요약" 집계용) */
+export const DOCUMENT_STATUS_KEYS: readonly SourceStatus[] = [
+  'pending',
+  'fetched',
+  'not_found',
+  'extract_failed',
+  'deferred_cap',
+];
+
+/** 원문 수집 상태별 건수 표시 문구 (상태 화면 집계용, 상태마다 서로 다른 문구) */
+export const DOCUMENT_PIPELINE_STATUS_LABELS: Record<SourceStatus, string> = {
+  pending: '수집 대기',
+  fetched: '수집 완료',
+  not_found: '원문 없음',
+  extract_failed: '추출 실패',
+  deferred_cap: '호출 한도로 보류',
+};
+
+/**
+ * 원문이 길어 뷰어가 인용 문단 주변만 보여 줄 때의 안내 (M6, ADR-046 P7-C).
+ * 함께 DART 원문 링크(dartViewerUrl)와 표시/전체 문단 수를 보여 준다
+ */
+export const SOURCE_TRUNCATED_NOTICE =
+  '원문이 길어 일부만 표시합니다 — 전체는 DART 원문 보기에서 확인하세요';
+
 /**
  * 원문 뷰어 /filings/{rceptNo}/source?cite={citationId}&file={fileName} (M5, 공개 — P9).
- * 인용된 파일(또는 선택한 파일, 없으면 첫 파일)의 문단 전체를 담는다 (P7). 파일이 둘 이상이면 files 로 전환한다.
+ * 인용된 파일(또는 선택한 파일, 없으면 첫 파일)의 문단을 담는다 (P7). 파일이 둘 이상이면 files 로 전환한다.
+ * M6: 파일이 길면 인용 문단(없으면 파일 첫 문단)을 중심으로 문단 수·글자 수 상한 안의 구간만 담는다
+ * (paragraphWindow.truncated). 인용 문단은 항상 포함된다.
  */
 export interface SourceDTO {
   rceptNo: string;
@@ -469,8 +496,13 @@ export interface SourceDTO {
   files: Array<{ fileName: string; seq: number; paragraphCount: number }>;
   /** 문단을 담은 파일 (없으면 null) */
   selectedFile: string | null;
-  /** selectedFile 의 문단 전체 (seq 순). status 가 fetched 가 아니면 빈 배열 */
+  /** selectedFile 의 문단 (seq 순, 길면 상한 안의 연속 구간). status 가 fetched 가 아니면 빈 배열 */
   paragraphs: Array<{ paraId: string; kind: ParagraphKind; text: string }>;
+  /**
+   * 표시 구간 정보. truncated 이면 SOURCE_TRUNCATED_NOTICE 와 shown/total 을 보여 준다.
+   * status 가 fetched 가 아니거나 파일이 없으면 { truncated: false, shown: 0, total: 0 }
+   */
+  paragraphWindow: { truncated: boolean; shown: number; total: number };
   /**
    * 인용 하이라이트 (문단 기준 상대 오프셋, text.slice(charStart, charEnd) 가 인용).
    * cite 가 이 공시의 요약 인용이 아니거나 범위가 맞지 않으면 null
@@ -507,10 +539,43 @@ export interface CompanyStatusDTO {
   corpName: string;
   lastSuccessAt: string | null;
   lastAttemptAt: string | null;
+  /** 마지막 오류 코드 (관리자 전용 — 방문자에게는 항상 null) */
   lastErrorClass: string | null;
+  /** 마지막 OpenDART status 코드 (관리자 전용 — 방문자에게는 항상 null) */
   lastDartStatus: string | null;
+  /** pollErrorLabel(lastErrorClass) (관리자 전용 — 방문자에게는 항상 null) */
+  lastErrorLabel: string | null;
+  /** 연속 실패 수 (공개 — 상태 배지용) */
   consecutiveFailures: number;
   backfillStatus: BackfillStatus;
+}
+
+/**
+ * 회사별 수집 오류 코드(company_poll_state.last_error_class)의 화면 문구 (M6).
+ * 코드 집합: src/core/opendart/types.ts 의 오류 분류 + internal_error. 모르는 코드는 원문을 괄호로 붙인다
+ */
+export const POLL_ERROR_LABELS = {
+  http_5xx: 'OpenDART 서버 오류(5xx)',
+  http_4xx: 'OpenDART 요청 오류(4xx)',
+  timeout: '응답 시간 초과',
+  network: '네트워크 오류',
+  invalid_response: '응답 형식 오류',
+  response_too_large: '응답이 너무 큼',
+  halted: 'OpenDART 호출 중단 중',
+  soft_cap: '일일 소프트 상한',
+  aborted: '작업 중단',
+  internal_error: '내부 오류',
+} as const;
+
+/** 수집 오류 코드 → 화면 문구 (예: 'dart_020' → 'OpenDART 오류 (상태 코드 020)'). null/빈 값이면 null */
+export function pollErrorLabel(code: string | null): string | null {
+  if (!code) return null;
+  const dart = /^dart_([0-9]{3})$/.exec(code);
+  if (dart) return `OpenDART 오류 (상태 코드 ${dart[1]})`;
+  if (Object.hasOwn(POLL_ERROR_LABELS, code)) {
+    return POLL_ERROR_LABELS[code as keyof typeof POLL_ERROR_LABELS];
+  }
+  return `기타 오류 (${code})`;
 }
 
 export type BannerLevel = 'info' | 'warning' | 'error';
@@ -524,6 +589,27 @@ export type BannerId =
   | 'soft_cap_reached'
   | 'poll_stale'
   | 'slack_disabled';
+
+/**
+ * 배너별 공개 범위 (M6, Q2). 'admin' 배너는 방문자에게 아예 내려보내지 않는다.
+ * 수집 중단·지연·상한 배너는 모두에게, 설정 안내 배너는 관리자에게만 보인다
+ */
+export const BANNER_AUDIENCE: Record<BannerId, 'all' | 'admin'> = {
+  dart_config_error: 'all',
+  dart_rate_limited: 'all',
+  dart_maintenance: 'all',
+  soft_cap_reached: 'all',
+  poll_stale: 'all',
+  master_missing: 'admin',
+  workspace_unconfigured: 'admin',
+  slack_disabled: 'admin',
+};
+
+/** poll_stale 배너 문구 (M6) */
+export const POLL_STALE_MESSAGE =
+  '공시 수집이 지연되고 있습니다. 예상 수집 주기보다 오래 새 수집 결과가 없습니다.';
+/** poll_stale 배너 상세: 성공한 수집이 한 번도 없을 때 */
+export const POLL_STALE_NO_SUCCESS_DETAIL = '아직 성공한 수집이 없습니다';
 
 export interface Banner {
   id: BannerId;
@@ -644,7 +730,55 @@ export interface SlackStatusDTO {
   recentIssues: SlackDeliveryIssueDTO[];
 }
 
+/** 요약 상태 화면 표시 순서 (상태 화면 "문서·요약" 집계용) */
+export const SUMMARY_STATUS_KEYS: readonly SummaryStatus[] = [
+  'queued',
+  'waiting_source',
+  'generating',
+  'ready',
+  'no_source',
+  'validation_failed',
+  'cap_exceeded',
+  'failed',
+  'disabled',
+];
+
+/** 요약 상태별 건수 표시 문구 (상태 화면 집계용, 상태마다 서로 다른 문구) */
+export const SUMMARY_PIPELINE_STATUS_LABELS: Record<SummaryStatus, string> = {
+  queued: '대기',
+  waiting_source: '원문 대기',
+  generating: '생성 중',
+  ready: '완료',
+  no_source: '원문 없음',
+  validation_failed: '검증 실패',
+  cap_exceeded: '한도 초과',
+  failed: '실패',
+  disabled: '비활성',
+};
+
+/** 원문·요약 처리 현황 (상태 화면, 공개 집계) */
+export interface PipelineStatusDTO {
+  /** 원문 수집 상태별 건수 (모든 키 포함, 없으면 0) */
+  documents: Record<SourceStatus, number>;
+  /** 요약 상태별 건수 (모든 키 포함, 없으면 0) */
+  summaries: Record<SummaryStatus, number>;
+  /** 보관 중인 원문 ZIP 총 바이트 (zip_bytes 가 있는 행의 zip_size 합계, Q6: 영구 보관) */
+  zipStoredBytes: number;
+  /** 보관 중인 원문 ZIP 수 */
+  zipStoredCount: number;
+}
+
+/** 방문자 화면에서 관리자 전용 진단 정보를 감췄을 때의 안내 */
+export const ADMIN_DETAILS_HIDDEN_NOTICE = '상세 진단 정보는 관리자에게만 표시됩니다.';
+
+/**
+ * 상태 화면 (getStatus).
+ * includeAdminDetails 가 false(기본, 방문자)이면 회사별 오류 코드·문구, halt.dartMessage,
+ * slack.recentIssues 를 서버에서 비운다 (ADR-047). 집계와 상태 배지는 모두에게 공개한다
+ */
 export interface StatusDTO {
+  /** 관리자 전용 진단 정보가 들어 있는지 (false 면 ADMIN_DETAILS_HIDDEN_NOTICE 표시) */
+  adminDetails: boolean;
   companies: CompanyStatusDTO[];
   /** 오늘(KST) OpenDART 호출 수 (원장 기준, 재시도 포함) */
   dartCallsToday: number;
@@ -669,11 +803,29 @@ export interface StatusDTO {
   masterRowCount: number;
   /** 워커가 보고한 Slack 사용 여부 (= slack.enabled). 워커가 보고하기 전에는 null */
   slackEnabled: boolean | null;
-  /** Slack 전송 상태 (M4) */
+  /** Slack 전송 상태 (M4). 방문자에게는 recentIssues 가 항상 빈 배열 */
   slack: SlackStatusDTO;
+  /** 원문·요약 처리 현황과 보관 중인 원문 ZIP 용량 (M6) */
+  pipeline: PipelineStatusDTO;
   isConfigured: boolean;
+  /** 공개 범위(BANNER_AUDIENCE)를 적용한 배너 */
   banners: Banner[];
 }
+
+// 관리자 운영 작업 API (M6, 모두 관리자 세션 + 동일 출처 + X-Requested-With: fetch, Cache-Control: no-store,
+// admin.mutation 요청 상한 1회 소비, 오류 순서 401 → 403 → 429 → 아래 오류)
+//   POST /api/admin/poll/run-now      (본문 없음) → 202 JobAcceptedResponse
+//        423 dart_halted (OpenDART 호출 중단 중) → 409 already_running (폴링이 대기/실행 중)
+//        감사 기록 action 'poll.run_now'
+//   POST /api/admin/system/clear-halt (본문 없음) → 204
+//        config_error 중단만 해제 (감사 기록 action 'dart_halt.clear'). 중단이 없으면 204 (쓰기 없음)
+//        409 not_config_error (rate_limited·maintenance 중단은 자동 해제)
+
+/** 즉시 폴링 성공 안내 (202) */
+export const RUN_NOW_SUCCESS_MESSAGE = '폴링 작업을 등록했습니다. 워커가 곧 실행합니다.';
+/** 중단 해제 성공 안내 (204) */
+export const CLEAR_HALT_SUCCESS_MESSAGE =
+  '중단을 해제했습니다. 워커가 다음 호출 때 인증키를 다시 확인합니다.';
 
 // ---------------------------------------------------------------------------
 // LLM 설정 (M3, ADR-027)

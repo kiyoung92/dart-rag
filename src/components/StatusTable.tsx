@@ -1,5 +1,8 @@
 // 회사별 수집 상태 (상태 화면). 넓은 화면은 표, 좁은 화면(≤767px)은 카드로 표시한다.
-import { BACKFILL_STATUS_LABELS, type CompanyStatusDTO } from '@/server/contracts';
+// - 상태 배지(연속 실패 수)·시각·백필 상태는 모두에게 보인다.
+// - "최근 오류"(한국어 문구 + OpenDART 상태 코드)는 관리자 화면에서만 그린다 (M6, ADR-047).
+//   방문자 데이터는 서버에서 이미 비워져 있으므로, 방문자에게는 열 자체를 그리지 않는다.
+import { BACKFILL_STATUS_LABELS, pollErrorLabel, type CompanyStatusDTO } from '@/server/contracts';
 import { formatKstDateTime, toIsoAttribute } from '@/lib/kst-format';
 import { Badge } from './ui/Badge';
 
@@ -18,15 +21,27 @@ function HealthBadge({ c }: { c: CompanyStatusDTO }) {
 
 function ErrorText({ c }: { c: CompanyStatusDTO }) {
   if (!c.lastErrorClass && !c.lastDartStatus) return <span className="text-slate-600">없음</span>;
+  // 서버가 만든 문구를 우선 쓰고, 없으면 같은 규칙으로 만든다 (모르는 코드는 원문 코드를 괄호로 표시)
+  const label = c.lastErrorLabel ?? pollErrorLabel(c.lastErrorClass);
+  // 문구에 이미 같은 상태 코드가 들어 있으면 (예: dart_020) 다시 붙이지 않는다
+  const showStatus =
+    c.lastDartStatus !== null && !(label ?? '').includes(`상태 코드 ${c.lastDartStatus}`);
   return (
-    <span>
-      {c.lastErrorClass ?? ''}
-      {c.lastDartStatus ? ` (상태 코드 ${c.lastDartStatus})` : ''}
+    <span className="break-words" data-testid="company-error">
+      {label ?? 'OpenDART 오류'}
+      {showStatus ? ` (상태 코드 ${c.lastDartStatus})` : ''}
     </span>
   );
 }
 
-export function StatusTable({ companies }: { companies: CompanyStatusDTO[] }) {
+export function StatusTable({
+  companies,
+  showErrors,
+}: {
+  companies: CompanyStatusDTO[];
+  /** 관리자 화면이면 true ("최근 오류" 열 표시) */
+  showErrors: boolean;
+}) {
   if (companies.length === 0) {
     return <p className="text-sm text-slate-600">워크스페이스에 등록된 회사가 없습니다.</p>;
   }
@@ -49,9 +64,11 @@ export function StatusTable({ companies }: { companies: CompanyStatusDTO[] }) {
               <th scope="col" className="py-2 pr-3 font-semibold">
                 마지막 시도 (KST)
               </th>
-              <th scope="col" className="py-2 pr-3 font-semibold">
-                최근 오류
-              </th>
+              {showErrors ? (
+                <th scope="col" className="py-2 pr-3 font-semibold">
+                  최근 오류
+                </th>
+              ) : null}
               <th scope="col" className="py-2 font-semibold">
                 백필
               </th>
@@ -75,9 +92,11 @@ export function StatusTable({ companies }: { companies: CompanyStatusDTO[] }) {
                 <td className="py-2 pr-3 tabular-nums">
                   <Time value={c.lastAttemptAt} />
                 </td>
-                <td className="py-2 pr-3">
-                  <ErrorText c={c} />
-                </td>
+                {showErrors ? (
+                  <td className="py-2 pr-3">
+                    <ErrorText c={c} />
+                  </td>
+                ) : null}
                 <td className="py-2">
                   <Badge>{BACKFILL_STATUS_LABELS[c.backfillStatus]}</Badge>
                 </td>
@@ -104,10 +123,14 @@ export function StatusTable({ companies }: { companies: CompanyStatusDTO[] }) {
               <dd className="tabular-nums">
                 <Time value={c.lastAttemptAt} />
               </dd>
-              <dt className="text-slate-600">최근 오류</dt>
-              <dd>
-                <ErrorText c={c} />
-              </dd>
+              {showErrors ? (
+                <>
+                  <dt className="text-slate-600">최근 오류</dt>
+                  <dd className="min-w-0">
+                    <ErrorText c={c} />
+                  </dd>
+                </>
+              ) : null}
               <dt className="text-slate-600">백필</dt>
               <dd>{BACKFILL_STATUS_LABELS[c.backfillStatus]}</dd>
             </dl>

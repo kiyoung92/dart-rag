@@ -11,6 +11,9 @@ import { createTestDb, truncateAll } from '../../support/db';
 import { installWebDeps, uninstallWebDeps } from '../../support/web';
 import { code, createIngestHarness, listItem, paged, seedCorps } from '../../support/ingestion';
 
+// M6: 상태·배너 읽기는 기본이 방문자 형태라 관리자 상세(진단 정보·설정 배너)가 필요한 단언은 관리자 옵션으로 호출한다
+const ADMIN = { includeAdminDetails: true };
+
 const { db, close } = createTestDb();
 
 beforeEach(async () => {
@@ -55,7 +58,7 @@ describe('백필 핸들러의 예상 밖 실패 기록', () => {
     expect(job).toMatchObject({ status: 'queued', attempts: 1 });
     expect(job.lastError).toContain('deadlock detected');
 
-    const status = await getStatus(db);
+    const status = await getStatus(ADMIN, db);
     expect(status.companies.find((c) => c.corpCode === code(2))).toMatchObject({
       lastErrorClass: 'internal_error',
       consecutiveFailures: 1,

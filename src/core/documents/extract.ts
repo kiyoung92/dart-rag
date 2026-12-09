@@ -120,8 +120,17 @@ export function splitLongText(text: string, limit = MAX_PARAGRAPH_CHARS): string
   return parts;
 }
 
+export interface RawExtractOptions {
+  /**
+   * 이 파일에서 허용하는 최대 문단 수 (기본: 무제한). 넘으려는 순간 ExtractError('too_many_paragraphs') 로
+   * 파싱을 멈춘다 (M6 보안 F1: 문단 배열을 끝까지 만든 뒤 검사하지 않음). 상한 이하 입력의 출력은 그대로다
+   */
+  maxParagraphs?: number;
+}
+
 /** 파일 1개의 텍스트에서 문단을 뽑는다 (정규화·분할 전 원시 순서) */
-export function extractRawParagraphs(source: string): RawParagraph[] {
+export function extractRawParagraphs(source: string, opts: RawExtractOptions = {}): RawParagraph[] {
+  const budget = opts.maxParagraphs ?? Number.POSITIVE_INFINITY;
   const out: RawParagraph[] = [];
   const skipStack: string[] = [];
   let headingDepth = 0;
@@ -134,7 +143,11 @@ export function extractRawParagraphs(source: string): RawParagraph[] {
   const push = (kind: ParagraphKind, raw: string) => {
     const text = normalizeText(raw);
     if (!text) return;
-    for (const part of splitLongText(text)) out.push({ kind, text: part });
+    for (const part of splitLongText(text)) {
+      // htmlparser2 콜백은 동기라 여기서 던지면 parser.write 가 즉시 중단된다
+      if (out.length >= budget) throw new ExtractError('too_many_paragraphs');
+      out.push({ kind, text: part });
+    }
   };
   const flush = () => {
     if (buf) push(headingDepth > 0 ? 'heading' : 'para', buf);
@@ -260,7 +273,10 @@ export function extractDocument(
   let total = 0;
   ordered.forEach((entry, fileSeq) => {
     const decoded = decodeDocumentBytes(entry.bytes);
-    const raw = extractRawParagraphs(decoded.text);
+    // 남은 문단 예산 안에서만 추출한다 (넘으면 파싱 도중 중단). 아래 사후 검사는 방어용으로 남긴다
+    const raw = extractRawParagraphs(decoded.text, {
+      maxParagraphs: Math.max(0, limits.maxParagraphs - total),
+    });
     total += raw.length;
     if (total > limits.maxParagraphs) throw new ExtractError('too_many_paragraphs');
     const paragraphs: ExtractedParagraph[] = [];

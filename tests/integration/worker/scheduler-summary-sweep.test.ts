@@ -366,22 +366,15 @@ describe('tick 견고성', () => {
   it('요약 정리가 실패해도 tick 은 계속된다: 경고만 남기고 작업 등록은 진행한다', async () => {
     await markMasterAndMarketFresh(db, clock.now());
     const p = createPipeline({ db, clock });
-    const original = db.execute.bind(db);
-    function sqlText(q: unknown): string {
-      if (typeof q === 'string') return q;
-      if (q === null || typeof q !== 'object') return '';
-      const chunks = (q as { queryChunks?: unknown[] }).queryChunks;
-      if (Array.isArray(chunks)) return chunks.map(sqlText).join('');
-      const value = (q as { value?: unknown }).value;
-      if (Array.isArray(value)) return value.map(String).join('');
-      return '';
-    }
-    vi.spyOn(db, 'execute').mockImplementation(((q: Parameters<typeof db.execute>[0]) => {
-      if (sqlText(q).includes("status = 'generating'")) {
+    // M6: 정리 1단계(generating → failed)는 한 트랜잭션이라 db.transaction 에서 실패를 주입한다
+    // (콜백이 lease_expired 를 쓰는 트랜잭션 = 정리 1단계만 거부, 다른 트랜잭션은 그대로 통과)
+    const original = db.transaction.bind(db) as (...args: unknown[]) => Promise<unknown>;
+    vi.spyOn(db, 'transaction').mockImplementation(((...args: unknown[]) => {
+      if (String(args[0]).includes('lease_expired')) {
         return Promise.reject(new Error('relation "filing_summary" does not exist'));
       }
-      return original(q);
-    }) as typeof db.execute);
+      return original(...args);
+    }) as unknown as typeof db.transaction);
     await expect(runTick(p, schedule())).resolves.toBeUndefined();
     expect(p.captured.records.some((r) => r.msg === 'scheduler.summary_sweep_failed')).toBe(true);
   });

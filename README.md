@@ -4,10 +4,25 @@ Disclosure monitoring for a watchlist of listed Korean companies, built on [Open
 Phase 1: poll OpenDART filings for up to 11 watched companies (관심 회사), classify them, raise in-app and Slack alerts for
 major events, and generate LLM summaries whose every bullet is backed by a verified quote from the original filing.
 
-> Status: **M5 — documents, cited LLM summaries and source viewer** (M0–M5 done). Next: M6 status page,
-> banners, hardening and accessibility. This README will be finalized in M6.
+> Status: **Phase 1 complete, pending M6 verification** (M0–M5 done; M6 — status page, admin actions, hardening and
+> accessibility — is implemented and awaiting final review). Read "Before exposing publicly" before putting this on
+> a network.
 
 ## Architecture (short)
+
+```mermaid
+flowchart LR
+  V[Visitor browser] -->|read-only pages| W[Web: Next.js]
+  A[Admin browser] -->|session cookie + X-Requested-With| W
+  W -->|SQL: reads, enqueue jobs, audit| DB[(Postgres 17)]
+  WK[Worker: scheduler + job runner] -->|claim jobs, write results| DB
+  WK -->|filings, documents, corp codes| DART[OpenDART]
+  WK -->|summaries, connection tests| LLM[Ollama / Claude / OpenAI]
+  WK -->|one message per alert| SL[Slack webhook]
+```
+
+Only the worker makes outbound calls. The web process reads Postgres and enqueues jobs (`poll.run`, `master.sync`,
+`llm.connection_test`, …); admin actions never call OpenDART, LLMs or Slack directly.
 
 - **Web** — Next.js App Router (`src/app`). Read-only for visitors; a single admin (env credentials) edits the
   workspace. The web process never calls OpenDART, LLMs or Slack; admin actions only enqueue jobs.
@@ -181,7 +196,7 @@ The settings page has an **LLM 설정** section (admin only; visitors see only t
 Refresh and test run as `llm.models_refresh` / `llm.connection_test` jobs on the worker's side lane, so the
 worker must be running.
 
-### Admin API (M1–M3)
+### Admin API
 
 All admin routes require the admin session cookie (401 otherwise) and a same-origin request (403 for
 cross-origin `Origin` / `Sec-Fetch-Site`). Every non-GET/HEAD request to the admin routes and to
@@ -189,9 +204,13 @@ cross-origin `Origin` / `Sec-Fetch-Site`). Every non-GET/HEAD request to the adm
 web UI does this automatically; with curl add `-H 'X-Requested-With: fetch'`. Errors are
 `{"error":{"code","message"}}` with Korean messages.
 
+Admin-only data: the status page hides diagnostics (error details, Slack delivery issues, admin actions) from
+visitors; the server strips them before rendering, so they are not in the HTML or RSC payload either.
+
 Request caps (see [Request limits](#request-limits)): every non-GET/HEAD admin request also counts against one global
 budget (`ADMIN_MUTATION_RATE_LIMIT_PER_MIN`, default 60 per 60 s window) and returns 429 `rate_limited` with a
-`Retry-After` header (seconds) when it is used up. Order of checks: 401 → 403 → 429. GET routes are not limited.
+`Retry-After` header (seconds) when it is used up. Order of checks: 401 → 403 → 429 (then route-specific errors such
+as 423 / 409). GET routes are not limited.
 
 | Method & path                                                           | Success                                 | Errors                                                                               |
 | ----------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -212,12 +231,57 @@ budget (`ADMIN_MUTATION_RATE_LIMIT_PER_MIN`, default 60 per 60 s window) and ret
 | `DELETE /api/admin/llm/providers/{p}/api-key`                           | 200 LLM settings                        | 400 (`ollama`), 404                                                                  |
 | `POST /api/admin/llm/providers/{p}/test`                                | 202 `{jobId}`                           | 404, 409 `already_running`, 429 `rate_limited` (per provider)                        |
 | `POST /api/admin/llm/models/refresh`                                    | 202 `{jobId}`                           | 409 `already_running`                                                                |
+| `GET /api/admin/alerts/unread-count`                                    | 200 `{count}`                           | 401, 403                                                                             |
+| `POST /api/admin/alerts/read-all` (optional `{upToId}`)                 | 200 `{updated}`                         | 400 `invalid_input`, 401, 403, 429                                                   |
+| `POST /api/admin/alerts/{id}/read`                                      | 204 (idempotent)                        | 400 `invalid_input`, 404 `not_found`, 429                                            |
+| `POST /api/admin/poll/run-now`                                          | 202 `{jobId}`                           | 423 `dart_halted`, 409 `already_running`, 429                                        |
+| `POST /api/admin/system/clear-halt`                                     | 204 (idempotent)                        | 409 `not_config_error`, 429                                                          |
 
 DTO types live in `src/server/contracts.ts`.
 
 The former routes `PUT /api/admin/workspace/our-company`, `POST /api/admin/workspace/peers` and
 `DELETE /api/admin/workspace/peers/{corpCode}` were removed with the watchlist model (they now return 404), and the
 feed no longer accepts a `role` query parameter (old `?role=` links redirect to the canonical feed URL).
+
+### Operations runbook (M6)
+
+The admin-only **관리 작업** section of `/status` offers the two actions below; both enqueue work for the worker
+(the web process makes no outbound call) and are recorded in `admin_audit_log`.
+
+- **Run a poll now** (`POST /api/admin/poll/run-now`): enqueues one `poll.run` job. 409 if a poll is already queued or
+  running, 423 while an OpenDART halt is active. A manual run does not consume the next scheduled polling slot.
+  The worker must be running.
+- **Halts** (the OpenDART call stop, `system_state.dart_halt`):
+  - `rate_limited` / `maintenance`: cleared automatically by the scheduler tick when they expire. Nothing to do.
+  - `config_error` (invalid or missing OpenDART key): fix `OPENDART_API_KEY`, restart the worker (a key change clears
+    it on start), or click "중단 해제" (`POST /api/admin/system/clear-halt`). It makes no external call; the worker
+    re-checks the key on its next call and halts again if it is still wrong. With no halt, or a non-`config_error`
+    halt, the API answers 204 (no halt) or 409 `not_config_error`.
+- **Stale-poll banner** (`poll_stale`): shown when the last successful poll is older than two polling intervals plus a
+  grace period. Check that the worker is running, the halt state, and the latest poll errors on `/status`.
+- **Login lockout**: `pnpm auth:clear-throttle` (see [Login throttling and proxies](#login-throttling-and-proxies)).
+- **Request-limit lockout**: `DELETE FROM rate_limit_bucket;` (see [Request limits](#request-limits)).
+
+### Before exposing publicly
+
+The default setup is local-first and single-admin. Visitor pages are read-only, but before reaching them over a
+network, check each item:
+
+- [ ] **Rate-limit public pages yourself.** Only admin mutations and login are rate limited by the app. Public pages
+      (`/`, `/status`, filing pages, the source viewer) have no application-level limit, so put a rate limit or WAF
+      in your reverse proxy.
+- [ ] **Protect the login.** Add an IP allowlist and/or MFA in front of `/login` (ADR-023); the app has a single
+      password and a global throttle only.
+- [ ] **Set `TRUSTED_PROXY_HOPS`** to the exact number of trusted proxies, and make the app reachable only through
+      them (see [Login throttling and proxies](#login-throttling-and-proxies)). Serve over https and set
+      `APP_BASE_URL` to the https address (secure cookies, HSTS, Slack links).
+- [ ] **Separate keys**: use different values for `SESSION_SECRET` and `APP_ENCRYPTION_KEY`, keep both out of the
+      repository, and back up `APP_ENCRYPTION_KEY` (ADR-032).
+- [ ] **Database**: keep Postgres bound to loopback or a private network; back up outside the repository.
+- [ ] **Source viewer limits**: long filings are shown as a window around the cited paragraph with a notice and a link
+      to the original on DART; the response stays under a fixed size budget. Do not raise those caps without
+      re-measuring.
+- [ ] **Terms of use**: check the OpenDART terms (see "Data source").
 
 ### Upgrading to the watchlist model (migration `0004_watchlist`)
 
@@ -248,6 +312,20 @@ migrate **before** starting the new code:
    `chmod 600`).
 3. `pnpm db:migrate`
 4. Start the new build (web and worker).
+
+### Upgrading to migration `0006_m6_indexes`
+
+Migration `0006` changes indexes only (no columns, constraints or data): it adds `jobs_dedupe_key_terminal_idx` and
+`alert_created_id_idx` and replaces `alert_created_idx`. Old and new code both work with either schema. The indexes
+are built with a plain `CREATE INDEX` inside the migration transaction (not `CONCURRENTLY`), which blocks writes to
+`jobs` and `alert` for a moment (about 2 s measured at 1M jobs), so stop the processes first:
+
+1. Stop the web app and the worker.
+2. Back up the database outside the repository (e.g. `"$HOME/dart-api-backup-before-0006.sql"`, `chmod 600`).
+3. `pnpm db:migrate` (applies `0006`)
+4. Start the new build (web and worker).
+
+To roll back, restore the backup and check out the previous commit. A lossless manual SQL is in `docs/DATA_MODEL.md`.
 
 ## Scripts
 

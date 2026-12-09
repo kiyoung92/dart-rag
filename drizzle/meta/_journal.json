@@ -43,6 +43,13 @@
       "when": 1796237186700,
       "tag": "0005_audit_rate_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796833298023,
+      "tag": "0006_m6_indexes",
+      "breakpoints": true
     }
   ]
 }

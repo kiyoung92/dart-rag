@@ -14,7 +14,8 @@
 6. 2026-12-03 하드닝 배치(감사 로그, DB 요청 제한, catch-up 백필 등)는 [ADR-034~039](DECISIONS.md)와 기능 기록의 "하드닝 배치" 절 참고
 7. 2026-12-05 M4(알림함, Slack 전송, 공시 상세, 읽음 처리)는 [ADR-040~041](DECISIONS.md)과 기능 기록의 "M4" 절 참고
 8. 2026-12-10 M5(문서 수집/추출, LLM 요약, 인용 원문 뷰어)는 [ADR-042~046](DECISIONS.md), 기능 기록의 "M5" 절, [S5 스파이크 결과](research/2026-12-09-s5-llm-spike.md) 참고
-9. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
+9. 2026-12-10 M6(상태 페이지 공개 범위, `poll_stale`, 관리 작업, 뷰어 창, 하드닝, 인덱스 마이그레이션 `0006`, 전 화면 감사, README)은 [ADR-047~052](DECISIONS.md)와 기능 기록의 "M6" 절 참고. **Phase 1(M0–M6) 완료**, 다음은 Phase 2 계획
+10. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
 
 주의: 2026-12-03에 "우리 회사 + 경쟁사" 모델이 단일 "관심 회사" 목록(최대 11곳, 회사별 대량보유 알림 설정)으로 전환되었고 마이그레이션 `0004_watchlist`가 추가되었다(ADR-033). 이전 문서의 `our`/`peer` 표기는 대체된 이력이다. 공개 저장소이며 누구나 자기 키로 로컬 실행한다(README "Bring your own keys"). M0, M1은 완료(`9d828f0`, `d39520a`). M2(분류, 폴링, 백필, 영속화, `/feed`, 시장 구분 일괄 갱신, ResultDialog)는 2026-12-02 구현·검증 완료이며 bb10205이다. M3(LLM 설정 UI: 제공자 선택, Ollama 모델 목록, API 키 암호화 저장, 워커 연결 테스트)는 2026-12-02 구현·검증 완료(`8cd77c5`)다. M4(알림함 `/`, Slack 전송, 공시 상세 `/filings/[rceptNo]`, 관리자 전용 읽음 상태와 헤더 배지, 상태 페이지 Slack 섹션)는 2026-12-05 구현·검증·리뷰 완료이고 `2b83b9b`이며 다음은 M5다. LLM 설정은 DB가 env보다 우선한다([ADR-032](DECISIONS.md)). 마일스톤은 M3 LLM 설정 UI, M4 알림+Slack, M5 문서+요약, M6 상태/하드닝으로 재번호되었다(ADR-026). 알림함은 M4에서 구현되었고(`ComingSoon` 삭제) 상태 페이지는 시장 구분과 Slack 섹션이 있고 나머지는 M6이다.
 
@@ -61,7 +62,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 
 ## 명령어
 
-2026-12-03 관심 회사 전환 검증 기준(`typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과). M4(2026-12-05)는 마이그레이션이 없어 `db:migrate` 순서 제약이 없다(`0005`까지 적용 상태 유지, 코드 되돌리기만으로 롤백). 업그레이드 시 `pnpm db:migrate` 전에 `pg_dump` 백업(README "Upgrading to the watchlist model"). 2026-12-03 하드닝 배치: 마이그레이션 `0005_audit_rate_limit`은 새 코드를 시작하기 **전에** 적용해야 한다(README "Upgrading to migration `0005_audit_rate_limit`", 없으면 관리자 변경 요청이 500). "검증됨"은 M0 검증에서 실제 실행되어 통과한 항목이다.
+2026-12-03 관심 회사 전환 검증 기준(`typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과). M6(2026-12-10)은 인덱스 전용 마이그레이션 `0006_m6_indexes`를 추가했다(웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작, README "Upgrading to migration 0006", 롤백은 [데이터 모델](DATA_MODEL.md)). 현재 마이그레이션은 `0000`–`0006`이다. M4(2026-12-05)는 마이그레이션이 없어 `db:migrate` 순서 제약이 없다(`0005`까지 적용 상태 유지, 코드 되돌리기만으로 롤백). 업그레이드 시 `pnpm db:migrate` 전에 `pg_dump` 백업(README "Upgrading to the watchlist model"). 2026-12-03 하드닝 배치: 마이그레이션 `0005_audit_rate_limit`은 새 코드를 시작하기 **전에** 적용해야 한다(README "Upgrading to migration `0005_audit_rate_limit`", 없으면 관리자 변경 요청이 500). "검증됨"은 M0 검증에서 실제 실행되어 통과한 항목이다.
 
 | 용도                                 | 명령어                                                                            | 검증 여부                                                              |
 | ------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -81,9 +82,9 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | 린트                                 | `pnpm lint`                                                                       | 검증됨                                                                 |
 | 포맷                                 | `pnpm format` / `pnpm format:check`                                               | `format:check` 검증됨                                                  |
 | 타입체크                             | `pnpm typecheck`                                                                  | 검증됨                                                                 |
-| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (1160, M5 2026-12-10)                                   |
-| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (1507, M5 2026-12-10)                                  |
-| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (446, 데스크톱 1280 + 모바일 375 + `no-encryption-key` 프로젝트(포트 3101), M5 2026-12-10) |
+| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (1233, M6 2026-12-10)                                   |
+| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (1656, M6 2026-12-10)                                  |
+| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (632, 데스크톱 1280 + 모바일 375 + `no-encryption-key` 프로젝트(포트 3101), M6 2026-12-10) |
 | 스파이크(실제 API 사용, `.env` 필요) | `pnpm spike:corpcode`, `pnpm spike:list`, `pnpm spike:document`, `pnpm spike:llm` | `spike:corpcode/list/document`는 2026-12-02 실행됨. S5(LLM)는 2026-12-09 로컬 Ollama로 1회 실행(스크립트 임시 변형, 아래 "S5" 참고) |
 
 참고: `docs/`는 `.prettierignore`에 등록되었다(과거 prettier가 문서를 재포맷한 적이 있음).
@@ -98,11 +99,11 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 
 | 경로                                         | 역할                                                                                                                                                                                    |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/core/**`                                | 도메인 로직(서버 전용). 웹/워커 공용. `config`, `shared`, `opendart`, `master`, `workspace`, `classification`, `ingestion`, `alerts`, `notifications`, `documents`, `summaries`, `jobs` |
+| `src/core/**`                                | 도메인 로직(서버 전용). 웹/워커 공용. `config`, `shared`(M6: `poll-schedule.ts` 순수 폴링 일정 헬퍼), `opendart`, `master`, `workspace`, `classification`, `ingestion`, `alerts`, `notifications`, `documents`, `summaries`, `jobs` |
 | `src/db/**`                                  | Drizzle 스키마와 클라이언트                                                                                                                                                             |
 | `drizzle/`                                   | SQL 마이그레이션                                                                                                                                                                        |
 | `src/worker/**`                              | 워커 진입점, 스케줄러, 핸들러 레지스트리                                                                                                                                                |
-| `src/server/**`                              | 웹 전용 백엔드: 인증/세션, HTTP 헬퍼, 읽기 모델 쿼리(`queries/`), DTO(`contracts.ts`)                                                                                                   |
+| `src/server/**`                              | 웹 전용 백엔드: 인증/세션, HTTP 헬퍼, 읽기 모델 쿼리(`queries/`), DTO(`contracts.ts`), 웹 쓰기 모듈(`alerts.ts`, M6 `system.ts`)                                                                                                 |
 | `src/lib/**`                                 | 양쪽에서 쓰는 동형 헬퍼 (피드 URL 쿼리, KST 표시 포맷)                                                                                                                                  |
 | `src/app/api/**`                             | Route Handler (백엔드 소유)                                                                                                                                                             |
 | `src/app/**` (api 제외), `src/components/**` | 프론트엔드 UI (한국어)                                                                                                                                                                  |

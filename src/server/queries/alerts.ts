@@ -6,6 +6,7 @@
 // - summaryStatus (M5): filing_summary 행의 상태, 행이 없으면 null (요약 상태 문구만 표시, P6)
 // - 읽음 처리(쓰기)는 src/server/alerts.ts 에 있다
 // - 웹 프로세스는 DB 만 읽는다 (외부 호출 없음)
+// - 목록·건수·최대 id·미읽음 수는 한 스냅숏(REPEATABLE READ 읽기 전용)에서 읽는다 (M6)
 
 import 'server-only';
 import { sql } from 'drizzle-orm';
@@ -71,14 +72,31 @@ export async function getUnreadCount(db?: DbOrTx): Promise<number> {
   return Number((res.rows[0] as { n?: unknown } | undefined)?.n ?? 0);
 }
 
-/** 알림함 (RSC 에서 호출). page 는 1부터 */
+/**
+ * 알림함 (RSC 에서 호출). page 는 1부터.
+ * M6 (M4 DB LOW 1): 목록·전체 수·최대 id·미읽음 수를 같은 스냅숏에서 읽는다. db 를 넘기지 않으면
+ * REPEATABLE READ 읽기 전용 트랜잭션을 열고, 넘기면(테스트·호출자 트랜잭션) 그 연결에서 순서대로 실행한다
+ * (중첩 트랜잭션은 savepoint 라 격리 수준을 바꿀 수 없으므로 열지 않는다)
+ */
 export async function getAlerts(
   q: AlertsQuery,
   opts: ReadStateOptions,
   db?: DbOrTx,
 ): Promise<AlertsPage> {
+  if (db) return readAlertsPage(db, q, opts);
+  return getServerDeps().db.transaction((tx) => readAlertsPage(tx, q, opts), {
+    isolationLevel: 'repeatable read',
+    accessMode: 'read only',
+  });
+}
+
+/** getAlerts 본체: 네 문장을 한 연결에서 순서대로 실행한다 */
+async function readAlertsPage(
+  d: DbOrTx,
+  q: AlertsQuery,
+  opts: ReadStateOptions,
+): Promise<AlertsPage> {
   const deps = getServerDeps();
-  const d = db ?? deps.db;
   const env = deps.commonEnv();
   const now = deps.clock.now();
   const page = Number.isInteger(q.page) && q.page >= 1 ? q.page : 1;
@@ -86,23 +104,21 @@ export async function getAlerts(
   const unreadOnly = opts.includeReadState && q.unreadOnly;
   const where = unreadOnly ? sql`WHERE a.read_at IS NULL` : sql``;
 
-  const [rowsRes, countRes, latestRes, unreadCount] = await Promise.all([
-    d.execute(sql`
-      SELECT ${FEED_ITEM_COLUMNS},
-             a.id AS alert_id, a.created_at AS alert_created_at, a.read_at AS alert_read_at,
-             s.status AS summary_status
-      FROM alert a
-      JOIN filing f ON f.rcept_no = a.rcept_no
-      ${filingJoins(now)}
-      LEFT JOIN filing_summary s ON s.rcept_no = a.rcept_no
-      ${where}
-      ORDER BY a.created_at DESC, a.id DESC
-      LIMIT ${PAGE_SIZE} OFFSET ${offset}
-    `),
-    d.execute(sql`SELECT count(*)::int AS n FROM alert a ${where}`),
-    d.execute(sql`SELECT max(id) AS id FROM alert`),
-    opts.includeReadState ? getUnreadCount(d) : Promise.resolve(null),
-  ]);
+  const rowsRes = await d.execute(sql`
+    SELECT ${FEED_ITEM_COLUMNS},
+           a.id AS alert_id, a.created_at AS alert_created_at, a.read_at AS alert_read_at,
+           s.status AS summary_status
+    FROM alert a
+    JOIN filing f ON f.rcept_no = a.rcept_no
+    ${filingJoins(now)}
+    LEFT JOIN filing_summary s ON s.rcept_no = a.rcept_no
+    ${where}
+    ORDER BY a.created_at DESC, a.id DESC
+    LIMIT ${PAGE_SIZE} OFFSET ${offset}
+  `);
+  const countRes = await d.execute(sql`SELECT count(*)::int AS n FROM alert a ${where}`);
+  const latestRes = await d.execute(sql`SELECT max(id) AS id FROM alert`);
+  const unreadCount = opts.includeReadState ? await getUnreadCount(d) : null;
 
   const items = (rowsRes.rows as unknown as AlertRow[]).map((r) =>
     toAlertDTO(r, env.DART_VIEWER_URL_TEMPLATE, opts.includeReadState),

@@ -5,7 +5,8 @@
 ## 현재 목표
 
 - 커밋 해시 안내: M0–M4와 하드닝 배치 등 2026-12-09 이전 항목의 커밋 해시(`9d828f0` ~ `42d53d4`)는 공개 전 로컬 이력 기준이다. 공개 저장소 `kiyoung92/dart-rag`에서는 같은 변경이 PR #1–#38(커밋마다 feature → develop squash, develop → main 병합 커밋)로 다시 올라가 해시가 다르다. 이후 작업은 이슈와 PR 번호로 기록한다(작업 전 이슈 등록, feature PR은 `Refs #N`, release PR은 `Closes #N`).
-- **2026-12-10: M5(문서 수집/추출, LLM 요약, 인용 원문 뷰어) 구현·검증·리뷰 완료, GitHub PR #41(develop squash `b694f6d`), #42(main 병합 `993444e`), 이슈 #43**([ADR-042](DECISIONS.md) ~ [ADR-046](DECISIONS.md)). 알림이 생기면 문서를 수집·추출하고 로컬/클라우드 LLM이 인용이 검증된 요약을 한 번에 하나씩 만든다. 상세 페이지의 요약 섹션, 알림함의 요약 상태 문구, 공개 원문 뷰어(`/filings/{rceptNo}/source`, 스크롤+`<mark>`+포커스). **마이그레이션 없음, 새 의존성 없음**. 기본값 변경: `LLM_TIMEOUT_MS` 300000, `ANTHROPIC_SERVER_FALLBACKS` false. 전달은 GitHub flow(`kiyoung92/dart-rag`)로 진행한다: feature → develop 스쿼시, develop → main 병합 커밋. 다음은 M6. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "M5" 절.
+- **2026-12-10: M6(상태 페이지 공개 범위, `poll_stale` 배너, 관리 작업, 뷰어 응답 상한, 하드닝, 인덱스 마이그레이션 `0006`, 전 화면 접근성/보안 감사, README) 구현·검증·리뷰 완료, 이슈 #47. Phase 1(M0–M6) 완료**([ADR-047](DECISIONS.md) ~ [ADR-052](DECISIONS.md)). 방문자 `/status`는 집계와 건강 배지만 보고 항목별 진단(`dartMessage`, 회사별 오류, Slack 이슈)은 관리자 전용(쿼리 계층 제거), 관리자 전용 "관리 작업"(`POST /api/admin/poll/run-now`, `POST /api/admin/system/clear-halt`, 라우트 파일 19개), 문서·요약 건수와 저장된 ZIP 총량, `poll_stale` 배너와 배너 공개 범위, 뷰어는 인용 문단 주변 창(1500문단/250,000자). 하드닝: 추출기 스트리밍 문단 상한(`EXTRACTOR_VERSION` 유지), 스윕 원자성, `persistExtraction` 잠금, `getAlerts` 스냅샷, `loadSource` 접두 읽기, `createHandlers` 즉시 실패. **마이그레이션 `0006_m6_indexes`(인덱스만, 새 의존성 없음)**: 업그레이드는 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작(개발 DB `dart_api`에는 아직 적용하지 않았다). 전달은 GitHub flow이며 PR 번호는 GitHub에서 확인한다. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "M6" 절.
+- **2026-12-10: M5(문서 수집/추출, LLM 요약, 인용 원문 뷰어) 구현·검증·리뷰 완료, GitHub PR #41(develop squash `b694f6d`), #42(main 병합 `993444e`), 이슈 #43**([ADR-042](DECISIONS.md) ~ [ADR-046](DECISIONS.md)). 알림이 생기면 문서를 수집·추출하고 로컬/클라우드 LLM이 인용이 검증된 요약을 한 번에 하나씩 만든다. 상세 페이지의 요약 섹션, 알림함의 요약 상태 문구, 공개 원문 뷰어(`/filings/{rceptNo}/source`, 스크롤+`<mark>`+포커스). **마이그레이션 없음, 새 의존성 없음**. 기본값 변경: `LLM_TIMEOUT_MS` 300000, `ANTHROPIC_SERVER_FALLBACKS` false. 전달은 GitHub flow(`kiyoung92/dart-rag`)로 진행한다: feature → develop 스쿼시, develop → main 병합 커밋. 대체됨 (2026-12-10, 위 M6): ~~다음은 M6.~~ 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "M5" 절.
 - **2026-12-05: M4(알림함, Slack 전송, 공시 상세, 읽음 처리) 구현·검증·리뷰 완료, `2b83b9b`([ADR-040](DECISIONS.md), [ADR-041](DECISIONS.md)).** 알림함 `/`(최신순 50건, 이전 관심 회사 포함, 관리자 전용 읽음 상태/"안 읽음만"/"모두 읽음"/헤더 배지 60초 폴링), `/filings/[rceptNo]`(저장된 모든 공시), 관리자 API 3개, Slack 개별 전송(트랜잭션 아웃박스, 최대 1회 상태 기계, 페이싱, 정리 스윕), 상태 페이지 Slack 섹션. **마이그레이션 없음, 새 의존성 없음**(롤백은 코드 되돌리기뿐). 다음은 M5. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "M4" 절.
 - **2026-12-03: M4 이전 하드닝 배치 구현·검증·리뷰 완료, `38bdae0`([ADR-034](DECISIONS.md) ~ [ADR-039](DECISIONS.md)).** 마이그레이션 `0005_audit_rate_limit`(`admin_audit_log`, `rate_limit_bucket`), DB 기반 요청 제한(429 `rate_limited`), 재추가 catch-up 백필 창, OpenDART https/응답·ZIP 상한, `pnpm dev` loopback 바인딩, 선택형 pre-commit 훅. 업그레이드는 새 코드 시작 **전에** `pnpm db:migrate`. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "하드닝 배치" 절.
 - **2026-12-03: 관심 회사 단일 목록 전환 구현·검증 완료(`e80468a`, [ADR-033](DECISIONS.md)).** "우리 회사/경쟁사" 모델 제거, 마이그레이션 `0004_watchlist`. 업그레이드는 반드시 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작 순서.
@@ -23,18 +24,21 @@
 | M3       | LLM 설정 UI(Ollama 텍스트 모델 선택, Claude/OpenAI 선택, API 키 UI 등록·암호화 저장, 워커 연결 테스트)                                          | 완료·검증됨 (`8cd77c5`)      |
 | M4       | 알림 자격/알림함, Slack, 공시 상세, 읽음 처리 (구 M3)                                                                                           | 완료·검증됨, `2b83b9b`       |
 | M5       | 문서 수집/추출, LLM 요약, 인용 원문 뷰어 (구 M4)                                                                                                | 완료·검증됨 (GitHub PR #41(develop squash `b694f6d`), #42(main 병합 `993444e`), 이슈 #43) |
-| M6       | 상태 페이지, 배너, 하드닝, 접근성(axe E2E), 전체 E2E (구 M5)                                                                                    | 계획 (다음)                  |
+| M6       | 상태 페이지, 배너, 하드닝, 접근성(axe E2E), 전체 E2E (구 M5)                                                                                    | 완료·검증됨 (2026-12-10, 이슈 #47, 마이그레이션 `0006`) |
+
+Phase 1(M0–M6)은 모두 완료되었다(2026-12-10).
 
 후속 단계 로드맵:
 
 | Phase   | 내용                                                                                                      | 상태 |
 | ------- | --------------------------------------------------------------------------------------------------------- | ---- |
-| Phase 2 | 사업보고서 Q&A (인용 포함, pgvector 활성화)                                                               | 계획 |
+| Phase 2 | 사업보고서 Q&A (인용 포함, pgvector 활성화)                                                               | 계획 (다음, 계획 수립부터) |
 | Phase 3 | 회사 간 재무 비교: 전체 상장사 주요계정 `fnlttMultiAcnt` 일괄 적재 + 전체 재무제표 필요 시 조회, 2사 클릭 비교 UI ([ADR-028](DECISIONS.md)) | 계획 |
 | Phase 4 | 지분/주주 변동 추적                                                                                       | 계획 |
 
 ## 최근 완료
 
+- 2026-12-10: M6 구현·검증·리뷰 완료(이슈 #47, Phase 1 완료). 사용자 결정 Q1–Q8(2026-12-10)과 Q7-B(인덱스 `0006`) 반영. 검증: 단위 1233, 통합 1656, E2E 632 통과(첫 E2E 전체 실행에서 `a11y.spec` 공시 상세/관리자 1건 간헐 실패, 단독 재실행과 두 번째 전체 실행 통과), `typecheck`/`lint`/`format:check`/`build`/`build:worker` 통과, `db:generate` "No schema changes"(`0006` 외). 수정 사이클 1회(`/settings` 토글 axe `label-content-name-mismatch`, README 라우트 표, `0006` 롤백 블록). 브라우저 QA `PASS`, code `No blocking findings`, security `No security blockers`(발견 없음), db `No DB blockers`(모두 LOW 이월). ADR-047 ~ ADR-052 추가. `EXPLAIN`(jobs 100만 행/alert 10만 행): `getAlerts` 약 250 → 약 22 ms, 백필 재개 조회 약 75 → 0.03 ms 미만.
 - 2026-12-10: M5 구현·검증·리뷰 완료(GitHub PR #41(develop squash `b694f6d`), #42(main 병합 `993444e`), 이슈 #43). 사용자 결정 P1–P9(2026-12-09) 반영. 검증: 단위 1160, 통합 1507, E2E 446 통과, `typecheck`/`lint`/`format:check`/`build`/`build:worker` 통과, `db:generate` 변경 없음. 수정 사이클 1회(뷰어 axe `heading-order` → `sr-only` `<h2>`). 브라우저 QA `PASS`(실제 워커 + 로컬 Ollama 실행 포함), code `No blocking findings`, security `No security blockers`, db `No DB blockers`. ADR-042 ~ ADR-046 추가, S5 스파이크(LS13) 실행([결과](research/2026-12-09-s5-llm-spike.md)). AC22 문구 정정.
 - 2026-12-05: M4 구현·검증·리뷰 완료(`2b83b9b`). 사용자 결정 D1–D8(2026-12-04) 반영. 검증: 단위 989, 통합 1336, E2E 380 통과, `typecheck`/`lint`/`format:check`/`build`/`build:worker` 통과, `db:generate` 변경 없음. 브라우저 QA `PASS`(1회전 LOW 결함 D1 수정 후 재QA), code `No blocking findings`, security `No security blockers`, db `No DB blockers`. ADR-040, ADR-041 추가. AC26 수정(읽음 상태와 배지는 관리자 전용, 개수는 전체), AC33 해석(총 POST ≤ `1 + SLACK_MAX_RETRIES`, `failed` 종결).
 - 2026-12-03: 하드닝 배치 구현·검증·리뷰 완료(`38bdae0`). 감사 로그 `admin_audit_log`, DB 기반 요청 제한(관리자 변경 60/분, 연결 테스트 10/시간 제공자별, 429 `rate_limited`, fail closed), 재추가 catch-up 백필, `OPENDART_BASE_URL` https/loopback과 응답·ZIP 상한, `pnpm dev` loopback 바인딩, 선택형 pre-commit 훅, 0004/0005 수동 롤백 SQL 테스트 검증, `APP_ENCRYPTION_KEY` 없는 서버 E2E(포트 3101). 이전 이월 항목 다수 해소(아래 "하드닝 배치에서 이월").
@@ -51,6 +55,16 @@
 
 ## 다음 할 일
 
+(2026-12-10 갱신, Phase 1 완료 이후)
+
+1. M6 변경을 GitHub flow로 전달한다(이슈 #47, feature → develop 스쿼시, 릴리스 시 develop → main 병합 커밋). PR 번호는 GitHub에서 확인한다.
+2. 개발 DB(`dart_api`)에 `0006`을 적용하기 전에 `pg_dump` 백업 후 웹/워커를 중지하고 `pnpm db:migrate`를 실행한다(README "Upgrading to migration 0006").
+3. Phase 2(사업보고서 Q&A, pgvector 활성화) 계획 수립: product-analyst부터 시작한다.
+4. 사용자 수동 확인: G3, 상업적 사용 FAQ(G10 잔여), `ANTHROPIC_SERVER_FALLBACKS`를 켜기 전에 Anthropic/OpenAI 실호출로 요청 형태를 한 번 확인.
+5. 선택(이월 LOW 정리): 아래 "M6에서 이월" 참고.
+
+대체됨 (2026-12-10, M6 완료): 아래 이전 목록의 항목 1(M5 전달)과 2(M6 계획)는 끝났다.
+
 (2026-12-10 갱신. 아래 번호 0–3은 M5 이전 항목이며 대체됨 (2026-12-10): 항목 1의 M4 커밋과 M5 계획, 항목 2의 S5 실행, 항목 3의 M5 구현 지침은 모두 끝났다.)
 
 1. M5 변경을 GitHub flow로 전달한다: feature 브랜치 → develop 스쿼시 병합 → (릴리스 시) develop → main 병합 커밋. 병합 후 PR 번호를 기능 기록과 이 문서에 기록한다.
@@ -66,7 +80,24 @@ M5 이전 항목(대체됨, 단 항목 0의 업그레이드 절차 자체는 여
 
 ## 이월 항목
 
+### M6에서 이월 (수용/관찰, 모두 LOW)
+
+- **간헐적 a11y E2E (code F3)**: `tests/e2e/a11y.spec.ts:31`의 `[공시 상세 / admin]`(데스크톱)이 첫 전체 실행에서 axe `document-title`로 1회 실패했고 재현되지 않았다. 추정 원인은 `MarkReadOnView`의 `router.refresh()` 중 `<title>`이 잠시 없는 상태(확신도 중간). 권고: 읽음 처리 요청에 `waitForResponse`를 걸고 `toHaveTitle`을 다시 확인한 뒤 axe 실행(규칙/임계값 유지, 재시도로 숨기지 않기). 상태: 관찰 중.
+- **보안 참고 1 — 센티널 문자열**: E2E 합성 센티널(`sk-ant-SENTINEL...`, `hooks.slack.com/services/TSENTINEL/...`, `tests/e2e/support/env.ts`)이 실제 키 형식을 닮아 저장소 공개 후 외부 비밀 스캐너가 오탐할 수 있다(실제 자격 증명 아님, 정보성). 필요하면 형식을 바꾸거나 스캐너 허용 목록에 둔다.
+- **보안 참고 2 — run-now와 일일 쿼터**: 폴링은 소프트 상한에서 제외되므로 인증된 관리자가 "지금 폴링"을 반복해 DART 일일 쿼터를 쓸 수 있다(한 번에 약 11회 호출, 활성 폴링 1건 dedupe, `admin.mutation` 60/분). 신뢰된 운영자의 자기 영향으로 수용. clear-halt는 키가 여전히 틀리면 호출 1회와 새 `config_error` 중단을 만든다(README 런북).
+- **보안 참고 3 — 공개 표면**: 방문자는 회사별 `consecutiveFailures`, 중단 `reason`/`until`/`dartStatus`, 문서·요약 집계, 저장된 ZIP 총량, `poll_stale`의 "마지막 성공" 시각을 본다(비밀/업스트림 원문 없음, 의도된 결정). 공개 페이지의 애플리케이션 수준 요청 제한은 없다(Q5, 프록시/WAF 권장, README 체크리스트).
+- **DB LOW 2**: `loadSource` 접두 쿼리가 DB 안에서는 여전히 문서 전체 텍스트를 정렬한다(워커 작업당 1회, 20k문단 18.8 ms, 50 MiB 해제 상한이면 `work_mem` 초과로 디스크로 넘칠 수 있음). 선택 수정: 좁은 행에서 누적 합을 구한 뒤 PK로 텍스트를 가져온다.
+- **DB 선택 테스트**: `sweepSummaries` 3단계와 `persistExtraction`을 겹치는 `rcept_no`로 동시에 돌려 `40P01`이 없음을 반복 확인하는 교착 스모크 테스트(잠금 순서상 순환이 불가능해 회귀 방지용).
+- **`getAlerts` 중복 `EXISTS`**: 선택 목록의 `EXISTS (... alert a0 ...)`(알림 목록 안에서는 항상 참)가 약 20 ms를 쓴다. `true`로 바꾸면 제거된다(쿼리 변경이라 미적용). 깊은 OFFSET(49,950 → 약 150 ms)은 키셋 페이지네이션(계약 변경)이 필요해 범위 밖.
+- **`/settings`의 파이프라인 집계**: `getStatus()`를 마스터/시장 필드만 쓰려고 호출해 두 `GROUP BY`(10만 행에서 약 18 ms씩)를 함께 실행한다(기준 이내, 정보성).
+- **code F2**: `src/core/documents/fetch.ts`의 `persistExtraction` JSDoc이 옛 설명(`요약 작업 등록 여부`)으로 `PersistResult` 인터페이스 위에 남아 있다. 이동하고 `{persisted, summaryEnqueued, skippedStatus}`와 건너뛰기 경로를 설명한다.
+- **미확인**: "요청 중 비활성"은 요청이 빨라 브라우저 QA에서 직접 보지 못했다(통합/E2E는 확인). 거부/무변경 호출(423, 409, 변경 없는 204)은 감사 행이 없다(ADR-034, 인수 기준 문구 "감사 행을 쓴다"를 실제 변경으로 해석, 확인 필요). 외관: config_error 중단 시 전역 배너와 페이지 안내가 같은 제목을 반복한다(페이지 안내가 `dartMessage`를 더하므로 의도).
+- **`getStatus`/`getBanners` 방문자 기본값**: 호출자가 `{ includeAdminDetails: true }`를 넘기지 않으면 진단이 비워진다(의도된 안전한 기본값). 관리자 화면을 추가할 때 옵션을 넘겨야 한다.
+- 해소됨(M6, 이 항목이 아래 "M5에서 이월"의 대응 항목을 대체): 인덱스 `jobs (dedupe_key, id)`와 `getAlerts` 정렬 인덱스(마이그레이션 `0006`, 측정 근거 [ADR-052](DECISIONS.md)).
+
 ### M5에서 이월 (수용/관찰, 모두 LOW)
+
+- 대체됨 (2026-12-10, M6에서 해소): 아래 항목 중 code F1, code F2, security F1, security F2, DB 1, DB 2, DB 3, DB 4의 `jobs` 인덱스, `zip_bytes` 정책, M5 "`jobs (dedupe_key, id)` 부분 인덱스" 항목은 M6에서 해결되었다(code F1 → `getSourceTitle`, code F2 → `createHandlers` 즉시 실패, security F1 → 추출기 스트리밍 문단 예산, security F2 → 뷰어 창과 응답 상한(요청 제한은 Q5로 범위 밖), DB 1 → 스윕 트랜잭션, DB 2 → `persistExtraction` 잠금, DB 3 → 뷰어 창과 `loadSource` 접두 읽기(워커 쪽 DB 정렬은 위 M6 DB LOW 2로 잔존), DB 4 인덱스 → `0006`/측정 후 불필요, `zip_bytes` → 영구 보관 + `/status` 총량). 이력 보존을 위해 원문은 유지한다.
 
 - **code F1**: `src/app/filings/[rceptNo]/source/page.tsx`의 `generateMetadata`가 `getSource(rceptNo)`로 제목만 필요한데 전체 문단 읽기를 하고, 페이지 본문이 다시 `getSource`를 호출해 가장 무거운 읽기가 두 번 일어난다. 제목 전용 조회(`getSourceTitle` 등)로 분리 권장.
 - **code F2**: `deps.summary`와 `deps.documents`만 넘기고 `deps.llm`이 없으면 요약 훅은 연결되지만 `summary.generate`가 등록되지 않아(`llm` 안에 중첩) 새 알림이 72시간 abandon 스윕까지 "요약 생성 중"으로 남는다. `src/worker/main.ts`는 항상 `llm`을 넘겨 운영 영향은 없다.
@@ -86,16 +117,16 @@ M5 이전 항목(대체됨, 단 항목 0의 업그레이드 절차 자체는 여
 
 ### M4에서 이월 (수용/관찰)
 
-- **DB 리뷰 LOW 1(스냅샷 일관성)**: `getAlerts`의 목록, `count(*)`, `max(id)`(`latestAlertId`), 읽지 않음 개수가 같은 스냅샷이 아니다. 밀리초 창에서 새 알림이 끼면 "모두 읽음"이 보지 않은 알림을 읽음 처리할 수 있다(알림은 사라지지 않음). 수정안: 같은 문장에서 `max(id)` 조회 또는 `REPEATABLE READ READ ONLY` 트랜잭션.
+- 해소됨 (2026-12-10, M6 `REPEATABLE READ READ ONLY`, [ADR-051](DECISIONS.md)): **DB 리뷰 LOW 1(스냅샷 일관성)**: `getAlerts`의 목록, `count(*)`, `max(id)`(`latestAlertId`), 읽지 않음 개수가 같은 스냅샷이 아니다. 밀리초 창에서 새 알림이 끼면 "모두 읽음"이 보지 않은 알림을 읽음 처리할 수 있다(알림은 사라지지 않음). 수정안: 같은 문장에서 `max(id)` 조회 또는 `REPEATABLE READ READ ONLY` 트랜잭션.
 - **DB 리뷰 LOW 2(M6)**: `notification_delivery`에 PK와 `(alert_id, channel)` 유니크뿐이다. 행이 많이 늘면 `(updated_at) WHERE status IN ('pending','sending')` 부분 인덱스(+ 상태 목록용)를 검토한다.
 - **`retries_exhausted`가 마지막 오류 코드를 덮어씀**: 재시도 소진 시 `last_error`가 `retries_exhausted`가 되어 429 폭주, 5xx, DNS 실패를 구분할 수 없다(마지막 코드는 경고 로그 `slack.delivery_last_error`에만).
-- **공개 상태 페이지의 `lastError` 노출**: 방문자도 Slack 사용 여부, 상태별 건수, 최근 실패 최대 10건의 고정 코드 라벨(예: `http_404:no_service`)을 본다(비밀/URL 없음, 보안 리뷰 수용). 원하지 않으면 `recentIssues`를 관리자 전용으로 바꾼다.
+- 대체됨 (2026-12-10, M6 [ADR-047](DECISIONS.md)): ~~**공개 상태 페이지의 `lastError` 노출**~~ 방문자는 이제 `recentIssues`와 오류 코드를 볼 수 없다. 이전 설명: **공개 상태 페이지의 `lastError` 노출**: 방문자도 Slack 사용 여부, 상태별 건수, 최근 실패 최대 10건의 고정 코드 라벨(예: `http_404:no_service`)을 본다(비밀/URL 없음, 보안 리뷰 수용). 원하지 않으면 `recentIssues`를 관리자 전용으로 바꾼다.
 - **배지 `visibilitychange`는 자동 테스트가 없음**: 숨김 탭 중지와 복귀 시 즉시 갱신(컴포넌트 테스트 프레임워크 없음, 1회전 QA는 폴링만 확인). `MarkReadOnView`의 Strict Mode 이중 effect와 다중 워커 페이싱도 자동 테스트가 없다.
 - **실제 워커 부팅 + 가짜 Slack 엔드포인트 통합 미검증**: 검증은 실제 `processNextJob` + 핸들러 + DB + 주입된 가짜 fetch였다. `main.ts` 부팅과 실제 Slack 호출은 수행하지 않았다.
 - **LS1 E2E 불안정은 계속 관찰 중**(M4 전체 E2E 2회에서는 재현되지 않음).
 - 수용: 일반 텍스트 `@here`, 서식 문자(`*`, `_`), bidi 제어문자는 Slack 메시지에서 이스케이프하지 않는다(멘션/링크 주입은 차단). 다중 워커 프로세스에서는 페이서가 프로세스별이다. `APP_BASE_URL` 기본값이라 Slack 상세 링크는 로컬에서만 열린다.
 - 해소됨(이 배치): Slack 전송/요약 enqueue 이음새 `onAlertCreated` 미연결(M4에서 Slack 아웃박스 훅을 연결, 요약은 M5).
-- README 상단의 "Status" 줄과 "Admin API" 표는 M4 이전 상태 그대로다(M6에서 README 마무리, 관리자 알림 라우트 3개는 [API 명세](API.md) 참고).
+- 해소됨 (2026-12-10, M6 README 마무리): README 상단의 "Status" 줄과 "Admin API" 표는 M4 이전 상태 그대로다(M6에서 README 마무리, 관리자 알림 라우트 3개는 [API 명세](API.md) 참고).
 
 ### 하드닝 배치에서 이월 (수용/관찰)
 
@@ -134,13 +165,13 @@ M5 이전 항목(대체됨, 단 항목 0의 업그레이드 절차 자체는 여
 - `jobs`가 커지면 `(dedupe_key, id)` 종료 상태 부분 인덱스(M5 무렵). 갱신 (2026-12-10): M6로 미룸(이유는 "M5에서 이월").
 - 피드 건수 LATERAL 쿼리의 대량 데이터 `EXPLAIN` 확인.
 - 공개 페이지(피드 등) 요청 제한 없음 — 외부 노출 전 추가(관리자 변경 요청 제한은 ADR-035로 추가됨).
-- axe E2E(`@axe-core/playwright`): M6.
+- (해소됨, M6) axe E2E(`@axe-core/playwright`) 전 화면 구현.
 - (해소됨, M4) Slack 전송 이음새 `onAlertCreated`는 M4에서 연결되었다. 요약 enqueue는 M5.
 
 ### 이후 마일스톤
 
 - 대체됨 (2026-12-10, M5 완료, 위 "M5에서 이월"의 해소 항목): ~~M5: 요약 재생성 시 `citation`을 명시적으로 삭제(FK 없음). `llm_call`은 제공자 호출 전 `pending` 삽입, 응답 도착 시 `succeeded`(검증 실패여도), 전송 오류 시 `failed`(ADR-020). 문서 수집기 ZIP 크기 제한과 `rcept_no` 검증.~~
-- M6: axe E2E, 상태 페이지 상세(AC16 상태 페이지 표시).
+- 대체됨 (2026-12-10, M6 완료): ~~M6: axe E2E, 상태 페이지 상세(AC16 상태 페이지 표시).~~
 - `last_error`는 텍스트로만 렌더링.
 - 공개 노출 전: 로그인 엔드포인트에 IP 허용 목록 또는 MFA(ADR-023).
 - (해결됨, M2) 백필 핸들러, `corp_cls` 업서트, 빈 `stock_code` NULL 정규화, `clearExpiredDartHalt` 스케줄러 연결, 콤보박스 마우스 클릭 E2E, 러너 `loop_error`/워커 SIGTERM 테스트, 피드 LEFT JOIN과 반개구간 쿼리.
@@ -155,7 +186,7 @@ M5 이전 항목(대체됨, 단 항목 0의 업그레이드 절차 자체는 여
 - G3(쿼터 초기화 시각, 기본 00:00 KST 설정 가능), G6(색인 지연 분포) 미검증. 일일 한도는 020 메시지 문구상 "일반적으로 20,000건"이며 앱 소프트 상한은 10,000건.
 - 시장 배치에서 해소 불가능한 상장사는 `corp_cls`가 NULL로 남을 수 있다("시장 미확인" 표시). 배치는 커서 소진 시 성공으로 종료한다(ADR-025).
 - 피드 `former=1`은 종료된 관심 회사를 포함한다(ADR-030 의미 유지, 역할 필터는 ADR-033으로 삭제).
-- 브라우저 QA 한계: Chrome 창 500px 미만 불가(375px은 에뮬레이션, 관심 회사 전환 QA에서도 동일하며 E2E가 375를 검증), CSP로 axe 주입 불가(수동 감사 수행, axe E2E는 M6).
+- 브라우저 QA 한계: Chrome 창 500px 미만 불가(375px은 에뮬레이션, 관심 회사 전환 QA에서도 동일하며 E2E가 375를 검증), CSP로 axe 주입 불가(M6부터 axe는 `a11y.spec`이 전 화면으로 수행, 브라우저 QA는 수동 감사).
 - `TRUSTED_PROXY_HOPS=0`(기본)에서는 전역 15분 100회 실패 상한 소진으로 관리자 잠금이 가능하다. 해제: `pnpm auth:clear-throttle`. 공개 노출 전 IP 허용 목록 또는 MFA 필요(ADR-023).
 - M5 요약은 AI 생성물이다. 숫자 바꿔쓰기 오류는 검증되지 않으며 화면에 "AI 생성 요약 — 원문을 확인하세요"가 표시된다. 요약 생성은 로컬 8B 모델 기준 약 1–2분이 걸리고 알림 직후에는 "요약 생성 중"이 보일 수 있다(014 재시도가 있으면 최대 약 33시간, 72시간 후 포기).
 - 사용자 상시 규칙: 보안 리뷰(security-reviewer)는 매 사이클 실행한다.
@@ -165,6 +196,12 @@ M5 이전 항목(대체됨, 단 항목 0의 업그레이드 절차 자체는 여
 
 | 날짜       | 명령                                                 | 결과                                                                                 |
 | ---------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 2026-12-10 | M6: `pnpm test`, `pnpm test:integration`, `pnpm test:e2e` | 단위 1233(52개 파일), 통합 1656(70개 파일), E2E 632(실패 0) 통과. E2E 첫 전체 실행은 631 통과 / 1 실패(`a11y.spec` 공시 상세/관리자 `document-title`, 간헐) → 단독 재실행 8/8, 두 번째 전체 632 통과 |
+| 2026-12-10 | M6: `typecheck`, `lint`, `format:check`, `build`, `build:worker`, `db:generate` | 통과, `db:generate` "No schema changes"(`0006` 외 변경 없음) |
+| 2026-12-10 | M6: 1회차 검증 | 실패 3건(설정 토글 axe, README 라우트 표, `0006` 롤백 블록) → 수정 후 통과, 테스트 약화 없음 |
+| 2026-12-10 | M6: 브라우저 QA | `PASS`(결함 없음, 시나리오 Q1–Q16, 워커 없음, 375px은 srcdoc 에뮬레이션) |
+| 2026-12-10 | M6: 리뷰 | code `No blocking findings`, security `No security blockers`(발견 없음), db `No DB blockers`(모두 LOW 이월). 수정 사이클 1회, debugger 없음 |
+| 2026-12-10 | M6: `EXPLAIN`(임시 DB, jobs 100만/alert 10만) | 백필 재개 종료 상태 `jobs` 조회 약 75 → 0.03 ms 미만, `getAlerts` 1페이지 약 250 → 약 22 ms(`0006`) |
 | 2026-12-10 | M5: `pnpm test`, `pnpm test:integration`, `pnpm test:e2e` | 단위 1160(48개 파일), 통합 1507(63개 파일), E2E 446(실패 0) 통과. 1회차 E2E는 444 통과 / 2 실패(뷰어 axe `heading-order`) → 수정 후 446 통과 |
 | 2026-12-10 | M5: `typecheck`, `lint`, `format:check`, `build`, `build:worker`, `db:generate` | 통과, `db:generate` "No schema changes" |
 | 2026-12-10 | M5: 브라우저 QA | `PASS`(결함 없음). 실제 워커 + 로컬 Ollama `qwen3:8b` 실행: 접수번호 `20260313000741`, 114.7초, `ready`(글머리표 5/인용 13, 1개 제외 → 부분 안내). 375px은 Playwright Chromium |
@@ -202,3 +239,4 @@ M5 이전 항목(대체됨, 단 항목 0의 업그레이드 절차 자체는 여
 
 - G8, G9, G12, G13, G15는 정의만 있고 미해결이다(`PROJECT_CONTEXT.md` 참고).
 - G10 FAQ(상업적 사용) 본문 확인은 사용자 몫이다.
+- 감사 행 해석(M6): 인수 기준의 "감사 행을 쓴다"를 실제 변경(202, 변경 있는 204)으로 구현했고 거부/무변경 호출에는 쓰지 않는다. 이 해석이 맞는지 확인이 필요하다.

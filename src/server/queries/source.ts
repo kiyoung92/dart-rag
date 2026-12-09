@@ -1,7 +1,11 @@
 // 읽기 모델: 원문 뷰어 /filings/{rceptNo}/source?cite={citationId}&file={fileName} (M5, 공개 — P9, ADR-012).
 // - rceptNo 가 14자리 숫자가 아니거나 공시가 없으면 null (페이지는 404)
-// - 원문이 수집되었으면(fetched) 파일 목록(seq 순)과, 선택한 파일 1개의 문단 전체를 돌려준다 (P7)
+// - 원문이 수집되었으면(fetched) 파일 목록(seq 순)과, 선택한 파일 1개의 문단을 돌려준다 (P7)
 //   선택 순서: cite(이 공시의 요약 인용일 때만) → file(허용 형식 + 실제 존재) → 첫 파일
+// - M6 (ADR-050, 보안 F2·DB 3): 파일이 길면 SOURCE_VIEWER_MAX_PARAGRAPHS / SOURCE_VIEWER_MAX_CHARS 안에서
+//   인용 문단(없으면 첫 문단)을 포함하는 연속 구간만 읽는다. 먼저 문단 길이만 읽고(텍스트 컬럼을 읽지 않음)
+//   구간을 계산한 뒤, 그 구간의 텍스트만 읽는다. 길이는 char_end - char_start 로 구한다
+//   (EXTRACTOR_VERSION 1 에서는 항상 length(text) 와 같다)
 // - highlight: cite 가 이 공시의 요약 인용이고, 그 문단이 있고, 0 ≤ char_start < char_end ≤ 문단 길이일 때만.
 //   다른 공시의 인용·없는 인용이면 하이라이트 없이 보여 준다 (오류 아님, M5-25)
 // - 원문이 수집되지 않았으면 상태만 (files·paragraphs 는 빈 배열)
@@ -15,6 +19,14 @@ import { dartViewerUrl } from '@/lib/dart-viewer';
 import type { ParagraphKind, SourceDTO } from '../contracts';
 import { getServerDeps } from '../deps';
 import { toSourceStatus } from './filing';
+import { computeParagraphWindow } from './source-window';
+
+/**
+ * 뷰어 1회 응답에 담는 최대 문단 수·글자 수 (ADR-050).
+ * 한글 약 3 B/글자 × (HTML + RSC 데이터) 2배 ≈ 1.5 MB + 문단당 마크업 약 0.3 KB × 1500 ≈ 0.45 MB → 약 2 MB 이하
+ */
+export const SOURCE_VIEWER_MAX_PARAGRAPHS = 1500;
+export const SOURCE_VIEWER_MAX_CHARS = 250_000;
 
 const RCEPT_NO_RE = /^[0-9]{14}$/;
 /** 원문 파일 이름 허용 형식 (워커의 ZIP 엔트리 이름 규칙과 같다) */
@@ -30,6 +42,23 @@ export interface SourceOptions {
 
 function isSafeFileName(name: string | null | undefined): name is string {
   return typeof name === 'string' && SOURCE_FILE_NAME_RE.test(name) && !name.includes('..');
+}
+
+const EMPTY_WINDOW: SourceDTO['paragraphWindow'] = { truncated: false, shown: 0, total: 0 };
+
+/**
+ * 원문 뷰어 페이지 제목용 보고서명 (generateMetadata 전용, 코드 F1).
+ * 공시 1행만 읽는다. rceptNo 가 형식에 맞지 않거나 공시가 없으면 null
+ */
+export async function getSourceTitle(
+  rceptNo: string,
+  db?: DbOrTx,
+): Promise<{ reportNm: string } | null> {
+  if (!RCEPT_NO_RE.test(rceptNo)) return null;
+  const d = db ?? getServerDeps().db;
+  const res = await d.execute(sql`SELECT report_nm FROM filing WHERE rcept_no = ${rceptNo}`);
+  const row = res.rows[0] as { report_nm: string } | undefined;
+  return row ? { reportNm: normalizeReportName(row.report_nm).display } : null;
 }
 
 export async function getSource(
@@ -64,6 +93,7 @@ export async function getSource(
     paragraphs: [],
     highlight: null,
     dartViewerUrl: dartViewerUrl(env.DART_VIEWER_URL_TEMPLATE, rceptNo),
+    paragraphWindow: EMPTY_WINDOW,
   };
   if (status !== 'fetched') return base;
 
@@ -125,12 +155,38 @@ export async function getSource(
   else if (isSafeFileName(opts.file) && fileNames.has(opts.file)) selectedFile = opts.file;
   else selectedFile = files[0]!.fileName;
 
-  const parasRes = await d.execute(sql`
-    SELECT para_id, kind, text
+  // 1) 문단 길이만 읽어 표시 구간을 정한다 (텍스트 컬럼을 읽지 않음)
+  const lenRes = await d.execute(sql`
+    SELECT para_id, seq, (char_end - char_start) AS len
     FROM document_paragraph
     WHERE rcept_no = ${rceptNo} AND file_name = ${selectedFile}
     ORDER BY seq
   `);
+  const lenRows = lenRes.rows as Array<{
+    para_id: string;
+    seq: number | string;
+    len: number | string | null;
+  }>;
+  if (lenRows.length === 0) return { ...base, files, selectedFile };
+  const anchor = cited ? lenRows.findIndex((r) => r.para_id === cited.paraId) : 0;
+  const win = computeParagraphWindow(
+    lenRows.map((r) => Number(r.len ?? 0)),
+    anchor,
+    { maxParagraphs: SOURCE_VIEWER_MAX_PARAGRAPHS, maxChars: SOURCE_VIEWER_MAX_CHARS },
+  );
+  const loSeq = Number(lenRows[win.lo]!.seq);
+  const hiSeq = Number(lenRows[win.hi]!.seq);
+  const total = lenRows.length;
+
+  // 2) 구간의 텍스트만 읽는다
+  const parasRes = await d.execute(sql`
+    SELECT para_id, kind, text
+    FROM document_paragraph
+    WHERE rcept_no = ${rceptNo} AND file_name = ${selectedFile}
+      AND seq BETWEEN ${loSeq} AND ${hiSeq}
+    ORDER BY seq
+  `);
+  const shown = parasRes.rows.length;
   const paragraphs = (parasRes.rows as Array<{ para_id: string; kind: string; text: string }>)
     .filter((p) => PARAGRAPH_KINDS.has(p.kind))
     .map((p) => ({ paraId: p.para_id, kind: p.kind as ParagraphKind, text: p.text }));
@@ -156,5 +212,12 @@ export async function getSource(
     }
   }
 
-  return { ...base, files, selectedFile, paragraphs, highlight };
+  return {
+    ...base,
+    files,
+    selectedFile,
+    paragraphs,
+    highlight,
+    paragraphWindow: { truncated: shown < total, shown, total },
+  };
 }

@@ -136,20 +136,36 @@ function sanitizeModelUsed(
 const intOrNull = (v: number | null) =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 2_147_483_647 ? v : null;
 
-/** 원문 파일·문단 (파일 seq → 문단 seq 순) */
-async function loadSource(
+/**
+ * 원문 파일·문단 (파일 seq → 문단 seq 순). M6 (DB 3): 요약 입력에 쓰일 수 있는 앞부분만 읽는다.
+ * 앞선 문단 길이 합(before)이 maxChars 이하인 문단만 돌려준다. buildSummaryInput 의 각 줄은
+ * '[라벨] ' + 텍스트 + '\n' 이고 neutralizeDelimiters 는 길이를 바꾸지 않으므로 줄 길이 ≥ 텍스트 길이 + 3 이다.
+ * 따라서 포함될 수 있는 모든 문단과 처음 넘치는 문단(truncated 판정용)이 항상 결과에 들어 있어
+ * buildSummaryInput 결과(user, truncated, includedParagraphs, sourceTextSha256)는 전체를 읽은 것과 같다.
+ * 길이는 char_end - char_start 로 구한다 (EXTRACTOR_VERSION 1 에서는 항상 length(text) 와 같다).
+ */
+export async function loadSource(
   db: DbOrTx,
   rceptNo: string,
+  maxChars: number,
 ): Promise<{ files: SourceFile[]; paragraphs: SourceParagraph[] }> {
   const filesRes = await db.execute(sql`
     SELECT file_name, seq FROM document_file WHERE rcept_no = ${rceptNo} ORDER BY seq, file_name
   `);
   const parasRes = await db.execute(sql`
-    SELECT p.file_name, p.para_id, p.text
-    FROM document_paragraph p
-    JOIN document_file f ON f.rcept_no = p.rcept_no AND f.file_name = p.file_name
-    WHERE p.rcept_no = ${rceptNo}
-    ORDER BY f.seq, f.file_name, p.seq
+    SELECT x.file_name, x.para_id, x.text
+    FROM (
+      SELECT p.file_name, p.para_id, p.text, f.seq AS fseq, p.seq AS pseq,
+             coalesce(sum(p.char_end - p.char_start) OVER (
+               ORDER BY f.seq, f.file_name, p.seq
+               ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+             ), 0) AS before
+      FROM document_paragraph p
+      JOIN document_file f ON f.rcept_no = p.rcept_no AND f.file_name = p.file_name
+      WHERE p.rcept_no = ${rceptNo}
+    ) x
+    WHERE x.before <= ${Math.max(0, Math.floor(maxChars))}
+    ORDER BY x.fseq, x.file_name, x.pseq
   `);
   return {
     files: (filesRes.rows as Array<{ file_name: string; seq: number | string }>).map((f) => ({
@@ -249,7 +265,6 @@ export async function runSummaryGenerate(
     apiKey = resolved.apiKey;
   }
 
-  const source = await loadSource(db, rceptNo);
   const maxChars =
     provider === 'ollama'
       ? Math.max(
@@ -260,6 +275,7 @@ export async function runSummaryGenerate(
           ),
         )
       : cfg.maxInputChars;
+  const source = await loadSource(db, rceptNo, maxChars);
   const input = buildSummaryInput(source.files, source.paragraphs, maxChars);
   if (input.includedParagraphs.length === 0) {
     await finishWaiting(db, rceptNo, 'no_source', {
