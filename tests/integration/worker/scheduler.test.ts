@@ -426,3 +426,61 @@ describe('백필 재개 백오프 (B3)', () => {
     expect(await queuedJobs(db, 'backfill.company')).toHaveLength(1);
   });
 });
+
+// H19d (ADR-034): tick 이 윈도우가 끝난 요청 상한 버킷을 정리하고, 정리가 실패해도 작업 등록은 계속된다
+describe('tick: 요청 상한 버킷 정리 (H19d)', () => {
+  async function seedBucket(bucket: string, endOffsetMs: number) {
+    const end = new Date(NOW().getTime() + endOffsetMs);
+    await db.execute(sql`
+      INSERT INTO rate_limit_bucket (bucket, window_start, window_end, count)
+      VALUES (${bucket}, ${new Date(end.getTime() - 60_000).toISOString()}::timestamptz,
+              ${end.toISOString()}::timestamptz, 3)`);
+  }
+  const buckets = async () =>
+    (await db.execute(sql`SELECT bucket FROM rate_limit_bucket ORDER BY bucket`)).rows.map(
+      (r) => (r as { bucket: string }).bucket,
+    );
+
+  it('만료된 버킷만 삭제하고(경계 window_end == now 포함) scheduler.purged_rate_limits 에 개수를 남긴다', async () => {
+    await seedBucket('llm.connection_test:anthropic', -1);
+    await seedBucket('llm.connection_test:openai', 0);
+    await seedBucket('admin.mutation', 30_000);
+    await tick(deps(false));
+    expect(await buckets()).toEqual(['admin.mutation']);
+    expect(captured.records.find((r) => r.msg === 'scheduler.purged_rate_limits')).toMatchObject({
+      count: 2,
+    });
+  });
+
+  it('정리할 것이 없으면 로그를 남기지 않는다', async () => {
+    await seedBucket('admin.mutation', 30_000);
+    await tick(deps(false));
+    expect(await buckets()).toEqual(['admin.mutation']);
+    expect(captured.records.some((r) => r.msg === 'scheduler.purged_rate_limits')).toBe(false);
+    expect(captured.records.some((r) => r.msg === 'scheduler.rate_limit_purge_failed')).toBe(false);
+  });
+
+  it('정리가 실패해도(테이블 없음) 경고만 남기고 같은 tick 에서 폴링 등록은 계속된다', async () => {
+    await seedCorps(db, 1);
+    await seedMember(db, { n: 1, largeHoldingAlert: true });
+    await markMasterAndMarketFresh(db, NOW());
+    await db.execute(sql`ALTER TABLE rate_limit_bucket RENAME TO rate_limit_bucket_off`);
+    try {
+      await tick(deps());
+    } finally {
+      await db.execute(sql`ALTER TABLE rate_limit_bucket_off RENAME TO rate_limit_bucket`);
+    }
+    const failed = captured.records.find((r) => r.msg === 'scheduler.rate_limit_purge_failed');
+    expect(failed).toMatchObject({ level: 'warn' });
+    expect(captured.records.some((r) => r.msg === 'scheduler.tick_failed')).toBe(false);
+    expect((await queuedJobs(db)).map((j) => j.queue)).toEqual(['poll.run']);
+  });
+
+  it('인증 정리와 halt 정리 사이의 순서를 해치지 않는다: 같은 tick 에서 halt 도 해제된다', async () => {
+    await halt({});
+    await seedBucket('admin.mutation', -1);
+    await tick(deps(false));
+    expect(await getDartHalt(db)).toBeNull();
+    expect(await buckets()).toEqual([]);
+  });
+});

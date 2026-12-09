@@ -377,6 +377,81 @@ LLM 설정 UI([ADR-027](../DECISIONS.md), 최종 설계와 후속 결정은 [ADR
 - 이월(수용): 관리자 변경 라우트에 요청 제한 없음, 추가/제외 반복 시 백필 반복 enqueue 가능, 대량보유 알림 설정 변경의 감사 이력 없음, 수동 롤백 SQL 미검증(1차 롤백은 `pg_dump` 복원).
 - M4 알림 설계에서는 역할 라벨 없이 진행한다(AC9').
 
+## 하드닝 배치 (2026-12-03, M4 이전)
+
+상태: 완료 (구현·검증·리뷰 완료, 커밋 예정). 관련 결정: [ADR-034](../DECISIONS.md) ~ [ADR-039](../DECISIONS.md). 사용자 승인: 12개 항목과 결정 D1–D6(2026-12-03). 범위: 승인된 12개 항목 + 전체 보안 점검 F1–F3 + 소규모 잔여 항목. M4는 범위 밖.
+
+### 요구사항
+
+| ID | 내용 |
+| -- | ---- |
+| H1–H2 | 제외 후 재추가 시 catch-up 백필 창과 전체 창 대체 조건([ADR-036](../DECISIONS.md)) |
+| H3 | 대량보유 알림 설정 변경 감사 행(같은 트랜잭션, 실제 변경 시에만) |
+| H4 | 마이그레이션 `0005`는 순수 추가(테이블 2개 + 인덱스), `db:generate` 변경 없음 |
+| H5 | 관리자 변경 요청 전역 제한(기본 60/분), 401/403/GET은 미포함, `Retry-After` |
+| H6 | 연결 테스트 제공자별 제한(기본 10/시간), 429이면 작업 미생성 |
+| H7 | `APP_ENCRYPTION_KEY` 없는 서버의 E2E(두 번째 서버 + Playwright 프로젝트) |
+| H8 | E2E 포커스 안정화 헬퍼 기본 적용 |
+| H9 | 피드 필터 `autocomplete="off"` |
+| H10 | 0004 수동 롤백 SQL 검증과 0005 롤백 SQL(저널 `when` 기준 삭제) |
+| H11 | `pnpm dev` loopback 바인딩 |
+| H12 | `.gitignore` 덤프/키 패턴, README 덤프 경로 `$HOME` |
+| H13 | `docs/API.md` 로그인 예시에서 비밀번호를 명령행에 넣지 않음 |
+| H14 | `OPENDART_BASE_URL` https 또는 loopback |
+| H15–H16 | OpenDART 응답 본문 상한, 회사 코드 ZIP 항목/크기 상한 |
+| H17 | 선택형 pre-commit 훅 |
+| H18 | 회귀 없음(기존 테스트 약화 금지) |
+| H19 | 제한기 정확성: 원자 upsert, purge 경계, 스케줄러 격리, fail closed |
+
+사용자 결정(2026-12-03): D1 새 `admin_audit_log` 테이블(`llm.active_provider_changed` 이전은 보류) / D2 DB 기반 제한기(인메모리 아님) / D3 기본값 60/분·10/시간, env 설정 가능, additive 429 / D4 catch-up 창 / D5 선택형 추적 훅(의존성 없음) / D6 두 번째 `next start` 서버 + Playwright 프로젝트.
+
+### 구현 계획
+
+플래그: `Security review: required`, `DB review: required`, `QA: required`. 계획 개정 2(DB 기반 제한기)로 승인됐다. 블록 순서 A(안전한 기본값/상한) → B(0005 스키마) → C(감사) → D(catch-up) → E(제한기) → 훅 → 테스트 → QA → 리뷰 → 문서.
+
+### 구현 내역
+
+- 마이그레이션 `drizzle/0005_audit_rate_limit.sql` + `drizzle/meta/0005_snapshot.json` + 저널 항목(`when` = `1796237186700`). drizzle-kit이 `--name audit_rate_limit`으로 생성했고 손으로 고치지 않았다. 상세는 [데이터 모델](../DATA_MODEL.md).
+- 스키마/코어: `src/db/schema/ops.ts`(`adminAuditLog`, `rateLimitBucket`), `src/core/audit/admin-audit.ts`, `src/core/rate-limit/bucket.ts`, `src/core/workspace/service.ts`(감사 insert), `src/core/ingestion/backfill.ts`(`resolveBackfillWindow`, `catchUpOverlapDays`), `src/core/shared/kst.ts`(`kstDaysBetween`), `src/core/opendart/{read-body,client}.ts`, `src/core/master/parse-corp-code.ts`, `src/core/config/env.ts`(https 또는 loopback, 새 env 2개).
+- 웹/API: `src/server/rate-limit.ts`, `src/server/contracts.ts`(`rate_limited`), `src/server/auth/require-admin.ts`, `src/app/api/admin/llm/providers/[provider]/test/route.ts`. 상세는 [API 명세](../API.md).
+- 워커: `src/worker/{handlers,main,scheduler}.ts`(`catchUpOverlapDays`, 만료 버킷 purge).
+- 프런트엔드: `src/components/FeedFilters.tsx`(`autoComplete="off"`).
+- 설정/도구: `package.json`(`dev` loopback), `next.config.ts`(`agentRules: false`), `.gitignore`, `.env.example`, `.githooks/pre-commit`, `playwright.config.ts`(두 번째 서버 3101), `README.md`(업그레이드 `0005`, "Request limits", "Pre-commit secret scan (opt-in)", 보안 메모).
+- 테스트: [테스트 전략](../TESTING.md)의 "하드닝 배치" 표.
+- 메인 세션 리뷰 후 수정: README 훅 문단이 "연결 문자열 비밀번호는 내장 패턴이 탐지하지 않는다"고 정정, `docs/API.md` 로그인 예시를 `$HOME/login.json`으로, `next.config.ts` `agentRules: false`, `env.ts`의 `URL.canParse` 가드.
+- 편차(계획 대비, 경미): `consumeRateLimit`이 `windowEnd`를 추가로 반환하고 `limit`/`windowMs`를 `RangeError`로 검증, `assertRateLimit`은 `Pick<ServerDeps,'db'|'clock'|'logger'>`를 받는다. `hooks:install` 스크립트는 추가하지 않았다.
+
+### 검증 이력
+
+#### 1회차 (구현 후)
+
+- `typecheck`가 실패했다(테스트 파일만): `backfill.test.ts`의 `BACKFILL` 상수에 `catchUpOverlapDays`가 없었다. `next build`도 같은 이유로 실패했다. test-engineer가 상수를 보강했다.
+- test-engineer 첫 재검증에서 3가지가 실패했다: `env.test.ts`의 base URL 케이스 3개, `migration-rollback.test.ts`(문서의 롤백 마커/값 부재로 3건 실패, 6건 스킵). 수정 후 통과했다(아래 최종 회차).
+
+#### 최종 회차 (수정 후 재검증)
+
+- 정적 검사: `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과. `pnpm db:generate` 변경 없음.
+- 테스트: 단위 827, 통합 1141(스킵 0), E2E 262. E2E 첫 실행은 `1 failed, 261 passed`(`llm-settings.spec.ts:171` LS1, 단언 메시지 미캡처)였고 이후 전체 3회(262/262)와 단독 25회 반복이 통과해 **재현되지 않았다**. 판정: 불안정(원인 불명, 관찰 중). test-engineer 판정 `Sufficient automated evidence`.
+- 브라우저 QA: `PASS`(첫 시도는 `BLOCKED`, 재실행 통과). S1a–S7 모두 통과. 관찰 O1(낮음, 정보성): `APP_BASE_URL=http://localhost:3000`에서 `127.0.0.1:3000` 페이지의 변경 요청이 403(기존 Origin 검사).
+- 코드 리뷰: `No blocking findings`. LOW F1(README가 내장 훅 패턴의 연결 문자열 탐지를 과장) → README 문장 정정으로 해소.
+- 보안 리뷰: `No security blockers`. LOW 2건: (1) F1과 같은 README 과장 → 정정, (2) `docs/API.md` 로그인 예시의 상대 경로 `login.json` → `$HOME/login.json`으로 변경. 잔여 위험: 훅의 `set -f` 부재, `example` 줄 통과, `gitleaks protect` 폐기 예정 가능성.
+- DB 리뷰: `No DB blockers`. LOW 2건: `DATA_MODEL.md`의 0002 안내 문장이 0005 블록 뒤로 잘못 이동 → 0004 블록 뒤로 복원, 마이그레이션 이력 표/엔티티 문서 누락 → 이번 문서 갱신에서 추가.
+- 실패 사이클/debugger 호출: debugger 없음.
+
+### 커밋
+
+커밋 예정 (해시는 커밋 후 기입).
+
+### 후속 작업
+
+- 이월(수용): 고정 창이라 경계에서 최대 2배 버스트 가능, 전역 버킷이라 유효한 관리자 세션이 최대 60초간 소진 가능(비상 해제 `DELETE FROM rate_limit_bucket;`), 웹과 워커가 다른 호스트면 시계 차이로 만료 삭제가 이를 수 있음.
+- 미검증: 훅의 gitleaks 분기(미설치), 내장 패턴은 연결 문자열 비밀번호를 탐지하지 않음, `set -f` 부재.
+- 불안정 관찰: LS1 E2E(`llm-settings.spec.ts:171`) 1회 비재현 실패.
+- QA 관찰 O1: `127.0.0.1` 접속과 `APP_BASE_URL=localhost` 불일치 시 403(기존 동작). loopback IP 접속을 지원할지는 미결.
+- 권고 추가 테스트(선택): purge와 consume 동시성 테스트, `backfill_completed_at > last_success_at`일 때 전체 창을 고정하는 테스트, 429 다이얼로그 E2E.
+- 개발 DB(`dart_api`)에는 0005가 아직 적용되지 않았다. 새 코드 실행 전 `pg_dump`($HOME) 후 `pnpm db:migrate`가 필요하다(운영자 작업).
+- 이월 해소: 관리자 변경 요청 제한 없음, 설정 변경 감사 이력 없음, 연결 테스트 요청 제한 없음, 수동 롤백 SQL 미검증, 피드 폼 `autoComplete`, `APP_ENCRYPTION_KEY` 없음 UI의 자동 E2E 부재(H7). 공유 `expectResultDialog`/`expectFocusSettled` 포커스 안정화는 기본 적용했으나 `llm-settings.spec.ts`는 아직 로컬 `expectDialog`를 쓴다(잔여).
+
 ## 커밋
 
 M0: `9d828f0` (문서 `ab2acd6`).
@@ -387,7 +462,9 @@ M2: bb10205.
 
 M3: `8cd77c5`.
 
-관심 회사 전환(2026-12-03): `e80468a`(해시는 커밋 후 기입).
+관심 회사 전환(2026-12-03): `e80468a`.
+
+하드닝 배치(2026-12-03): 커밋 예정.
 
 ## 후속 작업
 

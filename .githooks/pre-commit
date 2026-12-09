@@ -1,0 +1,77 @@
+#!/bin/sh
+# 커밋 전 비밀값 검사 (선택 사용). 켜기: git config core.hooksPath .githooks
+# - 항상: .env 파일(.env.example 제외), 루트의 SQL 덤프, *.dump, *.pem, *.key 가 스테이징되면 거부한다.
+# - gitleaks 가 설치되어 있으면 `gitleaks protect --staged` 로 내용을 검사한다.
+# - 없으면 내장 패턴으로 스테이징된 추가 줄만 검사한다. 'example' 이 들어간 줄(저장소의 가짜 값)은 통과시킨다.
+# - 일치한 값은 출력하지 않는다 (파일 이름과 규칙 이름만).
+# - 권고용이다: git commit --no-verify 로 건너뛸 수 있다.
+
+set -u
+
+fail=0
+
+report() {
+  # $1: 파일, $2: 사유
+  printf 'pre-commit: %s — %s\n' "$1" "$2" >&2
+  fail=1
+}
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+
+# 1) 커밋하면 안 되는 파일 경로
+old_ifs=$IFS
+IFS='
+'
+for f in $staged; do
+  base=${f##*/}
+  case "$base" in
+    .env.example) ;;
+    .env | .env.*) report "$f" '.env 파일은 커밋할 수 없습니다' ;;
+  esac
+  case "$f" in
+    */*) ;;
+    *.sql | *.sql.gz) report "$f" '루트의 SQL 덤프는 커밋할 수 없습니다 (백업은 저장소 밖에 두세요)' ;;
+  esac
+  case "$base" in
+    *.dump) report "$f" 'DB 덤프 파일은 커밋할 수 없습니다' ;;
+    *.pem | *.key) report "$f" '개인 키 파일은 커밋할 수 없습니다' ;;
+  esac
+done
+IFS=$old_ifs
+
+# 2) 내용 검사
+if command -v gitleaks >/dev/null 2>&1; then
+  if ! gitleaks protect --staged --redact --no-banner >&2; then
+    report '(staged)' 'gitleaks 가 비밀값으로 보이는 내용을 찾았습니다'
+  fi
+else
+  # 규칙 이름|확장 정규식 (POSIX ERE)
+  patterns='Anthropic API 키|sk-ant-[A-Za-z0-9_-]{20,}
+OpenAI API 키|sk-(proj-)?[A-Za-z0-9_-]{32,}
+Slack 웹훅 URL|hooks\.slack\.com/services/T[A-Za-z0-9]{6,}/B[A-Za-z0-9]{6,}/[A-Za-z0-9]{16,}
+개인 키|-----BEGIN [A-Z ]*PRIVATE KEY-----
+scrypt 비밀번호 해시|scrypt:[0-9]+:[0-9]+:[0-9]+:[A-Za-z0-9_-]{16,}:[A-Za-z0-9_-]{40,}
+비밀 env 값|^(OPENDART_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|SLACK_WEBHOOK_URL|SESSION_SECRET|APP_ENCRYPTION_KEY|ADMIN_PASSWORD_HASH)[[:space:]]*=[[:space:]]*[^[:space:]#]'
+  IFS='
+'
+  for f in $staged; do
+    # 추가된 줄만 ('+++' 헤더 제외), 'example' 이 들어간 줄은 제외
+    added=$(git diff --cached -U0 --no-color --diff-filter=ACMR -- "$f" |
+      sed -n 's/^+//p' | grep -v '^++ ' | grep -vi 'example')
+    [ -z "$added" ] && continue
+    for p in $patterns; do
+      name=${p%%|*}
+      re=${p#*|}
+      if printf '%s\n' "$added" | grep -Eq -e "$re"; then
+        report "$f" "$name 로 보이는 값이 있습니다"
+      fi
+    done
+  done
+  IFS=$old_ifs
+fi
+
+if [ "$fail" -ne 0 ]; then
+  echo 'pre-commit: 커밋을 거부했습니다. 비밀값을 제거하거나, 오탐이면 git commit --no-verify 로 건너뛰세요.' >&2
+  exit 1
+fi
+exit 0

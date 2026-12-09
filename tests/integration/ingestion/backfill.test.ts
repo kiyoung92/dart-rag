@@ -3,13 +3,14 @@
 // 핸들러 계약: 비활성 구성원은 no-op, running/paused_cap 은 pending 으로 되돌리지 않는다.
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { runBackfill } from '@/core/ingestion/backfill';
+import { resolveBackfillWindow, runBackfill } from '@/core/ingestion/backfill';
+import { runPoll } from '@/core/ingestion/poll';
 import { getJob } from '@/core/jobs/queue';
 import { recordDartCall } from '@/core/opendart/ledger';
 import { addCompany, removeCompany, setLargeHoldingAlert } from '@/core/workspace/service';
 import { tick } from '@/worker/scheduler';
 import { alert } from '@/db/schema/alerts';
-import { filing, pollRun } from '@/db/schema/filings';
+import { companyPollState, filing, pollRun } from '@/db/schema/filings';
 import { apiCallLedger } from '@/db/schema/ops';
 import { workspaceMember } from '@/db/schema/workspace';
 import { listJson, statusJson } from '../../support/dart-client';
@@ -26,10 +27,12 @@ import {
   queuedJobs,
   seedCorps,
   seedMember,
+  seedPollState,
 } from '../../support/ingestion';
 
 const { db, close } = createTestDb();
-const BACKFILL = { backfillDays: 90, pageCount: 100 };
+// catchUpOverlapDays 는 워커가 POLL_LOOKBACK_DAYS(기본 7)를 넘긴다 (ADR-034 따라잡기)
+const BACKFILL = { backfillDays: 90, pageCount: 100, catchUpOverlapDays: 7 };
 
 beforeEach(async () => {
   await truncateAll(db);
@@ -305,5 +308,197 @@ describe('AC18: 소프트 상한에서 백필 일시 중지와 재개', () => {
     expect(await db.select().from(alert)).toHaveLength(1);
     const purposes = (await db.select().from(apiCallLedger)).map((l) => l.purpose);
     expect(purposes.filter((p) => p === 'poll').length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+// H1/H2 (ADR-034): 재추가 따라잡기. 시작 시각은 2026-03-03 10:00 KST (TUE_10_KST), 겹침 7일, BACKFILL_DAYS 90.
+describe('H1: 재추가는 따라잡기 기간으로 백필한다', () => {
+  const hit = (h: ReturnType<typeof createIngestHarness>) => h.listCalls().at(-1)!;
+
+  it('제거 후 3일 뒤 재추가: bgn_de = KST(last_success_at) − 7일, end_de = 오늘. done·is_backfill·알림 0 이고 이후 폴링에 포함된다', async () => {
+    const h = createIngestHarness({ db });
+    const drain = createDrain(h, db);
+    await addCompany(db, code(2), ctx(h));
+    h.onList(paged([[listItem(2, { rcept_no: '20260302000001', rcept_dt: '20260302' })]]));
+    await drain();
+    expect(hit(h)).toMatchObject({ bgnDe: '20251203', endDe: '20260303' }); // 최초 추가는 전체 기간
+    const [first] = await members(db);
+    const [state] = await db.select().from(companyPollState);
+    // 경계: 백필 완료 시각 == 마지막 성공 시각 (같은 시계 값) 이어도 사전 백필 완료로 인정한다
+    expect(first!.backfillCompletedAt!.getTime()).toBeLessThanOrEqual(
+      state!.lastSuccessAt!.getTime(),
+    );
+
+    h.clock.advance(60_000);
+    await removeCompany(db, code(2), ctx(h));
+    h.clock.advance(3 * 24 * 3_600_000); // 2026-03-06 10:01 KST
+    const callsBefore = h.listCalls().length;
+    h.onList(
+      paged([
+        [
+          listItem(2, {
+            rcept_no: '20260305000009',
+            rcept_dt: '20260305',
+            report_nm: '주요사항보고서(회사합병결정)',
+          }),
+        ],
+      ]),
+    );
+    await addCompany(db, code(2), ctx(h));
+    await drain();
+
+    const calls = h.listCalls().slice(callsBefore);
+    expect(calls).toHaveLength(1);
+    // last_success_at = 2026-03-03 10:00 KST → 20260303 − 7일 = 20260224, 오늘(KST) = 20260306
+    expect(calls[0]).toMatchObject({ bgnDe: '20260224', endDe: '20260306', pageNo: 1 });
+    const ms = await members(db);
+    expect(ms).toHaveLength(2);
+    expect(ms[1]!.backfillStatus).toBe('done');
+    expect(ms[1]!.backfillCompletedAt).not.toBeNull();
+    const rows = await db.select().from(filing);
+    const caught = rows.find((r) => r.rceptNo === '20260305000009')!;
+    expect(caught.isBackfill).toBe(true);
+    expect(await db.select().from(alert)).toHaveLength(0); // 따라잡기 항목은 알림 없음 (AC5)
+
+    // 이후 정기 폴링 대상에 다시 포함된다
+    const fetchBefore = h.fetch.calls.length;
+    h.clock.advance(60_000);
+    await runPoll(
+      { db, client: h.client, clock: h.clock, logger: h.captured.logger },
+      { lookbackDays: 7, pageCount: 100 },
+      { kind: 'manual' },
+    );
+    const polled = h.fetch.calls
+      .slice(fetchBefore)
+      .map((c) => new URL(c.url).searchParams.get('corp_code'));
+    expect(polled).toContain(code(2));
+  });
+
+  it('경계: gap 82 + 겹침 7 = 89 (< 90) 이면 따라잡기', async () => {
+    const h = createIngestHarness({ db });
+    // now = 2026-03-03 KST, last_success = 82일 전 (2025-12-11) → gap 82 + 7 = 89 < 90
+    await seedMember(db, {
+      n: 2,
+      from: '2025-10-01T00:00:00Z',
+      to: '2025-12-12T00:00:00Z',
+      backfill: 'done',
+      completedAt: '2025-10-01T00:00:00Z',
+    });
+    await seedPollState(db, 2, '2025-12-11T01:00:00Z');
+    const id = await seedMember(db, { n: 2, backfill: 'pending', from: '2026-03-03T00:00:00Z' });
+    const win = await resolveBackfillWindow(db, BACKFILL, {
+      corpCode: code(2),
+      memberId: id,
+      now: h.clock.now(),
+    });
+    expect(win).toMatchObject({ mode: 'catch_up', days: 89 });
+  });
+});
+
+describe('H2: 전체 기간(BACKFILL_DAYS)이 유지되는 경우', () => {
+  async function runFor(h: ReturnType<typeof createIngestHarness>, memberId: number) {
+    const res = await runBackfill(
+      { db, client: h.client, clock: h.clock, logger: h.captured.logger },
+      BACKFILL,
+      { corpCode: code(2), memberId },
+    );
+    expect(res.outcome).toBe('done');
+    return h.listCalls().at(-1)!;
+  }
+  const PRIOR = {
+    n: 2,
+    from: '2025-10-01T00:00:00Z',
+    to: '2026-02-20T00:00:00Z',
+    backfill: 'done' as const,
+    completedAt: '2025-10-01T01:00:00Z',
+  };
+
+  it('최초 추가(이전 구성원 없음): 90일', async () => {
+    const h = createIngestHarness({ db });
+    const id = await seedMember(db, { n: 2, backfill: 'pending' });
+    // 마지막 성공은 있어도 이전 구성원이 없으면 전체
+    await seedPollState(db, 2, '2026-03-02T00:00:00Z');
+    expect(await runFor(h, id)).toMatchObject({ bgnDe: '20251203', endDe: '20260303' });
+  });
+
+  it('이전 구성원의 백필이 done 이 아니었으면(running/pending/paused_cap): 90일', async () => {
+    for (const status of ['running', 'pending', 'paused_cap'] as const) {
+      await truncateAll(db);
+      await seedCorps(db, 3);
+      const h = createIngestHarness({ db });
+      await seedMember(db, { ...PRIOR, backfill: status, completedAt: undefined });
+      await seedPollState(db, 2, '2026-03-02T00:00:00Z');
+      const id = await seedMember(db, { n: 2, backfill: 'pending', from: '2026-03-03T00:00:00Z' });
+      expect(await runFor(h, id)).toMatchObject({ bgnDe: '20251203' });
+    }
+  });
+
+  it('last_success_at 이 null 이면 90일 (company_poll_state 행이 없거나 값이 null)', async () => {
+    for (const seedState of [false, true]) {
+      await truncateAll(db);
+      await seedCorps(db, 3);
+      const h = createIngestHarness({ db });
+      await seedMember(db, PRIOR);
+      if (seedState) await seedPollState(db, 2, null);
+      const id = await seedMember(db, { n: 2, backfill: 'pending', from: '2026-03-03T00:00:00Z' });
+      expect(await runFor(h, id)).toMatchObject({ bgnDe: '20251203' });
+    }
+  });
+
+  it('이전 백필 완료 시각이 마지막 성공보다 늦으면(성공 없이 끝난 백필) 90일', async () => {
+    const h = createIngestHarness({ db });
+    await seedMember(db, { ...PRIOR, completedAt: '2026-02-19T00:00:00Z' });
+    await seedPollState(db, 2, '2026-02-10T00:00:00Z');
+    const id = await seedMember(db, { n: 2, backfill: 'pending', from: '2026-03-03T00:00:00Z' });
+    expect(await runFor(h, id)).toMatchObject({ bgnDe: '20251203' });
+  });
+
+  it('gap + 겹침 ≥ 90 이면 90일 (경계: 정확히 90)', async () => {
+    // now KST 2026-03-03, last_success KST 2025-12-11 → gap 82 → 89(따라잡기). 2025-12-10 → gap 83 → 90 → 전체
+    const h = createIngestHarness({ db });
+    await seedMember(db, { ...PRIOR, to: '2025-12-11T00:00:00Z' });
+    await seedPollState(db, 2, '2025-12-10T01:00:00Z');
+    const id = await seedMember(db, { n: 2, backfill: 'pending', from: '2026-03-03T00:00:00Z' });
+    const win = await resolveBackfillWindow(db, BACKFILL, {
+      corpCode: code(2),
+      memberId: id,
+      now: h.clock.now(),
+    });
+    expect(win).toMatchObject({ mode: 'full', days: 90 });
+    expect(await runFor(h, id)).toMatchObject({ bgnDe: '20251203' });
+  });
+
+  it('다른 회사의 이전 구성원은 영향을 주지 않는다', async () => {
+    const h = createIngestHarness({ db });
+    await seedMember(db, { ...PRIOR, n: 1 });
+    await seedPollState(db, 1, '2026-03-02T00:00:00Z');
+    await seedPollState(db, 2, '2026-03-02T00:00:00Z');
+    const id = await seedMember(db, { n: 2, backfill: 'pending', from: '2026-03-03T00:00:00Z' });
+    expect(
+      (
+        await resolveBackfillWindow(db, BACKFILL, {
+          corpCode: code(2),
+          memberId: id,
+          now: h.clock.now(),
+        })
+      ).mode,
+    ).toBe('full');
+  });
+
+  it('이미 등록된 작업({corpCode, memberId} 페이로드)과 스케줄러 재등록도 같은 규칙을 따른다', async () => {
+    const h = createIngestHarness({ db });
+    await markMasterAndMarketFresh(db, h.clock.now());
+    await seedMember(db, PRIOR);
+    await seedPollState(db, 2, '2026-03-02T00:00:00Z');
+    // running 으로 멈춘 활성 구성원 (작업 없음) → 스케줄러가 재등록
+    const id = await seedMember(db, { n: 2, backfill: 'running', from: '2026-03-03T00:00:00Z' });
+    await tick({ db, clock: h.clock, logger: h.captured.logger, schedule: SCHEDULE });
+    const queued = await queuedJobs(db, 'backfill.company');
+    expect(queued).toHaveLength(1);
+    expect(queued[0]!.payload).toEqual({ corpCode: code(2), memberId: id }); // 페이로드 불변
+    await createDrain(h, db)();
+    // 따라잡기: 2026-03-02 − 7일 = 20260223
+    expect(h.listCalls().at(-1)).toMatchObject({ bgnDe: '20260223', endDe: '20260303' });
+    expect((await members(db)).at(-1)!.backfillStatus).toBe('done');
   });
 });

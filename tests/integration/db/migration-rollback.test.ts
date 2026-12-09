@@ -1,0 +1,374 @@
+// H10 (ADR-034): docs/DATA_MODEL.md 의 수동 롤백 SQL(0005, 0004)을 마커로 추출해 그대로 실행하고 결과를 검증한다.
+// - 일회용 DB(dart_api_mrb_test)에서 head(0000~0005)까지 마이그레이션 → 데이터 시드 → 0005 블록 → 0004 블록 실행
+// - 검증: 새 테이블 삭제, role 복원, 제약·인덱스 복원, alert.role_at_detection 근사 복원, 마이그레이션 이력 정리,
+//   다시 마이그레이션하면 0004·0005 가 깨끗하게 재적용됨
+// - 부정 사례: 활성 켜짐 2곳이면 0004 블록이 유니크 인덱스에서 실패하고 트랜잭션 롤백으로 스키마가 그대로임
+// - 문서 의존: 마커가 없거나 0005 블록에 자리표시자(`<0005 journal when>`)가 남아 있으면 명확히 실패한다 (조용히 통과하지 않음)
+// - 공용 테스트 DB 는 건드리지 않는다. DATA_MODEL_PATH 환경 변수로 다른 문서 사본을 지정할 수 있다 (기본 docs/DATA_MODEL.md)
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import type pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createPool } from '@/db/client';
+import { MIGRATIONS_FOLDER, runMigrations } from '@/db/migrate';
+import { assertTestDatabase, getTestDatabaseUrl } from '../../support/db';
+
+const THROWAWAY_DB = 'dart_api_mrb_test';
+const PLACEHOLDER = '<0005 journal when>';
+const DOC_PATH = process.env.DATA_MODEL_PATH ?? path.resolve(process.cwd(), 'docs/DATA_MODEL.md');
+
+const baseUrl = new URL(getTestDatabaseUrl());
+const adminUrl = new URL(baseUrl);
+adminUrl.pathname = '/postgres';
+const throwawayUrl = new URL(baseUrl);
+throwawayUrl.pathname = `/${THROWAWAY_DB}`;
+
+let admin: pg.Pool;
+let pool: pg.Pool;
+let doc: string;
+
+const code = (n: number) => String(n).padStart(8, '0');
+const T0 = '2026-01-01T00:00:00.000Z';
+const T1 = '2026-02-01T00:00:00.000Z';
+const T2 = '2026-02-15T00:00:00.000Z';
+const T3 = '2026-03-01T00:00:00.000Z';
+
+/** 마커 바로 뒤의 ```sql 펜스 안 내용을 돌려준다. 마커나 펜스가 없으면 명확히 실패한다 */
+function extractBlock(markdown: string, marker: string): string {
+  const at = markdown.indexOf(marker);
+  if (at < 0) throw new Error(`DATA_MODEL.md 에 마커가 없습니다: ${marker}`);
+  const rest = markdown.slice(at + marker.length);
+  const open = /^\s*```sql\n/.exec(rest);
+  if (!open) throw new Error(`마커 ${marker} 바로 뒤에 \`\`\`sql 펜스가 없습니다`);
+  const body = rest.slice(open[0].length);
+  const close = body.indexOf('\n```');
+  if (close < 0) throw new Error(`마커 ${marker} 의 SQL 펜스가 닫히지 않았습니다`);
+  return body.slice(0, close);
+}
+
+async function journalWhen(tag: string): Promise<number> {
+  const journal = JSON.parse(
+    await readFile(path.join(MIGRATIONS_FOLDER, 'meta', '_journal.json'), 'utf8'),
+  ) as { entries: Array<{ tag: string; when: number }> };
+  const entry = journal.entries.find((e) => e.tag === tag);
+  if (!entry) throw new Error(`저널에 ${tag} 가 없습니다`);
+  return entry.when;
+}
+
+async function dropThrowawayDb() {
+  await admin.query(`DROP DATABASE IF EXISTS ${THROWAWAY_DB} WITH (FORCE)`);
+}
+
+async function recreateDbAtHead() {
+  await pool?.end();
+  await dropThrowawayDb();
+  await admin.query(`CREATE DATABASE ${THROWAWAY_DB}`);
+  await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
+  pool = createPool(throwawayUrl.toString(), { max: 3, applicationName: 'dart-api-mrb-test' });
+}
+
+const q = async <T = Record<string, unknown>>(text: string, params: unknown[] = []) =>
+  (await pool.query(text, params)).rows as T[];
+
+/** 트랜잭션 블록(BEGIN ... COMMIT)을 한 연결에서 그대로 실행한다. 실패하면 ROLLBACK 하고 오류를 다시 던진다 */
+async function runBlock(sqlText: string): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query(sqlText);
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+beforeAll(async () => {
+  assertTestDatabase(throwawayUrl.toString());
+  admin = createPool(adminUrl.toString(), { max: 1, applicationName: 'dart-api-mrb-admin' });
+  doc = await readFile(DOC_PATH, 'utf8');
+});
+
+afterAll(async () => {
+  await pool?.end().catch(() => undefined);
+  await dropThrowawayDb().catch(() => undefined);
+  await admin?.end();
+});
+
+/** head 스키마(large_holding_alert 모델)에 데이터를 넣는다 */
+async function seed() {
+  await q(
+    `INSERT INTO corp (corp_code, corp_name, stock_code)
+     SELECT lpad(g::text, 8, '0'), '회사' || g, lpad((100000 + g)::text, 6, '0') FROM generate_series(1, 8) g`,
+  );
+  const m = (n: number, alertOn: boolean, from: string, to: string | null) =>
+    q(
+      `INSERT INTO workspace_member
+         (corp_code, large_holding_alert, effective_from, effective_to, backfill_status, created_by, created_at)
+       VALUES ($1, $2, $3, $4, 'done', 'admin', $3)`,
+      [code(n), alertOn, from, to],
+    );
+  await m(4, true, T0, T1); // 종료된 켜짐 이력 → 'our'
+  await m(2, false, T0, T1); // 종료된 꺼짐 이력(재추가 전 행) → 'peer'
+  await m(1, true, T1, null); // 활성 켜짐 1곳 → 'our'
+  await m(2, false, T2, null); // 활성 꺼짐 → 'peer'
+  await m(3, false, T2, null);
+
+  const filingCols = `(rcept_no, corp_code, corp_name, report_nm, base_report_nm, category, classifier_version, rcept_dt, first_seen_at, raw)`;
+  const alerts: Array<[string, number, string]> = [
+    ['20260301000001', 1, T3], // 활성 켜짐 중 → our
+    ['20260301000002', 2, T3], // 활성 꺼짐 중 → peer
+    ['20260101000003', 4, '2026-01-15T00:00:00.000Z'], // 종료된 켜짐 이력 기간 중 → our
+    ['20260301000004', 4, T3], // 이력 종료 이후, 활성 멤버십 없음 → peer (기본값)
+    ['20260301000005', 5, T3], // 멤버십 없음 → peer
+  ];
+  for (const [no, n] of alerts) {
+    await q(
+      `INSERT INTO filing ${filingCols} VALUES ($1, $2, $3, '주요사항보고서(회사합병결정)', '주요사항보고서(회사합병결정)', 'merger', 1, '2026-03-01', $4, '{}'::jsonb)`,
+      [no, code(n), `회사${n}`, T3],
+    );
+  }
+  for (const [no, n, at] of alerts) {
+    await q(
+      `INSERT INTO alert (rcept_no, corp_code, category, created_at) VALUES ($1, $2, 'merger', $3)`,
+      [no, code(n), at],
+    );
+  }
+  await q(
+    `INSERT INTO admin_audit_log (occurred_at, actor, action, target, detail)
+     VALUES ($1, 'admin', 'workspace.large_holding_alert_set', $2, '{"from":false,"to":true}'::jsonb)`,
+    [T3, code(1)],
+  );
+  await q(
+    `INSERT INTO rate_limit_bucket (bucket, window_start, window_end, count)
+     VALUES ('admin.mutation', $1, $2, 3)`,
+    [T3, '2026-03-01T00:01:00.000Z'],
+  );
+}
+
+const MEMBERS = `SELECT id, corp_code, effective_from, effective_to, backfill_status, created_by FROM workspace_member ORDER BY id`;
+const FLAGS = `SELECT id, large_holding_alert FROM workspace_member ORDER BY id`;
+const ALERTS = `SELECT id, rcept_no, corp_code, category, created_at, read_at FROM alert ORDER BY id`;
+const exists = async (name: string) =>
+  (await q<{ r: string | null }>(`SELECT to_regclass($1)::text AS r`, [`public.${name}`]))[0]!.r !==
+  null;
+const migrationRows = () =>
+  q<{ id: string; hash: string; created_at: string }>(
+    `SELECT id, hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id`,
+  );
+
+describe('H10: DATA_MODEL.md 롤백 블록 (문서와 저널의 일치)', () => {
+  it('두 마커 뒤에 sql 펜스가 있다', () => {
+    expect(extractBlock(doc, '<!-- test:rollback-0004 -->')).toContain('BEGIN;');
+    expect(extractBlock(doc, '<!-- test:rollback-0005 -->')).toContain('BEGIN;');
+  });
+
+  it('0005 블록에 자리표시자가 남아 있지 않고, created_at 값이 저널 0005 when 과 같다', async () => {
+    const sql5 = extractBlock(doc, '<!-- test:rollback-0005 -->');
+    expect(
+      sql5.includes(PLACEHOLDER),
+      `0005 롤백 SQL 에 자리표시자 ${PLACEHOLDER} 가 남아 있습니다. docs/DATA_MODEL.md 를 저널 when(${await journalWhen('0005_audit_rate_limit')})으로 갱신하세요`,
+    ).toBe(false);
+    expect(sql5).toContain(`created_at = ${await journalWhen('0005_audit_rate_limit')}`);
+  });
+
+  it('0004 블록의 created_at 값이 저널 0004 when 과 같고 max(id) 방식이 아니다', async () => {
+    const sql4 = extractBlock(doc, '<!-- test:rollback-0004 -->');
+    expect(sql4).toContain(`created_at = ${await journalWhen('0004_watchlist')}`);
+    expect(sql4).not.toMatch(/max\s*\(\s*id\s*\)/i);
+  });
+
+  it('검증 후 제목에서 "미검증" 이 사라지고 테스트 경로가 적혀 있다 (문서 최종 갱신)', () => {
+    expect(doc).not.toMatch(/### 000[45] 수동 롤백 SQL[^\n]*미검증/);
+    expect(doc).toContain('tests/integration/db/migration-rollback.test.ts');
+  });
+});
+
+describe('H10: 0005 → 0004 롤백 SQL 을 그대로 실행한다', () => {
+  let sql4: string;
+  let sql5: string;
+  let when4: number;
+  let when5: number;
+  let membersBefore: Array<Record<string, unknown>>;
+  let flagsBefore: Array<Record<string, unknown>>;
+  let alertsBefore: Array<Record<string, unknown>>;
+  let historyBefore: Array<{ id: string; hash: string; created_at: string }>;
+
+  beforeAll(async () => {
+    sql4 = extractBlock(doc, '<!-- test:rollback-0004 -->');
+    sql5 = extractBlock(doc, '<!-- test:rollback-0005 -->');
+    when4 = await journalWhen('0004_watchlist');
+    when5 = await journalWhen('0005_audit_rate_limit');
+    await recreateDbAtHead();
+    await seed();
+    membersBefore = await q(MEMBERS);
+    flagsBefore = await q(FLAGS);
+    alertsBefore = await q(ALERTS);
+    historyBefore = await migrationRows();
+    expect(historyBefore).toHaveLength(6);
+    // 자리표시자가 남아 있으면 SQL 구문 오류로 조용히 어긋나지 않도록 여기서 명확히 실패시킨다
+    expect(
+      sql5.includes(PLACEHOLDER),
+      `0005 롤백 SQL 에 ${PLACEHOLDER} 자리표시자가 남아 있습니다`,
+    ).toBe(false);
+    // 선행 확인: 롤백 전에는 새 테이블과 large_holding_alert 가 있다
+    expect(await exists('admin_audit_log')).toBe(true);
+    expect(await exists('rate_limit_bucket')).toBe(true);
+    expect(flagsBefore.filter((f) => f.large_holding_alert === true)).toHaveLength(2);
+    await runBlock(sql5);
+    await runBlock(sql4);
+  });
+
+  it('0005: 두 테이블이 삭제된다', async () => {
+    expect(await exists('rate_limit_bucket')).toBe(false);
+    expect(await exists('admin_audit_log')).toBe(false);
+  });
+
+  it('0004: large_holding_alert 가 사라지고 role 이 복원된다 (켜짐 → our, 꺼짐 → peer), 행은 모두 보존된다', async () => {
+    const cols = (
+      await q<{ column_name: string }>(
+        `SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='workspace_member'`,
+      )
+    ).map((c) => c.column_name);
+    expect(cols).not.toContain('large_holding_alert');
+    expect(cols).toContain('role');
+    const roles = await q<{ id: string; role: string }>(
+      `SELECT id, role FROM workspace_member ORDER BY id`,
+    );
+    expect(roles).toEqual(
+      flagsBefore.map((f) => ({ id: f.id, role: f.large_holding_alert ? 'our' : 'peer' })),
+    );
+    expect(
+      await q(
+        `SELECT id, corp_code, effective_from, effective_to, backfill_status, created_by FROM workspace_member ORDER BY id`,
+      ),
+    ).toEqual(membersBefore);
+  });
+
+  it('0004: workspace_member_role_chk / workspace_member_active_our_uq / alert_role_chk 가 복원된다', async () => {
+    const constraints = (
+      await q<{ conname: string }>(
+        `SELECT conname FROM pg_constraint WHERE conrelid IN ('workspace_member'::regclass, 'alert'::regclass)`,
+      )
+    ).map((r) => r.conname);
+    expect(constraints).toEqual(
+      expect.arrayContaining(['workspace_member_role_chk', 'alert_role_chk']),
+    );
+    const idx = await q<{ indexname: string; indexdef: string }>(
+      `SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'workspace_member' AND indexname = 'workspace_member_active_our_uq'`,
+    );
+    expect(idx).toHaveLength(1);
+    expect(idx[0]!.indexdef).toMatch(/UNIQUE/i);
+    // role 제약이 실제로 동작한다
+    await expect(
+      pool.query(
+        `INSERT INTO workspace_member (corp_code, role, effective_from, created_by) VALUES ($1, 'zzz', $2, 't')`,
+        [code(6), T2],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('0004: alert.role_at_detection 은 NOT NULL 이고 감지 시점 멤버십의 역할로 복원된다 (없으면 peer)', async () => {
+    const col = await q<{ is_nullable: string }>(
+      `SELECT is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name='alert' AND column_name='role_at_detection'`,
+    );
+    expect(col).toEqual([{ is_nullable: 'NO' }]);
+    const rows = await q<{ rcept_no: string; role_at_detection: string }>(
+      `SELECT rcept_no, role_at_detection FROM alert ORDER BY rcept_no`,
+    );
+    expect(rows).toEqual([
+      { rcept_no: '20260101000003', role_at_detection: 'our' }, // 종료된 켜짐 이력 기간
+      { rcept_no: '20260301000001', role_at_detection: 'our' },
+      { rcept_no: '20260301000002', role_at_detection: 'peer' },
+      { rcept_no: '20260301000004', role_at_detection: 'peer' },
+      { rcept_no: '20260301000005', role_at_detection: 'peer' },
+    ]);
+    expect(
+      await q(
+        `SELECT id, rcept_no, corp_code, category, created_at, read_at FROM alert ORDER BY id`,
+      ),
+    ).toEqual(alertsBefore);
+  });
+
+  it('마이그레이션 이력에서 0004·0005 행만 지워진다 (앞의 4건은 그대로)', async () => {
+    const after = await migrationRows();
+    expect(after).toEqual(historyBefore.slice(0, 4));
+    expect(after.map((r) => Number(r.created_at))).not.toContain(when4);
+    expect(after.map((r) => Number(r.created_at))).not.toContain(when5);
+  });
+
+  it('migrator 를 다시 실행하면 0004·0005 가 깨끗하게 재적용되고 데이터 매핑이 같다', async () => {
+    await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
+    expect(await migrationRows()).toHaveLength(6);
+    expect(await exists('admin_audit_log')).toBe(true);
+    expect(await exists('rate_limit_bucket')).toBe(true);
+    expect(await q(`SELECT count(*)::int AS n FROM admin_audit_log`)).toEqual([{ n: 0 }]);
+    expect(await q(`SELECT count(*)::int AS n FROM rate_limit_bucket`)).toEqual([{ n: 0 }]);
+    // 0004 매핑이 다시 성립한다: our → 켜짐, peer → 꺼짐 (롤백 전 값과 동일)
+    expect(await q(FLAGS)).toEqual(flagsBefore);
+    const cols = (
+      await q<{ table_name: string; column_name: string }>(
+        `SELECT table_name, column_name FROM information_schema.columns
+          WHERE table_schema='public' AND table_name IN ('workspace_member','alert')`,
+      )
+    ).map((c) => `${c.table_name}.${c.column_name}`);
+    expect(cols).not.toContain('workspace_member.role');
+    expect(cols).not.toContain('alert.role_at_detection');
+    expect(await q(ALERTS)).toEqual(alertsBefore);
+  });
+});
+
+describe('H10: 부정 사례 — 활성 켜짐 2곳이면 0004 블록이 실패하고 스키마는 그대로', () => {
+  it('유니크 인덱스에서 실패하고 트랜잭션이 롤백된다. 0005 블록은 성공한 상태로 남는다', async () => {
+    const sql4 = extractBlock(doc, '<!-- test:rollback-0004 -->');
+    const sql5 = extractBlock(doc, '<!-- test:rollback-0005 -->');
+    expect(
+      sql5.includes(PLACEHOLDER),
+      `0005 롤백 SQL 에 ${PLACEHOLDER} 자리표시자가 남아 있습니다`,
+    ).toBe(false);
+    await recreateDbAtHead();
+    await q(
+      `INSERT INTO corp (corp_code, corp_name) SELECT lpad(g::text, 8, '0'), '회사' || g FROM generate_series(1, 3) g`,
+    );
+    await q(
+      `INSERT INTO workspace_member (corp_code, large_holding_alert, effective_from, created_by)
+       VALUES ($1, true, $3, 'admin'), ($2, true, $3, 'admin')`,
+      [code(1), code(2), T1],
+    );
+    await runBlock(sql5); // 0005 먼저 (성공)
+    expect(await exists('rate_limit_bucket')).toBe(false);
+
+    await expect(runBlock(sql4)).rejects.toMatchObject({ code: '23505' }); // 유니크 위반
+
+    // 0004 블록의 변경은 하나도 남지 않는다
+    const cols = (
+      await q<{ column_name: string }>(
+        `SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='workspace_member'`,
+      )
+    ).map((c) => c.column_name);
+    expect(cols).toContain('large_holding_alert');
+    expect(cols).not.toContain('role');
+    expect(
+      (
+        await q<{ column_name: string }>(
+          `SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='alert'`,
+        )
+      ).map((c) => c.column_name),
+    ).not.toContain('role_at_detection');
+    expect(await q(FLAGS)).toEqual([
+      { id: expect.anything(), large_holding_alert: true },
+      { id: expect.anything(), large_holding_alert: true },
+    ]);
+    // 이력에는 0004 행이 남아 있다 (0005 행만 지워짐)
+    const rows = await migrationRows();
+    expect(rows).toHaveLength(5);
+    expect(rows.map((r) => Number(r.created_at))).toContain(await journalWhen('0004_watchlist'));
+
+    // 문서가 안내한 수동 조치(하나만 남기고 끄기) 후에는 같은 블록이 성공한다
+    await q(`UPDATE workspace_member SET large_holding_alert = false WHERE corp_code = $1`, [
+      code(2),
+    ]);
+    await runBlock(sql4);
+    expect(await migrationRows()).toHaveLength(4);
+  });
+});

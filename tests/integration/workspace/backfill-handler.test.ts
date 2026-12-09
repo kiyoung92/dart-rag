@@ -11,7 +11,7 @@ import { addCompany, removeCompany } from '@/core/workspace/service';
 import { corp } from '@/db/schema/master';
 import { apiCallLedger } from '@/db/schema/ops';
 import { workspaceMember } from '@/db/schema/workspace';
-import { createHandlers } from '@/worker/handlers';
+import { createHandlers, DEFAULT_WORKER_JOB_CONFIG } from '@/worker/handlers';
 import { createFakeClock } from '../../support/clock';
 import { buildCorpCodeZip } from '../../support/corp-zip';
 import { createTestDb, truncateAll } from '../../support/db';
@@ -112,6 +112,26 @@ describe('워크스페이스 변경이 등록한 백필 작업의 처리', () =>
     expect(listCalls).toHaveLength(0);
     expect((await db.select().from(workspaceMember))[0]!.backfillStatus).toBe('pending');
     expect(await db.select().from(apiCallLedger)).toHaveLength(0);
+  });
+
+  it('기본 워커 설정(DEFAULT_WORKER_JOB_CONFIG)으로 재추가 작업은 따라잡기 기간으로 실행된다 (ADR-034)', async () => {
+    expect(DEFAULT_WORKER_JOB_CONFIG.backfill).toMatchObject({
+      backfillDays: 90,
+      catchUpOverlapDays: 7,
+    });
+    const { deps, dartQueues, listCalls } = stubDeps();
+    await addCompany(db, code(2), ctx());
+    await processNextJob(deps, dartQueues);
+    clock.advance(1000);
+    await removeCompany(db, code(2), ctx());
+    clock.advance(2 * 24 * 3_600_000);
+    const again = await addCompany(db, code(2), ctx());
+    await processNextJob(deps, dartQueues);
+    expect(await getJob(db, again.backfillJobId!)).toMatchObject({ status: 'succeeded' });
+    // 시계 2026-03-02 09:00 KST: 최초는 90일 전(20251202)부터, 재추가는 마지막 성공(03-02) − 7일 = 20260223
+    expect(listCalls).toHaveLength(2);
+    expect(listCalls[0]).toMatchObject({ bgnDe: '20251202', endDe: '20260302' });
+    expect(listCalls[1]).toMatchObject({ bgnDe: '20260223', endDe: '20260304' });
   });
 
   it('이미 done 인 구성원의 중복 작업도 no-op (done 을 되돌리지 않는다)', async () => {

@@ -2,6 +2,7 @@
 // 항상 수행:
 //   - 만료 리스 회수, 보존 기간이 지난 완료 작업 배치 삭제
 //   - 만료된 관리자 세션·하루 지난 로그인 시도 기록 정리
+//   - 윈도우가 끝난 요청 상한 버킷(rate_limit_bucket) 정리 (실패해도 경고만 남기고 다음 단계를 계속한다)
 //   - 만료된 DART halt(rate_limited/maintenance) 정리 (ADR-022, config_error 는 대상 아님)
 // schedule 설정이 있을 때(워커 본 실행) 추가로 작업을 등록한다. halt 가 유효하면 아무것도 등록하지 않는다:
 //   - poll.run: 현재 폴링 슬롯의 정기 폴링이 아직 없으면 (폴링 대상 회사가 있을 때만)
@@ -18,6 +19,7 @@ import { purgeExpiredSessions, purgeOldLoginAttempts } from '../core/auth/mainte
 import { duePollSlot, type PollScheduleConfig } from '../core/ingestion/schedule';
 import { purgeFinishedJobs, reapExpiredLeases } from '../core/jobs/queue';
 import { enqueueJob } from '../core/jobs/queues';
+import { purgeExpiredRateLimits } from '../core/rate-limit/bucket';
 import { readMarketSyncState } from '../core/master/market-state';
 import { clearExpiredDartHalt, getDartHalt } from '../core/opendart/guard';
 import { countDartCalls } from '../core/opendart/ledger';
@@ -93,6 +95,15 @@ export async function tick(deps: TickDeps): Promise<void> {
   const attempts = await purgeOldLoginAttempts(deps.db, now);
   if (sessions > 0 || attempts > 0) {
     deps.logger.info('scheduler.purged_auth', { sessions, attempts });
+  }
+
+  // 요청 상한 버킷 정리. 정확성은 정리에 의존하지 않으므로(만료 행은 다음 소비 때 초기화) 실패해도
+  // 작업 등록을 막지 않는다 (예: 0005 마이그레이션 전 기동)
+  try {
+    const buckets = await purgeExpiredRateLimits(deps.db, now);
+    if (buckets > 0) deps.logger.info('scheduler.purged_rate_limits', { count: buckets });
+  } catch (err) {
+    deps.logger.warn('scheduler.rate_limit_purge_failed', { err });
   }
 
   // 만료된 halt 정리 (ADR-022). 조건부 DELETE 한 문장이라 새 halt 와 경합하지 않는다

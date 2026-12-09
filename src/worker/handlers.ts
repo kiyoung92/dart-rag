@@ -32,7 +32,7 @@ export interface WorkerJobConfig {
 /** env 기본값과 같은 설정 */
 export const DEFAULT_WORKER_JOB_CONFIG: Readonly<WorkerJobConfig> = {
   poll: { lookbackDays: 7, pageCount: 100 },
-  backfill: { backfillDays: 90, pageCount: 100 },
+  backfill: { backfillDays: 90, pageCount: 100, catchUpOverlapDays: 7 },
   marketSync: { maxCompanyCalls: 1000, pageCount: 100, intervalDays: 7 },
 };
 

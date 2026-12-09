@@ -407,6 +407,41 @@ test.describe('AC25: 필터와 URL 보존', () => {
     expect(await order(page)).toEqual(DEFAULT_ORDER);
   });
 
+  test('H9: 필터 폼은 autocomplete="off" 이다 (브라우저가 제출하지 않은 입력값을 복원하지 않게 한다)', async ({
+    page,
+  }) => {
+    await page.goto('/feed');
+    const form = page.getByRole('search', { name: '공시 필터' });
+    await expect(form).toHaveAttribute('autocomplete', 'off');
+    await expect(form).toHaveAttribute('method', 'get');
+    await expect(form).toHaveAttribute('action', '/feed');
+  });
+
+  test('H9: 날짜를 고치고 제출하지 않은 채 다른 화면에 다녀와 뒤로 가기를 해도 입력란에는 URL 의 값이 보인다', async ({
+    page,
+  }) => {
+    await page.goto('/feed?from=2026-02-10&to=2026-02-12');
+    const from = page.getByLabel('접수일 시작');
+    const to = page.getByLabel('접수일 종료');
+    await expect(from).toHaveValue('2026-02-10');
+    // 하이드레이션 후 입력한다 (서버 렌더링 직후 입력이 유실되는 경합 방지)
+    await expect
+      .poll(() => from.evaluate((el) => Object.keys(el).some((k) => k.startsWith('__reactProps$'))))
+      .toBe(true);
+    await from.fill('2026-01-01');
+    await to.fill('2026-01-31');
+    await expect(from).toHaveValue('2026-01-01');
+    // 제출하지 않고 다른 화면으로 이동했다가 뒤로 가기
+    await page.goto('/status');
+    await expect(page).toHaveURL(/\/status$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/feed\?from=2026-02-10&to=2026-02-12$/);
+    await expect(page.getByLabel('접수일 시작')).toHaveValue('2026-02-10');
+    await expect(page.getByLabel('접수일 종료')).toHaveValue('2026-02-12');
+    // 목록도 URL 의 필터(2026-02-10 ~ 2026-02-12) 기준이다
+    expect(await order(page)).toEqual([ids.o2, ids.o3, ids.o1]);
+  });
+
   test('비정규 URL 은 정규 URL 로 한 번 이동한다', async ({ page }) => {
     const cases: Array<[string, RegExp]> = [
       ['/feed?page=1', /\/feed$/],

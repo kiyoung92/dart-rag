@@ -2,7 +2,7 @@
 
 최종 수정: 2026-12-03
 
-상태: 2026-12-03 관심 회사 전환으로 마이그레이션 `0004_watchlist` 추가(`workspace_member.large_holding_alert` 추가, `role`/`role_at_detection` 삭제, [ADR-033](DECISIONS.md)). M3에서 마이그레이션 `0003_llm_settings` 추가(`llm_settings`, `llm_provider_config` 2개 테이블 + `system_state` 키 `llm_ollama_models`). M2는 마이그레이션 없음. M1에서 전체 Phase 1 스키마(`drizzle/0002_phase1_schema.sql`, 20개 테이블 + M0의 `jobs`) 구현 완료. 아래 제약/인덱스는 구현 기준이며 계획과의 차이는 [ADR-019](DECISIONS.md)에 기록했다. 모든 테이블은 M1에서 일괄 생성한다(ADR-010; M3의 LLM 설정 테이블 2개 제외). 모든 타임스탬프는 UTC `timestamptz`, 영업일 날짜는 KST 기준 `date`. LLM 설정 테이블은 ER 다이어그램에 관계가 없다(독립 테이블).
+상태: 2026-12-03 하드닝 배치로 마이그레이션 `0005_audit_rate_limit` 추가(`admin_audit_log`, `rate_limit_bucket`, [ADR-034](DECISIONS.md), [ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 마이그레이션 `0004_watchlist` 추가(`workspace_member.large_holding_alert` 추가, `role`/`role_at_detection` 삭제, [ADR-033](DECISIONS.md)). M3에서 마이그레이션 `0003_llm_settings` 추가(`llm_settings`, `llm_provider_config` 2개 테이블 + `system_state` 키 `llm_ollama_models`). M2는 마이그레이션 없음. M1에서 전체 Phase 1 스키마(`drizzle/0002_phase1_schema.sql`, 20개 테이블 + M0의 `jobs`) 구현 완료. 아래 제약/인덱스는 구현 기준이며 계획과의 차이는 [ADR-019](DECISIONS.md)에 기록했다. 모든 테이블은 M1에서 일괄 생성한다(ADR-010; M3의 LLM 설정 테이블 2개 제외). 모든 타임스탬프는 UTC `timestamptz`, 영업일 날짜는 KST 기준 `date`. LLM 설정 테이블은 ER 다이어그램에 관계가 없다(독립 테이블).
 
 ## ER 다이어그램
 
@@ -70,6 +70,11 @@ erDiagram
 - `admin_session`: `token_hash char(64) PK`(= HMAC-SHA256(`SESSION_SECRET`, 토큰), ADR-021), `created_at`, `expires_at`, `last_seen_at`. 인덱스 `admin_session_expires_idx`. 만료 세션은 워커 tick이 삭제.
 - `login_attempt`: `id`, `ip_hash`(HMAC 해시; `TRUSTED_PROXY_HOPS=0`이면 상수 `direct` 키의 해시), `attempted_at`, `success`. 인덱스 `login_attempt_ip_time_idx` `(ip_hash, attempted_at)`, `login_attempt_failed_time_idx` `(attempted_at) WHERE success = false`(전역 상한/정리용). 24시간 지난 행은 워커 tick이 삭제.
 
+### 감사/요청 제한 (하드닝 배치, 마이그레이션 `0005`)
+
+- `admin_audit_log`(`0005`): 관리자 설정 변경 감사 기록. `id bigserial PK`, `occurred_at timestamptz NOT NULL`(앱 시계), `actor text NOT NULL`(현재 라우트는 `'admin'`), `action text NOT NULL`(TS 유니온 `ADMIN_AUDIT_ACTIONS`, DB CHECK 없음; 현재 `workspace.large_holding_alert_set`), `target text NULL`(회사 코드 등 공개 식별자), `detail jsonb NOT NULL DEFAULT '{}'`(현재 `{memberId, from, to}`). 인덱스 `admin_audit_log_occurred_idx` `(occurred_at DESC NULLS LAST)`. FK 없음(멤버십 이력보다 오래 남도록 의도). 비밀값, IP, 세션 정보는 저장하지 않는다. 쓰기는 `recordAdminAudit`(`src/core/audit/admin-audit.ts`)가 **같은 트랜잭션**에서 수행한다. `setLargeHoldingAlert`는 워크스페이스 advisory lock 안에서 값이 실제로 바뀔 때만 1행을 쓴다(동일 값, 404, 롤백이면 0행). 읽기 화면과 보존 삭제는 없다(실제 토글당 1행이라 증가량이 작다). `llm.active_provider_changed`를 이 테이블로 옮기는 작업은 보류했다.
+- `rate_limit_bucket`(`0005`): DB 기반 고정 창 요청 제한 카운터. `bucket text PK`(닫힌 TS 유니온 `RateLimitBucket`: `admin.mutation` 또는 `llm.connection_test:<provider>`, 요청 입력으로 행이 생기지 않음), `window_start timestamptz NOT NULL`, `window_end timestamptz NOT NULL`, `count integer NOT NULL`. 체크 `rate_limit_bucket_count_chk`(`count >= 1`), `rate_limit_bucket_window_chk`(`window_end > window_start`). 최대 행 수는 버킷 종류 수(전역 1 + 제공자 3)로 매우 작다. 타임스탬프는 호출 프로세스의 앱 시계(`now`, `now + windowMs`)가 기준이다. `consumeRateLimit`(`src/core/rate-limit/bucket.ts`)는 단일 `INSERT ... ON CONFLICT (bucket) DO UPDATE ... RETURNING`으로 원자적 증가한다: `window_end <= now`이면 창을 그 자리에서 재시작(`count=1`), 아니면 `LEAST(count + 1, limit + 1)`(상한 캡). `count <= limit`이면 허용. 거부 시 `Retry-After`는 `max(1, ceil((window_end - now)/1000))`초. 자동 커밋 단일 문장이라 행 잠금은 한 문장 동안만 유지된다. 워커 스케줄러 tick이 `purgeExpiredRateLimits`(`DELETE ... WHERE window_end <= now`)로 만료 행을 삭제하며 실패는 자체 try/catch로 격리한다. 테이블이 없거나 DB 오류면 오류가 그대로 전파되어 관리자 변경 요청이 500(fail closed)이 된다. 비상 해제: `DELETE FROM rate_limit_bucket;`(README "Request limits").
+
 ### LLM 설정 (M3, 마이그레이션 `0003`)
 
 - `llm_settings`: 활성 제공자 싱글턴. `id smallint PK DEFAULT 1`, `active_provider text NOT NULL`, `updated_at timestamptz`. 체크 `llm_settings_singleton_chk`(`id = 1`), `llm_settings_active_provider_chk`(`none/ollama/anthropic/openai`, `mock`은 저장 불가). 행이 없으면 env `LLM_PROVIDER`가 유효 값이다(M2 동작과 동일).
@@ -97,12 +102,16 @@ Phase 2: `document_chunk`(+ `embedding vector`), `qa_question`, `qa_answer`. Pha
 | 2026-12-02 | (M2) 없음 | M2는 스키마 변경 없음. `api_call_ledger.purpose`에 `market_sync` 값과 `system_state` 키 `market_sync` 추가는 코드 수준 | 해당 없음 |
 | 2026-12-02 | `drizzle/0002_phase1_schema.sql` | 나머지 전체 Phase 1 스키마(20개 테이블, 체크/부분 유니크/trigram 인덱스) | 전진 전용 (로컬은 `docker compose down -v`로 재생성) |
 | 2026-12-02 | `drizzle/0003_llm_settings.sql` (+ `drizzle/meta/0003_snapshot.json`, 저널 항목 1개) | 신규 테이블 `llm_settings`, `llm_provider_config`(CHECK 포함). 기존 테이블 잠금/백필 없음, 빈 테이블이면 M2 동작(env 폴백) | 전진 전용. 수동 롤백: `DROP TABLE llm_provider_config, llm_settings; DELETE FROM system_state WHERE key='llm_ollama_models';` + 코드 되돌리기. UI로 저장한 API 키는 사라지며 다시 입력해야 한다(env 키는 폴백으로 유지). 로컬은 `docker compose down -v`도 가능 |
-| 2026-12-03 | `drizzle/0004_watchlist.sql` (+ `drizzle/meta/0004_snapshot.json`, 저널 항목 1개) | `workspace_member.large_holding_alert boolean NOT NULL DEFAULT false` 추가 → `UPDATE ... SET large_holding_alert = true WHERE role='our'`(종료된 이력 포함, `peer`는 기본값 false) → `workspace_member_active_our_uq`, `workspace_member_role_chk`, `workspace_member.role`, `alert_role_chk`, `alert.role_at_detection` 삭제. 모든 행 보존. 한 트랜잭션(drizzle `migrate()`). 테이블이 작아 잠금 부담 낮음 | 전진 전용. 1차 롤백: 마이그레이션 전 `pg_dump` 복원 + 이전 커밋(업그레이드 순서: 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작). 로컬 대안: `docker compose down -v` 후 재마이그레이션. 수동 롤백 SQL은 아래(손실 있음, 미검증) |
+| 2026-12-03 | `drizzle/0004_watchlist.sql` (+ `drizzle/meta/0004_snapshot.json`, 저널 항목 1개) | `workspace_member.large_holding_alert boolean NOT NULL DEFAULT false` 추가 → `UPDATE ... SET large_holding_alert = true WHERE role='our'`(종료된 이력 포함, `peer`는 기본값 false) → `workspace_member_active_our_uq`, `workspace_member_role_chk`, `workspace_member.role`, `alert_role_chk`, `alert.role_at_detection` 삭제. 모든 행 보존. 한 트랜잭션(drizzle `migrate()`). 테이블이 작아 잠금 부담 낮음 | 전진 전용. 1차 롤백: 마이그레이션 전 `pg_dump` 복원 + 이전 커밋(업그레이드 순서: 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작). 로컬 대안: `docker compose down -v` 후 재마이그레이션. 수동 롤백 SQL은 아래(손실 있음, 통합 테스트로 검증됨) |
+| 2026-12-03 | `drizzle/0005_audit_rate_limit.sql` (+ `drizzle/meta/0005_snapshot.json`, 저널 항목 1개, `when` = `1796237186700`) | 신규 테이블 `admin_audit_log`(+ 인덱스 `admin_audit_log_occurred_idx`), `rate_limit_bucket`(PK + CHECK 2개). 순수 추가(기존 테이블 변경, 데이터 이전, FK 없음). 빈 테이블이라 기존 테이블 잠금 없음. 한 트랜잭션(drizzle `migrate()`). **새 코드는 이전 스키마와 호환되지 않는다**: 테이블이 없으면 관리자 변경 요청이 500(fail closed)이고 워커가 `scheduler.rate_limit_purge_failed`를 경고하므로 반드시 새 코드 시작 전에 `pnpm db:migrate` 실행 | 전진 전용. 1차 롤백: `pg_dump` 복원 + 이전 커밋. 수동 롤백 SQL은 아래(감사 행과 카운터 손실, 통합 테스트로 검증됨, 0004보다 먼저 실행) |
 
-### 0004 수동 롤백 SQL (손실 있음, 미검증)
+### 0004 수동 롤백 SQL (손실 있음, 통합 테스트로 검증됨)
 
-DB 리뷰(LOW) 지적에 따라 기록한다. **테스트되지 않았다.** 1차 롤백은 `pg_dump` 복원이며 이 SQL은 백업이 없을 때의 근사 복원이다. `alert.role_at_detection`의 원래 값은 복구할 수 없고 감지 시점 멤버십으로 추정한다. 이전 코드로 되돌려도 `pnpm db:migrate`가 `0004`를 다시 적용하지 않도록 마지막 단계에서 `drizzle.__drizzle_migrations`의 0004 행을 지운다.
+DB 리뷰(LOW) 지적에 따라 기록한다. `tests/integration/db/migration-rollback.test.ts`가 이 문서의 SQL 블록을 마커로 추출해 일회용 DB에서 그대로 실행하며 검증한다(2026-12-03). 1차 롤백은 `pg_dump` 복원이며 이 SQL은 백업이 없을 때의 근사 복원이다. `alert.role_at_detection`의 원래 값은 복구할 수 없고 감지 시점 멤버십으로 추정한다. 이전 코드로 되돌려도 `pnpm db:migrate`가 `0004`를 다시 적용하지 않도록 마지막 단계에서 `drizzle.__drizzle_migrations`의 0004 행을 지운다. 0004 행은 저널 `when` 값인 `created_at = 1796228328349`로 식별한다(`max(id)`는 0005 이후 다른 행을 지우므로 쓰지 않는다).
 
+**선행 조건:** 0005가 적용되어 있으면 먼저 아래 "0005 수동 롤백 SQL"을 실행한다. 0005 행이 남은 채 0004 행만 지우면 drizzle migrator가 `created_at`이 더 큰 0005 행 때문에 0004를 다시 적용하지 않는다.
+
+<!-- test:rollback-0004 -->
 ```sql
 BEGIN;
 -- workspace_member.role 복원: 켜짐 → 'our', 꺼짐 → 'peer'
@@ -123,13 +132,28 @@ UPDATE alert a SET role_at_detection = COALESCE((
   ORDER BY m.effective_from DESC, m.id DESC LIMIT 1), 'peer');
 ALTER TABLE alert ALTER COLUMN role_at_detection SET NOT NULL;
 ALTER TABLE alert ADD CONSTRAINT alert_role_chk CHECK (role_at_detection IN ('our','peer'));
--- 마이그레이션 기록 삭제(해시/created_at으로 0004 행만 확인한 뒤 실행)
---   SELECT id, hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id DESC LIMIT 1;
-DELETE FROM drizzle.__drizzle_migrations WHERE id = (SELECT max(id) FROM drizzle.__drizzle_migrations);
+-- 마이그레이션 기록 삭제(저널 when 으로 0004 행만 지운다)
+--   SELECT id, hash, created_at FROM drizzle.__drizzle_migrations WHERE created_at = 1796228328349;
+DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1796228328349;
 COMMIT;
 ```
 
-위 SQL의 제약/인덱스 정의는 `0002` 스키마(ADR-019)에 맞춘 것이며 실제 실행 전에 `\d workspace_member`로 이름과 식을 확인해야 한다.
+위 0004 SQL의 제약/인덱스 정의는 `0002` 스키마(ADR-019)에 맞춘 것이며 실제 실행 전에 `\d workspace_member`로 이름과 식을 확인해야 한다.
+
+### 0005 수동 롤백 SQL (손실 있음, 통합 테스트로 검증됨)
+
+0005(`admin_audit_log`, `rate_limit_bucket` 추가)를 되돌린다. 순서: 웹/워커 중지 → 코드를 0005 이전 커밋으로 되돌리기 → 이 SQL 실행 → 시작. 0004 롤백이 필요하면 이 SQL을 먼저 실행한다. 감사 로그 행과 일시적인 카운터가 사라진다. 1차 롤백은 여전히 `pg_dump` 복원이다. 0005 행은 저널 `when` 값인 `created_at`으로 식별한다.
+
+0005 `created_at` 값 `1796237186700`은 `drizzle/meta/_journal.json`의 0005 항목 `when` 값이다. 이 SQL은 `tests/integration/db/migration-rollback.test.ts`가 실행해 검증한다.
+
+<!-- test:rollback-0005 -->
+```sql
+BEGIN;
+DROP TABLE rate_limit_bucket;
+DROP TABLE admin_audit_log;
+DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1796237186700;
+COMMIT;
+```
 
 ### jobs 인덱스와 보존 (M0 구현)
 
