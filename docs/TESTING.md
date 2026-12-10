@@ -273,6 +273,31 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 
 결과(2026-12-10, 최종, 수정 사이클 1 이후): 단위 1278(55개 파일), 통합 1894(82개 파일), E2E 648(데스크톱, 모바일, `no-encryption-key`) 통과. `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `pnpm db:generate` "No schema changes". 기존 테스트는 삭제·건너뛰기 없이 유지했고 두 단언만 의도된 계약 변경에 맞춰 바꿨다(소프트 상한 목록에 `report_discovery`, 예상하지 못한 오류의 연속 실패 집계). 이전 실행(1차 회차)은 단위 1241 → 이후 신규 테스트로 증가했다.
 
+## 현재 테스트 파일 (P2-M2, 2026-12-10, 이슈 #60)
+
+최종 합계: `pnpm test` 단위 1411(59개 파일), `pnpm test:integration` 2170(90개 파일), `pnpm test:e2e` 682(데스크톱, 모바일, `no-encryption-key`). 실제 Ollama와 OpenDART는 어떤 테스트도 호출하지 않는다(임베딩은 FakeFetch나 주입한 `embed` 함수만 쓰고, `fetch`에 기본값이 없다). 실제 bge-m3 색인은 메인 세션의 일회용 DB 점검이다([기능 기록](features/2026-12-10-phase2-report-qa.md)).
+
+| 위치 | 내용 |
+| ---- | ---- |
+| `tests/unit/reports/chunk.test.ts`(신규, 84개) | `headingLevel`, 제목 병합 규칙(I. → 1. → 본문, 목차 묶음, 파일 끝 제목), 제목 스택·경로 60자·표 맥락 80자, 여러 파일 순서, 결정성, 시드 200회 무작위 속성, `splitLongText`(문장 경계 우선, 하드 컷, 서로게이트 보호, 문자 손실 없음), 2,000자 경계, 임베딩 입력 2,275자 상한, 골든 합성 추출본, `buildEmbedText` |
+| `tests/unit/llm/embed-ollama.test.ts`(신규, 33개) | 요청 형태(`truncate:true`, `keep_alive:'5m'`, `redirect:'error'`, 60초), 입력 1·16개 허용과 0·17·64개 `RangeError`, 응답 검증(개수, 차원, 비유한값, float4 범위 `±1e39`·`3.4e38`, 2 MiB 초과, 비 JSON), HTTP·네트워크 분류, 취소, 워커 전용 가드 |
+| `tests/unit/jobs/failure-ordinal.test.ts`(신규, 5개) | 양보 횟수와 무관한 실패 순번, 1 이상 보정, 다른 기준 `maxAttempts`, `exponentialBackoffMs`와 결합(1 → 2 → 4분) |
+| `tests/unit/worker/report-index-wiring-static.test.ts`(신규, 5개) | `report.index` 워커 배선(핸들러·스윕·`REPORT_INDEX_ENABLED`)의 정적 점검 |
+| `tests/unit/config/env.test.ts`(수정) | `OLLAMA_EMBED_MODEL`(기본 `bge-m3`, 빈 값·공백은 기본, 200자 경계, 잘못된 값은 키 이름 포함 오류), `REPORT_INDEX_ENABLED`(기본 `true`), 워커 전용 스키마 |
+| `tests/integration/db/migration-0008.test.ts`(신규, 9개) | 저널 `when`, 새 열, trigram GIN, HNSW·IVFFlat 없음, CHECK, 0007 데이터에서의 업그레이드 |
+| `tests/integration/db/schema-constraints.test.ts`(수정) | `report_chunk`와 `report`의 CHECK(`report_ready_chk`, `chunk_count`, 임베딩 세 열, 차원 1023·1025·768, NaN), FK CASCADE, 인덱스 |
+| `tests/integration/db/migration-rollback.test.ts`(수정) | 순서 0008 → 0007 → 0006 → 0005 → 0004, `seed0008`(벡터가 있는 청크, ready·색인 실패 보고서, `report.index` 작업), `<!-- test:rollback-0008 -->` 블록 실행·`when` 단언, 재마이그레이션 |
+| `tests/integration/jobs/runner-yield.test.ts`(신규, 15개), `priority-order.test.ts`(수정) | 양보: 작업 `queued` 복귀, `attempts` 단조 증가, `max_attempts + 1`, dedupe 유지, 더 높은 우선순위가 먼저 claim, 임대를 잃은 양보는 false. 우선순위 10 / 0 / 20과 클레임 순서 |
+| `tests/integration/reports/index-job.test.ts`(신규) | 색인 종단(단위 8·64, 호출 횟수, 입력 텍스트·순서), 재실행 시 HTTP 0회·행·`embedded_at` 불변, 단위 2 실패 후 재개(`chunk_no` 재전송 없음), 모델 변경 제자리 재임베딩, 실패 코드(404, 연결 거부·5xx·타임아웃·429 재시도 후 `embedding_unavailable`, 400, 응답 형식 오류 4종, `no_text`, 검증 실패), 대체·재추출 중 쓰기 없음, 로그·`last_error`에 본문·URL 없음. 수정 사이클 2: F1 백오프 순번 표(1/3, 2/3, 10/12, 11/12, 20/22, 21/22)와 실제 러너 4회 양보 뒤 +1분·+2분, F2 `embed_model` 수명주기, F3 청크 수 불일치 자가 복구 |
+| `tests/integration/reports/index-enqueue.test.ts`(신규) | `persistExtraction`이 현재 보고서만 enqueue(대체·이벤트·보류·실패는 안 함), 복구 분기, 재추출 무효화(`queued`·`failed`·대체된 보고서, 활성 작업 dedupe) |
+| `tests/integration/worker/scheduler-report-index-sweep.test.ts`(신규) | 고아 `queued` 재등록(업그레이드, 50건 상한, 멱등), `index_interrupted`(활성 작업 없을 때만), 죽은 `queued` → `failed/index_interrupted`(50건/tick 상한, 이전 `dead` 후 최신 `succeeded`는 재등록), 모델·청커 버전 변경 재큐, DART 중단 중 실행, 비활성 시 없음 |
+| `tests/integration/worker/llm-lane-serialization.test.ts`(신규, 3개) | 실제 러너, `llm` 레인 동시성 1에서 `summary.generate`와 `report.index` 핸들러가 동시에 돌지 않음(P2-26) |
+| `tests/integration/worker/handlers-report-registration.test.ts`(수정) | `report.index`가 `deps.reportIndex`가 있을 때만 등록되고 `deps.llm`·제공자와 무관 |
+| `tests/integration/system/report-reindex.test.ts`(신규, 53개) | 401/403/429 순서, 400 ×12, 404, 409 `already_indexing`, 409 `not_retryable` ×7, 202 본문·작업·감사 행 같은 트랜잭션, 청크 유지, 동시 3요청 중 202 하나, 외부 `fetch` 없음. `admin-routes.test.ts`·`admin-rate-limit.test.ts`에 라우트 추가 |
+| `tests/integration/queries/report-index-status.test.ts`(신규), `status-pipeline.test.ts`(수정) | `reportChunks` 합계, `reportIndexProgress`(목표 모델 청크만), `reportIndexFailures`(방문자 `null`, 순서, 50건 상한, `retryable`, 알 수 없는 코드), 방문자 JSON에 `rcept_no`·코드 없음 |
+| `tests/support/embed-fixtures.ts`, `report-doc.ts`, `report-index.ts`(신규) | 결정적 1024차원 임베딩 FakeFetch 경로, 보고서 문서 시드, `llm` 레인 `processNextJob` 루프 |
+| `tests/e2e/status.spec.ts`(수정), `tests/e2e/support/status-data.ts`(수정) | "P2-M2: 사업보고서 청크 색인" 13개 × 데스크톱·모바일: 청크·진행률 줄, 방문자 HTML·RSC에 `rcept_no`·오류 코드·라벨·실패 구역·버튼 없음, 관리자 목록·순서·KST 시각·버튼, 빈 상태, 관리자 RSC에 `rcept_no`·코드 없음, axe 심각·치명 0, 가로 스크롤 없음, 제목 단계, 버튼 이름 유일성. 시드는 진행률을 위해 `embed_model='bge-m3'`를 둔다 |
+
 ### 실행 방법
 
 1. `docker compose up -d` (Postgres `127.0.0.1:54339`)
@@ -350,6 +375,16 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 - 1280에서 가로 스크롤 없음과 타일 5열, 375(에뮬레이션)에서 2열과 넘침 없음, 제목 순서(h1 > h2 > h3), 새 구역에 포커스 가능한 요소가 없음(탭 정지 없음), 콘솔·CSP·네트워크 오류 0. 한계: Chrome 확장은 실제 375px 뷰포트를 만들지 못해 모바일은 에뮬레이션이며 Playwright `responsive.spec.ts` 모바일 프로젝트가 보완한다.
 - 워커·실제 OpenDART 경로는 브라우저 QA 범위가 아니다. 실제 호출 확인은 메인 세션의 일회용 DB 점검(3회 호출)으로 수행했다([기능 기록](features/2026-12-10-phase2-report-qa.md)).
 
+### P2-M2 QA 시나리오 추가 (2026-12-10)
+
+- 방문자 `/status`: "질의 가능 청크 N개"(`pipeline-report-chunks`)와, 색인 중일 때 "색인 진행 E / T 청크"(`pipeline-report-progress`)를 확인한다. 목표 모델이 아닌 모델로 임베딩된 청크는 진행 수에 들어가지 않는다(예: 10개 중 목표 모델 4개, 이전 모델 2개 → `4 / 10`).
+- 방문자 HTML(`credentials: 'omit'`)과 RSC 페이로드에 `rcept_no`, 색인 오류 코드, `reportIndexFailures`, `reportId`가 없는지 검색한다. `report-index-failures` 구역이 없어야 한다.
+- 관리자 `/status`: "사업보고서 색인 실패" 목록(회사, 사업연도, 오류 라벨, KST 시각, 최신순), 재시도 가능 행에만 "재색인 {회사} {사업연도}" 버튼, 원문 수집 실패 행은 "원문 수집 후 재색인 가능"(버튼 없음), 알 수 없는 코드는 원시 코드 표시. 빈 상태는 "실패한 사업보고서가 없습니다".
+- 키보드: 제목에서 Tab으로 버튼, Enter → 성공 대화상자("재색인 작업을 등록했습니다. 워커가 곧 실행합니다."), Enter로 닫으면 포커스가 목록 제목 또는 버튼으로 돌아간다. DB에서 보고서가 `queued`, 작업 1건, 감사 행 `report.reindex`가 같은 트랜잭션으로 생겼는지 본다.
+- 오래된 화면: 화면을 연 뒤 DB에서 보고서를 `queued`로 바꾸고 "재색인"을 누르면 409 오류 대화상자와 목록 새로고침이 보이고 작업·감사 행은 늘지 않는다.
+- 1280/375 가로 스크롤 없음, 제목 순서, 콘솔·CSP 위반 0. 한계: Chrome 확장은 실제 375px 뷰포트를 만들지 못해 iframe으로 측정했고 Playwright 모바일 프로젝트가 보완한다. 공유 테스트 DB는 다른 에이전트의 통합 실행이 비우므로 QA 중 상태가 사라질 수 있다.
+- 워커·실제 Ollama 경로는 브라우저 QA 범위가 아니다.
+
 ### 하드닝 배치 QA 시나리오 추가 (2026-12-03)
 
 - 요청 제한 429: 서버를 `ADMIN_MUTATION_RATE_LIMIT_PER_MIN=2`, `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR=1`로 띄우고 설정 화면에서 대량보유 알림 토글을 창 안에서 3번 변경 → 3번째가 ResultDialog "요청이 너무 많습니다. 잠시 후 다시 시도하세요."(제목 "대량보유 알림 설정", 태그 "오류"), 포커스가 "확인" 버튼으로 이동, Enter로 닫으면 포커스가 토글로 복귀, 토글 상태 불변, 창이 지난 뒤 다시 성공.
@@ -369,6 +404,8 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 - 방문자는 계정이 필요 없다.
 
 ## 불안정 테스트
+
+- P2-M2: 불안정 테스트 없음. 첫 전체 E2E의 실패 4건(2 테스트 × 데스크톱·모바일)은 시드의 `embed_model` 누락이라는 결정적 테스트 결함으로, 시드를 고쳐 해결했다. 통합 파일은 첫 실행에 모두 통과했다. 참고: 통합 테스트는 공유 DB `dart_api_test`를 비우므로 같은 DB를 쓰는 QA·다른 실행과 동시에 돌리면 상태가 사라진다.
 
 - **`tests/e2e/alert-detail.spec.ts` 관리자 자동 읽음(M4-14), 데스크톱 (관찰 중, 기준선)**: P2-M1 첫 전체 E2E에서 1회 실패했다(`expect(await alertReadAt(db, seeded.formerAlert)).not.toBeNull()`, 화면의 "읽음" 텍스트가 나타난 직후 DB의 `read_at`이 아직 `null`). 단독 `--repeat-each=3`(21/21)과 두 번째 전체 실행(648/648)에서 재현되지 않았다. P2-M1이 이 스펙·알림 코드·시드를 건드리지 않았고 보고서 행도 없어 변경과 무관한 기준선으로 분류했다(확신도 중간, 기준 리비전에서의 확인은 안 함). 추정 원인: 읽음 POST의 DB 쓰기와 화면 갱신 사이의 타이밍 경쟁(`alert-detail.spec.ts:339-346`에서 DB 읽기를 폴링하지 않음). 재발하면 DB 단언을 폴링으로 바꾸는 테스트 수정을 검토한다(제품 결함이 아님을 먼저 확인).
 - 해소됨(안정화 적용, 2026-12-10, 이슈 #50; 근본 원인은 증명되지 않음, 확신도 중간): 아래 이력은 보존한다. 적용 내용은 위 "a11y 안정화 규칙", 검증은 데스크톱 ×20 + 모바일 ×10 반복과 전체 E2E 2회 통과, 리뷰 후 `gotoCell` 수정 뒤 3회 재실행 24/24 통과. 재발하면 제품 결함(갱신 중 `<title>` 소실)으로 다루고 테스트를 완화하지 않는다.

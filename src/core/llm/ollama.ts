@@ -1,4 +1,5 @@
 // Ollama HTTP 호출 (워커 전용): 모델 목록(/api/tags, 필요 시 /api/show)과 연결 테스트(/api/chat).
+// 임베딩(/api/embed, P2-M2)은 embed-ollama.ts 가 이 모듈의 ollamaRequestJson 을 그대로 쓴다.
 // - 주소는 env OLLAMA_BASE_URL 로만 정한다 (화면·API 로 바꿀 수 없음 → SSRF 표면 없음).
 // - 모든 요청은 redirect: 'error' (리다이렉트를 따라가지 않는다)와 시간 제한, 응답 크기 상한을 둔다.
 // - 텍스트 생성 모델만 고른다: capabilities 에 'completion' 이 있어야 포함 (임베딩 전용 모델 제외).
@@ -14,6 +15,8 @@ export const OLLAMA_TAGS_MAX_BYTES = 2 * 1024 * 1024;
 export const OLLAMA_SHOW_MAX_BYTES = 5 * 1024 * 1024;
 /** /api/chat 응답 상한 */
 export const OLLAMA_CHAT_MAX_BYTES = 1024 * 1024;
+/** /api/embed 응답 상한 (16개 × 1024차원 JSON ≈ 330–420KB, P2-M2) */
+export const OLLAMA_EMBED_MAX_BYTES = 2 * 1024 * 1024;
 /** capabilities 가 없는 구버전 Ollama 에서 /api/show 로 확인할 최대 모델 수 */
 export const OLLAMA_SHOW_FALLBACK_MAX = 50;
 
@@ -59,7 +62,11 @@ export async function readCappedText(res: Response, maxBytes: number): Promise<s
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function requestJson(
+/**
+ * JSON 요청 1회 (redirect: 'error', 작업 신호 + 시간 제한, 응답 크기 상한).
+ * 2xx 가 아니면 OllamaHttpError(status), JSON 이 아니면 LlmInvalidResponseError. 오류 메시지에 URL 을 넣지 않는다
+ */
+export async function ollamaRequestJson(
   opts: OllamaRequestOptions,
   path: string,
   init: { method: 'GET' | 'POST'; body?: unknown },
@@ -160,7 +167,12 @@ const shortOrNull = (v: string | null | undefined) =>
  * 모든 모델의 기능 정보를 알 수 없으면 LlmCodedError('capabilities_unavailable').
  */
 export async function fetchOllamaModels(opts: OllamaRequestOptions): Promise<OllamaModelPartition> {
-  const { body } = await requestJson(opts, '/api/tags', { method: 'GET' }, OLLAMA_TAGS_MAX_BYTES);
+  const { body } = await ollamaRequestJson(
+    opts,
+    '/api/tags',
+    { method: 'GET' },
+    OLLAMA_TAGS_MAX_BYTES,
+  );
   const parsed = tagsSchema.safeParse(body);
   if (!parsed.success) throw new LlmInvalidResponseError('/api/tags 응답 형식이 다릅니다.');
 
@@ -186,7 +198,7 @@ export async function fetchOllamaModels(opts: OllamaRequestOptions): Promise<Oll
     if (showCalls >= OLLAMA_SHOW_FALLBACK_MAX) break;
     showCalls += 1;
     try {
-      const res = await requestJson(
+      const res = await ollamaRequestJson(
         opts,
         '/api/show',
         { method: 'POST', body: { model: c.name } },
@@ -221,7 +233,7 @@ export async function pingOllamaChat(
   opts: OllamaRequestOptions,
   model: string,
 ): Promise<{ httpStatus: number; modelUsed: string | null }> {
-  const res = await requestJson(
+  const res = await ollamaRequestJson(
     opts,
     '/api/chat',
     {

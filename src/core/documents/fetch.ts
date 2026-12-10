@@ -24,7 +24,10 @@
 //    - 원문 확정 실패(not_found / extract_failed)는 기다리던 보고서를 failed(error_code = 고정 코드)로,
 //      fetched 는 기다리던 보고서를 queued(색인 대기)로 바꾼다. 보류(소프트 상한·halt)는 waiting_source 그대로 둔다
 //    - 보고서에는 filing_summary 행이 없으므로 요약 작업·알림이 생기지 않는다 (P2-3)
-//    - 잠금 순서: filing_document → filing_summary → report
+// P2-M2 색인 등록: 원문 저장 트랜잭션에서 기존 색인을 무효화하고(청크 삭제, indexing/ready → queued),
+//    현재 버전 보고서가 queued 가 되면 같은 트랜잭션에서 report.index 를 등록한다 (dedupe report-index:{id}).
+//    fetched 복구 경로도 보고서를 queued 로 바꾸면 등록한다. 대체된 보고서는 등록하지 않는다
+//    - 잠금 순서: filing_document → filing_summary → report → report_chunk
 // 로그에는 본문·URL 을 남기지 않는다.
 
 import { createHash } from 'node:crypto';
@@ -149,14 +152,61 @@ async function setWaitersNoSource(
   `);
 }
 
-/** 원문이 저장된 뒤 원문 대기 중인 보고서를 색인 대기(queued)로 바꾼다 (P2-M1). 갱신했으면 true */
-async function markReportSourceReady(db: DbOrTx, rceptNo: string, now: Date): Promise<boolean> {
+/**
+ * 원문이 저장된 뒤 원문 대기 중인 보고서를 색인 대기(queued)로 바꾼다 (P2-M1).
+ * 반환: 바꾼 보고서의 id 와 현재 버전 여부 (바꾼 행이 없으면 null)
+ */
+async function markReportSourceReady(
+  db: DbOrTx,
+  rceptNo: string,
+  now: Date,
+): Promise<{ id: number; isCurrent: boolean } | null> {
   const res = await db.execute(sql`
     UPDATE report SET index_status = 'queued', error_code = NULL, updated_at = ${now}
     WHERE rcept_no = ${rceptNo} AND index_status = 'waiting_source'
-    RETURNING id
+    RETURNING id, is_current
   `);
-  return res.rows.length > 0;
+  const row = res.rows[0] as { id: number | string; is_current: boolean } | undefined;
+  return row ? { id: Number(row.id), isCurrent: row.is_current } : null;
+}
+
+/**
+ * 원문 재추출 시 기존 색인 무효화 (P2-M2, PD-21: 색인은 현재 문단에 속한다).
+ * 보고서 행을 먼저 잠그고(잠금 순서: filing_document → report → report_chunk) 청크를 가질 수 있는 모든 상태
+ * (queued·indexing·ready·failed)에서 색인 메타데이터를 비운 뒤 청크를 지운다. 상태는 indexing/ready 만 queued 로 되돌리고
+ * queued 는 그대로, failed 는 오류 코드와 함께 그대로 둔다 (재색인은 관리자·스윕 몫).
+ * 현재는 fetched 원문을 다시 추출하는 경로가 없어 보통 대상이 없다.
+ * 반환: 무효화 뒤 queued 인 현재 버전 보고서 id (색인 작업 등록 대상, 없으면 null)
+ */
+async function invalidateReportIndex(
+  db: DbOrTx,
+  rceptNo: string,
+  now: Date,
+): Promise<number | null> {
+  const locked = await db.execute(sql`
+    SELECT id, is_current, index_status FROM report WHERE rcept_no = ${rceptNo} FOR UPDATE
+  `);
+  const row = locked.rows[0] as
+    { id: number | string; is_current: boolean; index_status: string } | undefined;
+  // 보고서가 아니거나 아직 원문 대기(청크 없음)면 할 일이 없다
+  if (!row || row.index_status === 'waiting_source') return null;
+  const id = Number(row.id);
+  const requeue = row.index_status === 'indexing' || row.index_status === 'ready';
+  await db.execute(sql`
+    UPDATE report
+    SET chunk_count = NULL, chunker_version = NULL, embed_model = NULL, indexed_at = NULL,
+        ${requeue ? sql`index_status = 'queued', error_code = NULL,` : sql``}
+        updated_at = ${now}
+    WHERE id = ${id}
+  `);
+  await db.execute(sql`DELETE FROM report_chunk WHERE report_id = ${id}`);
+  return row.is_current && (requeue || row.index_status === 'queued') ? id : null;
+}
+
+/** 현재 버전 보고서의 색인 작업 등록 (활성 작업이 있으면 dedupe) */
+async function enqueueReportIndex(db: DbOrTx, reportId: number, now: Date): Promise<boolean> {
+  const res = await enqueueJob(db, 'report.index', { reportId }, { now });
+  return !res.deduped;
 }
 
 async function setDocument(
@@ -302,6 +352,8 @@ async function handleDownloadError(
 interface PersistResult {
   persisted: boolean;
   summaryEnqueued: boolean;
+  /** report.index 를 새로 등록했으면 true (P2-M2) */
+  reportIndexEnqueued?: boolean;
   /** persisted=false 일 때 잠근 시점의 문서 상태 */
   skippedStatus?: string | null;
 }
@@ -365,17 +417,22 @@ async function persistExtraction(
           updated_at = ${now}
       WHERE rcept_no = ${rceptNo}
     `);
-    // 보고서: 원문 대기 → 색인 대기 (P2-M1). P2-M2 의 색인 작업 등록은 이 트랜잭션의 이 지점에 붙는다
-    await markReportSourceReady(tx, rceptNo, now);
-    // 보고서(사업보고서)에는 요약 행이 없으므로 아래 갱신은 0행이고 summary.generate 를 등록하지 않는다 (P2-3)
+    // 요약 갱신을 보고서보다 먼저 한다 (잠금 순서: filing_document → filing_summary → report → report_chunk).
+    // 보고서(사업보고서)에는 요약 행이 없으므로 이 갱신은 0행이고 summary.generate 를 등록하지 않는다 (P2-3)
     const queued = await tx.execute(sql`
       UPDATE filing_summary SET status = 'queued'
       WHERE rcept_no = ${rceptNo} AND status IN ${WAITING}
       RETURNING id
     `);
-    if (queued.rows.length === 0) return { persisted: true, summaryEnqueued: false };
-    await enqueueJob(tx, 'summary.generate', { rceptNo }, { now });
-    return { persisted: true, summaryEnqueued: true };
+    const summaryEnqueued = queued.rows.length > 0;
+    if (summaryEnqueued) await enqueueJob(tx, 'summary.generate', { rceptNo }, { now });
+    // 보고서: 기존 색인 무효화(P2-M2) → 원문 대기 → 색인 대기 (P2-M1) → 현재 버전이면 색인 작업 등록 (P2-M2)
+    const invalidated = await invalidateReportIndex(tx, rceptNo, now);
+    const ready = await markReportSourceReady(tx, rceptNo, now);
+    const indexTarget = ready?.isCurrent ? ready.id : invalidated;
+    const reportIndexEnqueued =
+      indexTarget !== null ? await enqueueReportIndex(tx, indexTarget, now) : false;
+    return { persisted: true, summaryEnqueued, reportIndexEnqueued };
   });
 }
 
@@ -407,8 +464,15 @@ export async function runDocumentFetch(
     return;
   }
   if (state.doc_status === 'fetched') {
-    // 복구: 원문은 있는데 보고서가 아직 원문 대기면 색인 대기로 바꾼다 (P2-M1)
-    if (state.is_report) await markReportSourceReady(db, rceptNo, clock.now());
+    // 복구: 원문은 있는데 보고서가 아직 원문 대기면 색인 대기로 바꾸고 현재 버전이면 색인 작업을 등록한다
+    // (P2-M1·P2-M2, 한 트랜잭션. 활성 작업이 있으면 dedupe)
+    if (state.is_report) {
+      await db.transaction(async (tx) => {
+        const now = clock.now();
+        const ready = await markReportSourceReady(tx, rceptNo, now);
+        if (ready?.isCurrent) await enqueueReportIndex(tx, ready.id, now);
+      });
+    }
     // 복구: 원문은 있는데 요약 작업이 없으면 다시 등록한다 (활성 작업이 있으면 dedupe)
     if (state.summary_status === 'queued') {
       await enqueueJob(db, 'summary.generate', { rceptNo }, { now: clock.now() });
@@ -462,6 +526,7 @@ export async function runDocumentFetch(
     zipSize: zip.byteLength,
     summaryEnqueued: enqueued,
     report: state.is_report,
+    reportIndexEnqueued: persisted.reportIndexEnqueued ?? false,
     durationMs: clock.now().getTime() - started.getTime(),
   });
 }

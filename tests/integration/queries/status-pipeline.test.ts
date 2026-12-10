@@ -133,7 +133,7 @@ let reportSeq = 0;
 /** 보고서 행(원문 행 포함). 같은 (회사, 사업연도)의 현재 버전은 1개이므로 현재 버전마다 서로 다른 사업연도를 쓴다 */
 async function addReport(
   status: ReportIndexStatus,
-  o: { isCurrent?: boolean; zip?: Buffer; period?: string } = {},
+  o: { isCurrent?: boolean; zip?: Buffer; period?: string; chunkCount?: number } = {},
 ) {
   reportSeq += 1;
   const { rceptNo } = await seedAlert(db, clock, { reportNm: '사업보고서 (2024.12)' });
@@ -153,6 +153,10 @@ async function addReport(
     discoveredAt: clock.now(),
     updatedAt: clock.now(),
     supersededAt: o.isCurrent === false ? clock.now() : null,
+    // ready 는 색인 메타데이터가 있어야 한다 (0008 의 report_ready_chk)
+    ...(status === 'ready'
+      ? { chunkCount: o.chunkCount ?? 1, embedModel: 'bge-m3', indexedAt: clock.now() }
+      : {}),
   });
   return rceptNo;
 }
@@ -204,7 +208,7 @@ describe('readPipelineStatus: 사업보고서 색인 (P2-M1, M1-10)', () => {
     expect(p.reportsSuperseded).toBe(3);
   });
 
-  it('indexing·ready(P2-M2 예약 값)도 센다', async () => {
+  it('indexing·ready 도 센다', async () => {
     await addReport('indexing');
     await addReport('ready');
     await addReport('ready');

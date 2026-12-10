@@ -10,6 +10,7 @@
 //                        ├─재시도 가능한 실패 & attempts < max_attempts ──▶ queued (run_after = now + backoff)
 //                        ├─재시도 가능한 실패 & attempts >= max_attempts ──▶ dead
 //                        ├─재시도 불가 실패 ──────────────────────────────▶ failed
+//                        ├─양보(yield, P2-M2) ──▶ queued (run_after 유지, max_attempts + 1)
 //                        └─리스 만료(워커 사망) ──리퍼──▶ queued (attempts < max) / dead (attempts >= max)
 //
 // 규칙
@@ -17,8 +18,8 @@
 //     따라서 모든 소비자(TS/Python 워커, 리퍼를 실행하는 프로세스)는 NTP 로 동기화된 시계를 써야 하며,
 //     프로세스 간 시계 오차는 가장 짧은 리스(현재 2분)보다 훨씬 작아야 한다 (수 초 이내 권장).
 //   - 워커는 자신이 담당하는 큐 이름 목록만 명시적으로 클레임한다. 다른 큐의 작업을 가져가지 않는다.
-//     (TS 워커: master.sync, master.market_sync, poll.run, backfill.company, document.fetch, notify.slack, summary.generate,
-//      llm.models_refresh, llm.connection_test
+//     (TS 워커: master.sync, master.market_sync, poll.run, backfill.company, document.fetch, report.discover, notify.slack,
+//      summary.generate, report.index, llm.models_refresh, llm.connection_test
 //      Python 워커(예정): 'fin.' 으로 시작하는 큐만)
 //   - attempts 는 클레임 시점에 1 증가한다 (= 현재 시도 번호). 이 값은 "클레임 1회"를 식별하는
 //     펜싱 토큰($attempt)으로도 쓰인다. 같은 프로세스의 여러 슬롯은 worker_id 를 공유하므로
@@ -75,6 +76,17 @@
 //     locked_by = NULL, locked_until = NULL, last_error = $error, updated_at = $now
 //   WHERE id = $id AND status = 'running' AND locked_by = $worker_id AND attempts = $attempt
 //   RETURNING status;
+//
+// 5-1) 양보 (yield, P2-M2) — 긴 작업을 단위로 나눠 실행할 때 레인을 다른 작업에 넘긴다
+//   UPDATE jobs SET status = 'queued', max_attempts = max_attempts + 1,
+//       locked_by = NULL, locked_until = NULL, last_error = NULL, updated_at = $now
+//   WHERE id = $id AND status = 'running' AND locked_by = $worker_id AND attempts = $attempt;
+//   -- 작업은 계속 활성(queued)이라 dedupe 키가 중복 등록을 막는다. attempts 는 그대로라 펜싱이 유지되고,
+//   -- max_attempts 를 1 올려 양보가 실패 예산을 쓰지 않게 한다. run_after 를 그대로 두므로 같은 우선순위에서는
+//   -- 이 작업이 먼저 다시 클레임되고, 더 높은 우선순위 작업이 있으면 그쪽이 먼저다.
+//   -- 양보 후 재클레임도 attempts 를 올리므로 attempts 로 계산한 백오프는 양보 횟수만큼 커진다.
+//   -- 양보하는 핸들러는 실패 순번(failureOrdinal = attempts - (max_attempts - 등록 때 max_attempts))으로
+//   -- 백오프를 계산해 RetryJobError 로 넘긴다 (report.index). 러너 기본 백오프는 attempts 기준 그대로다.
 //
 // 6) 만료 리스 회수 (스케줄러 tick 마다 실행; 어떤 워커가 실행해도 안전)
 //   UPDATE jobs SET
@@ -367,6 +379,25 @@ export async function fail(
 }
 
 /**
+ * 양보: 실행 중인 작업을 실패 예산을 쓰지 않고 queued 로 되돌린다 (run_after 유지, max_attempts + 1).
+ * false 면 리스를 잃었음 (아무것도 바꾸지 않았다).
+ */
+export async function yieldJob(
+  db: DbOrTx,
+  id: number,
+  options: LeaseOwner & { now: Date },
+): Promise<boolean> {
+  assertLeaseOwner(options);
+  const res = await db.execute(sql`
+    UPDATE jobs SET status = 'queued', max_attempts = max_attempts + 1,
+        locked_by = NULL, locked_until = NULL, last_error = NULL, updated_at = ${options.now}
+    WHERE id = ${id} AND status = 'running' AND locked_by = ${options.workerId}
+      AND attempts = ${options.attempt}
+  `);
+  return (res.rowCount ?? 0) > 0;
+}
+
+/**
  * 만료된 리스를 회수한다. 어떤 워커가 몇 번 실행해도 안전하다.
  * locked_until + graceMs(기본 30초) 가 지난 작업만 회수해 시계 오차로 인한 조기 회수를 막는다.
  */
@@ -448,6 +479,18 @@ export async function findActiveByDedupeKey(db: DbOrTx, dedupeKey: string): Prom
   `);
   const row = res.rows[0] as RawRow | undefined;
   return row ? mapRow(row) : null;
+}
+
+/**
+ * 양보(yield)로 늘어난 클레임을 뺀 현재 실패 순번 (1부터, P2-M2).
+ * 양보는 클레임 1회와 max_attempts +1 을 함께 남기므로 attempts - (maxAttempts - baseMaxAttempts) 가
+ * "이번 실행을 포함한 실패 시도 수"다. baseMaxAttempts 는 등록 때의 max_attempts.
+ */
+export function failureOrdinal(
+  job: Pick<Job, 'attempts' | 'maxAttempts'>,
+  baseMaxAttempts: number,
+): number {
+  return Math.max(1, job.attempts - (job.maxAttempts - baseMaxAttempts));
 }
 
 /** 지수 백오프 + 상한 (attempt 는 1부터) */

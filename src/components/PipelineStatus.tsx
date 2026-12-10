@@ -4,6 +4,8 @@
 // - 공개 집계만 다룬다 (공시별 진단 정보 없음).
 // - 사업보고서 색인은 현재 버전(is_current) 상태별 건수와, 정정 등으로 대체된 이전 버전 수만 보여 준다
 //   (회사명·접수번호·오류 코드 없음, 방문자와 관리자가 같은 내용을 본다).
+// - 질의 가능 청크 수(현재 ready 보고서의 청크 합계)와, 색인 중인 보고서가 있을 때만 임베딩 진행(E / T 청크)을
+//   보여 준다 (P2-M2, P2-24). 둘 다 건수만 담은 공개 집계다.
 import {
   DOCUMENT_PIPELINE_STATUS_LABELS,
   DOCUMENT_STATUS_KEYS,
@@ -78,6 +80,15 @@ export function PipelineStatus({ pipeline }: { pipeline: PipelineStatusDTO }) {
         <p className="mt-2 text-xs text-slate-600" data-testid="pipeline-report-superseded">
           대체된 이전 버전 {numberFormat.format(pipeline.reportsSuperseded)}건
         </p>
+        <p className="mt-1 text-xs text-slate-600" data-testid="pipeline-report-chunks">
+          질의 가능 청크 {numberFormat.format(pipeline.reportChunks)}개
+        </p>
+        {pipeline.reportIndexProgress.total > 0 ? (
+          <p className="mt-1 text-xs text-slate-600" data-testid="pipeline-report-progress">
+            색인 진행 {numberFormat.format(pipeline.reportIndexProgress.embedded)} /{' '}
+            {numberFormat.format(pipeline.reportIndexProgress.total)} 청크
+          </p>
+        ) : null}
       </div>
     </div>
   );

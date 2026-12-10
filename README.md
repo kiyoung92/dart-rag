@@ -74,6 +74,7 @@ for LLM keys, in your own local database:
 | Slack webhook (optional)       | Your Slack workspace → Incoming Webhooks            | `SLACK_WEBHOOK_URL`                                       |
 | Claude / OpenAI key (optional) | Your Anthropic / OpenAI account                     | Settings page (or `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`) |
 | Ollama (optional)              | Install Ollama locally and pull a text model        | `OLLAMA_BASE_URL` (default `http://localhost:11434`)      |
+| Embedding model (Phase 2)      | `ollama pull bge-m3` (about 1.2 GB)                 | `OLLAMA_EMBED_MODEL` (default `bge-m3`)                   |
 
 Any key-like strings in `tests/` are fake values such as `sk-ant-example-key-…` or
 `https://hooks.slack.com/services/EXAMPLE/EXAMPLE/example-webhook-secret`; they do not work against real services.
@@ -164,6 +165,26 @@ The scheduler tick (`WORKER_TICK_SEC`) enqueues, unless a DART halt is active:
   15 min → 1 h → 6 h → 24 h. `/status` shows the report counts under "사업보고서 색인"; the document counts and ZIP
   total there include report documents.
 
+Annual-report indexing (Phase 2 P2-M2, when `REPORT_INDEX_ENABLED=true`, the default) runs regardless of DART halts and
+of `LLM_PROVIDER` (embeddings always use local Ollama `OLLAMA_EMBED_MODEL` at `OLLAMA_BASE_URL`):
+
+- When a current report's document is stored, a `report.index` job is queued in the same transaction. It splits the
+  report into paragraph-aligned chunks (about 1,000 characters each, at most 2,000; one file per chunk; a paragraph
+  longer than 2,000 characters is split at sentence boundaries so no input exceeds bge-m3's effective 2,048-token
+  per-input limit under Ollama defaults) and embeds them 16 at a time
+  through `POST /api/embed` (`keep_alive` 5 minutes, so the model unloads after the work). Each run embeds at most 64
+  chunks and then yields the `llm` lane, so summaries (priority 10) run before the next unit (indexing is priority
+  0). A large report takes about 2–2.3 minutes of GPU time in total. Embedding calls are not counted in
+  `LLM_DAILY_CAP` or "오늘 LLM 호출".
+- Every tick a sweep re-queues current reports that are waiting without a job (for example right after the upgrade),
+  marks reports left `indexing` without a job, or left waiting after their last index job died, as failed
+  (`index_interrupted`), and re-queues ready reports whose embedding model differs from `OLLAMA_EMBED_MODEL` (they are
+  re-embedded in place) or whose chunker version is older (their chunks are rebuilt).
+- Failures are recorded with a fixed code (Ollama unreachable, model not pulled, invalid response, no text,
+  interrupted). Connection errors and timeouts are tried up to 3 times in total (retries after 1, then 2 minutes).
+  Admins see failed reports on `/status` and can retry them with "재색인".
+- `/status` shows the number of queryable chunks and, while indexing, the progress in chunks to everyone.
+
 Expired `rate_limited` / `maintenance` halts are cleared by the tick; a `config_error` halt stays until the key is
 fixed.
 
@@ -248,6 +269,7 @@ as 423 / 409). GET routes are not limited.
 | `POST /api/admin/alerts/{id}/read`                                      | 204 (idempotent)                        | 400 `invalid_input`, 404 `not_found`, 429                                            |
 | `POST /api/admin/poll/run-now`                                          | 202 `{jobId}`                           | 423 `dart_halted`, 409 `already_running`, 429                                        |
 | `POST /api/admin/system/clear-halt`                                     | 204 (idempotent)                        | 409 `not_config_error`, 429                                                          |
+| `POST /api/admin/reports/{reportId}/reindex`                            | 202 `{jobId}`                           | 400 `invalid_input`, 404 `not_found`, 409 `already_indexing` / `not_retryable`, 429  |
 
 DTO types live in `src/server/contracts.ts`.
 
@@ -362,7 +384,35 @@ After the first start every active watched company is due for discovery at once:
 
 To roll back, restore the backup and check out the previous commit. A tested manual SQL is in `docs/DATA_MODEL.md`;
 it is lossy (discovered hidden filings, report documents and discovery state are deleted, and can be rebuilt by
-rediscovery after migrating forward again).
+rediscovery after migrating forward again). If `0008` is applied, run its rollback first (order 0008 → 0007 → 0006 →
+0005 → 0004).
+
+### Upgrading to migration `0008_p2_chunks`
+
+Migration `0008` (Phase 2 P2-M2) adds the table `report_chunk` (one row per chunk with a `vector(1024)` embedding and
+a trigram index on the chunk text; no HNSW/IVFFlat index) and four nullable index columns plus two checks on
+`report` (a metadata-only change and one short check scan of the small `report` table). Old code works on the new
+schema, but the new code **requires** it, so migrate first:
+
+1. Stop the web app and the worker.
+2. Back up the database outside the repository (e.g. `"$HOME/dart-api-backup-before-0008.sql"`, `chmod 600`).
+3. Pull the embedding model on the machine that runs Ollama: `ollama pull bge-m3` (about 1.2 GB). Without it every
+   report fails with "임베딩 모델이 설치되지 않음" after one call; pull the model and use "재색인" on `/status`.
+4. `pnpm db:migrate` (applies `0008`)
+5. Start the new build (web and worker).
+
+After the first start the worker indexes every current report that is waiting (`queued`), one at a time: about
+2–2.3 minutes of GPU time per large report, roughly 25 minutes for 11 companies. Summaries still go first between
+64-chunk units. Set `REPORT_INDEX_ENABLED=false` to postpone this (jobs wait unclaimed and reports stay "색인
+대기"). Each indexed report adds about 7–10 MB (chunks and vectors); superseded ready reports keep their chunks.
+Changing `OLLAMA_EMBED_MODEL` later re-embeds every current report (the comparison is verbatim, so `bge-m3` and
+`bge-m3:latest` differ); reports are not queryable while they are re-embedded. Summary jobs that were already queued
+before the upgrade keep priority 0 until they run; new ones use 10.
+
+To roll back, restore the backup and check out the previous commit. A tested manual SQL is in `docs/DATA_MODEL.md`;
+it is lossy (chunks and embeddings are deleted and indexed or index-failed reports return to "색인 대기"; everything
+is rebuilt by indexing again after migrating forward). Run it before any older rollback (order 0008 → 0007 → 0006 →
+0005 → 0004).
 
 ## Scripts
 

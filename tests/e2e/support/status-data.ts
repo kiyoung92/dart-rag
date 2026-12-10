@@ -221,6 +221,8 @@ export async function seedReportCounts(
   db: Db,
   counts: Partial<Record<(typeof REPORT_STATUS_LIST)[number], number>>,
   superseded = 0,
+  /** ready 보고서 1건당 chunk_count (P2-M2) */
+  readyChunkCount = 1,
 ): Promise<SeededReports> {
   let seq = 700;
   let year = 1950;
@@ -243,12 +245,17 @@ export async function seedReportCounts(
       INSERT INTO filing_document (rcept_no, status, created_at, updated_at)
       VALUES (${rceptNo}, ${status === 'queued' || status === 'ready' ? 'fetched' : 'pending'}, now(), now())
     `);
+    // ready 는 색인 메타데이터가 있어야 한다 (0008 의 report_ready_chk)
+    const ready = status === 'ready';
     await db.execute(sql`
       INSERT INTO report (rcept_no, corp_code, fiscal_period, is_current, index_status, error_code,
-                          discovered_at, updated_at, superseded_at)
+                          discovered_at, updated_at, superseded_at,
+                          chunk_count, chunker_version, embed_model, indexed_at)
       VALUES (${rceptNo}, ${LNF.code}, ${isCurrent ? `${year++}.12` : '1900.12'}, ${isCurrent}, ${status},
               ${status === 'failed' ? REPORT_ERROR_SENTINEL : null}, now(), now(),
-              ${isCurrent ? null : sql`now()`})
+              ${isCurrent ? null : sql`now()`},
+              ${ready ? readyChunkCount : null}, ${ready ? 1 : null},
+              ${ready ? 'bge-m3' : null}, ${ready ? sql`now()` : sql`NULL`})
     `);
   };
   for (const [status, n] of Object.entries(counts)) {
@@ -256,4 +263,96 @@ export async function seedReportCounts(
   }
   for (let i = 0; i < superseded; i++) await add('waiting_source', false);
   return { rceptNos };
+}
+
+/** 색인 실패 보고서 시드 항목 */
+export interface ReportFailureSeed {
+  /** 고정 오류 코드 (예: 'embedding_unavailable') 또는 원문 수집 실패 코드 */
+  errorCode: string;
+  /** 원문 상태 (기본 fetched: 재색인 가능) */
+  docStatus?: 'fetched' | 'not_found' | 'pending' | 'extract_failed';
+  /** 실패 시각 (현재로부터 몇 분 전, 기본 0) */
+  failedMinAgo?: number;
+}
+
+export interface SeededReportFailure {
+  reportId: number;
+  rceptNo: string;
+}
+
+/**
+ * 색인 실패한 현재 사업보고서 시드 (P2-M2). 회사는 LNF 이고 사업연도는 매번 다르다.
+ * 실패 목록(관리자 전용)과 재색인 버튼 검증용이다. 방문자 화면·페이로드에는 접수번호·오류 코드가 나오면 안 된다.
+ */
+export async function seedReportFailures(
+  db: Db,
+  items: ReportFailureSeed[],
+): Promise<SeededReportFailure[]> {
+  const out: SeededReportFailure[] = [];
+  let seq = 800;
+  let year = 1960;
+  for (const item of items) {
+    const rceptNo = rno('2025-03-11', seq++);
+    await addFiling(db, {
+      rceptNo,
+      corpCode: LNF.code,
+      corpName: LNF.name,
+      reportNm: '사업보고서 (2024.12)',
+      rceptDt: '2025-03-11',
+      isBackfill: true,
+    });
+    await db.execute(
+      sql`UPDATE filing SET origin = 'report_discovery' WHERE rcept_no = ${rceptNo}`,
+    );
+    const docStatus = item.docStatus ?? 'fetched';
+    await db.execute(sql`
+      INSERT INTO filing_document (rcept_no, status, created_at, updated_at, fetched_at)
+      VALUES (${rceptNo}, ${docStatus}, now(), now(), ${docStatus === 'fetched' ? sql`now()` : sql`NULL`})
+    `);
+    const res = await db.execute(sql`
+      INSERT INTO report (rcept_no, corp_code, fiscal_period, is_current, index_status, error_code,
+                          discovered_at, updated_at)
+      VALUES (${rceptNo}, ${LNF.code}, ${`${year++}.12`}, true, 'failed', ${item.errorCode}, now(),
+              now() - make_interval(mins => ${item.failedMinAgo ?? 0}))
+      RETURNING id
+    `);
+    out.push({ reportId: Number((res.rows[0] as { id: number | string }).id), rceptNo });
+  }
+  return out;
+}
+
+/** 색인 중(indexing) 보고서 1건과 청크 total 개 (그중 embedded 개는 임베딩 완료) */
+export async function seedIndexingProgress(
+  db: Db,
+  total: number,
+  embedded: number,
+): Promise<number> {
+  await seedReportCounts(db, { indexing: 1 });
+  const res = await db.execute(sql`SELECT id FROM report WHERE index_status = 'indexing' LIMIT 1`);
+  const reportId = Number((res.rows[0] as { id: number | string }).id);
+  // indexing 동안 embed_model 은 목표 모델이다: 진행은 이 모델로 임베딩된 청크만 센다
+  await db.execute(sql`UPDATE report SET embed_model = 'bge-m3' WHERE id = ${reportId}`);
+  await db.execute(sql`
+    INSERT INTO report_chunk (report_id, chunk_no, file_name, start_seq, end_seq, heading_path, body)
+    SELECT ${reportId}, g, 'a.xml', g, g, ARRAY[]::text[], '본문 ' || g FROM generate_series(0, ${total - 1}) g
+  `);
+  if (embedded > 0) {
+    await db.execute(sql`
+      UPDATE report_chunk SET embedding = array_fill(0.1::float4, ARRAY[1024])::vector,
+             embedding_model = 'bge-m3', embedded_at = now()
+      WHERE report_id = ${reportId} AND chunk_no < ${embedded}
+    `);
+  }
+  return reportId;
+}
+
+export async function reportState(
+  db: Db,
+  reportId: number,
+): Promise<{ indexStatus: string; errorCode: string | null }> {
+  const res = await db.execute(
+    sql`SELECT index_status, error_code FROM report WHERE id = ${reportId}`,
+  );
+  const r = res.rows[0] as { index_status: string; error_code: string | null };
+  return { indexStatus: r.index_status, errorCode: r.error_code };
 }
