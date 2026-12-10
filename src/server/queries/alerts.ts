@@ -7,6 +7,7 @@
 // - 읽음 처리(쓰기)는 src/server/alerts.ts 에 있다
 // - 웹 프로세스는 DB 만 읽는다 (외부 호출 없음)
 // - 목록·건수·최대 id·미읽음 수는 한 스냅숏(REPEATABLE READ 읽기 전용)에서 읽는다 (M6)
+// - 목록 열은 ALERT_ITEM_COLUMNS 를 쓴다: has_alert 는 상수 true (alert 에서 시작하므로 EXISTS 가 불필요)
 
 import 'server-only';
 import { sql } from 'drizzle-orm';
@@ -20,7 +21,7 @@ import {
   type SummaryStatus,
 } from '../contracts';
 import { getServerDeps } from '../deps';
-import { FEED_ITEM_COLUMNS, filingJoins, toFeedItem, toIso, type FeedRow } from './feed';
+import { ALERT_ITEM_COLUMNS, filingJoins, toFeedItem, toIso, type FeedRow } from './feed';
 
 export interface ReadStateOptions {
   /** 읽음 상태 포함 여부 (관리자만 true) */
@@ -105,7 +106,7 @@ async function readAlertsPage(
   const where = unreadOnly ? sql`WHERE a.read_at IS NULL` : sql``;
 
   const rowsRes = await d.execute(sql`
-    SELECT ${FEED_ITEM_COLUMNS},
+    SELECT ${ALERT_ITEM_COLUMNS},
            a.id AS alert_id, a.created_at AS alert_created_at, a.read_at AS alert_read_at,
            s.status AS summary_status
     FROM alert a

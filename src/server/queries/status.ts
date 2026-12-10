@@ -470,6 +470,47 @@ export async function readPipelineStatus(db: DbOrTx): Promise<PipelineStatusDTO>
   return { documents, summaries, zipStoredBytes, zipStoredCount };
 }
 
+/** 회사 마스터·시장 구분 동기화 요약 (설정 화면이 쓰는 다섯 값, 공개 정보만 담는다) */
+export type MasterMarketStatus = Pick<
+  StatusDTO,
+  | 'masterRowCount'
+  | 'masterLastSyncAt'
+  | 'marketLastSyncAt'
+  | 'marketUnknownListedCount'
+  | 'marketSync'
+>;
+
+/** 마스터·시장 구분 요약을 읽는다. getStatus 와 getMasterMarketStatus 가 함께 쓰는 단일 구현 */
+async function readMasterMarket(d: DbOrTx): Promise<MasterMarketStatus> {
+  const [masterRowCount, syncRow, marketSync, marketUnknownListedCount] = await Promise.all([
+    countCorps(d),
+    d
+      .select({ finishedAt: corpMasterSync.finishedAt })
+      .from(corpMasterSync)
+      .where(inArray(corpMasterSync.status, ['success', 'skipped']))
+      .orderBy(desc(corpMasterSync.finishedAt))
+      .limit(1),
+    readMarketSync(d),
+    countUnknownListedCorps(d),
+  ]);
+  return {
+    masterRowCount,
+    masterLastSyncAt: syncRow[0]?.finishedAt ? syncRow[0].finishedAt.toISOString() : null,
+    marketLastSyncAt: marketSync.lastSuccessAt,
+    marketUnknownListedCount,
+    marketSync: marketSync.dto,
+  };
+}
+
+/**
+ * 설정 화면용 마스터·시장 구분 요약 (M6 이월). 상태 화면 전체(getStatus)를 읽지 않으므로
+ * 파이프라인 집계·Slack·폴링 상태 등 설정 화면에 쓰지 않는 문장을 실행하지 않는다.
+ * 관리자 전용 값이 없어 공개 범위 옵션이 필요 없다
+ */
+export async function getMasterMarketStatus(db?: DbOrTx): Promise<MasterMarketStatus> {
+  return readMasterMarket(db ?? getServerDeps().db);
+}
+
 /** 상태 화면 (기본: 방문자 — 항목별 진단 정보를 비운다, ADR-047) */
 export async function getStatus(
   opts: AdminDetailsOptions = VISITOR,
@@ -512,38 +553,20 @@ export async function getStatus(
     backfillStatus: r.backfillStatus,
   }));
 
-  const [
-    halt,
-    masterRowCount,
-    dartCallsToday,
-    health,
-    llmRow,
-    syncRow,
-    marketSync,
-    marketUnknownListedCount,
-    llmEffective,
-    slack,
-    pipeline,
-  ] = await Promise.all([
-    readHalt(d, now),
-    countCorps(d),
-    countDartCallsToday(d, today),
-    readPollHealth(d),
-    d.select({ n: count() }).from(llmCall).where(eq(llmCall.kstDate, today)),
-    d
-      .select({ finishedAt: corpMasterSync.finishedAt })
-      .from(corpMasterSync)
-      .where(inArray(corpMasterSync.status, ['success', 'skipped']))
-      .orderBy(desc(corpMasterSync.finishedAt))
-      .limit(1),
-    readMarketSync(d),
-    countUnknownListedCorps(d),
-    // 설정 화면에서 지정한 제공자가 있으면 그 값, 없으면 env LLM_PROVIDER (M3)
-    readEffectiveProvider(d, env.LLM_PROVIDER),
-    readSlackStatus(d, opts),
-    readPipelineStatus(d),
-  ]);
+  const [halt, masterMarket, dartCallsToday, health, llmRow, llmEffective, slack, pipeline] =
+    await Promise.all([
+      readHalt(d, now),
+      readMasterMarket(d),
+      countDartCallsToday(d, today),
+      readPollHealth(d),
+      d.select({ n: count() }).from(llmCall).where(eq(llmCall.kstDate, today)),
+      // 설정 화면에서 지정한 제공자가 있으면 그 값, 없으면 env LLM_PROVIDER (M3)
+      readEffectiveProvider(d, env.LLM_PROVIDER),
+      readSlackStatus(d, opts),
+      readPipelineStatus(d),
+    ]);
 
+  const { masterRowCount } = masterMarket;
   const isConfigured = companies.length > 0;
   const softCapReached = dartCallsToday >= env.DART_DAILY_SOFT_CAP;
   return {
@@ -557,11 +580,11 @@ export async function getStatus(
     llmDailyCap: env.LLM_DAILY_CAP,
     llmProvider: llmEffective.provider,
     llmProviderSource: llmEffective.source,
-    masterLastSyncAt: syncRow[0]?.finishedAt ? syncRow[0].finishedAt.toISOString() : null,
+    masterLastSyncAt: masterMarket.masterLastSyncAt,
     masterRowCount,
-    marketLastSyncAt: marketSync.lastSuccessAt,
-    marketUnknownListedCount,
-    marketSync: marketSync.dto,
+    marketLastSyncAt: masterMarket.marketLastSyncAt,
+    marketUnknownListedCount: masterMarket.marketUnknownListedCount,
+    marketSync: masterMarket.marketSync,
     slackEnabled: slack.enabled,
     slack,
     pipeline,

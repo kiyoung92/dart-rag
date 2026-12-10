@@ -63,6 +63,11 @@ export async function alertReadAt(db: Db, alertId: number): Promise<Date | null>
   return v === null ? null : new Date(v);
 }
 
+/** 알림을 안 읽음으로 되돌린다 (상세 화면의 자동 읽음 경로를 매 방문마다 다시 타게 한다) */
+export async function markAlertUnread(db: Db, alertId: number): Promise<void> {
+  await db.execute(sql`UPDATE alert SET read_at = NULL WHERE id = ${alertId}`);
+}
+
 export async function unreadCountInDb(db: Db): Promise<number> {
   const res = await db.execute(sql`SELECT count(*)::int AS n FROM alert WHERE read_at IS NULL`);
   return Number((res.rows[0] as { n: number }).n);

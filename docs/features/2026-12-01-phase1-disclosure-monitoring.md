@@ -730,6 +730,71 @@ M6과 [프로젝트 현황](../PROJECT_STATUS.md)의 "M5에서 이월"에 상세
 - 사용자 수동 확인: G3, 상업적 사용 FAQ(G10 잔여), `ANTHROPIC_SERVER_FALLBACKS`를 켜기 전 클라우드 LLM(Anthropic/OpenAI) 실호출 확인.
 - 이월 LOW: 간헐적 a11y E2E(공시 상세/관리자, 읽음 처리 갱신 대기), `persistExtraction` JSDoc, `loadSource`의 DB 내 전체 텍스트 정렬, `getAlerts`의 중복 `EXISTS` 서브쿼리(약 20 ms), 합성 센티널 문자열이 공개 비밀 스캐너에 오탐될 수 있음. 상세는 [프로젝트 현황](../PROJECT_STATUS.md)의 "M6에서 이월".
 
+## M6 이월 정리 (2026-12-10, 이슈 #50)
+
+상태: 완료. 마이그레이션 없음, API/스키마/마크업 변경 없음, 새 의존성 없음. 롤백은 코드 되돌리기뿐이다. 브라우저 QA는 사용자에게 보이는 변경이 없어 불필요로 판정했다(`/settings`는 같은 값에서 같은 props를 그린다).
+
+### 요구사항
+
+M6 리뷰의 이월 LOW 6건 정리: 간헐적 a11y E2E, E2E 센티널 형식, `loadSource` DB 내 전체 텍스트 정렬, `getAlerts`의 중복 `EXISTS`, `/settings`의 불필요한 파이프라인 집계, 교착 스모크 테스트.
+
+### 구현 계획
+
+| 항목 | 담당 | 내용 |
+| ---- | ---- | ---- |
+| 1 a11y | test-engineer | `gotoCell`로 읽음 처리와 갱신이 끝난 뒤 axe 실행(규칙/임계값/`retries` 유지) |
+| 2 센티널 | test-engineer | 실제 키 형식과 겹치지 않는 값으로 교체, 단위 가드 추가 |
+| 3 `loadSource` | backend-developer | 좁은 행에서 누적 합 계산, `text`는 선택된 행만 PK 상관 서브쿼리로 읽기 |
+| 4 `getAlerts` | backend-developer | `ALERT_ITEM_COLUMNS`(`true AS has_alert`), 피드/상세는 `FEED_ITEM_COLUMNS` 유지 |
+| 5 `/settings` | backend-developer | `getMasterMarketStatus()`, `getStatus`도 `readMasterMarket` 재사용 |
+| 6 교착 스모크 | test-engineer | 실제 `runDocumentFetch` × `sweepSummaries` 3단계 |
+
+보안 리뷰 필요, DB 리뷰 필요, QA 불필요.
+
+### 구현 내역
+
+- `src/core/summaries/generate.ts`: `loadSource` 문단 쿼리를 좁은 창 서브쿼리 + `text` PK 조회로 변경(결과 열, 정렬, `maxChars` 보정, 반환 모양, 단일 문장 스냅샷 유지). JSDoc에 "이득은 정렬 폭이며 I/O가 아니다"를 명시.
+- `src/server/queries/feed.ts`, `src/server/queries/alerts.ts`: 비공개 `FEED_ITEM_BASE_COLUMNS`, 동일 표현식의 `FEED_ITEM_COLUMNS`, 새 `ALERT_ITEM_COLUMNS`. `AlertDTO`는 `hasAlert`를 원래 매핑하지 않아 동일.
+- `src/server/queries/status.ts`, `src/app/settings/page.tsx`: `MasterMarketStatus`, 비공개 `readMasterMarket`, 공개 `getMasterMarketStatus`. 관리자 전용 필드 없음.
+- 테스트: [테스트 전략](../TESTING.md)의 "M6 이월 정리" 절 참고.
+- API/데이터 변경 없음. `pnpm db:generate`는 "No schema changes, nothing to migrate".
+
+`EXPLAIN` 근거(임시 DB `dart_api_explain_co`, `localhost:54339`, 이후 `DROP DATABASE ... WITH (FORCE)`, `dart_api`/`dart_api_test`는 건드리지 않음, 리터럴로 측정):
+
+| 항목 | 이전 | 이후 |
+| ---- | ---- | ---- |
+| `getAlerts` 1페이지(알림 10만 행) | 21.4 ms, `hashed SubPlan → Seq Scan alert a0` | 0.32 ms, SubPlan 없음(unreadOnly 21.3 → 0.34 ms) |
+| `loadSource` 넓은 문단(10k × 1216자, 기본 `work_mem`, `maxChars` 30000) | 정렬 external merge 디스크 12 MB, 47.7 ms | quicksort 931 kB, 14.4 ms |
+| `loadSource` 좁은 문단(20k × 64자, `maxChars` 30000) | 19.5 ms | 17.7 ms(JIT 끔) / 25.5 ms(JIT 켬) |
+| `loadSource` 좁은 문단, `maxChars` 5,000,000(거의 전부 선택) | 21.0 ms | 76–83 ms(PK 조회 증가, 비현실적 설정) |
+| `/settings` 데이터 조회(20회 따뜻한 중앙값) | `getStatus` 17.19 ms | `getMasterMarketStatus` 1.19 ms |
+
+첫 측정은 `PREPARE`가 `character(14)` 열을 `text`로 바꿔 PK 인덱스를 못 쓰는 무효 결과여서 폐기하고 리터럴로 다시 쟀다.
+
+### 검증 이력
+
+#### 1회차
+
+- test-engineer: `Sufficient automated evidence`. 단위 1241(53개 파일), 통합 1669(72개 파일), E2E 632 두 번 통과, `a11y.spec` 데스크톱 ×20(80), 모바일 ×10(40) 통과, `typecheck`/`lint`/`format:check`/`build`/`build:worker` 통과, `db:generate` 변경 없음, 교착 스모크 ×4 통과. 새 가드를 옛 프로덕션 코드로 돌려 확인(계획 가드 2개는 옛 코드에서 실패, 동등성/DTO 고정은 통과). 실패 없음(작성 중 자체 테스트 결함 몇 건은 수정).
+- code-reviewer: `No blocking findings`. LOW 1: `gotoCell`의 `refreshDone`은 응답 헤더 도착 시 풀리므로 `networkidle` 대기가 약할 수 있음. **메인 세션이 수정**: `(await refreshDone).finished()`로 갱신 응답 본문까지 기다리게 했고 `a11y.spec` ×3 재실행 24/24 통과.
+- security-reviewer: `No security blockers`(발견 없음). 데이터 노출 변화 없음, SQL 바인딩 유지, 새 센티널은 비밀 형식 아님(Slack 값은 `.invalid`라 실수로 외부 전송될 위험도 줄었음), 의존성 변경 없음. 잔여: 누설 스캔은 대소문자 구분 부분 문자열 일치(기존과 동일).
+- db-reviewer: `No DB blockers`. LOW 1(수용, 정보성): `LLM_MAX_INPUT_CHARS`가 매우 크고 문단이 짧을 때 `loadSource`가 더 느려질 수 있음(최악 약 60 ms 추가, 워커 전용, 작업당 1회). 선택 후속: 상한 설정.
+- 수정 사이클 0회(리뷰 LOW는 메인 세션이 직접 수정), debugger 없음.
+
+### 환경 작업 (2026-12-10)
+
+개발 DB `dart_api` 백업(`dart_api`와 `dart_api_test`의 `pg_dump`, git 무시 대상 `spikes-output/`)을 `~/Downloads/dart-api-backup-20261210/`에 저장했고, 프로젝트의 `spikes-output/`을 제거했으며, `dart_api`에 `0006`을 적용했다(마이그레이션 행 7개, 새 인덱스 2개 존재).
+
+### 커밋
+
+이슈 #50. GitHub flow(feature → develop 스쿼시, `Refs #50`). PR 번호와 커밋 해시는 GitHub에서 확인한다.
+
+### 후속 작업
+
+- 선택: `LLM_MAX_INPUT_CHARS` 상한, `src/core/documents/fetch.ts`의 `persistExtraction` JSDoc 정리(code F2, 이슈 #50 범위 밖), 외부 비밀 스캐너 허용 목록(공개 전).
+- a11y 간헐 실패의 근본 원인은 증명되지 않았다. 재발 시 제품 결함으로 취급한다.
+- Phase 2(이슈 #51, P2-M0 스파이크 #52).
+
 ## 커밋
 
 M0: `9d828f0` (문서 `ab2acd6`).

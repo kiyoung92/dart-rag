@@ -16,6 +16,8 @@ export interface MatrixPage {
   audiences: Audience[];
   /** 화면이 그려졌는지 기다릴 선택자 (main 안의 제목 등) */
   ready: string;
+  /** 관리자가 방문하면 마운트 시 읽음 요청을 보내고 화면을 갱신하는 화면 (MarkReadOnView) */
+  marksReadOnView?: boolean;
 }
 
 export const LONG_REPORT = `주요사항보고서(유상증자결정) ${'매우긴보고서명'.repeat(12)}`;
@@ -24,6 +26,8 @@ export const MAIN_FILE = '20260210000001.xml';
 export interface MatrixData {
   rceptNo: string;
   citationId: number;
+  /** 공시 상세에서 자동 읽음 대상이 되는 알림 ID */
+  detailAlertId: number;
   pages: MatrixPage[];
 }
 
@@ -42,7 +46,7 @@ export async function seedMatrix(
   for (const r of extra.rows as Array<{ corp_code: string }>) await addMember(db, r.corp_code);
 
   const rceptNo = rno('2026-02-10', 1);
-  await addSummaryFiling(db, rceptNo);
+  const detailAlertId = await addSummaryFiling(db, rceptNo);
   const p1 = '보통주식 1,000,000주를 발행하며 발행가액은 5,000원입니다.';
   const quote = '1,000,000주를 발행';
   const start = p1.indexOf(quote);
@@ -125,6 +129,7 @@ export async function seedMatrix(
   return {
     rceptNo,
     citationId,
+    detailAlertId,
     pages: [
       { name: '알림함', path: '/', audiences: ['visitor', 'admin'], ready: 'main h1' },
       { name: '피드', path: '/feed', audiences: ['visitor', 'admin'], ready: 'main h1' },
@@ -133,6 +138,7 @@ export async function seedMatrix(
         path: `/filings/${rceptNo}`,
         audiences: ['visitor', 'admin'],
         ready: 'main h1',
+        marksReadOnView: true,
       },
       {
         name: '원문 뷰어(인용)',
