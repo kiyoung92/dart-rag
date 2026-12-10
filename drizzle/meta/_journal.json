@@ -57,6 +57,13 @@
       "when": 1796883292104,
       "tag": "0007_p2_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796901418038,
+      "tag": "0008_p2_chunks",
+      "breakpoints": true
     }
   ]
 }

@@ -11,6 +11,7 @@ import { GET as searchGet } from '@/app/api/admin/companies/search/route';
 import { POST as marketSync } from '@/app/api/admin/master/market-sync/route';
 import { POST as masterSync } from '@/app/api/admin/master/sync/route';
 import { POST as refresh } from '@/app/api/admin/llm/models/refresh/route';
+import { POST as reportReindex } from '@/app/api/admin/reports/[reportId]/reindex/route';
 import { PUT as putSettings } from '@/app/api/admin/llm/settings/route';
 import { PUT as putProvider } from '@/app/api/admin/llm/providers/[provider]/route';
 import {
@@ -218,6 +219,13 @@ describe('H5: 상한 초과는 429', () => {
       [
         'POST llm/models/refresh',
         () => refresh(makeRequest('POST', '/api/admin/llm/models/refresh', { cookie })),
+      ],
+      [
+        'POST reports/{id}/reindex',
+        () =>
+          reportReindex(makeRequest('POST', '/api/admin/reports/1/reindex', { cookie }), {
+            params: Promise.resolve({ reportId: '1' }),
+          }),
       ],
     ];
     for (const [name, call] of calls) {

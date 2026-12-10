@@ -2,6 +2,8 @@
 // - 세션을 읽어 관리자면 진단 정보를 포함한 상태를, 그 밖(세션 조회 실패 포함)에는 방문자용 상태를 받는다.
 //   방문자용 데이터는 서버(getStatus)에서 이미 비워져 있다 (M6, ADR-047). 화면에서 숨기는 것에 의존하지 않는다.
 // - 관리자에게는 OpenDART 응답 메시지(dartMessage, 텍스트로만 표시)와 "관리 작업" 섹션(지금 폴링·중단 해제)을 보여 준다.
+// - 관리자에게는 "관리 작업" 섹션 안에 사업보고서 색인 실패 목록과 재색인 버튼도 보여 준다 (P2-M2 PD-18).
+//   방문자에게는 서버가 reportIndexFailures 를 null 로 주며, 이 목록을 렌더링하지 않는다.
 // - 클라이언트 컴포넌트에는 스칼라 값만 넘긴다 (RSC 페이로드에 DTO 전체를 싣지 않는다).
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
@@ -14,6 +16,7 @@ import { AdminStatusActions } from '@/components/AdminStatusActions';
 import { MarketSyncInfo } from '@/components/MarketSyncInfo';
 import { PageHeader } from '@/components/PageHeader';
 import { PipelineStatus } from '@/components/PipelineStatus';
+import { ReportIndexFailures } from '@/components/ReportIndexFailures';
 import { SlackDeliveryStatus } from '@/components/SlackDeliveryStatus';
 import { StatusTable } from '@/components/StatusTable';
 import { Badge } from '@/components/ui/Badge';
@@ -38,6 +41,18 @@ export default async function StatusPage() {
   const status = await getStatus({ includeAdminDetails: isAdmin });
   const halt = status.halt;
   const showDiagnostics = isAdmin && status.adminDetails;
+  // 색인 실패 목록: 화면에 필요한 필드만 클라이언트 컴포넌트로 넘긴다 (접수번호·오류 코드 제외)
+  const reportIndexFailures =
+    isAdmin && status.reportIndexFailures
+      ? status.reportIndexFailures.map((f) => ({
+          reportId: f.reportId,
+          corpName: f.corpName,
+          fiscalPeriod: f.fiscalPeriod,
+          errorLabel: f.errorLabel,
+          failedAt: f.failedAt,
+          retryable: f.retryable,
+        }))
+      : null;
 
   return (
     <>
@@ -86,6 +101,14 @@ export default async function StatusPage() {
               fallbackFocusId="admin-actions-heading"
             />
           </div>
+          {reportIndexFailures ? (
+            <div className="mt-4 rounded-lg border border-slate-200 bg-white p-4">
+              <ReportIndexFailures
+                failures={reportIndexFailures}
+                headingId="report-index-failures-heading"
+              />
+            </div>
+          ) : null}
         </section>
       ) : null}
 

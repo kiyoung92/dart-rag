@@ -1,13 +1,16 @@
-// H10 (ADR-034): docs/DATA_MODEL.md 의 수동 롤백 SQL(0007, 0006, 0005, 0004)을 마커로 추출해 그대로 실행하고 결과를 검증한다.
-// - 일회용 DB(dart_api_mrb_test)에서 head(0000~0007)까지 마이그레이션 → 데이터 시드 → 0007 블록 → 0006 블록 → 0005 블록 → 0004 블록 실행
-//   (행의 created_at 이 큰 순서대로 0007 → 0006 → 0005 → 0004 로 롤백한다. 뒤 마이그레이션이 남으면 migrator 가 앞 마이그레이션을 다시 적용하지 않는다)
+// H10 (ADR-034): docs/DATA_MODEL.md 의 수동 롤백 SQL(0008, 0007, 0006, 0005, 0004)을 마커로 추출해 그대로 실행하고 결과를 검증한다.
+// - 일회용 DB(dart_api_mrb_test)에서 head(0000~0008)까지 마이그레이션 → 데이터 시드 → 0008 블록 → 0007 블록 → 0006 블록 → 0005 블록 → 0004 블록 실행
+//   (행의 created_at 이 큰 순서대로 0008 → 0007 → 0006 → 0005 → 0004 로 롤백한다. 뒤 마이그레이션이 남으면 migrator 가 앞 마이그레이션을 다시 적용하지 않는다)
+// - P2-M2: 0008 블록은 report_chunk 삭제, 색인 결과·색인 실패 코드 보고서를 queued 로 되돌림(원문 수집 실패 코드는 보존),
+//   report 색인 열·제약 삭제, report.index 작업 삭제(summary.generate 등 다른 작업·감사 기록은 보존), 이력 정리를 검증한다.
+//   0008 이 남은 채 0007 블록을 먼저 실행하면 FK·vector 열 때문에 실패하고 롤백된다 (순서 강제)
 // - P2-M1: 0007 블록은 report·report_discovery_state 삭제, 보고서 원문·탐색으로만 들어온 숨은 공시 삭제(알림·요약 공시는 보존),
 //   filing.origin 제거, report.discover 작업 삭제, 이력 정리, (superuser 일 때) vector 확장 삭제를 검증한다
 // - 검증: 0006 인덱스 복원(alert_created_idx 복원, 새 인덱스 2개 삭제, 데이터 무손실), 새 테이블 삭제, role 복원,
 //   제약·인덱스 복원, alert.role_at_detection 근사 복원, 마이그레이션 이력 정리,
 //   다시 마이그레이션하면 0004·0005·0006 이 깨끗하게 재적용됨
 // - 부정 사례: 활성 켜짐 2곳이면 0004 블록이 유니크 인덱스에서 실패하고 트랜잭션 롤백으로 스키마가 그대로임
-// - 문서 의존: 마커(0004·0005·0006·0007)가 없거나 0005 블록에 자리표시자(`<0005 journal when>`)가 남아 있으면 명확히 실패한다 (조용히 통과하지 않음)
+// - 문서 의존: 마커(0004·0005·0006·0007·0008)가 없거나 0005 블록에 자리표시자(`<0005 journal when>`)가 남아 있으면 명확히 실패한다 (조용히 통과하지 않음)
 // - 공용 테스트 DB 는 건드리지 않는다. DATA_MODEL_PATH 환경 변수로 다른 문서 사본을 지정할 수 있다 (기본 docs/DATA_MODEL.md)
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -166,6 +169,88 @@ const H_WITH_DOC = '20250312000004'; // 숨은 공시, report 는 없지만 원�
 const V_REPORT = '20260310000005'; // Phase 1 이 저장한 사업보고서(origin=list) + report + 원문 → 공시 보존, report·원문 삭제
 const E_EVENT = '20260301000001'; // 알림 공시(기존 seed 의 첫 알림) + 원문 + 요약 → 원문·요약 보존
 
+// P2-M2 시드 (0008 롤백 검증용). 기존 0007 시드 보고서의 상태를 바꾸고 보고서 2건을 더한다
+const X_INDEXING = '20260311000006'; // 색인 중 + 임베딩 안 된 청크 (corp 2)
+const X_FAILED_DOC = '20260312000007'; // 원문 수집 실패 코드(dart_013) 로 failed (corp 3) → 롤백 후에도 보존
+const ZERO_VECTOR = `array_fill(0.1::float4, ARRAY[1024])::vector`;
+
+async function seed0008() {
+  const cols = `(rcept_no, corp_code, corp_name, report_nm, base_report_nm, category, classifier_version, rcept_dt, first_seen_at, raw, origin, is_backfill)`;
+  for (const [no, n, dt] of [
+    [X_INDEXING, 2, '2026-03-11'],
+    [X_FAILED_DOC, 3, '2026-03-12'],
+  ] as const) {
+    await q(
+      `INSERT INTO filing ${cols} VALUES ($1, $2, $3, '사업보고서 (2025.12)', '사업보고서', 'periodic_report', 1, $4, $5, '{}'::jsonb, 'list', true)`,
+      [no, code(n), `회사${n}`, dt, T3],
+    );
+    await q(`INSERT INTO filing_document (rcept_no, status) VALUES ($1, 'fetched')`, [no]);
+  }
+  const rep = (no: string, n: number) =>
+    q(
+      `INSERT INTO report (rcept_no, corp_code, fiscal_period, is_current, index_status, discovered_at, updated_at)
+       VALUES ($1, $2, '2025.12', true, 'queued', $3, $3)`,
+      [no, code(n), T3],
+    );
+  await rep(X_INDEXING, 2);
+  await rep(X_FAILED_DOC, 3);
+  const idOf = async (no: string) =>
+    Number((await q<{ id: string }>(`SELECT id FROM report WHERE rcept_no = $1`, [no]))[0]!.id);
+  const chunk = (reportId: number, no: number, embedded: boolean) =>
+    q(
+      `INSERT INTO report_chunk (report_id, chunk_no, file_name, start_seq, end_seq, heading_path, body,
+                                 embedding, embedding_model, embedded_at)
+       VALUES ($1::bigint, $2::int, 'a.xml', $2::int, $2::int, ARRAY['I. 회사의 개요'], '본문 ' || $2::text,
+               ${embedded ? ZERO_VECTOR : 'NULL'}, ${embedded ? `'bge-m3'` : 'NULL'}, ${embedded ? `'${T3}'::timestamptz` : 'NULL'})`,
+      [reportId, no],
+    );
+  // ready (현재 V_REPORT): 청크 2개 + 임베딩 + 메타데이터 (report_ready_chk 충족)
+  await q(
+    `UPDATE report SET index_status = 'ready', chunk_count = 2, chunker_version = 1, embed_model = 'bge-m3', indexed_at = $2
+     WHERE rcept_no = $1`,
+    [V_REPORT, T3],
+  );
+  await chunk(await idOf(V_REPORT), 0, true);
+  await chunk(await idOf(V_REPORT), 1, true);
+  // 대체된 ready (H_SUPERSEDED): 이력으로 청크를 남긴다
+  await q(
+    `UPDATE report SET index_status = 'ready', chunk_count = 1, chunker_version = 1, embed_model = 'bge-m3', indexed_at = $2
+     WHERE rcept_no = $1`,
+    [H_SUPERSEDED, T3],
+  );
+  await chunk(await idOf(H_SUPERSEDED), 0, true);
+  // indexing: 청크 3개 중 1개만 임베딩
+  await q(
+    `UPDATE report SET index_status = 'indexing', chunk_count = 3, chunker_version = 1 WHERE rcept_no = $1`,
+    [X_INDEXING],
+  );
+  await chunk(await idOf(X_INDEXING), 0, true);
+  await chunk(await idOf(X_INDEXING), 1, false);
+  await chunk(await idOf(X_INDEXING), 2, false);
+  // 색인 실패 코드 (롤백 후 queued) / 원문 수집 실패 코드 (롤백 후 그대로)
+  await q(
+    `UPDATE report SET index_status = 'failed', error_code = 'embedding_unavailable' WHERE rcept_no = $1`,
+    [H_REPORT],
+  );
+  await q(
+    `UPDATE report SET index_status = 'failed', error_code = 'dart_013' WHERE rcept_no = $1`,
+    [X_FAILED_DOC],
+  );
+  // 작업: report.index (삭제 대상) 와 summary.generate 우선순위 10 (보존)
+  await q(
+    `INSERT INTO jobs (queue, status, dedupe_key, payload, priority) VALUES
+       ('report.index', 'queued', 'report-index:1', '{"reportId":1}'::jsonb, 0),
+       ('report.index', 'succeeded', NULL, '{"reportId":2}'::jsonb, 0),
+       ('summary.generate', 'queued', 'summary:20260301000001', '{"rceptNo":"20260301000001"}'::jsonb, 10)`,
+  );
+  // 감사 기록 (append-only 라 0008 롤백 후에도 남는다)
+  await q(
+    `INSERT INTO admin_audit_log (occurred_at, actor, action, target, detail)
+     VALUES ($1, 'admin', 'report.reindex', $2, '{"reportId":1}'::jsonb)`,
+    [T3, H_REPORT],
+  );
+}
+
 async function seed0007() {
   const cols = `(rcept_no, corp_code, corp_name, report_nm, base_report_nm, category, classifier_version, rcept_dt, first_seen_at, raw, origin, is_backfill)`;
   const addFiling = (no: string, origin: 'list' | 'report_discovery', rceptDt: string) =>
@@ -256,11 +341,39 @@ const migrationRows = () =>
   );
 
 describe('H10: DATA_MODEL.md 롤백 블록 (문서와 저널의 일치)', () => {
-  it('네 마커 뒤에 sql 펜스가 있다', () => {
+  it('다섯 마커 뒤에 sql 펜스가 있다', () => {
+    expect(extractBlock(doc, '<!-- test:rollback-0008 -->')).toContain('BEGIN;');
     expect(extractBlock(doc, '<!-- test:rollback-0007 -->')).toContain('BEGIN;');
     expect(extractBlock(doc, '<!-- test:rollback-0004 -->')).toContain('BEGIN;');
     expect(extractBlock(doc, '<!-- test:rollback-0005 -->')).toContain('BEGIN;');
     expect(extractBlock(doc, '<!-- test:rollback-0006 -->')).toContain('BEGIN;');
+  });
+
+  it('0008 블록의 created_at 값이 저널 0008 when 과 같고 max(id) 방식이 아니며 자리표시자가 없다', async () => {
+    const sql8 = extractBlock(doc, '<!-- test:rollback-0008 -->');
+    expect(sql8).toContain(`created_at = ${await journalWhen('0008_p2_chunks')}`);
+    expect(sql8).not.toMatch(/max\s*\(\s*id\s*\)/i);
+    expect(sql8).not.toMatch(/<[^>\n]*journal[^>\n]*>/i);
+  });
+
+  it('0008 블록은 report_chunk·색인 열·제약·report.index 작업을 정리하고 한 트랜잭션이다', () => {
+    const sql8 = extractBlock(doc, '<!-- test:rollback-0008 -->');
+    expect(sql8).toContain('DROP TABLE report_chunk;');
+    expect(sql8).toContain('ALTER TABLE report DROP CONSTRAINT report_ready_chk;');
+    expect(sql8).toContain('ALTER TABLE report DROP CONSTRAINT report_chunk_count_chk;');
+    expect(sql8).toMatch(
+      /DROP COLUMN chunk_count, DROP COLUMN chunker_version, DROP COLUMN embed_model, DROP COLUMN indexed_at/,
+    );
+    expect(sql8).toContain("DELETE FROM jobs WHERE queue = 'report.index';");
+    // 0008 블록은 vector 확장을 지우지 않는다 (그건 0007 블록의 COMMIT 뒤 몫이다)
+    expect(sql8).not.toMatch(/DROP EXTENSION/i);
+    expect(sql8.trim().endsWith('COMMIT;')).toBe(true);
+  });
+
+  it('DATA_MODEL.md 가 롤백 순서를 0008 → 0007 → 0006 → 0005 → 0004 로 안내한다', () => {
+    expect(doc).toMatch(/0008\s*→\s*0007\s*→\s*0006\s*→\s*0005\s*→\s*0004/);
+    // 옛 순서(0008 이 빠진 0007 로 시작하는 안내)가 남아 있지 않다
+    expect(doc).not.toMatch(/(?<!0008\s*→\s*)0007\s*→\s*0006\s*→\s*0005\s*→\s*0004/);
   });
 
   it('0007 블록의 created_at 값이 저널 0007 when 과 같고 max(id) 방식이 아니며 자리표시자가 없다', async () => {
@@ -305,12 +418,13 @@ describe('H10: DATA_MODEL.md 롤백 블록 (문서와 저널의 일치)', () => 
   });
 
   it('검증 후 제목에서 "미검증" 이 사라지고 테스트 경로가 적혀 있다 (문서 최종 갱신)', () => {
-    expect(doc).not.toMatch(/### 000[4567] 수동 롤백 SQL[^\n]*미검증/);
+    expect(doc).not.toMatch(/### 000[45678] 수동 롤백 SQL[^\n]*미검증/);
     expect(doc).toContain('tests/integration/db/migration-rollback.test.ts');
   });
 });
 
-describe('H10: 0007 → 0006 → 0005 → 0004 롤백 SQL 을 그대로 실행한다', () => {
+describe('H10: 0008 → 0007 → 0006 → 0005 → 0004 롤백 SQL 을 그대로 실행한다', () => {
+  let sql8: string;
   let sql7: string;
   let sql4: string;
   let sql5: string;
@@ -319,8 +433,23 @@ describe('H10: 0007 → 0006 → 0005 → 0004 롤백 SQL 을 그대로 실행�
   let when5: number;
   let when6: number;
   let when7: number;
+  let when8: number;
   let countsBefore: Array<Record<string, unknown>>;
+  let countsAfter8: Array<Record<string, unknown>>;
   let countsAfter7: Array<Record<string, unknown>>;
+  let reportsBefore8: Array<{ rcept_no: string; index_status: string; error_code: string | null }>;
+  let after8: {
+    history: Array<{ id: string; hash: string; created_at: string }>;
+    chunkTable: boolean;
+    reportColumns: string[];
+    readyChk: number;
+    countChk: number;
+    reports: Array<{ rcept_no: string; index_status: string; error_code: string | null }>;
+    jobs: { index: number; summary: number; summaryPriority: number | null };
+    audit: number;
+    vector: boolean;
+    paragraphsAndDocs: number;
+  };
   let filingsBefore7: string[];
   let after7: {
     history: Array<{ id: string; hash: string; created_at: string }>;
@@ -360,20 +489,31 @@ describe('H10: 0007 → 0006 → 0005 → 0004 롤백 SQL 을 그대로 실행�
     sql5 = extractBlock(doc, '<!-- test:rollback-0005 -->');
     sql6 = extractBlock(doc, '<!-- test:rollback-0006 -->');
     sql7 = extractBlock(doc, '<!-- test:rollback-0007 -->');
+    sql8 = extractBlock(doc, '<!-- test:rollback-0008 -->');
     when4 = await journalWhen('0004_watchlist');
     when5 = await journalWhen('0005_audit_rate_limit');
     when6 = await journalWhen('0006_m6_indexes');
     when7 = await journalWhen('0007_p2_reports');
+    when8 = await journalWhen('0008_p2_chunks');
     await recreateDbAtHead();
     await seed();
     await seed0007();
+    await seed0008();
     countsBefore = await q(COUNTS);
     membersBefore = await q(MEMBERS);
     flagsBefore = await q(FLAGS);
     alertsBefore = await q(ALERTS);
     historyBefore = await migrationRows();
-    expect(historyBefore).toHaveLength(8);
+    expect(historyBefore).toHaveLength(9);
     expect(historyBefore.map((r) => Number(r.created_at))).toContain(when7);
+    expect(historyBefore.map((r) => Number(r.created_at))).toContain(when8);
+    // 0008 의 created_at 이 가장 크다 (뒤 마이그레이션이어야 migrator 가 되돌린 뒤 다시 적용한다)
+    expect(Number(historyBefore.at(-1)!.created_at)).toBe(when8);
+    expect(when8).toBeGreaterThan(when7);
+    expect(await exists('report_chunk')).toBe(true);
+    reportsBefore8 = await q(
+      `SELECT rcept_no, index_status, error_code FROM report ORDER BY rcept_no`,
+    );
     // 자리표시자가 남아 있으면 SQL 구문 오류로 조용히 어긋나지 않도록 여기서 명확히 실패시킨다
     expect(
       sql5.includes(PLACEHOLDER),
@@ -392,8 +532,36 @@ describe('H10: 0007 → 0006 → 0005 → 0004 롤백 SQL 을 그대로 실행�
     expect(await exists('report_discovery_state')).toBe(true);
     expect(await hasExtension('vector')).toBe(true);
     filingsBefore7 = await filingNos();
-    expect(filingsBefore7).toHaveLength(10); // 알림 공시 5 + 0007 시드 5
-    // 0007 블록을 가장 먼저 실행해 그 시점의 상태를 따로 기록한다 (이후 0006, 0005, 0004 순서)
+    expect(filingsBefore7).toHaveLength(12); // 알림 공시 5 + 0007 시드 5 + 0008 시드 2
+    // 0008 블록을 가장 먼저 실행해 그 시점의 상태를 따로 기록한다 (이후 0007, 0006, 0005, 0004 순서)
+    await runBlock(sql8);
+    after8 = {
+      history: await migrationRows(),
+      chunkTable: await exists('report_chunk'),
+      reportColumns: (
+        await q<{ column_name: string }>(
+          `SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='report'`,
+        )
+      ).map((c) => c.column_name),
+      readyChk: await count('pg_constraint', `conname = 'report_ready_chk'`),
+      countChk: await count('pg_constraint', `conname = 'report_chunk_count_chk'`),
+      reports: await q(`SELECT rcept_no, index_status, error_code FROM report ORDER BY rcept_no`),
+      jobs: {
+        index: await count('jobs', `queue = 'report.index'`),
+        summary: await count('jobs', `queue = 'summary.generate'`),
+        summaryPriority:
+          (
+            await q<{ priority: number }>(
+              `SELECT priority FROM jobs WHERE queue = 'summary.generate' LIMIT 1`,
+            )
+          )[0]?.priority ?? null,
+      },
+      audit: await count('admin_audit_log', `action = 'report.reindex'`),
+      vector: await hasExtension('vector'),
+      paragraphsAndDocs: await count('filing_document'),
+    };
+    countsAfter8 = await q(COUNTS);
+    // 0007 블록을 실행해 그 시점의 상태를 따로 기록한다 (이후 0006, 0005, 0004 순서)
     await runBlock(sql7);
     after7 = {
       history: await migrationRows(),
@@ -452,6 +620,64 @@ describe('H10: 0007 → 0006 → 0005 → 0004 롤백 SQL 을 그대로 실행�
     await runBlock(sql4);
   });
 
+  it('0008: report_chunk 가 삭제되고 report 의 색인 열 4개와 제약 2개가 사라진다 (vector 확장은 남는다)', () => {
+    expect(after8.chunkTable).toBe(false);
+    for (const col of ['chunk_count', 'chunker_version', 'embed_model', 'indexed_at']) {
+      expect(after8.reportColumns, col).not.toContain(col);
+    }
+    // P2-M1 열은 그대로다
+    expect(after8.reportColumns).toEqual(
+      expect.arrayContaining(['id', 'rcept_no', 'corp_code', 'fiscal_period', 'is_current']),
+    );
+    expect(after8.readyChk).toBe(0);
+    expect(after8.countChk).toBe(0);
+    expect(after8.vector).toBe(true);
+  });
+
+  it('0008: 색인 결과(indexing·ready)와 색인 실패 코드 보고서는 queued(코드 없음)로, 원문 수집 실패 코드와 그 밖의 상태는 그대로다', () => {
+    const before = new Map(reportsBefore8.map((r) => [r.rcept_no, r]));
+    // 시드 전제: 0008 롤백 전에 네 가지 상태가 모두 있다
+    expect(before.get(V_REPORT)).toMatchObject({ index_status: 'ready' });
+    expect(before.get(H_SUPERSEDED)).toMatchObject({ index_status: 'ready' });
+    expect(before.get(X_INDEXING)).toMatchObject({ index_status: 'indexing' });
+    expect(before.get(H_REPORT)).toMatchObject({
+      index_status: 'failed',
+      error_code: 'embedding_unavailable',
+    });
+    expect(before.get(X_FAILED_DOC)).toMatchObject({
+      index_status: 'failed',
+      error_code: 'dart_013',
+    });
+    const after = new Map(after8.reports.map((r) => [r.rcept_no, r]));
+    for (const no of [V_REPORT, H_SUPERSEDED, X_INDEXING, H_REPORT]) {
+      expect(after.get(no), no).toEqual({ rcept_no: no, index_status: 'queued', error_code: null });
+    }
+    expect(after.get(X_FAILED_DOC)).toEqual({
+      rcept_no: X_FAILED_DOC,
+      index_status: 'failed',
+      error_code: 'dart_013',
+    });
+    // 보고서 행 수는 그대로다 (색인 결과만 되돌린다)
+    expect(after8.reports).toHaveLength(reportsBefore8.length);
+  });
+
+  it('0008: report.index 작업 2건(대기·완료)만 삭제되고 summary.generate(priority 10)·감사 기록·원문은 남는다', () => {
+    expect(after8.jobs).toEqual({ index: 0, summary: 1, summaryPriority: 10 });
+    expect(after8.audit).toBe(1);
+    expect(after8.paragraphsAndDocs).toBeGreaterThan(0);
+    expect(countsAfter8).toEqual([
+      {
+        alerts: (countsBefore[0] as { alerts: number }).alerts,
+        jobs: (countsBefore[0] as { jobs: number }).jobs - 2,
+      },
+    ]);
+  });
+
+  it('0008: 이력에서 0008 행(저널 when)만 지워진다', () => {
+    expect(after8.history).toEqual(historyBefore.slice(0, 8));
+    expect(after8.history.map((r) => Number(r.created_at))).not.toContain(when8);
+  });
+
   it('0006: alert_created_idx 가 원래 정의(created_at DESC NULLS LAST)로 복원되고 새 인덱스 2개가 삭제된다', () => {
     expect(after6.indexes.oldIdx).toMatch(/CREATE INDEX alert_created_idx ON public\.alert/);
     expect(after6.indexes.oldIdx).toMatch(/created_at DESC NULLS LAST/);
@@ -495,7 +721,7 @@ describe('H10: 0007 → 0006 → 0005 → 0004 롤백 SQL 을 그대로 실행�
     expect(countsAfter7).toEqual([
       {
         alerts: (countsBefore[0] as { alerts: number }).alerts,
-        jobs: (countsBefore[0] as { jobs: number }).jobs - 2,
+        jobs: (countsAfter8[0] as { jobs: number }).jobs - 2,
       },
     ]);
   });
@@ -595,18 +821,25 @@ describe('H10: 0007 → 0006 → 0005 → 0004 롤백 SQL 을 그대로 실행�
     ).toEqual(alertsBefore);
   });
 
-  it('마이그레이션 이력에서 0004·0005·0006·0007 행만 지워진다 (앞의 4건은 그대로)', async () => {
+  it('마이그레이션 이력에서 0004·0005·0006·0007·0008 행만 지워진다 (앞의 4건은 그대로)', async () => {
     const after = await migrationRows();
     expect(after).toEqual(historyBefore.slice(0, 4));
+    expect(after.map((r) => Number(r.created_at))).not.toContain(when8);
     expect(after.map((r) => Number(r.created_at))).not.toContain(when7);
     expect(after.map((r) => Number(r.created_at))).not.toContain(when4);
     expect(after.map((r) => Number(r.created_at))).not.toContain(when5);
     expect(after.map((r) => Number(r.created_at))).not.toContain(when6);
   });
 
-  it('migrator 를 다시 실행하면 0004·0005·0006·0007 이 깨끗하게 재적용되고 데이터 매핑이 같다', async () => {
+  it('migrator 를 다시 실행하면 0004·0005·0006·0007·0008 이 깨끗하게 재적용되고 데이터 매핑이 같다', async () => {
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    expect(await migrationRows()).toHaveLength(8);
+    expect(await migrationRows()).toHaveLength(9);
+    // 0008 재적용: 빈 report_chunk, report 색인 열은 새 보고서에서 null, ready 보장 제약이 다시 있다
+    expect(await exists('report_chunk')).toBe(true);
+    expect(await count('report_chunk')).toBe(0);
+    expect(await count('pg_constraint', `conname = 'report_ready_chk'`)).toBe(1);
+    expect(await count('pg_constraint', `conname = 'report_chunk_count_chk'`)).toBe(1);
+    expect(await exists('report_chunk_body_trgm_idx')).toBe(true);
     // 0007 재적용: vector 확장, 새 테이블(비어 있음), filing.origin 은 기존 공시 모두 list
     expect(await hasExtension('vector')).toBe(true);
     expect(await exists('report')).toBe(true);
@@ -644,6 +877,7 @@ describe('H10: 부정 사례 — 활성 켜짐 2곳이면 0004 블록이 실패�
     const sql5 = extractBlock(doc, '<!-- test:rollback-0005 -->');
     const sql6 = extractBlock(doc, '<!-- test:rollback-0006 -->');
     const sql7 = extractBlock(doc, '<!-- test:rollback-0007 -->');
+    const sql8 = extractBlock(doc, '<!-- test:rollback-0008 -->');
     expect(
       sql5.includes(PLACEHOLDER),
       `0005 롤백 SQL 에 ${PLACEHOLDER} 자리표시자가 남아 있습니다`,
@@ -657,7 +891,9 @@ describe('H10: 부정 사례 — 활성 켜짐 2곳이면 0004 블록이 실패�
        VALUES ($1, true, $3, 'admin'), ($2, true, $3, 'admin')`,
       [code(1), code(2), T1],
     );
-    await runBlock(sql7); // 0007 먼저 (성공)
+    await runBlock(sql8); // 0008 가장 먼저 (성공)
+    expect(await exists('report_chunk')).toBe(false);
+    await runBlock(sql7); // 이어서 0007 (성공)
     expect(await exists('report')).toBe(false);
     await runBlock(sql6); // 이어서 0006 (성공)
     expect(await exists('alert_created_idx')).toBe(true);
@@ -685,7 +921,7 @@ describe('H10: 부정 사례 — 활성 켜짐 2곳이면 0004 블록이 실패�
       { id: expect.anything(), large_holding_alert: true },
       { id: expect.anything(), large_holding_alert: true },
     ]);
-    // 이력에는 0004 행이 남아 있다 (0007·0006·0005 행만 지워짐)
+    // 이력에는 0004 행이 남아 있다 (0008·0007·0006·0005 행만 지워짐)
     const rows = await migrationRows();
     expect(rows).toHaveLength(5);
     expect(rows.map((r) => Number(r.created_at))).toContain(await journalWhen('0004_watchlist'));
@@ -696,5 +932,48 @@ describe('H10: 부정 사례 — 활성 켜짐 2곳이면 0004 블록이 실패�
     ]);
     await runBlock(sql4);
     expect(await migrationRows()).toHaveLength(4);
+  });
+});
+
+describe('H10: 순서 강제 — 0008 이 남은 채 0007 블록을 먼저 실행하면 실패하고 아무것도 바뀌지 않는다', () => {
+  it('report_chunk 의 FK 때문에 DROP TABLE report 가 실패하고 트랜잭션이 롤백된다. 0008 블록을 먼저 실행하면 같은 0007 블록이 성공한다', async () => {
+    const sql7 = extractBlock(doc, '<!-- test:rollback-0007 -->');
+    const sql8 = extractBlock(doc, '<!-- test:rollback-0008 -->');
+    await recreateDbAtHead();
+    await q(`INSERT INTO corp (corp_code, corp_name) VALUES ($1, '회사1')`, [code(1)]);
+    await q(
+      `INSERT INTO filing (rcept_no, corp_code, corp_name, report_nm, base_report_nm, category, classifier_version, rcept_dt, first_seen_at, raw, origin, is_backfill)
+       VALUES ($1, $2, '회사1', '사업보고서 (2025.12)', '사업보고서', 'periodic_report', 1, '2026-03-10', $3, '{}'::jsonb, 'list', true)`,
+      [V_REPORT, code(1), T3],
+    );
+    await q(`INSERT INTO filing_document (rcept_no, status) VALUES ($1, 'fetched')`, [V_REPORT]);
+    await q(
+      `INSERT INTO report (rcept_no, corp_code, fiscal_period, is_current, index_status, discovered_at, updated_at,
+                           chunk_count, chunker_version, embed_model, indexed_at)
+       VALUES ($1, $2, '2025.12', true, 'ready', $3, $3, 1, 1, 'bge-m3', $3)`,
+      [V_REPORT, code(1), T3],
+    );
+    await q(
+      `INSERT INTO report_chunk (report_id, chunk_no, file_name, start_seq, end_seq, body)
+       VALUES ((SELECT id FROM report LIMIT 1), 0, 'a.xml', 0, 0, '본문')`,
+    );
+    const historyBefore = await migrationRows();
+    expect(historyBefore).toHaveLength(9);
+
+    // 잘못된 순서: report 를 참조하는 report_chunk 가 남아 있어 실패 (2BP01 dependent_objects_still_exist)
+    await expect(runBlock(sql7)).rejects.toMatchObject({ code: '2BP01' });
+    expect(await exists('report')).toBe(true);
+    expect(await exists('report_chunk')).toBe(true);
+    expect(await count('report_chunk')).toBe(1);
+    expect(await migrationRows()).toEqual(historyBefore); // 이력도 그대로
+    expect(await hasExtension('vector')).toBe(true);
+
+    // 올바른 순서: 0008 → 0007
+    await runBlock(sql8);
+    await runBlock(sql7);
+    expect(await exists('report')).toBe(false);
+    expect(await exists('report_chunk')).toBe(false);
+    expect(await migrationRows()).toEqual(historyBefore.slice(0, 7));
+    expect(await hasExtension('vector')).toBe(false);
   });
 });

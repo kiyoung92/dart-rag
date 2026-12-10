@@ -25,6 +25,7 @@ flowchart LR
 | 워커 (`src/worker`)          | 스케줄러 tick, job 실행, 모든 외부 호출                                                |
 | 워커 레인 `dart` (동시성 1)  | `master.sync`, `poll.run`, `backfill.company`, `document.fetch`, `report.discover`(P2-M1) — OpenDART 호출 직렬화 |
 | 워커 레인 `side` (동시성 2)  | `llm.models_refresh`, `llm.connection_test`(M3 활성), `notify.slack`(M4 활성, 항상 등록), `summary.generate` — 요약이 알림을 막지 못하게 분리(AC19) |
+| 워커 레인 `llm` (동시성 1)   | `summary.generate`(우선순위 10), `report.index`(P2-M2, 우선순위 0). `qa.answer`(20)는 P2-M3 예약 |
 | PostgreSQL                   | 도메인 데이터, `jobs` 큐, 호출 원장, 시스템 상태, 세션                                 |
 
 스케줄러 tick(30초마다, `WORKER_TICK_SEC`): `isPollDue(now, lastSlot, cfg)`가 참이면 `poll.run` enqueue(dedupe key `poll`), 마스터가 비었거나 `MASTER_SYNC_INTERVAL_DAYS`보다 오래되면 `master.sync` enqueue, 만료된 lease 회수, 만료된 halt 해제. 폴링 단일 실행은 `jobs` dedupe 키와 `pg_try_advisory_lock(hashtext('dart-poll'))`로 보장한다.
@@ -86,7 +87,7 @@ flowchart TD
 - 훅: `src/core/summaries/hook.ts`의 `createSummaryOutboxHook`은 Slack 훅과 독립이며 `poll.run`에만 연결된다(백필 없음). `src/worker/handlers.ts`의 `resolveAlertHook`이 Slack 훅(있으면)과 요약 훅(`deps.summary && deps.documents`)을 같은 트랜잭션에서 순서대로 실행한다.
 - 문서 수집: `src/core/documents/{fetch,unzip,decode,extract,normalize,sweep}.ts`. 응답 상한 초과는 `DartResponseTooLargeError`(`response_too_large`). 상태 전이 표와 014 일정은 [ADR-042](DECISIONS.md), 추출 규칙은 [ADR-043](DECISIONS.md).
 - 요약: `src/core/summaries/{hook,prompt,validate,generate,sweep,codes}.ts`. 검증기 규칙 5의 "단일 문단의 정확한 부분 문자열"은 입력 순서상 첫 출현 문단 기준이며 잘못된 인용은 인용 단위로 버린다(P5, [ADR-044](DECISIONS.md)). 프롬프트 버전 `filing-summary@1`.
-- 레인: `LaneName = 'dart' | 'side' | 'llm'`. `summary.generate`만 `llm`(동시성 1). `document.fetch` 우선순위는 5(폴링 10보다 낮고 백필 0보다 높다).
+- 레인: `LaneName = 'dart' | 'side' | 'llm'`. `summary.generate`(우선순위 10)와 `report.index`(P2-M2, 0)가 `llm`(동시성 1). `qa.answer`(20)는 P2-M3 예약. `document.fetch` 우선순위는 5(폴링 10보다 낮고 백필 0보다 높다).
 - 웹: DB만 읽는다. `src/app`, `src/server`, `src/proxy.ts`는 `core/documents`와 `core/summaries`(및 `core/llm`, `core/notifications`)를 임포트할 수 없다(ESLint + `tests/unit/server/no-outbound-static.test.ts`). 새 HTTP 라우트는 없고 새 페이지 `/filings/{rceptNo}/source`만 있다([ADR-046](DECISIONS.md)).
 - 보안 경계: 문서 텍스트는 `<document>` 구분자 사이의 신뢰할 수 없는 데이터이고 구분자 문자열은 프롬프트용 복사본에서 전각으로 치환한다. 제공자 요청에 도구/함수가 없다. API 키는 로그, `jobs.last_error`, `error_class`, `llm_call`, HTTP 응답에 나오지 않는다(고정 코드 어휘만 사용).
 - 실제 실행으로 확인한 사실: 로컬 Ollama `qwen3:8b`로 접수번호 `20260313000741`을 요약하는 데 114.7초가 걸렸다([스파이크 결과](research/2026-12-09-s5-llm-spike.md)).
@@ -110,9 +111,30 @@ flowchart LR
 2. `runReportDiscovery`: 활성 멤버가 없으면 호출 없이 건너뛴다. 아니면 `report_discovery_state.last_attempt_at`을 기록하고 `fetchAllListPages`를 `pblntf_detail_ty=A001`, `last_reprt_at=Y`, `pblntf_ty` 없음(함께 보내면 `TypeError`), KST 오늘 − `REPORT_DISCOVERY_LOOKBACK_DAYS` ~ 오늘, 최대 10쪽으로 호출한다. 원장 purpose는 `report_discovery`(소프트 상한 대상). 소프트 상한·중단은 `soft_cap`/`halted`로 기록하고 연속 실패로 세지 않으며, DART 오류와 부분 목록은 실패로 센다. 예상하지 못한 오류는 `internal_error`로 세고 그대로 전파한다(작업 `failed`). 취소는 세지 않는다.
 3. `selectReportCandidates`(순수): 같은 회사이고 접두를 제외한 기본 이름이 `사업보고서(YYYY.MM)`인 항목만 통과한다. 기간별 max `rcept_no`를 후보로 하여 최신 기간과, 이미 현재 버전이 있는 기간의 더 큰 `rcept_no`(정정)만 등록한다. 낮은 번호로 되돌리지 않는다.
 4. 후보마다 `persistFiling`(`origin='report_discovery'`, `isBackfill=true`, 숨은 공시, 알림 없음) 후 `registerReport` 한 트랜잭션: `filing_document` `pending` 보장(`FOR UPDATE`), 이전 현재 버전 대체(`is_current=false`, `superseded_at`), 새 `report` 삽입(초기 `index_status`는 문서 상태에서 유도), 문서가 `pending`/`deferred_cap`이면 `document.fetch`(우선순위 -5) enqueue.
-5. `document.fetch`는 `report` LEFT JOIN으로 보고서 모드를 DB에서 유도한다(페이로드 변경 없음). 문단 한도는 `REPORT_MAX_PARAGRAPHS`(이벤트 공시는 20,000 유지). 저장 후 `report.index_status`를 `waiting_source → queued`로 바꾸고, 확정 실패는 `failed` + 고정 오류 코드로 만든다. 소프트 상한·중단 보류는 `waiting_source`를 유지하고 `requeueDocuments`가 현재 대기 보고서를 우선순위 -5로 다시 넣는다(대체된 이전 버전은 제외). 요약 행이 없어 `summary.generate`, 알림, Slack 전송이 생기지 않는다(P2-3). 잠금 순서는 `filing_document → filing_summary → report`다. P2-M2 색인 작업 enqueue는 `markReportSourceReady`와 같은 트랜잭션에 들어간다(코드 주석 위치).
+5. `document.fetch`는 `report` LEFT JOIN으로 보고서 모드를 DB에서 유도한다(페이로드 변경 없음). 문단 한도는 `REPORT_MAX_PARAGRAPHS`(이벤트 공시는 20,000 유지). 저장 후 `report.index_status`를 `waiting_source → queued`로 바꾸고, 확정 실패는 `failed` + 고정 오류 코드로 만든다. 소프트 상한·중단 보류는 `waiting_source`를 유지하고 `requeueDocuments`가 현재 대기 보고서를 우선순위 -5로 다시 넣는다(대체된 이전 버전은 제외). 요약 행이 없어 `summary.generate`, 알림, Slack 전송이 생기지 않는다(P2-3). 잠금 순서는 `filing_document → filing_summary → report`다. `persistExtraction`은 같은 트랜잭션에서 `invalidateReportIndex`(재추출 방어)를 호출하고 `markReportSourceReady`가 현재 보고서를 `queued`로 만들면 `report.index`를 enqueue한다(P2-M2, 아래 절). 잠금 순서는 `filing_document → filing_summary → report → report_chunk`다.
 6. 폴링·백필이 나중에 같은 `rcept_no`를 저장하면 승격(`origin='list'`)되어 피드에 보인다(알림 없음). 피드 불변식은 [ADR-055](DECISIONS.md)에 있다. `/status`는 `report`를 현재 버전 상태별 건수와 대체된 이전 버전 수로 집계해 보여준다(공개 집계, 회사·`rcept_no`·오류 코드 없음). 기존 "원문 수집" 건수와 ZIP 총량은 보고서 문서를 포함한다.
 7. `dart` 레인 우선순위: `poll.run` 10 > 이벤트 `document.fetch` 5 > `backfill.company` 0 > `report.discover` = 보고서 `document.fetch` -5 > `master.market_sync` -10.
+
+### 사업보고서 청크와 임베딩 색인 (P2-M2, 2026-12-10, [ADR-058](DECISIONS.md) ~ [ADR-063](DECISIONS.md))
+
+```mermaid
+flowchart LR
+  PE[persistExtraction / fetched 복구] -->|"같은 트랜잭션: report=queued + report.index {reportId}"| Q[(jobs, llm 레인, 우선순위 0)]
+  SW[틱: sweepReportIndex] -->|"고아 queued 재등록, 모델·청커 변경 재큐, 중단 처리"| Q
+  AD["POST /api/admin/reports/{id}/reindex"] -->|"failed → queued + 작업 + 감사 행"| Q
+  Q --> U["runReportIndexUnit: 준비(청크 생성) → 64청크 임베딩 → 쓰기"]
+  U -->|"POST /api/embed ×4 (배치 16)"| O[Ollama bge-m3]
+  U -->|"남은 청크 있음: YIELD_JOB"| Q
+  U -->|"모두 임베딩: finalize"| R[(report=ready, report_chunk.embedding)]
+```
+
+1. 등록: `persistExtraction`(그리고 `document.fetch`의 fetched 복구 분기)이 현재 보고서를 `queued`로 만들면서 같은 트랜잭션에서 `report.index {reportId}`를 enqueue한다(dedupe `report-index:{reportId}`). 대체된 이전 버전과 이벤트 공시는 enqueue하지 않는다.
+2. 실행: 핸들러는 `deps.reportIndex`(`fetch`, `OLLAMA_BASE_URL`, `OLLAMA_EMBED_MODEL`)만 쓰며 텍스트 제공자(`LLM_PROVIDER`)와 독립이다(ADR-062). 준비 단계가 `report`를 잠가 청크를 한 번 만들고(`chunkReport`, 청크 ≤ 2,000자, ADR-059) `indexing`으로 바꾼다. 단위마다 임베딩이 없는(또는 다른 모델인) 청크를 최대 64개 골라 16개씩 `/api/embed`로 보내고, 쓰기 트랜잭션이 보고서를 다시 잠가 현재 버전·`indexing`인지 확인한 뒤 한 번의 `UPDATE`로 벡터를 쓴다.
+3. 양보: 단위 뒤에 남은 청크가 있으면 `YIELD_JOB`을 반환하고 러너가 작업을 `queued`로 되돌린다(ADR-060). 더 높은 우선순위(`summary.generate` 10)가 먼저 나가고, 같은 우선순위에서는 이 작업이 이어져 한 보고서가 끝난 뒤 다음 보고서가 시작된다. 모든 청크에 현재 모델 임베딩이 있으면 마무리 단계가 개수와 임베딩 여부를 검증하고 `ready`(`embed_model`, `indexed_at`)로 바꾼다. 부분 색인은 `ready`가 될 수 없다(`report_ready_chk`).
+4. 실패: 고정 코드만 저장한다. 모델 없음(404)과 4xx, 응답 형식 오류는 즉시 `failed`, 연결·타임아웃·5xx는 최대 3회 시도(1분, 2분 뒤 재시도, `failureOrdinal`) 뒤 `failed`. 임대를 잃으면 보고서는 `indexing`으로 두고 작업이 재시도된다. 쓰기는 항상 보고서 잠금 뒤에 하므로 대체·재추출 중인 보고서에는 벡터가 쓰이지 않는다.
+5. 스윕(`TickDeps.reportIndex`가 있을 때, DART 중단 중에도 동작): (a) 활성 작업이 없고 최신 종료 작업이 `dead`인 `queued` 현재 보고서와 작업 없는 `indexing` 보고서를 `failed/index_interrupted`로, (b) 모델이 다르거나 `chunker_version`이 다른 현재 `ready` 보고서를 `queued`로, (c) 활성 작업이 없는 `queued` 현재 보고서(최대 50건)를 다시 등록한다. 실제 코드는 (b)를 (a)의 죽은 `queued` 단계보다 먼저 실행하며 이 순서는 이월 항목(code R2-1)이다.
+6. 가시성: `/status`는 모두에게 `reportChunks`(질의 가능 청크 수)와 `reportIndexProgress`(목표 모델 임베딩 완료 / 전체)를 보여주고, 보고서별 실패 목록과 "재색인"은 관리자에게만 보인다(ADR-047, ADR-063).
+7. 운영: `REPORT_INDEX_ENABLED=false`이면 핸들러와 스윕이 없고 보고서는 `queued`로 남는다. 임베딩 모델은 `keep_alive 5m`이라 작업이 끝나면 5분 뒤 내려간다. 한 대형 보고서는 GPU 약 2.3분이다(실측 143초, 청크 1,153개).
 
 ### Slack 전송 (최대 1회, M4 구현, [ADR-040](DECISIONS.md))
 
@@ -240,6 +262,7 @@ flowchart LR
 - heartbeat 주기(`heartbeatMs`)는 주입 가능하다(테스트용).
 - 보존 정책: 성공 job 14일, 실패/dead job 60일(`JOB_RETENTION_SUCCEEDED_DAYS`, `JOB_RETENTION_FAILED_DAYS`). 스케줄러 tick(30초)마다 최대 1000건씩 배치 삭제한다.
 - 백필 dedupe 키는 `backfill:<memberId>`이다. M1의 백필 핸들러는 `memberId`가 더 이상 활성 회원이 아니면 아무 작업도 하지 않아야(no-op) 한다.
+- 양보(P2-M2, [ADR-060](DECISIONS.md)): 핸들러가 `YIELD_JOB`을 반환하면 `yieldJob`이 같은 임대 펜싱으로 작업을 `queued`로 되돌리고 `max_attempts`를 1 올린다(실패 예산을 쓰지 않고 dedupe가 유지됨). `failureOrdinal`은 양보를 뺀 실패 순번을 구한다. `report.index`만 이 순번으로 백오프를 정한다.
 - 인덱스는 [데이터 모델](DATA_MODEL.md) 참고.
 
 ### OpenDART 클라이언트 코어 (M1 구현, 워커 전용)
@@ -270,6 +293,7 @@ flowchart LR
 | OpenDART  | 워커의 `src/core/opendart` 클라이언트만 사용. 호출 전 가드(halt + soft cap) 통과, 시도마다 `api_call_ledger` 1행(키는 저장하지 않음)                                 |
 | LLM(M3 설정/연결 테스트) | `src/core/llm/*`(워커 전용): Anthropic/OpenAI는 SDK에 `fetch`, 명시적 `baseURL`, `maxRetries: 0`, 타임아웃 30초를 주입. Ollama는 주입된 `fetch`로 `/api/tags`, `/api/show`, `/api/chat`을 호출(`redirect: 'error'`, 응답 크기 상한). 벤더 오류 본문은 저장하지 않고 고정 코드만 저장 |
 | LLM(요약, M5)       | `src/core/summaries/provider.ts` 인터페이스: `generateSummary(req) → {json, modelUsed, stopReason, usage}`. 어댑터 anthropic/openai/ollama/mock. SDK `maxRetries: 0` |
+| 임베딩(P2-M2) | `src/core/llm/embed-ollama.ts`(워커 전용): 주입된 `fetch`로 `POST {OLLAMA_BASE_URL}/api/embed`(`redirect: 'error'`, 요청당 60초, 응답 2 MiB 상한, 입력 1–16개, `truncate: true`, `keep_alive: '5m'`). 개수·차원(1024)·유한값·float4 범위를 검증하고 위반은 `embedding_invalid_response`. `llm_call`에 기록하지 않는다(ADR-062) |
 | Slack     | `SLACK_WEBHOOK_URL`이 있을 때만. 워커의 `src/core/notifications`만 호출(주입된 `fetch`, `redirect:'manual'`, 10초 타임아웃, 응답 본문 1 KiB 상한). 없으면 delivery는 `skipped`/`webhook_unset` |
 | DART 뷰어 | 링크만 제공(`DART_VIEWER_URL_TEMPLATE`)                                                                                                                              |
 

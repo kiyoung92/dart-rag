@@ -5,6 +5,8 @@
 // 공개 범위(M6, ADR-047): 집계·상태 배지는 모두에게, 항목별 진단 정보(회사별 오류 코드·문구,
 // halt.dartMessage, Slack 최근 문제 항목)는 관리자에게만. includeAdminDetails 기본값은 false(방문자)이며
 // 감추는 값은 UI 가 아니라 이 모듈에서 비운다 (RSC 페이로드에 실리지 않음). 배너도 BANNER_AUDIENCE 로 거른다.
+// 사업보고서 색인(P2-M2): 질의 가능 청크 수·색인 진행은 건수만 공개하고, 색인 실패 목록(회사·rcept_no·오류 코드)은
+// 관리자에게만 채운다 (방문자는 null).
 
 import 'server-only';
 import { count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
@@ -39,6 +41,7 @@ import {
   REPORT_INDEX_STATUS_KEYS,
   SUMMARY_STATUS_KEYS,
   pollErrorLabel,
+  reportIndexErrorLabel,
   slackErrorLabel,
   type Banner,
   type CompanyStatusDTO,
@@ -46,6 +49,7 @@ import {
   type DeliveryStatus,
   type MarketSyncDTO,
   type PipelineStatusDTO,
+  type ReportIndexFailureDTO,
   type ReportIndexStatus,
   type SlackDeliveryIssueDTO,
   type SlackStatusDTO,
@@ -429,10 +433,13 @@ export async function getBanners(
  * 원문·요약·사업보고서 처리 현황 (공개 집계). zip_bytes IS NOT NULL 판정은 TOAST 값을 읽지 않고,
  * 용량은 octet_length 대신 저장된 zip_size 를 더한다.
  * 원문 수집 건수와 ZIP 합계에는 사업보고서 원문도 포함된다 (실제 수집·디스크 사용량이므로, P2-M1).
- * 사업보고서 색인은 건수만 돌려준다 (회사·rcept_no·오류 코드 없음, ADR-047)
+ * 사업보고서 색인은 건수만 돌려준다 (회사·rcept_no·오류 코드 없음, ADR-047).
+ * 질의 가능 청크 수는 현재 ready 보고서의 chunk_count 합계, 색인 진행은 현재 indexing 보고서의 청크를
+ * PK 앞부분(report_id)으로 센다 (P2-M2). 임베딩 완료는 목표 모델(indexing 동안의 report.embed_model)로
+ * 임베딩된 청크만 센다 (모델 변경 재임베딩 중 이전 모델 벡터를 완료로 세지 않도록)
  */
 export async function readPipelineStatus(db: DbOrTx): Promise<PipelineStatusDTO> {
-  const [docRes, sumRes, reportRes] = await Promise.all([
+  const [docRes, sumRes, reportRes, chunkRes] = await Promise.all([
     db.execute(sql`
       SELECT status,
              count(*)::int AS n,
@@ -444,6 +451,18 @@ export async function readPipelineStatus(db: DbOrTx): Promise<PipelineStatusDTO>
     db.execute(sql`SELECT status, count(*)::int AS n FROM filing_summary GROUP BY status`),
     db.execute(sql`
       SELECT is_current, index_status, count(*)::int AS n FROM report GROUP BY is_current, index_status
+    `),
+    db.execute(sql`
+      SELECT
+        (SELECT coalesce(sum(chunk_count), 0)::bigint FROM report
+         WHERE is_current AND index_status = 'ready') AS ready_chunks,
+        (SELECT count(*) FILTER (WHERE c.embedded_at IS NOT NULL AND c.embedding_model = r.embed_model)::bigint
+         FROM report_chunk c
+         JOIN report r ON r.id = c.report_id
+         WHERE r.is_current AND r.index_status = 'indexing') AS embedded,
+        (SELECT count(*)::bigint FROM report_chunk c
+         JOIN report r ON r.id = c.report_id
+         WHERE r.is_current AND r.index_status = 'indexing') AS total
     `),
   ]);
   const documents = Object.fromEntries(DOCUMENT_STATUS_KEYS.map((k) => [k, 0])) as Record<
@@ -490,7 +509,67 @@ export async function readPipelineStatus(db: DbOrTx): Promise<PipelineStatusDTO>
       reports[row.index_status as ReportIndexStatus] = n;
     }
   }
-  return { documents, summaries, zipStoredBytes, zipStoredCount, reports, reportsSuperseded };
+  const chunkRow = chunkRes.rows[0] as
+    { ready_chunks: unknown; embedded: unknown; total: unknown } | undefined;
+  return {
+    documents,
+    summaries,
+    zipStoredBytes,
+    zipStoredCount,
+    reports,
+    reportsSuperseded,
+    reportChunks: Number(chunkRow?.ready_chunks ?? 0),
+    reportIndexProgress: {
+      embedded: Number(chunkRow?.embedded ?? 0),
+      total: Number(chunkRow?.total ?? 0),
+    },
+  };
+}
+
+/** 색인 실패 목록 최대 건수 */
+export const REPORT_INDEX_FAILURES_LIMIT = 50;
+
+/**
+ * 색인 실패한 현재 사업보고서 (관리자 전용, ADR-047). 최근 실패 순 최대 REPORT_INDEX_FAILURES_LIMIT 건.
+ * getStatus 가 includeAdminDetails 일 때만 호출한다 (방문자 요청에서는 이 문장을 실행하지 않는다)
+ */
+export async function readReportIndexFailures(db: DbOrTx): Promise<ReportIndexFailureDTO[]> {
+  const res = await db.execute(sql`
+    SELECT r.id, r.rcept_no, coalesce(c.corp_name, r.corp_code) AS corp_name, r.fiscal_period,
+           r.error_code, r.updated_at, d.status AS doc_status
+    FROM report r
+    JOIN filing_document d ON d.rcept_no = r.rcept_no
+    LEFT JOIN corp c ON c.corp_code = r.corp_code
+    WHERE r.is_current AND r.index_status = 'failed'
+    ORDER BY r.updated_at DESC, r.id DESC
+    LIMIT ${REPORT_INDEX_FAILURES_LIMIT}
+  `);
+  return (
+    res.rows as Array<{
+      id: number | string;
+      rcept_no: string;
+      corp_name: string;
+      fiscal_period: string;
+      error_code: string | null;
+      updated_at: Date | string;
+      doc_status: string;
+    }>
+  ).map((r) => {
+    const errorCode = r.error_code ?? 'unknown';
+    return {
+      reportId: Number(r.id),
+      rceptNo: r.rcept_no,
+      corpName: r.corp_name,
+      fiscalPeriod: r.fiscal_period,
+      errorCode,
+      errorLabel: reportIndexErrorLabel(errorCode),
+      failedAt: (r.updated_at instanceof Date
+        ? r.updated_at
+        : new Date(r.updated_at)
+      ).toISOString(),
+      retryable: r.doc_status === 'fetched',
+    };
+  });
 }
 
 /** 회사 마스터·시장 구분 동기화 요약 (설정 화면이 쓰는 다섯 값, 공개 정보만 담는다) */
@@ -576,18 +655,29 @@ export async function getStatus(
     backfillStatus: r.backfillStatus,
   }));
 
-  const [halt, masterMarket, dartCallsToday, health, llmRow, llmEffective, slack, pipeline] =
-    await Promise.all([
-      readHalt(d, now),
-      readMasterMarket(d),
-      countDartCallsToday(d, today),
-      readPollHealth(d),
-      d.select({ n: count() }).from(llmCall).where(eq(llmCall.kstDate, today)),
-      // 설정 화면에서 지정한 제공자가 있으면 그 값, 없으면 env LLM_PROVIDER (M3)
-      readEffectiveProvider(d, env.LLM_PROVIDER),
-      readSlackStatus(d, opts),
-      readPipelineStatus(d),
-    ]);
+  const [
+    halt,
+    masterMarket,
+    dartCallsToday,
+    health,
+    llmRow,
+    llmEffective,
+    slack,
+    pipeline,
+    reportIndexFailures,
+  ] = await Promise.all([
+    readHalt(d, now),
+    readMasterMarket(d),
+    countDartCallsToday(d, today),
+    readPollHealth(d),
+    d.select({ n: count() }).from(llmCall).where(eq(llmCall.kstDate, today)),
+    // 설정 화면에서 지정한 제공자가 있으면 그 값, 없으면 env LLM_PROVIDER (M3)
+    readEffectiveProvider(d, env.LLM_PROVIDER),
+    readSlackStatus(d, opts),
+    readPipelineStatus(d),
+    // 관리자 전용 (방문자는 조회하지 않고 null)
+    admin ? readReportIndexFailures(d) : Promise.resolve(null),
+  ]);
 
   const { masterRowCount } = masterMarket;
   const isConfigured = companies.length > 0;
@@ -611,6 +701,7 @@ export async function getStatus(
     slackEnabled: slack.enabled,
     slack,
     pipeline,
+    reportIndexFailures,
     isConfigured,
     banners: computeBanners(
       {

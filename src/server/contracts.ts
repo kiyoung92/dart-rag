@@ -79,6 +79,8 @@ export type ApiErrorCode =
   | 'already_running'
   | 'dart_halted'
   | 'not_config_error'
+  | 'already_indexing'
+  | 'not_retryable'
   | 'config_error'
   | 'model_not_available'
   | 'encryption_not_configured'
@@ -759,7 +761,6 @@ export const SUMMARY_PIPELINE_STATUS_LABELS: Record<SummaryStatus, string> = {
 /**
  * 사업보고서 색인 상태 (report.index_status, 닫힌 집합 — P2-7).
  * src/db/schema/reports.ts 의 REPORT_INDEX_STATUSES 와 같아야 한다 (이 파일은 db 모듈을 import 하지 않는다).
- * P2-M1 은 waiting_source·queued·failed 만 쓰고 indexing·ready 는 P2-M2 에서 쓴다.
  */
 export type ReportIndexStatus = 'waiting_source' | 'queued' | 'indexing' | 'ready' | 'failed';
 
@@ -795,6 +796,55 @@ export interface PipelineStatusDTO {
   reports: Record<ReportIndexStatus, number>;
   /** 정정 등으로 대체된 이전 버전 수 (is_current = false) */
   reportsSuperseded: number;
+  /** 질의 가능한 청크 수: 현재 버전 ready 보고서의 chunk_count 합계 (P2-M2, P2-24) */
+  reportChunks: number;
+  /** 색인 중(indexing)인 현재 보고서의 임베딩 진행 (청크 수). 색인 중인 보고서가 없으면 { 0, 0 } */
+  reportIndexProgress: { embedded: number; total: number };
+}
+
+/**
+ * 사업보고서 색인 실패 고정 코드 (report.error_code, P2-M2).
+ * src/db/schema/reports.ts 의 REPORT_INDEX_ERROR_CODES 와 같아야 한다 (이 파일은 db 모듈을 import 하지 않는다).
+ * 원문 수집 실패 코드(dart_013, zip_corrupt 등)도 failed 보고서의 error_code 로 올 수 있다 (라벨 없으면 코드 그대로 표시)
+ */
+export type ReportIndexErrorCode =
+  | 'embedding_unavailable'
+  | 'embedding_model_missing'
+  | 'embedding_invalid_response'
+  | 'no_text'
+  | 'index_interrupted';
+
+export const REPORT_INDEX_ERROR_LABELS: Record<ReportIndexErrorCode, string> = {
+  embedding_unavailable: '임베딩 서버(Ollama)에 연결할 수 없음',
+  embedding_model_missing: '임베딩 모델이 설치되지 않음',
+  embedding_invalid_response: '임베딩 응답 형식 오류',
+  no_text: '색인할 본문이 없음',
+  index_interrupted: '색인 작업이 중단됨',
+};
+
+/** 색인 실패 표시 문구. 알 수 없는 코드(원문 수집 실패 코드 등)는 코드 그대로 돌려준다 */
+export function reportIndexErrorLabel(code: string): string {
+  if (Object.hasOwn(REPORT_INDEX_ERROR_LABELS, code)) {
+    return REPORT_INDEX_ERROR_LABELS[code as ReportIndexErrorCode];
+  }
+  return code;
+}
+
+/** 색인 실패 사업보고서 1건 (상태 화면, 관리자 전용 — ADR-047) */
+export interface ReportIndexFailureDTO {
+  reportId: number;
+  rceptNo: string;
+  corpName: string;
+  /** 사업연도 말 (예: '2025.12') */
+  fiscalPeriod: string;
+  /** 고정 코드 (색인 코드 또는 원문 수집 실패 코드) */
+  errorCode: string;
+  /** reportIndexErrorLabel(errorCode) */
+  errorLabel: string;
+  /** 실패 기록 시각 (ISO, report.updated_at) */
+  failedAt: string;
+  /** 재색인 가능 여부 (원문이 fetched) */
+  retryable: boolean;
 }
 
 /** 방문자 화면에서 관리자 전용 진단 정보를 감췄을 때의 안내 */
@@ -836,6 +886,10 @@ export interface StatusDTO {
   slack: SlackStatusDTO;
   /** 원문·요약 처리 현황과 보관 중인 원문 ZIP 용량 (M6) */
   pipeline: PipelineStatusDTO;
+  /**
+   * 색인 실패한 현재 사업보고서 (P2-M2, 최근 실패 순 최대 50건). 관리자에게만 채우고 방문자에게는 null (빈 배열 아님)
+   */
+  reportIndexFailures: ReportIndexFailureDTO[] | null;
   isConfigured: boolean;
   /** 공개 범위(BANNER_AUDIENCE)를 적용한 배너 */
   banners: Banner[];
@@ -849,9 +903,15 @@ export interface StatusDTO {
 //   POST /api/admin/system/clear-halt (본문 없음) → 204
 //        config_error 중단만 해제 (감사 기록 action 'dart_halt.clear'). 중단이 없으면 204 (쓰기 없음)
 //        409 not_config_error (rate_limited·maintenance 중단은 자동 해제)
+//   POST /api/admin/reports/{reportId}/reindex (본문 없음, P2-M2) → 202 JobAcceptedResponse
+//        400 invalid_input (reportId 가 양의 정수가 아님) → 404 not_found (보고서 없음)
+//        → 409 already_indexing (색인 대기·진행 중) → 409 not_retryable (ready·원문 대기·대체됨·원문 미수집)
+//        감사 기록 action 'report.reindex' (target = rcept_no)
 
 /** 즉시 폴링 성공 안내 (202) */
 export const RUN_NOW_SUCCESS_MESSAGE = '폴링 작업을 등록했습니다. 워커가 곧 실행합니다.';
+/** 재색인 등록 성공 안내 (202) */
+export const REINDEX_SUCCESS_MESSAGE = '재색인 작업을 등록했습니다. 워커가 곧 실행합니다.';
 /** 중단 해제 성공 안내 (204) */
 export const CLEAR_HALT_SUCCESS_MESSAGE =
   '중단을 해제했습니다. 워커가 다음 호출 때 인증키를 다시 확인합니다.';

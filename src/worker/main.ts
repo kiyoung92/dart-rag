@@ -9,6 +9,9 @@
 //   원문 응답·해제 크기 상한은 DOCUMENT_MAX_ZIP_MB, 요약 호출 상한은 LLM_DAILY_CAP.
 // - 사업보고서 탐색(report.discover, dart 레인, P2-M1)을 처리한다. REPORT_DISCOVERY_ENABLED=false 면 스케줄러가
 //   탐색을 등록하지 않는다. 보고서 원문의 문단 상한은 REPORT_MAX_PARAGRAPHS.
+// - 사업보고서 청크·임베딩 색인(report.index, llm 레인, P2-M2)과 색인 스윕을 처리한다. 임베딩은 Ollama
+//   (OLLAMA_BASE_URL, OLLAMA_EMBED_MODEL)만 쓰며 텍스트 생성 제공자와 무관하다. REPORT_INDEX_ENABLED=false 면
+//   핸들러와 스윕을 두지 않는다 (등록된 작업은 실행되지 않고 남는다).
 // - WORKER_TICK_SEC 마다 스케줄러 tick 을 실행한다 (만료 리스 회수·완료 작업 정리·만료 halt 정리,
 //   정기 폴링·마스터 동기화·시장 구분 갱신 등록, 멈춘 백필 재개).
 // - 기동 직후 markWorkerProcess() 로 워커 프로세스임을 표시한다 (LLM API 키 복호화 런타임 경계).
@@ -35,6 +38,7 @@ import { createLogger } from '../core/shared/logger';
 import { realSleep } from '../core/shared/sleep';
 import { closeDb, getDb } from '../db/client';
 import { createHandlers } from './handlers';
+import type { ReportIndexWorkerConfig } from '../core/reports/index-job';
 import { tick, type SchedulerConfig } from './scheduler';
 
 const SHUTDOWN_GRACE_MS = 25_000;
@@ -141,6 +145,20 @@ async function main(): Promise<void> {
     logger.warn('worker.slack_state_report_failed', { err });
   }
 
+  // 사업보고서 색인 (P2-M2). 끄면 핸들러·스윕 모두 없다
+  const reportIndex: ReportIndexWorkerConfig | undefined = env.REPORT_INDEX_ENABLED
+    ? {
+        fetch: globalThis.fetch,
+        ollamaBaseUrl: env.OLLAMA_BASE_URL,
+        embedModel: env.OLLAMA_EMBED_MODEL,
+      }
+    : undefined;
+  // 모델 이름은 비밀값이 아니다 (URL 은 남기지 않는다)
+  logger.info('worker.report_index', {
+    enabled: env.REPORT_INDEX_ENABLED,
+    embedModel: env.OLLAMA_EMBED_MODEL,
+  });
+
   const handlers = createHandlers({
     db,
     client: dartClient,
@@ -151,6 +169,7 @@ async function main(): Promise<void> {
       lookbackDays: env.REPORT_DISCOVERY_LOOKBACK_DAYS,
       pageCount: env.LIST_PAGE_COUNT,
     },
+    ...(reportIndex ? { reportIndex } : {}),
     summary: {
       envProvider: env.LLM_PROVIDER,
       dailyCap: env.LLM_DAILY_CAP,
@@ -204,7 +223,7 @@ async function main(): Promise<void> {
     lanes: [
       { name: 'dart', concurrency: 1 },
       { name: 'side', concurrency: env.WORKER_SIDE_CONCURRENCY },
-      // 요약 생성은 프로세스당 1건씩 (로컬 모델 중복 로드 방지, Slack 슬롯 비점유)
+      // 요약 생성·보고서 색인은 프로세스당 1건씩 (로컬 모델 중복 로드 방지, Slack 슬롯 비점유, P2-26)
       { name: 'llm', concurrency: 1 },
     ],
   });
@@ -222,6 +241,7 @@ async function main(): Promise<void> {
             failedDays: env.JOB_RETENTION_FAILED_DAYS,
           },
           schedule,
+          ...(reportIndex ? { reportIndex: { embedModel: reportIndex.embedModel } } : {}),
         });
       } catch (err) {
         logger.error('scheduler.tick_failed', { err });

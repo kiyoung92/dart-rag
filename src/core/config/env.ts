@@ -262,6 +262,9 @@ export const workerEnvSchema = commonEnvSchema
     REPORT_DISCOVERY_LOOKBACK_DAYS: int(730, 365, 3650),
     // 사업보고서 1건의 문단 수 상한 (이벤트 공시 상한 20,000 은 그대로)
     REPORT_MAX_PARAGRAPHS: int(40000, 1000, 200000),
+    // 사업보고서 청크·임베딩 색인 (P2-M2). false 면 색인 작업 핸들러와 색인 스윕을 두지 않는다
+    // (작업은 등록되지만 실행되지 않고 보고서는 queued 로 남는다. GPU 부담을 미루거나 Ollama 가 없는 장비용)
+    REPORT_INDEX_ENABLED: bool(true),
 
     // Slack (비어 있으면 비활성)
     SLACK_WEBHOOK_URL: z.preprocess(emptyToUndefined, z.url({ protocol: /^https$/ }).optional()),
@@ -293,6 +296,16 @@ export const workerEnvSchema = commonEnvSchema
     OLLAMA_BASE_URL: url('http://localhost:11434'),
     OLLAMA_MODEL: optionalString,
     OLLAMA_NUM_CTX: int(32768, 2048),
+    // 임베딩 모델 (P2-M2, D11). report.embed_model 과 글자 그대로 비교하므로 바꾸면 모든 현재 보고서를 다시 임베딩한다
+    OLLAMA_EMBED_MODEL: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .min(1)
+        .max(200)
+        .regex(/^\S+$/, '임베딩 모델 이름에는 공백을 쓸 수 없습니다.')
+        .default('bge-m3'),
+    ),
 
     // 워커 런타임
     WORKER_TICK_SEC: int(30, 1, 3600),
