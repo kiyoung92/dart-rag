@@ -11,6 +11,7 @@ import { POST as marketSync } from '@/app/api/admin/master/market-sync/route';
 import { POST as masterSync } from '@/app/api/admin/master/sync/route';
 import { POST as runNow } from '@/app/api/admin/poll/run-now/route';
 import { POST as clearHalt } from '@/app/api/admin/system/clear-halt/route';
+import { POST as reportReindex } from '@/app/api/admin/reports/[reportId]/reindex/route';
 import {
   DELETE as deleteCompany,
   PATCH as patchCompany,
@@ -133,6 +134,14 @@ const MUTATING: MutatingRoute[] = [
   {
     name: 'POST /api/admin/system/clear-halt',
     call: (o) => clearHalt(makeRequest('POST', '/api/admin/system/clear-halt', o)),
+  },
+  // P2-M2: 사업보고서 재색인 (맨 뒤에 추가해 기존 인덱스 참조를 유지한다)
+  {
+    name: 'POST /api/admin/reports/{reportId}/reindex',
+    call: (o) =>
+      reportReindex(makeRequest('POST', '/api/admin/reports/1/reindex', o), {
+        params: Promise.resolve({ reportId: '1' }),
+      }),
   },
 ];
 

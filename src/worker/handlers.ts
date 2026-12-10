@@ -8,6 +8,8 @@
 //   (deps.slack 이 없으면 Slack 비활성 기본값을 쓴다)
 // - document.fetch (dart 레인, M5): deps.documents 가 있을 때만 등록한다
 // - report.discover (dart 레인, P2-M1): deps.documents 와 deps.reports 가 모두 있을 때만 등록한다
+// - report.index (llm 레인, P2-M2): deps.reportIndex 가 있을 때만 등록한다 (REPORT_INDEX_ENABLED).
+//   텍스트 생성 제공자(deps.llm·LLM_PROVIDER)와 무관하다 (임베딩은 Ollama 전용, D11)
 // - summary.generate (llm 레인, M5): deps.summary 와 deps.llm 이 모두 있을 때 등록한다.
 //   deps.summary 만 있고 deps.llm 이 없으면 createHandlers 가 오류를 던진다 (M6, 기동 시 실패)
 // - 새 알림 아웃박스 훅(onAlertCreated): 지정하지 않으면 Slack 아웃박스 훅(deps.slack 이 있을 때)과
@@ -39,6 +41,7 @@ import { deliverSlackAlert } from '../core/notifications/slack-delivery';
 import { DEFAULT_SLACK_TIMEOUT_MS, type SlackWorkerDeps } from '../core/notifications/types';
 import type { OpenDartClient } from '../core/opendart/client';
 import { runReportDiscovery } from '../core/reports/discover';
+import { runReportIndexUnit, type ReportIndexConfig } from '../core/reports/index-job';
 import { DartError } from '../core/opendart/types';
 import type { Db } from '../db/client';
 
@@ -82,6 +85,11 @@ export interface HandlerDeps {
    * (보고서 원문 document.fetch 의 max_attempts 는 documents.notFoundRetryMin 으로 계산한다)
    */
   reports?: ReportsWorkerConfig;
+  /**
+   * 사업보고서 색인 설정 (P2-M2). 있으면 report.index 를 등록한다. fetch 에는 기본값이 없다.
+   * embed·unitChunks 는 테스트용 주입 (생략 시 실제 Ollama /api/embed, 64청크 단위)
+   */
+  reportIndex?: ReportIndexConfig;
 }
 
 /** 사업보고서 탐색 설정 (REPORT_DISCOVERY_LOOKBACK_DAYS, LIST_PAGE_COUNT) */
@@ -274,6 +282,18 @@ export function createReportDiscoverHandler(
   };
 }
 
+export function createReportIndexHandler(
+  deps: HandlerDeps & { reportIndex: ReportIndexConfig },
+): JobHandler<'report.index'> {
+  return async ({ job, payload, clock, logger, signal }) => {
+    // 결과(ready·failed·대체됨)는 report 에 남기고 정상 종료한다. 남은 청크가 있으면 양보(YIELD_JOB)한다.
+    // 재시도 가능한 임베딩 실패·DB 오류는 던져 큐 재시도한다
+    return runReportIndexUnit({ db: deps.db, clock, logger, signal, job }, deps.reportIndex, {
+      reportId: payload.reportId,
+    });
+  };
+}
+
 /** Slack 비활성 기본 의존성 (웹훅 없음 → 남은 pending 행은 skipped, 외부 호출 없음) */
 function disabledSlackDeps(): SlackWorkerDeps {
   return {
@@ -319,6 +339,9 @@ export function createHandlers(deps: HandlerDeps): HandlerRegistry {
         summary: deps.summary,
       });
     }
+  }
+  if (deps.reportIndex) {
+    registry['report.index'] = createReportIndexHandler({ ...deps, reportIndex: deps.reportIndex });
   }
   if (deps.documents) {
     registry['document.fetch'] = createDocumentFetchHandler({ ...deps, documents: deps.documents });

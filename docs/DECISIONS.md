@@ -732,9 +732,69 @@
 ## ADR-057: D10 `llm` 레인 우선순위 조정은 P2-M2로 미룬다 (PD-10)
 
 - 날짜: 2026-12-10
-- 상태: 유효
+- 상태: 대체됨 (2026-12-10, [ADR-061](DECISIONS.md))
 - 배경: D10은 단일 `llm` 레인(동시성 1)에서 답변 > 요약 > 색인 순 우선순위를 요구한다. P2-M1에는 `llm` 레인 작업이 추가되지 않는다.
 - 결정: `summary.generate` 우선순위 변경을 P2-M1에서 하지 않는다. P2-M2와 P2-M3에서 `qa.answer` 20 > `summary.generate` 10 > 보고서 색인 작업 0으로 정한다(모두 `llm` 레인). P2-M1은 `dart` 레인에서 보고서 탐색과 보고서 `document.fetch`를 -5로 두어(폴링 10 > 이벤트 `document.fetch` 5 > 백필 0 > 보고서 -5 > `master.market_sync` -10) 같은 취지를 적용했고 클레임 순서를 통합 테스트로 고정했다.
 - 검토한 대안: 지금 `summary.generate` 우선순위를 바꾸는 방식은 효과가 없고 P2-M2에서 다시 검증해야 한다.
 - 선택 이유: 효과 없는 변경을 두 번 검증하지 않는다.
 - 영향: P2-M2 계획이 우선순위 값과 색인기 선택 불변식(`is_current AND index_status='queued'`)을 함께 다룬다.
+
+## ADR-058: 청크와 임베딩을 `report_chunk` 한 테이블에 두고 `report`에 색인 메타데이터를 둔다 (PD-11)
+
+- 날짜: 2026-12-10
+- 상태: 유효
+- 배경: P2-M2(이슈 #60)가 보고서 청크와 bge-m3 임베딩을 저장해야 한다. P2-5는 청크당 임베딩이 정확히 1개일 것을, P2-7은 부분 색인이 `ready`가 되지 않을 것을 요구한다.
+- 결정: `report_chunk(report_id, chunk_no, file_name, start_seq, end_seq, heading_path, table_context, body, embedding vector(1024) NULL, embedding_model, embedded_at)`, PK `(report_id, chunk_no)`, GIN `report_chunk_body_trgm_idx`, `report` 삭제 시 CASCADE. 임베딩 세 열은 모두 NULL이거나 모두 값이 있어야 한다(`report_chunk_embedding_chk`). `report`에 `chunk_count`, `chunker_version`, `embed_model`, `indexed_at`를 두고 CHECK `report_ready_chk`가 `ready`에 이 메타데이터를 강제한다. 임베딩 입력은 `heading_path`·`table_context`·`body`로 `buildEmbedText`가 결정적으로 다시 만들므로 저장하지 않는다. HNSW·IVFFlat은 만들지 않는다(ADR-054). 마이그레이션 `0008_p2_chunks`.
+- 검토한 대안: 청크 테이블과 임베딩 테이블 분리(청크당 1개를 구조로 보장하지 못하고 모델 변경 시 행이 늘어남), 임베딩 입력 텍스트 저장(중복 저장), `ready` 보장을 코드에만 두기(DB가 보장하지 않음).
+- 선택 이유: 한 행에 임베딩이 있으면 P2-5가 구조적으로 성립하고, 진행률은 "현재 모델 임베딩이 없는 행"이며, 모델 변경은 제자리 UPDATE라 새 행이 없다. DB CHECK가 부분 색인의 `ready`를 막는다.
+- 영향: 큰 보고서 1건에 약 1,150–1,200행, 보고서당 약 7–10 MB(전체 11개 회사 약 100 MB). 롤백은 `report_chunk`를 지우므로 손실이 있으나 재색인으로 복구된다. 롤백 순서는 0008 → 0007 → 0006 → 0005 → 0004다. 대체된 `ready` 보고서는 청크를 이력으로 남기므로 P2-M3 검색은 `is_current`와 `ready`로 걸러야 한다. 대체된 비-ready 보고서의 부분 청크는 그 보고서의 `report.index` 작업이 실행될 때만 지워지고 작업이 없으면 남는다(수용한 잔여 위험, [데이터 모델](DATA_MODEL.md)). 기록: [기능 기록](features/2026-12-10-phase2-report-qa.md) P2-M2.
+
+## ADR-059: 청커 규칙 — 제목 병합과 2,000자 분할 (PD-12, 수정 사이클 1)
+
+- 날짜: 2026-12-10
+- 상태: 유효
+- 배경: 스파이크 청커는 제목만 있는 청크를 만들었고(1,200개 중 54개) 문단 1개를 최대 4,000자까지 한 청크로 허용했다. 실측(P2-M2 실제 색인)에서 Ollama 0.40.18 기본값의 입력 1개당 실제 한도는 4,096 토큰이 아니라 배치 크기 2,048 토큰이었고, 청크 1,153개 중 3개가 한도를 넘어 `truncate:true`로 조용히 잘렸다([스파이크 정정](research/2026-12-10-p2-m0-spike.md)).
+- 결정: `src/core/reports/chunk.ts`(순수·결정적, `CHUNKER_VERSION = 1`). 목표 1,000자, 문단 경계, 수준 1–3 제목에서 분리, 파일 하나 안에서만 묶음. 연속된 제목 문단은 서로, 그리고 다음 본문과 병합한다(제목만 있는 청크 방지, 파일 끝 제목 묶음과 목표를 넘는 제목 묶음은 예외). 본문 문단이 `CHUNK_MAX_CHARS = 2000`을 넘으면 문장 경계(없으면 공백, 없으면 하드 컷, 서로게이트 쌍 보호)로 조각을 내어 조각마다 한 청크가 된다. 제목 버퍼가 다음 본문을 받을 때 첫 조각이 제목과 합쳐진다. 불변식: `body` ≤ 2,000자, 임베딩 입력 ≤ 2,275자. `truncate:true`는 안전망으로 유지한다. `CHUNKER_VERSION`은 청크가 담긴 빌드가 배포된 적이 없어 1로 유지했고, 이후 올리면 스윕이 현재 `ready` 보고서를 다시 색인한다.
+- 검토한 대안: 4,000자 단일 문단 청크 유지와 `truncate:true`에 의존(말미가 조용히 잘림), Ollama에 `num_batch`·`num_ctx` 상향 전달(환경 의존적이고 러너 메모리가 변함), 합성 입력만으로 한도 검증(실데이터 토큰 비율이 더 높음).
+- 선택 이유: 청크 시간에 한도를 지키면 환경 설정에 의존하지 않고 잘림이 없다. 최악 합성 입력 926 토큰, 실데이터 최대 비율 0.756 토큰/글자로 환산해 약 1,720 토큰으로 한도 안이다.
+- 영향: 한 문단이 연속된 여러 청크에 들어갈 수 있어 seq 범위로 다시 읽은 문단은 `body`보다 길 수 있다. 숫자·라틴 문자가 매우 많은 내용은 약 0.9 토큰/글자까지 갈 수 있어 약 2,050 토큰에 닿을 수 있다(잔여 위험, `truncate:true`가 방어). 실제 보고서 청크 수는 1,153개다(스파이크 1,200개).
+
+## ADR-060: 러너 수준 양보 프리미티브 — `YIELD_JOB`, `yieldJob`, 실패 순번 백오프 (PD-14, 수정 사이클 2)
+
+- 날짜: 2026-12-10
+- 상태: 유효
+- 배경: 큰 보고서 1건의 색인은 GPU 약 2–2.3분이다. D10과 ADR-054는 단일 `llm` 레인에서 색인이 요약과 답변을 오래 막지 않도록 64–128청크 단위로 레인을 양보하라고 한다. 핸들러가 같은 dedupe 키로 연속 작업을 등록하면 실행 중인 자기 자신과 dedupe된다.
+- 결정: `JobHandler`가 `Promise<void | JobOutcome>`을 반환할 수 있고 `YIELD_JOB`을 반환하면 러너가 하트비트를 멈추고 `yieldJob(db, id, {workerId, attempt, now})`를 호출한다. 이 함수는 임대 펜싱된 `UPDATE`로 작업을 `queued`로 되돌리고 `max_attempts`를 1 올리며 `run_after`는 그대로 둔다. 작업은 계속 활성이라 dedupe 키가 중복 등록을 막고, `attempts`는 단조 증가하며, 양보는 실패 예산을 쓰지 않는다. 다음 claim에서 우선순위가 더 높은 작업이 먼저 나가고, 같은 우선순위 안에서는 `run_after`가 이른 이 작업이 이어져 한 보고서가 끝나야 다음이 시작된다. 기존 핸들러는 `void`를 반환하므로 동작이 같다. `report.index` 핸들러는 `failureOrdinal(job, baseMaxAttempts) = max(1, attempts - (maxAttempts - base))`로 양보를 뺀 실패 순번을 구해 `RetryJobError(고정 메시지, exponentialBackoffMs(순번, 1분, 10분))`로 1분 → 2분 대기를 적용한다. 러너의 기본 백오프(`attempts` 기준)는 모든 큐에서 그대로다.
+- 검토한 대안: 핸들러가 같은 키로 연속 작업 등록(자기 자신과 dedupe됨), 단위마다 다른 dedupe 키(활성 검사가 LIKE 또는 두 키가 필요하고 틈이 생김), 긴 단일 작업(레인을 2–2.3분 막음), `RetryJobError(0)`(실패 예산을 쓰고 `last_error`를 씀), 러너에서 실패 순번 일반화(일부 큐가 enqueue 시점에 `max_attempts`를 바꿔 러너가 기준값을 알 수 없음).
+- 선택 이유: 작은 일반 프리미티브로 중복 방지와 우선순위 반응성, 실패 예산을 모두 지킨다.
+- 영향: 보고서 1건당 `max_attempts`가 약 20(양보 횟수만큼) 늘어난다(`jobs_attempts_chk`는 1 이상만 요구해 문제없음). 예상하지 못한 오류(DB 오류, 검증 실패)는 러너의 `attempts` 기준 백오프를 쓰므로 양보가 쌓이면 최대 10분까지 대기할 수 있다(드문 경로, [데이터 모델](DATA_MODEL.md)에 기록). 실제 색인에서 19개 단위와 18회 양보가 확인됐다.
+
+## ADR-061: D10 `llm` 레인 우선순위 확정 — `qa.answer` 20 > `summary.generate` 10 > `report.index` 0 (PD-17)
+
+- 날짜: 2026-12-10
+- 상태: 유효
+- 배경: [ADR-057](DECISIONS.md)이 우선순위 조정을 P2-M2로 미뤘다. P2-M2는 `llm` 레인에 색인 작업을 처음 추가한다.
+- 결정: `summary.generate`의 큐 정의에 `priority: 10`을 둔다(`enqueueJob`이 모든 등록 지점에 정의 값을 적용해 호출부 변경이 없다). `report.index`는 0, `qa.answer`의 20(`QA_ANSWER_PRIORITY`)은 P2-M3용 예약 상수로만 둔다(큐는 추가하지 않음). 클레임 순서는 통합 테스트로 고정했고, 레인 동시성 1에서 두 핸들러가 동시에 돌지 않는 것도 테스트한다.
+- 검토한 대안: 우선순위를 두지 않고 `run_after`·`id` 순서만 사용(색인이 요약보다 먼저 나갈 수 있음).
+- 선택 이유: 요약이 색인에 굶지 않고, 양보 프리미티브(ADR-060)와 함께 레인 대기를 64청크 단위로 제한한다.
+- 영향: 업그레이드 시점에 이미 큐에 있던 `summary.generate` 행은 우선순위 0을 유지해 그 동안 색인과 `run_after`·`id`로만 경쟁한다(새 등록은 모두 10). 이전 코드에는 우선순위 10 행이 무해하다. 답변 1건마다 모델 교체 약 8.5초 예산은 ADR-054 그대로다.
+
+## ADR-062: 임베딩은 텍스트 제공자와 독립이고 `llm_call` 원장에 기록하지 않는다 (PD-19)
+
+- 날짜: 2026-12-10
+- 상태: 유효
+- 배경: D11은 임베딩 모델을 Ollama bge-m3로 env에서 정하고 생성 제공자와 독립이라고 했다. 색인 1건에 `/api/embed`를 약 75회 호출한다.
+- 결정: `report.index`는 `resolveProviderConfig`나 `readEffectiveProvider`를 부르지 않고 `deps.reportIndex`(`fetch`, `OLLAMA_BASE_URL`, `OLLAMA_EMBED_MODEL`)만 쓴다. 그래서 `LLM_PROVIDER`가 `none`·`anthropic`·`openai`여도 색인이 돈다. 호출은 `llm_call`에 기록하지 않고 일일 상한(`LLM_DAILY_CAP`)에도 집계하지 않는다. `fetch`에는 기본값이 없어 통합 테스트가 실제 Ollama에 닿을 수 없다. 모델명은 `report.embed_model`과 글자 그대로 비교한다. 모델을 바꾸면 스윕이 현재 `ready` 보고서를 제자리에서 다시 임베딩한다. `REPORT_INDEX_ENABLED=false`는 핸들러와 스윕을 모두 생략한다(D3 운영 스위치).
+- 검토한 대안: `llm_call`에 임베딩 호출 기록(호출 수가 많아 원장이 불어나고 상한이 요약 용도와 섞임).
+- 선택 이유: 호출은 로컬이고 무료이며, 연결 테스트·모델 갱신을 원장에서 제외한 [ADR-032](DECISIONS.md)의 선례를 따른다. Q&A 원장(P2-13)은 답변용이다.
+- 영향: 임베딩 호출 수와 비용은 원장으로 보이지 않고 로그의 건수·시간으로만 본다. 모델 변경 중에는 보고서가 질의 가능하지 않다(P2-M3은 `ready`만 사용).
+
+## ADR-063: 관리자 재색인과 관리자 전용 실패 목록 (PD-18)
+
+- 날짜: 2026-12-10
+- 상태: 유효
+- 배경: [ADR-056](DECISIONS.md)이 최종 실패한 최신 보고서의 자동 재시도가 없다는 공백을 P2-M2의 관리자 재시도(P2-19)로 넘겼다. `/status` 공개 범위는 [ADR-047](DECISIONS.md)이 정한다.
+- 결정: `POST /api/admin/reports/{reportId}/reindex`(본문 없음, 관리자 + `X-Requested-With`). 판정 순서 401 → 403 → 429(`admin.mutation`) → 400 → 404 → 409 `already_indexing` → 409 `not_retryable` → 202 `{jobId}`. 한 트랜잭션에서 보고서 행을 `FOR UPDATE`로 잠그고 `queued`로 바꾼 뒤 `report.index` 작업과 감사 행 `report.reindex`(target `rcept_no`)를 쓴다. 이미 쓴 청크·임베딩은 남겨 작업이 이어 처리한다. `ready` 보고서는 재색인 대상이 아니다. 방문자에게는 집계(`reportChunks`, `reportIndexProgress`)만 공개하고, 보고서별 실패 목록 `StatusDTO.reportIndexFailures`는 관리자에게만 채우며 방문자에게는 `null`이다(쿼리도 실행하지 않음). 페이지가 RSC 경계 전에 `rceptNo`와 원시 오류 코드를 제거한다.
+- 검토한 대안: 실패한 보고서의 자동 재시도(영구 실패를 반복해 GPU를 쓰고 원인을 숨김), 방문자에게 실패 목록 공개(회사명·오류 코드 노출, ADR-047 위반).
+- 선택 이유: 기존 M6 관리 작업 패턴(세션·CSRF·요청 제한·감사)을 그대로 따라 라우트 1개, 서비스 1개, 쿼리 1개, 컴포넌트 1개로 끝난다.
+- 영향: 라우트 파일이 19 → 20개로 늘고 `ApiErrorCode`에 `already_indexing`, `not_retryable`이 추가된다. 활성 작업 없이 `queued`이고 최신 작업이 `dead`인 보고서는 스윕이 `failed/index_interrupted`로 바꿔 목록에 보이게 한다. 원문 수집 실패 보고서는 "원문 수집 후 재색인 가능"으로 표시되고 버튼이 없다. 기록: [API 명세](API.md), [기능 기록](features/2026-12-10-phase2-report-qa.md) P2-M2.

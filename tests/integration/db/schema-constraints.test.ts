@@ -4,7 +4,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { filingDocument } from '@/db/schema/documents';
 import { filing } from '@/db/schema/filings';
 import { corp } from '@/db/schema/master';
-import { report, reportDiscoveryState } from '@/db/schema/reports';
+import { report, reportChunk, reportDiscoveryState } from '@/db/schema/reports';
 import { llmCall } from '@/db/schema/summaries';
 import { createTestDb, truncateAll } from '../../support/db';
 
@@ -273,7 +273,10 @@ describe('report (0007)', () => {
     '색인 상태 %s 는 허용된다',
     async (indexStatus) => {
       await doc('20260302000001');
-      await db.insert(report).values(row('20260302000001', { indexStatus }));
+      // ready 는 색인 메타데이터가 필요하다 (0008 의 report_ready_chk, P2-7)
+      const meta =
+        indexStatus === 'ready' ? { chunkCount: 1, embedModel: 'bge-m3', indexedAt: at } : {};
+      await db.insert(report).values(row('20260302000001', { indexStatus, ...meta }));
       expect((await db.select().from(report))[0]!.indexStatus).toBe(indexStatus);
     },
   );
@@ -418,6 +421,330 @@ describe('report (0007)', () => {
       expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
       for (const r of results) if (r.status === 'rejected') expect(pgCode(r.reason)).toBe('23505');
     });
+  });
+});
+
+/** 1024차원 벡터 리터럴 (모든 값 v) */
+const vec = (dims = 1024, v = 0.5) => `[${Array.from({ length: dims }, () => v).join(',')}]`;
+
+describe('report (0008): 색인 메타데이터와 ready 보장 (M2-1, P2-7)', () => {
+  const doc = async (rceptNo: string) => {
+    await db.insert(filing).values({
+      rceptNo,
+      corpCode: '00126380',
+      corpName: '삼성전자',
+      reportNm: '사업보고서 (2024.12)',
+      baseReportNm: '사업보고서',
+      category: 'periodic_report',
+      classifierVersion: 1,
+      rceptDt: '2026-03-02',
+      firstSeenAt: new Date('2026-03-02T00:00:00.000Z'),
+      raw: {},
+      origin: 'report_discovery',
+    });
+    await db.insert(filingDocument).values({ rceptNo, status: 'fetched' });
+    return rceptNo;
+  };
+  const at = new Date('2026-03-02T00:00:00.000Z');
+  const row = (
+    rceptNo: string,
+    over: Partial<typeof report.$inferInsert> = {},
+  ): typeof report.$inferInsert => ({
+    rceptNo,
+    corpCode: '00126380',
+    fiscalPeriod: '2024.12',
+    discoveredAt: at,
+    updatedAt: at,
+    ...over,
+  });
+
+  it('새 열 4개는 기본값 NULL 이다', async () => {
+    await doc('20260302000001');
+    await db.insert(report).values(row('20260302000001'));
+    const [r] = await db.select().from(report);
+    expect(r).toMatchObject({
+      chunkCount: null,
+      chunkerVersion: null,
+      embedModel: null,
+      indexedAt: null,
+    });
+  });
+
+  it.each([
+    ['chunk_count 없음', { embedModel: 'bge-m3', indexedAt: at }],
+    ['embed_model 없음', { chunkCount: 3, indexedAt: at }],
+    ['indexed_at 없음', { chunkCount: 3, embedModel: 'bge-m3' }],
+    ['메타데이터 전부 없음', {}],
+  ] as const)('ready 인데 %s 이면 거부된다 (report_ready_chk)', async (_name, meta) => {
+    await doc('20260302000001');
+    await expectPg(
+      db.insert(report).values(row('20260302000001', { indexStatus: 'ready', ...meta })),
+      '23514',
+      'report_ready_chk',
+    );
+  });
+
+  it('ready 는 chunk_count 0 이어도 메타데이터가 모두 있으면 DB 는 허용한다 (0청크 방지는 작업이 맡는다)', async () => {
+    await doc('20260302000001');
+    await db.insert(report).values(
+      row('20260302000001', {
+        indexStatus: 'ready',
+        chunkCount: 0,
+        embedModel: 'bge-m3',
+        indexedAt: at,
+      }),
+    );
+    expect((await db.select().from(report))[0]!.chunkCount).toBe(0);
+  });
+
+  it('ready 가 아닌 상태는 메타데이터 없이도 허용되고, 기존 ready 를 메타데이터 제거로 만들 수 없다', async () => {
+    await doc('20260302000001');
+    await db.insert(report).values(
+      row('20260302000001', {
+        indexStatus: 'ready',
+        chunkCount: 2,
+        embedModel: 'bge-m3',
+        indexedAt: at,
+      }),
+    );
+    // ready 인 채로 embed_model 을 지우면 거부
+    await expectPg(
+      db.execute(sql`UPDATE report SET embed_model = NULL WHERE rcept_no = '20260302000001'`),
+      '23514',
+      'report_ready_chk',
+    );
+    // 상태를 queued 로 돌리면서 메타데이터를 지우는 것은 허용
+    await db.execute(
+      sql`UPDATE report SET index_status = 'queued', embed_model = NULL, indexed_at = NULL, chunk_count = NULL WHERE rcept_no = '20260302000001'`,
+    );
+    expect((await db.select().from(report))[0]).toMatchObject({
+      indexStatus: 'queued',
+      embedModel: null,
+    });
+  });
+
+  it('chunk_count 는 0 이상이다 (report_chunk_count_chk)', async () => {
+    await doc('20260302000001');
+    await expectPg(
+      db.insert(report).values(row('20260302000001', { chunkCount: -1 })),
+      '23514',
+      'report_chunk_count_chk',
+    );
+  });
+});
+
+describe('report_chunk (0008): 제약·FK·인덱스·벡터 (M2-1)', () => {
+  const at = new Date('2026-03-02T00:00:00.000Z');
+  const addReport = async (rceptNo = '20260302000001', period = '2024.12') => {
+    await db.insert(filing).values({
+      rceptNo,
+      corpCode: '00126380',
+      corpName: '삼성전자',
+      reportNm: '사업보고서 (2024.12)',
+      baseReportNm: '사업보고서',
+      category: 'periodic_report',
+      classifierVersion: 1,
+      rceptDt: '2026-03-02',
+      firstSeenAt: at,
+      raw: {},
+      origin: 'report_discovery',
+    });
+    await db.insert(filingDocument).values({ rceptNo, status: 'fetched' });
+    const [r] = await db
+      .insert(report)
+      .values({
+        rceptNo,
+        corpCode: '00126380',
+        fiscalPeriod: period,
+        discoveredAt: at,
+        updatedAt: at,
+      })
+      .returning({ id: report.id });
+    return r!.id;
+  };
+  const chunk = (
+    reportId: number,
+    over: Partial<typeof reportChunk.$inferInsert> = {},
+  ): typeof reportChunk.$inferInsert => ({
+    reportId,
+    chunkNo: 0,
+    fileName: 'a.xml',
+    startSeq: 0,
+    endSeq: 0,
+    body: '본문',
+    ...over,
+  });
+
+  it('기본값: heading_path 는 빈 배열, table_context·임베딩 세 열은 NULL 이다', async () => {
+    const id = await addReport();
+    await db.insert(reportChunk).values(chunk(id));
+    const [c] = await db.select().from(reportChunk);
+    expect(c).toMatchObject({
+      headingPath: [],
+      tableContext: null,
+      embedding: null,
+      embeddingModel: null,
+      embeddedAt: null,
+    });
+  });
+
+  it('(report_id, chunk_no) 는 기본 키다 (같은 번호 중복 거부)', async () => {
+    const id = await addReport();
+    await db.insert(reportChunk).values(chunk(id));
+    await expectPg(
+      db.insert(reportChunk).values(chunk(id, { body: '다른 본문' })),
+      '23505',
+      'report_chunk_report_id_chunk_no_pk',
+    );
+    await db.insert(reportChunk).values(chunk(id, { chunkNo: 1 })); // 다른 번호는 허용
+  });
+
+  it.each([
+    ['chunk_no < 0', { chunkNo: -1 }, 'report_chunk_no_chk'],
+    ['start_seq < 0', { startSeq: -1, endSeq: 0 }, 'report_chunk_seq_chk'],
+    ['end_seq < start_seq', { startSeq: 5, endSeq: 4 }, 'report_chunk_seq_chk'],
+    ['빈 body', { body: '' }, 'report_chunk_body_chk'],
+  ] as const)('%s 는 거부된다', async (_name, over, constraint) => {
+    const id = await addReport();
+    await expectPg(db.insert(reportChunk).values(chunk(id, over)), '23514', constraint);
+  });
+
+  it('start_seq == end_seq (문단 1개 청크) 는 허용된다', async () => {
+    const id = await addReport();
+    await db.insert(reportChunk).values(chunk(id, { startSeq: 7, endSeq: 7 }));
+    expect(await db.select().from(reportChunk)).toHaveLength(1);
+  });
+
+  it('임베딩 세 열은 모두 NULL 이거나 모두 값이 있어야 한다 (report_chunk_embedding_chk)', async () => {
+    const id = await addReport();
+    const v = vec();
+    const ins = (cols: string, vals: string) =>
+      db.execute(
+        sql.raw(
+          `INSERT INTO report_chunk (report_id, chunk_no, file_name, start_seq, end_seq, body, ${cols}) VALUES (${id}, 0, 'a.xml', 0, 0, 'b', ${vals})`,
+        ),
+      );
+    await expectPg(ins('embedding', `'${v}'`), '23514', 'report_chunk_embedding_chk');
+    await expectPg(
+      ins('embedding, embedding_model', `'${v}', 'bge-m3'`),
+      '23514',
+      'report_chunk_embedding_chk',
+    );
+    await expectPg(
+      ins('embedding_model, embedded_at', `'bge-m3', now()`),
+      '23514',
+      'report_chunk_embedding_chk',
+    );
+    await expectPg(ins('embedded_at', 'now()'), '23514', 'report_chunk_embedding_chk');
+    // 모두 값이 있으면 허용
+    await ins('embedding, embedding_model, embedded_at', `'${v}', 'bge-m3', now()`);
+    const res = await db.execute(sql`SELECT vector_dims(embedding) AS d FROM report_chunk`);
+    expect((res.rows[0] as { d: number }).d).toBe(1024);
+  });
+
+  it.each([1023, 1025, 768])('vector(1024) 열은 %i 차원 벡터를 거부한다', async (dims) => {
+    const id = await addReport();
+    const err = await db
+      .execute(
+        sql.raw(
+          `INSERT INTO report_chunk (report_id, chunk_no, file_name, start_seq, end_seq, body, embedding, embedding_model, embedded_at)
+           VALUES (${id}, 0, 'a.xml', 0, 0, 'b', '${vec(dims)}', 'bge-m3', now())`,
+        ),
+      )
+      .then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+    expect(err).toBeDefined();
+    expect(
+      String((err as Error).message + String((err as { cause?: Error }).cause?.message)),
+    ).toMatch(/expected 1024 dimensions/);
+    expect(await db.select().from(reportChunk)).toHaveLength(0);
+  });
+
+  it('NaN 벡터는 거부된다', async () => {
+    const id = await addReport();
+    const err = await db
+      .execute(
+        sql.raw(
+          `INSERT INTO report_chunk (report_id, chunk_no, file_name, start_seq, end_seq, body, embedding, embedding_model, embedded_at)
+           VALUES (${id}, 0, 'a.xml', 0, 0, 'b', '[${Array.from({ length: 1024 }, (_, i) => (i === 0 ? 'NaN' : '0.1')).join(',')}]', 'bge-m3', now())`,
+        ),
+      )
+      .then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+    expect(err).toBeDefined();
+  });
+
+  it('report_id 는 report 를 참조한다 (없는 보고서는 FK 위반)', async () => {
+    await expectPg(db.insert(reportChunk).values(chunk(999999)), '23503');
+  });
+
+  it('보고서를 지우면 그 청크도 함께 지워진다 (ON DELETE CASCADE), 다른 보고서의 청크는 남는다', async () => {
+    const a = await addReport('20260302000001', '2024.12');
+    const b = await addReport('20260302000002', '2023.12');
+    await db.insert(reportChunk).values([chunk(a, { chunkNo: 0 }), chunk(a, { chunkNo: 1 })]);
+    await db.insert(reportChunk).values(chunk(b));
+    await db.execute(sql`DELETE FROM report WHERE id = ${a}`);
+    const left = await db.select().from(reportChunk);
+    expect(left).toHaveLength(1);
+    expect(left[0]!.reportId).toBe(b);
+  });
+
+  it('인덱스는 기본 키와 body 의 gin_trgm_ops GIN 인덱스뿐이다 (HNSW·IVFFlat 없음, ADR-054)', async () => {
+    const rows = (
+      await db.execute(
+        sql`SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'report_chunk' ORDER BY indexname`,
+      )
+    ).rows as Array<{ indexname: string; indexdef: string }>;
+    expect(rows.map((r) => r.indexname)).toEqual([
+      'report_chunk_body_trgm_idx',
+      'report_chunk_report_id_chunk_no_pk',
+    ]);
+    const trgm = rows.find((r) => r.indexname === 'report_chunk_body_trgm_idx')!;
+    expect(trgm.indexdef).toMatch(/USING gin \(body gin_trgm_ops\)/);
+    const pk = rows.find((r) => r.indexname === 'report_chunk_report_id_chunk_no_pk')!;
+    expect(pk.indexdef).toMatch(/UNIQUE INDEX .* USING btree \(report_id, chunk_no\)/);
+    expect(rows.some((r) => /hnsw|ivfflat/i.test(r.indexdef))).toBe(false);
+    // 같은 이름의 제약이 모두 있다
+    const cons = (
+      await db.execute(
+        sql`SELECT conname FROM pg_constraint WHERE conrelid = 'report_chunk'::regclass`,
+      )
+    ).rows.map((r) => (r as { conname: string }).conname);
+    expect(cons).toEqual(
+      expect.arrayContaining([
+        'report_chunk_no_chk',
+        'report_chunk_seq_chk',
+        'report_chunk_body_chk',
+        'report_chunk_embedding_chk',
+        'report_chunk_report_id_report_id_fk',
+        'report_chunk_report_id_chunk_no_pk',
+      ]),
+    );
+  });
+
+  it('embedding 열 타입은 vector(1024) 이다', async () => {
+    const res = await db.execute(
+      sql`SELECT format_type(atttypid, atttypmod) AS t FROM pg_attribute WHERE attrelid = 'report_chunk'::regclass AND attname = 'embedding'`,
+    );
+    expect((res.rows[0] as { t: string }).t).toBe('vector(1024)');
+  });
+
+  it('trigram 키워드 검색이 한글 본문에서 동작한다 (M3 하이브리드의 키워드 경로 전제)', async () => {
+    const id = await addReport();
+    await db
+      .insert(reportChunk)
+      .values([
+        chunk(id, { chunkNo: 0, body: '연구개발비용은 매출액 대비 비율로 표시한다' }),
+        chunk(id, { chunkNo: 1, body: '임직원 현황과 평균 근속연수' }),
+      ]);
+    const res = await db.execute(
+      sql`SELECT chunk_no FROM report_chunk WHERE report_id = ${id} AND body ILIKE '%연구개발%'`,
+    );
+    expect(res.rows).toEqual([{ chunk_no: 0 }]);
   });
 });
 

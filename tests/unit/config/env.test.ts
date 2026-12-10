@@ -351,6 +351,63 @@ describe('워커 스키마: 필수 키', () => {
     }
   });
 
+  // P2-M2 (M2-12): 사업보고서 색인 env
+  it('P2-M2 기본값: OLLAMA_EMBED_MODEL bge-m3, REPORT_INDEX_ENABLED true', () => {
+    const env = parseWorkerEnv(baseWorker);
+    expect(env.OLLAMA_EMBED_MODEL).toBe('bge-m3');
+    expect(env.REPORT_INDEX_ENABLED).toBe(true);
+  });
+
+  it('P2-M2: 빈 값은 기본값이고 값은 글자 그대로 쓰이며(대소문자·태그 유지), 모두 공백인 값은 기본값으로 본다', () => {
+    expect(parseWorkerEnv({ ...baseWorker, OLLAMA_EMBED_MODEL: '' }).OLLAMA_EMBED_MODEL).toBe(
+      'bge-m3',
+    );
+    // 모두 공백: 다른 env 와 같은 규칙(emptyToUndefined)으로 기본값으로 떨어진다 (백엔드 보고서 deviation 10)
+    expect(parseWorkerEnv({ ...baseWorker, OLLAMA_EMBED_MODEL: '   ' }).OLLAMA_EMBED_MODEL).toBe(
+      'bge-m3',
+    );
+    for (const v of [
+      'bge-m3:latest',
+      'BGE-M3',
+      'nomic-embed-text',
+      'registry.local/team/bge:1.5',
+    ]) {
+      expect(parseWorkerEnv({ ...baseWorker, OLLAMA_EMBED_MODEL: v }).OLLAMA_EMBED_MODEL).toBe(v);
+    }
+    for (const v of ['false', '0', 'no']) {
+      expect(parseWorkerEnv({ ...baseWorker, REPORT_INDEX_ENABLED: v }).REPORT_INDEX_ENABLED).toBe(
+        false,
+      );
+    }
+    expect(parseWorkerEnv({ ...baseWorker, REPORT_INDEX_ENABLED: '' }).REPORT_INDEX_ENABLED).toBe(
+      true,
+    );
+  });
+
+  it('P2-M2: 이름 안에 공백이 있거나 200자를 넘는 OLLAMA_EMBED_MODEL, 잘못된 REPORT_INDEX_ENABLED 는 기동 검증에서 실패하고 키 이름을 알려준다', () => {
+    const bad: Array<[string, string[]]> = [
+      ['OLLAMA_EMBED_MODEL', ['bge m3', 'bge-m3 latest', 'a\tb', 'x'.repeat(201)]],
+      ['REPORT_INDEX_ENABLED', ['maybe', 'TRUE2', '2']],
+    ];
+    for (const [key, values] of bad) {
+      for (const v of values) {
+        const msg = configErrorMessage(() => parseWorkerEnv({ ...baseWorker, [key]: v }));
+        expect(msg, `${key}=${JSON.stringify(v)}`).toContain(key);
+      }
+    }
+    // 경계: 200자는 통과
+    expect(
+      parseWorkerEnv({ ...baseWorker, OLLAMA_EMBED_MODEL: 'x'.repeat(200) }).OLLAMA_EMBED_MODEL,
+    ).toHaveLength(200);
+  });
+
+  it('P2-M2: 색인 env 키는 워커 스키마에만 있다', () => {
+    for (const key of ['OLLAMA_EMBED_MODEL', 'REPORT_INDEX_ENABLED']) {
+      expect(Object.keys(workerEnvSchema.shape)).toContain(key);
+      expect(Object.keys(webEnvSchema.shape)).not.toContain(key);
+    }
+  });
+
   it('작업 보존 기간 키는 워커 스키마에만 있다', () => {
     expect(Object.keys(workerEnvSchema.shape)).toContain('JOB_RETENTION_SUCCEEDED_DAYS');
     expect(Object.keys(webEnvSchema.shape)).not.toContain('JOB_RETENTION_SUCCEEDED_DAYS');

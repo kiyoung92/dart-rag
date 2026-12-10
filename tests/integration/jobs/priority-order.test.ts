@@ -1,13 +1,19 @@
 // P2-M1 M1-11: dart 레인의 클레임 순서
 // poll.run(10) > 이벤트 document.fetch(5) > backfill.company(0) > 사업보고서 작업(report.discover, 보고서 document.fetch: -5) > master.market_sync(-10)
 // 사업보고서 작업이 정기 폴링·이벤트 공시 원문·백필을 절대 앞서지 않는다.
+// P2-M2 M2-7 (D10): llm 레인은 질의 응답(20, P2-M3) > summary.generate(10) > report.index(0)
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { claim, complete } from '@/core/jobs/queue';
 import {
+  QA_ANSWER_PRIORITY,
+  REPORT_INDEX_PRIORITY,
   REPORT_JOB_PRIORITY,
+  SUMMARY_GENERATE_PRIORITY,
   enqueueJob,
   queueDefinitions,
   reportDiscoverDedupeKey,
+  reportIndexDedupeKey,
 } from '@/core/jobs/queues';
 import { queuesForLane } from '@/core/jobs/runner';
 import { createHandlers } from '@/worker/handlers';
@@ -117,5 +123,101 @@ describe('실제 클레임 순서', () => {
     const queues = ['poll.run', 'document.fetch', 'report.discover'];
     const first = await claim(db, { queues, workerId: 'w', now: NOW, leaseMs: 60_000, limit: 4 });
     expect(first.map((j) => j.priority)).toEqual([10, 5, -5, -5]);
+  });
+});
+
+describe('P2-M2 M2-7 (D10): llm 레인 우선순위와 report.index 정의', () => {
+  it('summary.generate 10, report.index 0, qa.answer 용 상수 20 (질의 응답 > 요약 > 색인)', () => {
+    expect(SUMMARY_GENERATE_PRIORITY).toBe(10);
+    expect(REPORT_INDEX_PRIORITY).toBe(0);
+    expect(QA_ANSWER_PRIORITY).toBe(20);
+    expect(queueDefinitions['summary.generate'].priority).toBe(10);
+    expect(queueDefinitions['report.index'].priority).toBe(0);
+    expect(QA_ANSWER_PRIORITY).toBeGreaterThan(SUMMARY_GENERATE_PRIORITY);
+    expect(SUMMARY_GENERATE_PRIORITY).toBeGreaterThan(REPORT_INDEX_PRIORITY);
+  });
+
+  it('report.index: llm 레인, maxAttempts 3, 리스 5분, 백오프 1~10분, dedupe 키 report-index:{reportId}', () => {
+    const def = queueDefinitions['report.index'];
+    expect(def).toMatchObject({
+      lane: 'llm',
+      maxAttempts: 3,
+      leaseMs: 5 * 60_000,
+      backoffBaseMs: 60_000,
+      backoffMaxMs: 10 * 60_000,
+    });
+    expect(def.dedupeKey({ reportId: 42 })).toBe('report-index:42');
+    expect(reportIndexDedupeKey(42)).toBe('report-index:42');
+    // summary.generate 와 같은 레인 (동시성 1 로 직렬화)
+    expect(queueDefinitions['summary.generate'].lane).toBe('llm');
+  });
+
+  it('report.index 페이로드는 양의 정수 reportId 만 받는다', async () => {
+    for (const bad of [0, -1, 1.5, '1', null, undefined, Number.NaN]) {
+      await expect(
+        enqueueJob(db, 'report.index', { reportId: bad as never }, { now: NOW }),
+      ).rejects.toThrow();
+    }
+    await expect(enqueueJob(db, 'report.index', {} as never, { now: NOW })).rejects.toThrow();
+    const ok = await enqueueJob(db, 'report.index', { reportId: 7 }, { now: NOW });
+    expect(ok.deduped).toBe(false);
+    expect((await enqueueJob(db, 'report.index', { reportId: 7 }, { now: NOW })).deduped).toBe(
+      true,
+    );
+    expect((await enqueueJob(db, 'report.index', { reportId: 8 }, { now: NOW })).deduped).toBe(
+      false,
+    );
+  });
+
+  it('새로 등록한 summary.generate 행은 priority 10, report.index 행은 0 으로 저장된다', async () => {
+    await enqueueJob(db, 'summary.generate', { rceptNo: '20260302000001' }, { now: NOW });
+    await enqueueJob(db, 'report.index', { reportId: 1 }, { now: NOW });
+    const rows = (await db.execute(sql`SELECT queue, priority FROM jobs ORDER BY id`))
+      .rows as Array<{ queue: string; priority: number }>;
+    expect(rows).toEqual([
+      { queue: 'summary.generate', priority: 10 },
+      { queue: 'report.index', priority: 0 },
+    ]);
+  });
+
+  it('llm 레인 실제 클레임 순서: 색인이 먼저 등록되어 있어도 요약(10)이 먼저, 색인끼리는 등록 순서', async () => {
+    await enqueueJob(db, 'report.index', { reportId: 1 }, { now: NOW });
+    await enqueueJob(db, 'report.index', { reportId: 2 }, { now: NOW });
+    await enqueueJob(db, 'summary.generate', { rceptNo: '20260302000001' }, { now: NOW });
+    await enqueueJob(db, 'summary.generate', { rceptNo: '20260302000002' }, { now: NOW });
+    const queues = ['summary.generate', 'report.index'];
+    const order: Array<{ queue: string; priority: number; payload: unknown }> = [];
+    for (let i = 0; i < 4; i++) {
+      const [job] = await claim(db, { queues, workerId: 'w', now: NOW, leaseMs: 60_000 });
+      expect(job, `${i + 1}번째 클레임`).toBeDefined();
+      order.push({ queue: job!.queue, priority: job!.priority, payload: job!.payload });
+      await complete(db, job!.id, { workerId: 'w', attempt: job!.attempts, now: NOW });
+    }
+    expect(order.map((o) => [o.queue, o.priority])).toEqual([
+      ['summary.generate', 10],
+      ['summary.generate', 10],
+      ['report.index', 0],
+      ['report.index', 0],
+    ]);
+    expect(order[2]!.payload).toEqual({ reportId: 1 });
+    expect(order[3]!.payload).toEqual({ reportId: 2 });
+  });
+
+  it('업그레이드 전에 대기 중이던 summary.generate(priority 0)는 색인과 같은 우선순위라 run_after·id 순서를 따른다 (일시적, 문서화된 동작)', async () => {
+    // 업그레이드 시점의 옛 행을 흉내낸다: 같은 큐지만 priority 0
+    await enqueueJob(
+      db,
+      'summary.generate',
+      { rceptNo: '20260302000001' },
+      { now: NOW, priority: 0 },
+    );
+    await enqueueJob(db, 'report.index', { reportId: 1 }, { now: NOW });
+    const queues = ['summary.generate', 'report.index'];
+    const [first] = await claim(db, { queues, workerId: 'w', now: NOW, leaseMs: 60_000 });
+    expect(first!.queue).toBe('summary.generate'); // id 가 더 작다
+    // 그 뒤 새로 등록되는 요약(10)은 항상 색인보다 먼저다
+    await enqueueJob(db, 'summary.generate', { rceptNo: '20260302000002' }, { now: NOW });
+    const [second] = await claim(db, { queues, workerId: 'w', now: NOW, leaseMs: 60_000 });
+    expect(second).toMatchObject({ queue: 'summary.generate', priority: 10 });
   });
 });

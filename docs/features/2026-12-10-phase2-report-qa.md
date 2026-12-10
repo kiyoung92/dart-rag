@@ -4,7 +4,7 @@
 
 ## 개요
 
-상태: 진행 중 (Phase 2 시작 2026-12-10, 이슈 #51. P2-M0 스파이크 완료 2026-12-10, 이슈 #52. P2-M1 보고서 탐색·수집 완료 2026-12-10, 이슈 #57, 커밋 전. 다음은 P2-M2 청크·임베딩)
+상태: 진행 중 (Phase 2 시작 2026-12-10, 이슈 #51. P2-M0 스파이크 완료 2026-12-10, 이슈 #52. P2-M1 보고서 탐색·수집 완료 2026-12-10, 이슈 #57, 커밋 전. P2-M2 청크·임베딩 완료 2026-12-10, 이슈 #60, 커밋 전. 다음은 P2-M3 Q&A 백엔드)
 
 관심 회사의 사업보고서(A001)를 수집·색인하고, 사용자가 선택한 보고서 한 건에 대해 한국어로 질문하면 출처 인용이 검증된 답변을 비동기로 제공한다. 모든 답변 문장은 검증된 원문 인용(verbatim)을 1개 이상 가지며, 인용은 기존 원문 뷰어에서 해당 문단이 하이라이트된다. 근거가 없으면 답변하지 않고 "근거를 찾지 못했습니다"를 표시한다. 사용자 결정 D1–D11 승인일: 2026-12-10(모두 분석가 권장안).
 
@@ -131,7 +131,7 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
 | -------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------- |
 | P2-M0    | 스파이크(제품 코드 없음): `list.json` 다년 범위와 `last_reprt_at`, 실제 보고서 크기, bge-m3 시간/메모리/공존, `CREATE EXTENSION vector`, 골든 질문 10개 검색 평가 | 완료 (2026-12-10, 이슈 #52) |
 | P2-M1    | 보고서 탐색과 수집: 마이그레이션(확장 + 색인/보고서 테이블), `report.discover` 작업, 원장 purpose(소프트 상한), 정정본 선택, 요약을 만들지 않는 `document.fetch` 재사용, 색인 상태 데이터 | 완료 (2026-12-10, 이슈 #57, 커밋 전) |
-| P2-M2    | 청크와 임베딩: 청커, 임베딩 클라이언트(`/api/embed`), 임베딩 작업, 멱등성과 재색인 규칙, `/status` 집계                       | 계획                 |
+| P2-M2    | 청크와 임베딩: 청커, 임베딩 클라이언트(`/api/embed`), 임베딩 작업, 멱등성과 재색인 규칙, `/status` 집계                       | 완료 (2026-12-10, 이슈 #60, 커밋 전) |
 | P2-M3    | Q&A 백엔드: 질문 라우트(큐 등록만), `qa.answer` 작업(질문 임베딩 → 검색 → 프롬프트 → 생성 → 검증 → 저장), 상한, 스윕, `llm_call` purpose | 계획                 |
 | P2-M4    | Q&A UI: 질문 페이지, 대기 폴링, 답변 보기, 이력, 뷰어 `qa_answer` 인용, AI 라벨, 1280/375 axe                                 | 계획                 |
 | P2-M5    | 평가와 하드닝: 로컬 모델로 골든 검색·답변 평가(원문을 보지 않고 쓴 질문 포함), 새 입력 표면 보안 리뷰, README, 문서            | 계획                 |
@@ -143,7 +143,7 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
 - **탐색 쿼리**: `list.json`을 `corp_code` + `pblntf_detail_ty=A001`로 호출하되 **`pblntf_ty`를 함께 보내지 않는다.** `pblntf_ty=A`와 `A001`을 같이 보내면 상세 유형이 무시되어 분기·반기보고서가 섞인다(28건). `pblntf_detail_ty=A001`만 보내면 사업보고서만 나온다(2019.12–2025.12 구간 7건). 분석가 AC P2-1의 "`pblntf_ty=A` 포함"은 이 결과로 대체된다. `corp_code`가 있으면 다년 범위가 되고(3개월 제한은 `corp_code`가 없을 때만), `last_reprt_at=Y`는 대체된 원본을 제외한다(`rm=정연` 원본이 사라지고 `[기재정정]` 행은 남음). 응답의 `report_nm`에 "사업보고서"가 있는지 다시 확인하고 연도별 최신 `rcept_no`를 고른다.
 - **보고서 문단 한도**: 보고서는 PA 추정(약 20만 자)의 약 5배다. 삼성전자 994,049자(문단 14,402개), LG화학 878,263자(14,956개)로 20,000 문단 한도의 72–75%다. 이벤트 공시용 20,000은 유지하고 보고서 전용 한도를 별도로 둔다(예: 40,000). ZIP 약 0.8 MB, 압축 해제 약 10–12 MB이며 33건이면 약 330 MB다.
 - **청크**: 문단 경계 정렬, 목표 1,000자, 겹침 없음, 제목 수준 1–3에서 분리, 제목 경로와 표 맥락(`(표: 앞 문단)`)을 임베딩 텍스트에 붙인다. 삼성전자 1,200청크(p50 936자, p95 1,000자, 최대 4,000자). 제목만 있는 짧은 청크(54개)는 다음 청크에 병합하거나 제목 경로 맥락으로만 유지한다. `EXTRACTOR_VERSION` 상향은 불필요하다.
-- **임베딩 배치**: 배치 16, `truncate:true`. 처리량은 배치 32와 같고(약 4,010 vs 4,040 토큰/초) 배치 지연이 짧다(p50 1.6초 vs 3.3초). 보고서 1건에 GPU 약 2–2.3분이므로 D3(자동 색인)는 유지 가능하다. 색인 작업을 64–128청크 단위로 나눠 단위 사이에 레인을 양보한다. bge-m3 메모리 689 MB, 100% GPU.
+- **임베딩 배치**(대체됨 (2026-12-10, P2-M2 실측): 입력 1개당 실제 한도는 4,096 토큰이 아니라 Ollama 0.40.18 기본값에서 2,048 토큰(`num_batch`)이다. 청커가 2,000자에서 문단을 쪼개 해결했다. 아래 "P2-M2" 절 참고): 배치 16, `truncate:true`. 처리량은 배치 32와 같고(약 4,010 vs 4,040 토큰/초) 배치 지연이 짧다(p50 1.6초 vs 3.3초). 보고서 1건에 GPU 약 2–2.3분이므로 D3(자동 색인)는 유지 가능하다. 색인 작업을 64–128청크 단위로 나눠 단위 사이에 레인을 양보한다. bge-m3 메모리 689 MB, 100% GPU.
 - **ANN 인덱스 없음**: HNSW/IVFFlat을 만들지 않는다. D4로 질문이 보고서 1건에 한정되므로 `(report_id, chunk_no)` B-tree + 정확 정렬이 p50 5.3 ms, p95 약 7 ms로 목표를 만족하고 재현율이 정확하다. 보고서 범위 쿼리에서 플래너는 HNSW를 선택하지 않았다(반복 스캔을 켜도). 전역 쿼리만 HNSW를 썼다(p50 2.4 ms). HNSW는 5만 행에서 빌드 90–94초, 398 MB다. Phase 3에서 보고서 간 질의가 생기면 재검토한다.
 - **하이브리드 검색**: 벡터 + `pg_trgm` 키워드를 RRF(k=60)로 결합한다. 표본 10문항에서 키워드 단독이 top-10 10/10, MRR 0.750으로 하이브리드(9/10, 0.706)보다 높았다. 질문이 키워드 쪽으로 편향되었고(원문을 읽으며 작성), 벡터가 의역 질문에 더 강하므로(q03) 하이브리드를 선택하며 P2-M5에서 원문을 보지 않고 쓴 질문으로 키워드 단독과 함께 재평가한다. 벡터 단독은 숫자·표 질문에 약했다. top-K는 10–12청크(약 10–12k자).
 - **마이그레이션**: `CREATE EXTENSION IF NOT EXISTS vector`를 P2-M1 drizzle 마이그레이션에 넣는다. 로컬 docker 앱 역할(superuser)에서는 성공한다. superuser가 아닌 역할은 `vector`가 trusted 확장이 아니라 `permission denied to create extension "vector"`로 실패한다(`pg_trgm`은 trusted라 성공). superuser가 아닌 환경에서는 superuser가 먼저 확장을 만드는 절차를 문서화한다. 확장이 이미 있을 때 비 superuser의 `IF NOT EXISTS`는 원리상 성공하나 미측정이다. 대체됨 (2026-12-10, P2-M1 통합 테스트: 임시 비 superuser 역할로 확장이 있으면 성공, 없으면 `0007`이 실패하고 `0006`에 머문다).
@@ -180,6 +180,28 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
 - M1-8: 색인 상태는 닫힌 집합, 실패는 고정 코드(`dart_013`, `dart_014`, `too_large`, `zip_corrupt` 등, `fetch_failed`), 보류·재개(S13)와 대체된 대기 보고서 비재큐. M1-9: `0007`이 빈 DB와 `0006` DB에서 적용되고 기존 `filing`이 `origin='list'`, `vector` 확장 존재, 제약·부분 유니크 테스트, 롤백 SQL 통합 테스트(0007 → 0006 → 0005 → 0004, 이후 0004–0007 재적용), 비 superuser의 `IF NOT EXISTS` 성공(확장이 이미 있을 때).
 - M1-10: `/status`에 "사업보고서 색인" 5개 라벨(0은 "0건")과 "대체된 이전 버전 N건", 방문자·관리자 동일, 방문자 HTML·RSC에 rcept_no·오류 코드 없음, axe serious/critical 0, 1280·375 가로 스크롤 없음. M1-11: 클레임 순서 poll > 이벤트 문서 > 백필 > (`report.discover` = 보고서 문서) > `market_sync`. M1-12: env 기본값·범위, 로그와 `jobs.last_error`에 id·건수·고정 코드만. M1-13: 실제 OpenDART 확인(5회 이하). M1-14: lint·format·typecheck·단위·통합·E2E 통과.
 
+### P2-M2 구현 계획 (2026-12-10 사용자 승인, 이슈 #60)
+
+사용자 결정은 새로 필요하지 않았다(D1–D11, ADR-053~057과 일관). 브랜치 `feature/60-p2m2-chunk-embed`. 범위 밖: Q&A 라우트, `qa.answer`, 검색 SQL, UI(P2-M3, P2-M4).
+
+| ID    | 설계 결정                                                                                                                                                                      |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| PD-11 | 저장: `report_chunk` 한 테이블에 널 허용 `embedding vector(1024)`를 같은 행으로 둔다(청크당 임베딩 1개가 구조적으로 보장되고 모델 변경은 제자리 UPDATE). `report`에 `chunk_count`, `chunker_version`, `embed_model`, `indexed_at` 4개 열과 `report_ready_chk`(ready는 메타데이터 필수). HNSW·IVFFlat 없음. 마이그레이션 `0008_p2_chunks` |
+| PD-12 | 청커 `src/core/reports/chunk.ts`(순수·결정적, `CHUNKER_VERSION = 1`): 목표 1,000자, 문단 경계, 제목 수준 1–3에서 분리, 연속 제목은 다음 본문에 병합(제목만 있는 청크 방지), 제목 경로 항목 60자·표 맥락 80자, 청크는 파일 1개 안. 수정 사이클 1에서 `CHUNK_MAX_CHARS = 2000` 분할 규칙 추가 |
+| PD-13 | 임베딩 클라이언트 `src/core/llm/embed-ollama.ts`(워커 전용): `POST /api/embed {model, input(1–16), truncate:true, keep_alive:'5m'}`, `redirect:'error'`, 요청당 60초, 응답 2 MiB 상한, 개수·차원(1024)·유한값 검증 |
+| PD-14 | `report.index` 작업(`llm` 레인, `maxAttempts 3`, 임대 5분, 백오프 1→10분, 우선순위 0, dedupe `report-index:{reportId}`)이 64청크 단위로 일하고 단위 사이에 레인을 양보한다. 러너 수준 양보 프리미티브: 핸들러가 `YIELD_JOB`을 반환하면 `yieldJob`이 작업을 `queued`로 되돌리고 `max_attempts`를 1 올린다(실패 예산을 쓰지 않고, dedupe가 계속 활성이며, `attempts`는 단조 증가) |
+| PD-15 | 등록 지점: `persistExtraction`과 `document.fetch`의 fetched 복구 분기가 `markReportSourceReady`와 같은 트랜잭션에서 `report.index`를 enqueue. `sweepReportIndex`를 tick에서 요약 스윕 옆에 호출(DART 중단 중에도 동작). 모델 변경·청커 버전 변경 재큐, 중단된 `indexing` 실패 처리, 고아 `queued` 재등록 |
+| PD-16 | 색인 오류 코드(`REPORT_INDEX_ERROR_CODES`, DB CHECK 없음): `embedding_unavailable`, `embedding_model_missing`, `embedding_invalid_response`, `no_text`, `index_interrupted`. 한국어 라벨은 `contracts.ts` |
+| PD-17 | D10 우선순위: `summary.generate` 10, `report.index` 0, `qa.answer` 20은 M3용 예약 상수. ADR-057의 보류를 해소 |
+| PD-18 | 관리자 재색인 `POST /api/admin/reports/{reportId}/reindex`와 관리자 전용 실패 목록(`/status`, `ReportIndexFailures`). 방문자에게는 청크 수와 진행률 집계만 공개(ADR-047) |
+| PD-19 | 임베딩은 텍스트 제공자와 독립(`LLM_PROVIDER`가 `none`이어도 동작)이고 `llm_call` 원장에 기록하지 않는다 |
+| PD-20 | 워커 env: `OLLAMA_EMBED_MODEL`(기본 `bge-m3`), `REPORT_INDEX_ENABLED`(기본 `true`, D3 운영 스위치). 단위 크기·배치·타임아웃·`keep_alive`는 상수 |
+| PD-21 | 재추출 무효화 `invalidateReportIndex`: 원문이 다시 추출되면 색인 메타데이터를 비우고 청크를 지워 색인이 현재 문단에 속하게 한다(현재 코드에는 재추출 경로가 없어 방어용) |
+
+인수 기준 M2-1~M2-14 요약: 마이그레이션·제약·롤백(M2-1), 청커 P2-4 속성(M2-2), 임베딩 클라이언트(M2-3), 색인 완료와 멱등(`queued → indexing → ready`, 재실행 시 HTTP 0회, 행 0개 추가, M2-4), 재개 가능성(M2-5), 실패 코드와 로그 위생(M2-6), 우선순위·양보·레인 직렬화(M2-7), 등록과 스윕(M2-8), 대체·재추출(M2-9), `/status` 집계와 가시성(M2-10), 재색인 API(M2-11), env와 핸들러 등록(M2-12), 실제 bge-m3 색인(M2-13), 전체 스위트(M2-14).
+
+업그레이드 순서(운영 절차, README "Upgrading to migration `0008_p2_chunks`"): 웹/워커 중지 → `pg_dump` → `ollama pull bge-m3`(약 1.2 GB) → `pnpm db:migrate` → 시작. 첫 시작 후 워커가 대기 중인 현재 보고서를 하나씩 색인한다(보고서당 GPU 약 2.3분 burst, 요약은 64청크 단위 사이에 먼저 실행). `REPORT_INDEX_ENABLED=false`로 늦출 수 있다. 롤백은 `pg_dump` 복원이 1차이고, 수동 SQL(`<!-- test:rollback-0008 -->`, 손실 있음)은 다른 롤백보다 먼저 실행한다(순서 0008 → 0007 → 0006 → 0005 → 0004).
+
 ## 구현 내역
 
 ### P2-M0 스파이크 (2026-12-10, 이슈 #52)
@@ -202,6 +224,19 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
 - API 변경: HTTP 라우트 변경 없음(내부 RSC DTO 추가만, [API 명세](../API.md)). 큐 `report.discover`(페이로드 `{ corpCode }`). 로그 이벤트 `report.discover.skipped|deferred|failed|done|mark_failure_failed`, `scheduler.report_discovery_enqueued`(id·건수·고정 코드만).
 - 데이터 변경: 신규 테이블 2개, `filing.origin`, `vector` 확장, 새 env 3개: `REPORT_DISCOVERY_ENABLED`, `REPORT_DISCOVERY_LOOKBACK_DAYS`, `REPORT_MAX_PARAGRAPHS`. 새 의존성 없음.
 - 계획과의 차이(기록): 쿨다운 도우미를 `backfillResumeCooldownMs`와 같은 단계로 `src/core/reports/sweep.ts`에 복제했다(`core` → `worker` 임포트 순환 방지, 주석으로 상호 참조). `schedule.reports.notFoundRetryMin`은 형태만 유지하고 스윕은 쓰지 않는다(핸들러가 `deps.documents.notFoundRetryMin`으로 계산). 수정 사이클 1회로 예상하지 못한 오류도 연속 실패로 센다(아래 검증 이력).
+
+### P2-M2 청크와 임베딩 (2026-12-10, 이슈 #60, 브랜치 `feature/60-p2m2-chunk-embed`)
+
+- 스키마와 마이그레이션: `src/db/schema/reports.ts`(`reportChunk`, `report` 색인 열 4개와 CHECK 2개, `EMBED_DIMENSIONS`, `REPORT_INDEX_ERROR_CODES`), `src/db/schema/ops.ts`(`ADMIN_AUDIT_ACTIONS`에 `report.reindex`), `drizzle/0008_p2_chunks.sql`(+ 스냅샷, 저널 `when` = `1796901418038`, 맨 앞에 한글 머리 주석만 추가). 상세는 [데이터 모델](../DATA_MODEL.md).
+- 순수·리프 모듈: `src/core/reports/chunk.ts`(`chunkReport`, `buildEmbedText`, `splitLongText`, `CHUNKER_VERSION`, `CHUNK_MAX_CHARS`), `src/core/llm/embed-ollama.ts`(`embedOllama`), `src/core/llm/ollama.ts`(`ollamaRequestJson` 내보내기).
+- 작업 인프라: `src/core/jobs/queue.ts`(`yieldJob`, `failureOrdinal`), `runner.ts`(`YIELD_JOB`, 양보 분기, `job.yielded` 로그), `queues.ts`(`report.index`, `reportIndexDedupeKey`, `summary.generate.priority = 10`, `QA_ANSWER_PRIORITY = 20`).
+- 색인: `src/core/reports/index-job.ts`(`runReportIndexUnit`: 준비 → 단위 선택 → 임베딩 → 쓰기 → 마무리), `index-sweep.ts`(`sweepReportIndex`), `src/core/documents/fetch.ts`(`invalidateReportIndex`, `markReportSourceReady` 반환값 확장, enqueue).
+- 배선: `src/worker/handlers.ts`(`HandlerDeps.reportIndex`), `scheduler.ts`(`TickDeps.reportIndex`), `main.ts`(`REPORT_INDEX_ENABLED`), `src/core/config/env.ts`(`OLLAMA_EMBED_MODEL`, `REPORT_INDEX_ENABLED`), `.env.example`.
+- 관리자·상태: `src/server/reports.ts`(`enqueueReportReindex`), `src/app/api/admin/reports/[reportId]/reindex/route.ts`, `src/server/queries/status.ts`, `src/server/contracts.ts`(`reportChunks`, `reportIndexProgress`, `reportIndexFailures`, `ReportIndexFailureDTO`, 라벨, `ApiErrorCode`에 `already_indexing`·`not_retryable`), `src/components/PipelineStatus.tsx`("질의 가능 청크 N개", "색인 진행 E / T 청크"), `src/components/ReportIndexFailures.tsx`(신규), `src/app/status/page.tsx`.
+- 문서: `README.md`(env, 색인 동작, 관리자 API 표, "Upgrading to migration `0008_p2_chunks`"), [API 명세](../API.md), [데이터 모델](../DATA_MODEL.md), [아키텍처](../ARCHITECTURE.md), [테스트 전략](../TESTING.md).
+- API 변경: 라우트 파일 19 → 20개(`POST /api/admin/reports/{reportId}/reindex`). 읽기 모델 필드 추가는 비파괴. 새 내부 큐 `report.index`. 새 의존성 없음.
+- 데이터 변경: 신규 테이블 `report_chunk`, `report` 열 4개, 새 env 2개.
+- 계획과의 차이(기록): (1) 재시도 백오프를 러너가 아니라 `report.index` 핸들러에서 `failureOrdinal`로 계산한다(일부 큐가 enqueue 시점에 `max_attempts`를 바꿔 러너가 기준값을 알 수 없다). (2) 진행률의 목표 모델을 위해 `indexing` 동안 `report.embed_model`에 목표 모델을 기록한다(열 추가 없음, `failed`이면 NULL). (3) `invalidateReportIndex`가 이미 `queued`인 현재 보고서도 enqueue 대상으로 반환한다(dedupe로 무해). (4) 청크 크기 상한 2,000자와 조각 청크는 실측 이후 추가된 규칙이다(수정 사이클 1).
 
 ## 검증 이력
 
@@ -244,16 +279,52 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
 - 재리뷰: code-reviewer `No blocking findings`(F1 해소 확인, 이중 집계 없음. 새 LOW R2-F1: 데이터 모델의 `last_error_class` 값 목록에 `internal_error` 누락, 이 문서 갱신에서 반영함), security-reviewer `No security blockers`(발견 없음, 새 로그는 `corpCode`·`errorClass`만, 쿼터 소모 감소), db-reviewer `No DB blockers`(실패 트랜잭션은 drizzle이 ROLLBACK·release한 뒤 `markFailure`가 자동 커밋으로 실행됨, 이중 집계 없음, LOW 1건은 위 R2-F1과 동일한 문서 누락).
 - 이월된 LOW(수정하지 않음): code F2(승격 `UPDATE`의 추가 왕복), F4(`main.ts` env 배선 테스트), DB LOW 1(대체된 이전 버전의 대기 `document.fetch` 미취소). 선택 테스트: `registerReport` 트랜잭션 내부의 실제 오류와 후보 루프 중 취소.
 
+### P2-M2 1회차 (2026-12-10, 이슈 #60)
+
+- 구현: backend-developer가 B1–B5(스키마·마이그레이션, 순수·리프 모듈, 색인 작업·스윕, 배선, 관리자·상태), frontend-developer가 `/status` UI를 구현했다.
+- 테스트(test-engineer, `Sufficient automated evidence`): 신규·수정 스위트는 [테스트 전략](../TESTING.md)의 "P2-M2" 절. `pnpm test` 단위 1404, `pnpm test:integration` 2138, `pnpm test:e2e` 682 통과. E2E 첫 실행에서 기존 P2-M1 단언 1건(관리자 HTML에 오류 센티널 없음)이 이번 변경으로 의도대로 달라져 테스트를 갱신했다.
+- 실제 bge-m3 색인 확인(M2-13, 메인 세션, 일회용 DB `dart_api_p2m2_live`, OpenDART 2회 호출, 이후 DB 삭제와 모델 언로드): 삼성전자 `2025.12` 사업보고서를 발견·수집(문단 14,402개)하고 색인해 `ready`(청크 1,153개, 전부 1024차원, 스파이크 1,200개에서 제목 병합으로 감소), 19개 단위·18회 양보, 총 143초(단위 p50 7.6초, 최대 11.2초), 재실행은 임베딩 호출 0회였다. 제목만 있는 청크는 파일 끝 제목 묶음 1개만 남았다.
+- 브라우저 QA(qa-engineer): `PASS`, 결함 없음. 방문자·관리자 `/status` 청크·진행률 줄, 관리자 실패 목록, 키보드 재색인, 409 대화상자, 빈 상태, 1280/375(iframe 측정)를 확인했다.
+- 리뷰 1라운드: code `No blocking findings`(LOW F1–F5), security `No security blockers`, db `No DB blockers`(LOW 1–4).
+- 실측 발견(중간): bge-m3 입력 1개당 실제 한도가 2,048 토큰이라 4,000자짜리 청크 1,153개 중 3개(0.26%, 모두 한국어 산문 4,000자 문단)가 `truncate:false`에서 HTTP 413이었고, 실제 색인(`truncate:true`)에서는 말미 약 100–170 토큰이 조용히 잘렸다.
+
+### P2-M2 수정 사이클 1 (2026-12-10) — 2,048 토큰 한도
+
+- 근본 원인: Ollama 0.40.18 기본값에서 입력 1개당 한도는 컨텍스트 길이(`ollama ps` 4096)가 아니라 배치 크기 2,048 토큰이다(`num_ctx` 8192로 올려도 413, `num_batch`까지 올려야 실제 토큰 수 2,148–2,216이 보임). 청커의 크기 불변식이 문단 1개 최대 4,000자(추출기 분할 한도)를 허용해 한국어 산문에서 한도를 넘었다.
+- 수정(backend-developer): `CHUNK_MAX_CHARS = 2000`과 순수 함수 `splitLongText`를 추가했다. 2,000자를 넘는 본문 문단은 문장 경계(`(limit/2, limit]` 구간의 마지막 경계, 없으면 공백, 없으면 `limit`에서 자르되 서로게이트 쌍은 보호)로 조각을 나눠 조각마다 한 청크(`startSeq = endSeq = 문단 seq`)가 된다. 조각을 합치면 문단 원문과 정확히 같다. 제목만 있는 버퍼가 다음 본문을 받을 때 예산은 `CHUNK_MAX_CHARS - 제목 길이 - 1`이고 첫 조각이 제목과 합쳐진다. 제목 버퍼가 1,000자 이상이면 제목을 먼저 따로 flush한다. 불변식: 모든 청크 `body` ≤ 2,000자, `buildEmbedText` ≤ 2,275자. 최악 합성 입력(2,275자)의 `prompt_eval_count`는 926 토큰이었고, 실데이터 최대 비율 0.756 토큰/글자로 환산하면 약 1,720 토큰으로 한도 안이다. `CHUNKER_VERSION`은 청크가 담긴 빌드를 배포한 적이 없어 1로 유지했다. `truncate:true`는 안전망으로 유지한다(주석 기록). 잔여 위험: 숫자·라틴 문자가 매우 많은 내용은 약 0.9 토큰/글자까지 갈 수 있다(약 2,050 토큰).
+- 영향 기록: 한 문단이 연속된 여러 청크에 들어갈 수 있어 seq 범위로 문단을 다시 읽으면 `body`보다 길 수 있다([데이터 모델](../DATA_MODEL.md)). 스파이크 연구 문서에 정정 메모를 달았다([스파이크 결과](../research/2026-12-10-p2-m0-spike.md)).
+- 검증: `pnpm typecheck`, `lint`, `format:check` 통과, 임시 속성 검사(결정성, 청크 본문 1–2,000자, 모든 문단을 조각에서 정확히 복원)와 `curl` 1회 확인 후 모델 언로드.
+
+### P2-M2 수정 사이클 2 (2026-12-10) — 리뷰 LOW 해소
+
+- 대상: code F1–F5, db 1·2·4. 새 마이그레이션 없음.
+  - F1/DB2 백오프: `failureOrdinal(job, baseMaxAttempts) = max(1, attempts - (maxAttempts - base))`로 양보 횟수를 뺀 실패 순번을 구하고 `RetryJobError`로 1분 → 2분을 적용한다(양보가 쌓여도 대기 시간이 10분으로 불지 않음, 실패 예산 3회는 그대로).
+  - F3/DB1 무효화: `invalidateReportIndex`가 보고서 행을 먼저 `FOR UPDATE`로 잠그고(잠금 순서 `filing_document → filing_summary → report → report_chunk`), `waiting_source`가 아닌 모든 상태에서 메타데이터를 비운 뒤 청크를 지운다. `indexing`/`ready`만 `queued`로 되돌린다. 준비 단계는 실제 청크 수가 `chunk_count`와 다르면 청크를 다시 만든다(자가 복구).
+  - F4: 임베딩 값이 float4 범위(`|x| ≤ 3.4e38`)를 넘으면 `embedding_invalid_response`로 즉시 실패한다.
+  - F5: 활성 작업 없이 `queued`이고 최신 종료 `report.index` 작업이 `dead`인 현재 보고서를 스윕이 `failed/index_interrupted`로 바꾼다(tick당 최대 50건). 무한 재등록을 끊고 관리자 목록에 보이게 한다.
+  - F2: 진행률은 목표 모델로 임베딩된 청크만 센다(`indexing` 동안 `report.embed_model`에 목표 모델 기록, `failed`이면 NULL).
+  - DB4: `chunker_version`이 `CHUNKER_VERSION`과 다른 현재 `ready` 보고서도 스윕이 `queued`로 되돌린다.
+- 테스트(test-engineer, `Sufficient automated evidence`): 의도된 변경으로 실패한 기존 단언 3건(진행률 픽스처의 `embed_model`, 죽은 작업 재등록 테스트)을 승인된 동작에 맞게 갱신·분리했고(약화 아님), 신규 테스트를 추가했다(`tests/unit/jobs/failure-ordinal.test.ts` 등). E2E 4건(2 테스트 × 데스크톱·모바일)이 시드의 `embed_model` 누락으로 실패해 시드를 고쳤다(테스트 결함). 최종: 단위 1411(59개 파일), 통합 2170(90개 파일), E2E 682, `lint`/`format:check`/`typecheck`/`build`/`build:worker` 통과. 불안정 테스트 없음.
+- 브라우저 QA 재실행(`PASS`, 결함 없음): 진행률이 목표 모델 청크만 센다(6 중 이전 모델 2개 제외 → `4 / 10`), 키보드 재색인 202, 409 오래된 화면, 빈 상태, 콘솔·CSP 위반 0.
+- 리뷰 2라운드: code `No blocking findings`(F1–F5 해소, 새 LOW R2-1과 문서 R2-2), security `No security blockers`(발견 없음), db `No DB blockers`(DB1·2·4 해소, DB3은 수용).
+  - R2-1(LOW, 이월): 같은 스윕 tick에서 모델·청커 변경 단계가 `ready`를 `queued`로 돌린 뒤 죽은 작업 단계가 실행되어, 최신 종료 작업이 `dead`인 `ready` 보고서가 재임베딩 대신 `failed/index_interrupted`가 될 수 있다. 권고: 죽은 `queued` 단계를 모델·청커 변경 단계보다 먼저 실행.
+  - R2-2(문서): README의 재시도 횟수 표현을 "최대 3회 시도(1분, 2분 뒤 재시도)"로 고쳤다(문서 갱신에서 반영).
+  - DB3(수용): 대체된 `ready`가 아닌 보고서의 부분 청크는 그 보고서의 `report.index` 작업이 실행될 때만 지워진다. 대체된 `failed` 보고서나 작업이 없는 보고서는 정리 단계가 생길 때까지 청크가 남는다([데이터 모델](../DATA_MODEL.md)).
+  - 테스트 관찰: 한 tick에 죽은 `queued`가 50건을 넘으면 초과분은 작업이 한 번 더 등록된 뒤 실패 처리된다(유한하고 스스로 교정됨).
+
 ## 커밋
 
 - P2-M0: 커밋 전. 전달은 GitHub flow(이슈 #52, feature `feature/52-p2-m0-spike` → develop 스쿼시, `Refs #N`).
+- P2-M2: 커밋 전. 전달은 GitHub flow(이슈 #60, feature `feature/60-p2m2-chunk-embed` → develop 스쿼시, `Refs #60`). 병합 후 PR 번호와 해시를 기록한다.
 - P2-M1: 커밋 전. 전달은 GitHub flow(이슈 #57, feature `feature/57-p2-m1-report-discovery` → develop 스쿼시, `Refs #57`). 병합 후 PR 번호와 해시를 기록한다.
 
 ## 후속 작업
 
 P2-M1에서 해소된 항목(2026-12-10): 탐색된 보고서는 `filing`에 `origin='report_discovery'`로 넣고 피드에서 숨긴다(PD-1, ADR-055). 보고서 모드가 요약 결합을 끊는다(PD-6). 보고서 문단 한도는 40,000(`REPORT_MAX_PARAGRAPHS`). `last_reprt_at=Y`는 원본을 제외하고 `[기재정정]`을 남기며, LG화학 10년 조회와 삼성전자 조회에서 `[첨부추가]`·`[첨부정정]`이 나타나지 않았다(대체 규칙은 적용하지 않음, 다른 회사·연도는 미측정). 비 superuser 역할의 `CREATE EXTENSION IF NOT EXISTS vector`는 확장이 이미 있을 때 성공함을 로컬 테스트(임시 역할)로 확인했고, 확장이 없으면 `0007` 전체가 `0006` 상태로 롤백된다.
 
-P2-M2 착수 시 반영할 항목:
+대체됨 (2026-12-10, P2-M2 완료, 이슈 #60): 아래 "P2-M2 착수 시 반영할 항목" 중 색인기 불변식, D10 우선순위 기반(ADR-057 해소), 관리자 재색인(P2-19)과 실패 상세는 P2-M2에서 구현됐다. 이월 LOW(code F2, F4, DB LOW 1)는 계속 열려 있다.
+
+P2-M2 착수 시 반영할 항목(P2-M2에서 처리됨):
 
 - 색인기는 `is_current AND index_status='queued'`인 `report`만 고른다(불변식, 대체된 이전 버전이 `queued`로 남을 수 있음). 색인 작업 등록은 `persistExtraction`의 `markReportSourceReady`와 같은 트랜잭션에 넣는다(코드 주석 위치).
 - D10 `llm` 레인 우선순위 기반 작업(PD-10): `qa.answer` 20 > `summary.generate` 10 > 색인 작업 0. 이때 `summary.generate` 우선순위 변경과 재검증을 함께 한다.
@@ -261,10 +332,16 @@ P2-M2 착수 시 반영할 항목:
 - 이월 LOW: code F2(승격 `UPDATE`가 이미 본 항목마다 왕복 1회 추가, 단일 `INSERT ... ON CONFLICT DO UPDATE ... WHERE`로 합칠 수 있음), F4(`main.ts` env 배선 테스트, 순수 설정 빌더 추출 필요), DB LOW 1(대체된 이전 버전의 대기 `document.fetch` 미취소, 필요하면 `registerReport`에서 취소).
 
 남은 기술 항목(스파이크 `미해결`과 분석가의 기술 조사 목록 중 미해결 부분):
-- **P2-M2**: 4,000자 근처 청크의 bge-m3 4,096 토큰 이내 여부 측정. 제목만 있는 청크 병합 규칙. 임베딩 배치 16과 64–128청크 작업 단위 구현.
+- **P2-M2**(해소 2026-12-10): 토큰 측정 결과 실제 입력 한도는 2,048 토큰이라 2,000자 분할로 해결했다. 제목 병합 규칙과 배치 16·64청크 단위를 구현했다.
 - **P2-M3/M5**: 원문을 보지 않고 쓴 골든 질문으로 하이브리드 우위를 키워드 단독과 비교해 재확인.
 - 24 GB 이상 장비나 `num_ctx` 축소 시 두 모델 동시 상주 여부(미측정). 운영 Postgres 역할의 superuser 여부(배포 환경에 따름). LG화학 보고서는 크기·청크만 측정했다.
 - 사용자 수동 확인 기존 항목: 상업적 사용 FAQ(G10 잔여).
+
+P2-M3 착수 시 반영할 항목과 P2-M2 이월:
+
+- P2-M3(Q&A 백엔드): 질문 라우트(큐 등록만), `qa.answer`(우선순위 `QA_ANSWER_PRIORITY = 20`). 검색은 보고서 범위 정확 벡터 + `pg_trgm` RRF이며 **`is_current`이고 `index_status='ready'`인 보고서의 청크만** 조회한다(대체된 `ready` 보고서는 청크를 이력으로 가진다). 질문 임베딩은 `OLLAMA_EMBED_MODEL`로 만들어야 `report.embed_model`과 같은 공간에서 비교된다.
+- 이월 LOW(P2-M2): code R2-1(스윕 순서: 죽은 `queued` 단계를 모델·청커 변경 단계보다 먼저), DB3 수용 잔여(대체된 비-ready 보고서의 고아 청크), test-engineer 관찰(한 tick 50건 초과 죽은 `queued`는 작업이 한 번 더 등록됨). P2-M1 이월(code F2, F4, DB LOW 1, `alert-detail` 간헐 E2E)도 그대로다.
+- 개발 DB `dart_api`의 `0008` 적용은 병합 후 메인 세션이 한다(백업 `dart_api-pre0008.dump` 생성됨).
 
 ## 미해결 질문
 

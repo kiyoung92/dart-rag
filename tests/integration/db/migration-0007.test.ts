@@ -31,18 +31,20 @@ roleUrl.password = rolePassword;
 let admin: pg.Pool;
 let pool: pg.Pool | undefined;
 let folder0006: string;
+/** 0000~0007 만 담은 임시 폴더 (0008 이후 마이그레이션이 생겨도 이 테스트는 0007 만 검증한다) */
+let folder0007: string;
 
 const code = (n: number) => String(n).padStart(8, '0');
 
-/** 0000~0006 만 담은 임시 마이그레이션 폴더 (실제 파일을 복사하고 저널만 잘라 낸다) */
-async function buildFolderUpTo0006(): Promise<string> {
+/** 0000~(maxIdx) 만 담은 임시 마이그레이션 폴더 (실제 파일을 복사하고 저널만 잘라 낸다) */
+async function buildFolderUpTo(maxIdx: number): Promise<string> {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'dart-api-m0007-'));
   await mkdir(path.join(dir, 'meta'));
   const journal = JSON.parse(
     await readFile(path.join(MIGRATIONS_FOLDER, 'meta', '_journal.json'), 'utf8'),
   ) as { entries: Array<{ idx: number; tag: string }> };
-  const kept = journal.entries.filter((e) => e.idx <= 6);
-  expect(kept.map((e) => e.tag)).toEqual([
+  const kept = journal.entries.filter((e) => e.idx <= maxIdx);
+  expect(kept.map((e) => e.tag).slice(0, 7)).toEqual([
     '0000_extensions',
     '0001_jobs_queue',
     '0002_phase1_schema',
@@ -97,7 +99,8 @@ const hasVector = async () =>
 beforeAll(async () => {
   assertTestDatabase(throwawayUrl.toString());
   admin = createPool(adminUrl.toString(), { max: 1, applicationName: 'dart-api-m0007-admin' });
-  folder0006 = await buildFolderUpTo0006();
+  folder0006 = await buildFolderUpTo(6);
+  folder0007 = await buildFolderUpTo(7);
   // 이전 실행이 남긴 일회용 DB·역할 정리 (역할은 DB 를 소유하므로 DB 를 먼저 지운다)
   await dropThrowaway();
   await dropRole();
@@ -108,6 +111,7 @@ afterAll(async () => {
   await dropRole().catch(() => undefined);
   await admin?.end();
   if (folder0006) await rm(folder0006, { recursive: true, force: true });
+  if (folder0007) await rm(folder0007, { recursive: true, force: true });
 });
 
 /** 0006 스키마에 기존 공시·작업 행을 넣는다 */
@@ -151,7 +155,7 @@ describe('M1-9: 0006 상태 + 기존 공시 → 0007 적용 (superuser 앱 역�
   });
 
   it('0007 적용: 기존 filing 행은 모두 origin=list 이고 나머지 열은 그대로다', async () => {
-    await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
+    await runMigrations(throwawayUrl.toString(), folder0007);
     expect(await migrationCount()).toBe(8);
     const rows = await q<{ origin: string }>(`SELECT origin FROM filing`);
     expect(rows).toHaveLength(3);
@@ -190,7 +194,7 @@ describe('M1-9: 0006 상태 + 기존 공시 → 0007 적용 (superuser 앱 역�
   });
 
   it('마이그레이션을 다시 실행해도 변화가 없다 (멱등)', async () => {
-    await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
+    await runMigrations(throwawayUrl.toString(), folder0007);
     expect(await migrationCount()).toBe(8);
     expect(await q(`SELECT count(*)::int AS n FROM filing WHERE origin = 'list'`)).toEqual([
       { n: 3 },
@@ -212,7 +216,7 @@ describe('M1-9: 0006 상태 + 기존 공시 → 0007 적용 (superuser 앱 역�
 describe('M1-9: 새(빈) DB 에 전체 마이그레이션', () => {
   it('0000~0007 이 적용되고 vector·새 테이블이 있다', async () => {
     await recreateDb();
-    await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
+    await runMigrations(throwawayUrl.toString(), folder0007);
     expect(await migrationCount()).toBe(8);
     expect(await hasVector()).toBe(true);
     expect(await hasTable('report')).toBe(true);
@@ -232,7 +236,7 @@ describe('M1-9: superuser 가 아닌 앱 역할', () => {
     await runMigrations(roleUrl.toString(), folder0006); // pg_trgm 은 trusted 확장이라 비 superuser 도 만들 수 있다
     expect(await migrationCount()).toBe(7);
     expect(await hasVector()).toBe(false);
-    const err = await runMigrations(roleUrl.toString(), MIGRATIONS_FOLDER).then(
+    const err = await runMigrations(roleUrl.toString(), folder0007).then(
       () => undefined,
       (e: unknown) => e,
     );
@@ -262,7 +266,7 @@ describe('M1-9: superuser 가 아닌 앱 역할', () => {
       await superPool.end();
     }
     expect(await hasVector()).toBe(true);
-    await runMigrations(roleUrl.toString(), MIGRATIONS_FOLDER);
+    await runMigrations(roleUrl.toString(), folder0007);
     expect(await migrationCount()).toBe(8);
     expect(await hasTable('report')).toBe(true);
     expect(await hasOriginColumn()).toBe(true);

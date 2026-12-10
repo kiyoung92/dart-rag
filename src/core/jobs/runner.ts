@@ -1,6 +1,10 @@
 // 작업 실행기: 레인별 동시성 슬롯이 큐를 클레임해 핸들러를 실행한다.
 // - 핸들러가 등록된 큐만 클레임한다 (다른 워커의 큐를 가로채지 않음).
 // - 실행 중에는 리스를 주기적으로 연장(heartbeat)하고, 리스를 잃으면 job signal 을 abort 한다.
+// - 핸들러가 YIELD_JOB 을 돌려주면(P2-M2) 작업을 실패 예산 소비 없이 queued 로 되돌린다 (queue.ts yieldJob).
+//   양보 후 재클레임도 attempts 를 올리므로, 양보하는 핸들러는 재시도 백오프를 failureOrdinal 로 계산해
+//   RetryJobError 로 넘긴다 (그렇지 않으면 attempts 기준 기본 백오프가 곧바로 상한에 닿는다).
+//   다음 클레임은 더 높은 우선순위 작업을 먼저 가져가므로 긴 작업이 레인을 독점하지 않는다. void 를 돌려주는 기존 핸들러는 그대로다.
 // - stop() 은 새 클레임을 멈추고 실행 중인 작업이 끝나기를 grace 시간만큼 기다린다.
 //   grace 를 넘기면 job signal 을 abort 하고 반환한다 (남은 리스는 리퍼가 회수).
 
@@ -8,7 +12,15 @@ import type { Db } from '../../db/client';
 import type { Clock } from '../shared/clock';
 import type { Logger } from '../shared/logger';
 import type { Sleep } from '../shared/sleep';
-import { claim, complete, exponentialBackoffMs, extendLease, fail, type Job } from './queue';
+import {
+  claim,
+  complete,
+  exponentialBackoffMs,
+  extendLease,
+  fail,
+  yieldJob,
+  type Job,
+} from './queue';
 import {
   isQueueName,
   parsePayload,
@@ -45,7 +57,19 @@ export interface JobContext<Q extends QueueName> {
   clock: Clock;
 }
 
-export type JobHandler<Q extends QueueName> = (ctx: JobContext<Q>) => Promise<void>;
+/** 핸들러 결과: 양보 (작업을 queued 로 되돌려 다음 단위를 나중에 이어서 실행한다) */
+export interface JobOutcome {
+  yield: true;
+}
+
+/** 핸들러가 돌려주는 양보 표식 */
+export const YIELD_JOB: JobOutcome = Object.freeze({ yield: true as const });
+
+function isYieldOutcome(v: unknown): v is JobOutcome {
+  return typeof v === 'object' && v !== null && (v as { yield?: unknown }).yield === true;
+}
+
+export type JobHandler<Q extends QueueName> = (ctx: JobContext<Q>) => Promise<void | JobOutcome>;
 export type HandlerRegistry = { [Q in QueueName]?: JobHandler<Q> };
 
 export interface LaneConfig {
@@ -176,8 +200,14 @@ export async function processNextJob(
       await extendLease(db, job.id, { ...owner, now: clock.now(), leaseMs: def.leaseMs });
     }
     log.info('job.start');
-    await handler({ job, payload, signal: jobAbort.signal, logger: log, clock });
+    const outcome = await handler({ job, payload, signal: jobAbort.signal, logger: log, clock });
     await stopHeartbeat();
+    if (isYieldOutcome(outcome)) {
+      const yielded = await yieldJob(db, job.id, { ...owner, now: clock.now() });
+      if (yielded) log.info('job.yielded', { durationMs: clock.now().getTime() - startedAt });
+      else log.warn('job.yield_lease_lost');
+      return 'processed';
+    }
     const ok = await complete(db, job.id, { ...owner, now: clock.now() });
     if (ok) log.info('job.succeeded', { durationMs: clock.now().getTime() - startedAt });
     else log.warn('job.complete_lease_lost');

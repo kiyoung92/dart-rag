@@ -1,6 +1,7 @@
 // 상태 화면 E2E.
 // - M4: Slack 전송 섹션(워커 보고, 상태별 건수, 결과 불명·실패 최근 항목). M6(ADR-047)부터 최근 항목은 관리자 전용이라
 //   그 검증은 관리자로 로그인해서 한다.
+// - P2-M2: 사업보고서 색인 지표(질의 가능 청크 수·진행, 방문자 공개)와 색인 실패 목록·재색인(관리자 전용).
 // - M6: 방문자 비공개(HTML + RSC 페이로드 grep), 관리 작업(지금 폴링·중단 해제), 문서·요약 집계, ZIP 보관 총량,
 //   수집 오류 한국어 라벨, poll_stale 배너와 공개 범위.
 // 데이터는 테스트 DB 에 직접 시드한다 (워커·Slack 없음, 실제 외부 호출 없음). 1280 / 375 프로젝트에서 모두 실행된다.
@@ -18,10 +19,13 @@ import {
   jobCount,
   REPORT_ERROR_SENTINEL,
   REPORT_STATUS_LIST,
+  reportState,
   resetStatusData,
+  seedIndexingProgress,
   seedMembers,
   seedPipelineCounts,
   seedReportCounts,
+  seedReportFailures,
   setHalt,
   setPollState,
 } from './support/status-data';
@@ -501,14 +505,32 @@ test.describe('P2-M1: 사업보고서 색인 현황', () => {
     }
   });
 
-  test('관리자 HTML 에도 보고서 접수번호·오류 코드는 없다 (이 섹션은 집계만)', async ({ page }) => {
+  test('관리자 HTML·RSC 에도 보고서 접수번호는 없고, 오류 문구는 집계 영역이 아니라 관리자 색인 실패 목록에만 있다', async ({
+    page,
+  }) => {
+    // P2-M2: 관리자에게는 색인 실패 목록이 생겼다. 알 수 없는 오류 코드(원문 수집 실패 코드 등)는 라벨 없이 코드 그대로 표시된다.
+    // 접수번호는 어디에도 없고, 집계(건수) 영역에는 오류 코드가 나오지 않는다.
     const { rceptNos } = await seedReportCounts(db, { failed: 2, queued: 1 }, 1);
     await loginAsAdminApi(page);
     await page.goto('/status');
     const html = await page.content();
-    for (const needle of [...rceptNos, REPORT_ERROR_SENTINEL]) {
-      expect(html).not.toContain(needle);
-    }
+    for (const needle of rceptNos) expect(html).not.toContain(needle);
+    const rsc = await (await page.request.get('/status', { headers: { RSC: '1' } })).text();
+    for (const needle of rceptNos) expect(rsc).not.toContain(needle);
+    await expect(page.getByTestId('pipeline-report-failed')).not.toContainText(
+      REPORT_ERROR_SENTINEL,
+    );
+    await expect(page.getByTestId('pipeline-report-failed')).toContainText('2건');
+    const list = page.getByTestId('report-index-failures');
+    await expect(list).toContainText(`오류: ${REPORT_ERROR_SENTINEL}`);
+    // 목록 밖(집계 영역 포함)의 화면에는 오류 코드가 없다 (하이드레이션용 RSC 스크립트는 제외하고 보이는 DOM 만 본다)
+    expect((await list.innerHTML()).split(REPORT_ERROR_SENTINEL).length - 1).toBe(2);
+    const outside = await page.evaluate((listId) => {
+      const clone = document.body.cloneNode(true) as HTMLElement;
+      clone.querySelectorAll(`[data-testid="${listId}"], script`).forEach((el) => el.remove());
+      return clone.innerHTML;
+    }, 'report-index-failures');
+    expect(outside).not.toContain(REPORT_ERROR_SENTINEL);
   });
 
   test('"원문 수집" 문서 건수에 보고서 원문도 포함된다 (실제 수집량)', async ({ page }) => {
@@ -535,6 +557,299 @@ test.describe('P2-M1: 사업보고서 색인 현황', () => {
       serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`),
     ).toEqual([]);
     await expectNoHorizontalScroll(page);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// P2-M2: 사업보고서 색인 지표(공개)와 색인 실패 목록·재색인(관리자 전용) (M2-10, M2-11)
+// ---------------------------------------------------------------------------------------------------------
+test.describe('P2-M2: 사업보고서 청크 색인', () => {
+  const chunks = (page: Page) => page.getByTestId('pipeline-report-chunks');
+  const progress = (page: Page) => page.getByTestId('pipeline-report-progress');
+  const failures = (page: Page) => page.getByTestId('report-index-failures');
+  const rows = (page: Page) => page.getByTestId('report-index-failure');
+  const reindexBtn = (page: Page) => page.getByTestId('report-reindex');
+  const heading = (page: Page) => page.locator('#report-index-failures-heading');
+  const SECRET_CODES = ['embedding_unavailable', 'embedding_model_missing', 'index_interrupted'];
+
+  test('질의 가능 청크 수 줄이 있고 데이터가 없으면 0개, 색인 진행 줄은 없다 (방문자)', async ({
+    page,
+  }) => {
+    await page.goto('/status');
+    await expect(chunks(page)).toHaveText('질의 가능 청크 0개');
+    await expect(progress(page)).toHaveCount(0);
+    await expectNoHorizontalScroll(page);
+  });
+
+  test('질의 가능 청크 수는 ready 보고서의 chunk_count 합계다 (천 단위 구분, 방문자)', async ({
+    page,
+  }) => {
+    await seedReportCounts(db, { ready: 2, queued: 1 }, 3, 1_234);
+    await page.goto('/status');
+    await expect(chunks(page)).toHaveText('질의 가능 청크 2,468개');
+    await expect(progress(page)).toHaveCount(0);
+  });
+
+  test('색인 중인 보고서가 있으면 임베딩 진행(완료 / 전체 청크)이 보인다 (방문자)', async ({
+    page,
+  }) => {
+    await seedIndexingProgress(db, 10, 3);
+    await page.goto('/status');
+    await expect(progress(page)).toHaveText('색인 진행 3 / 10 청크');
+    await expect(page.getByTestId('pipeline-report-indexing')).toContainText('1건');
+    await expectNoHorizontalScroll(page);
+  });
+
+  test('방문자: 색인 실패 목록·재색인 버튼이 없고 HTML·RSC 페이로드에 접수번호·오류 코드·라벨이 없다', async ({
+    page,
+  }) => {
+    const seeded = await seedReportFailures(db, [
+      { errorCode: 'embedding_unavailable' },
+      { errorCode: 'embedding_model_missing' },
+      { errorCode: 'index_interrupted', docStatus: 'pending' },
+    ]);
+    await page.goto('/status');
+    await expect(failures(page)).toHaveCount(0);
+    await expect(reindexBtn(page)).toHaveCount(0);
+    await expect(page.getByText('사업보고서 색인 실패')).toHaveCount(0);
+    // 실패 건수는 집계로 공개된다
+    await expect(page.getByTestId('pipeline-report-failed')).toContainText('3건');
+    const html = await (await page.request.get('/status')).text();
+    const rsc = await (await page.request.get('/status', { headers: { RSC: '1' } })).text();
+    expect(html).toContain('__next_f');
+    expect(rsc).toContain('사업보고서 색인');
+    const needles = [
+      ...seeded.map((x) => x.rceptNo),
+      ...SECRET_CODES,
+      '임베딩 서버(Ollama)에 연결할 수 없음',
+      '임베딩 모델이 설치되지 않음',
+      '사업보고서 색인 실패',
+      'reportIndexFailures',
+      '/api/admin/reports/',
+    ];
+    for (const needle of needles) {
+      expect(html, `방문자 HTML 에 "${needle}" 가 있습니다`).not.toContain(needle);
+      expect(rsc, `방문자 RSC 에 "${needle}" 가 있습니다`).not.toContain(needle);
+    }
+  });
+
+  test('관리자: 실패 목록에 회사·사업연도·오류 라벨·시각(KST)이 최근 실패 순으로 보이고 재색인 가능한 항목에만 버튼이 있다', async ({
+    page,
+  }) => {
+    await seedReportFailures(db, [
+      { errorCode: 'embedding_unavailable', failedMinAgo: 30 },
+      { errorCode: 'dart_013', docStatus: 'not_found', failedMinAgo: 5 },
+      { errorCode: 'embedding_model_missing', failedMinAgo: 60 },
+    ]);
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await expect(failures(page)).toBeVisible();
+    await expect(heading(page)).toHaveText('사업보고서 색인 실패');
+    await expect(page.getByRole('list', { name: '색인 실패 사업보고서' })).toBeVisible();
+    await expect(rows(page)).toHaveCount(3);
+    // 최근 실패 순: 5분 전 → 30분 전 → 60분 전
+    await expect(rows(page).nth(0)).toContainText('오류: dart_013');
+    await expect(rows(page).nth(1)).toContainText('오류: 임베딩 서버(Ollama)에 연결할 수 없음');
+    await expect(rows(page).nth(2)).toContainText('오류: 임베딩 모델이 설치되지 않음');
+    for (let i = 0; i < 3; i++) {
+      await expect(rows(page).nth(i)).toContainText('엘앤에프');
+      await expect(rows(page).nth(i)).toContainText(/사업연도 \d{4}\.12/);
+      await expect(rows(page).nth(i)).toContainText('(KST)');
+    }
+    // 원문이 없는 항목은 버튼 대신 안내 문구
+    await expect(rows(page).nth(0).getByTestId('report-reindex-unavailable')).toHaveText(
+      '원문 수집 후 재색인 가능',
+    );
+    await expect(rows(page).nth(0).getByTestId('report-reindex')).toHaveCount(0);
+    await expect(reindexBtn(page)).toHaveCount(2);
+    await expect(
+      rows(page)
+        .nth(1)
+        .getByRole('button', { name: /^재색인/ }),
+    ).toBeEnabled();
+    // 접수번호·내부 코드는 화면과 페이로드에 노출하지 않는다 (표시용 라벨만)
+    const html = await page.content();
+    expect(html).not.toContain('embedding_unavailable');
+    expect(html).not.toContain('embedding_model_missing');
+    await expectNoHorizontalScroll(page);
+  });
+
+  test('관리자: 실패가 없으면 빈 상태 문구가 보인다', async ({ page }) => {
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await expect(heading(page)).toBeVisible();
+    await expect(page.getByTestId('report-index-failures-empty')).toHaveText(
+      '실패한 사업보고서가 없습니다',
+    );
+    await expect(reindexBtn(page)).toHaveCount(0);
+  });
+
+  test('관리자 RSC 페이로드에도 접수번호·오류 코드는 없다 (화면 표시 필드만 전달)', async ({
+    page,
+  }) => {
+    const seeded = await seedReportFailures(db, [{ errorCode: 'embedding_unavailable' }]);
+    await loginAsAdminApi(page);
+    const html = await (await page.request.get('/status')).text();
+    const rsc = await (await page.request.get('/status', { headers: { RSC: '1' } })).text();
+    for (const text of [html, rsc]) {
+      expect(text).toContain('임베딩 서버(Ollama)에 연결할 수 없음');
+      expect(text).not.toContain(seeded[0]!.rceptNo);
+      expect(text).not.toContain('embedding_unavailable');
+    }
+  });
+
+  test('재색인: 202 → 완료 대화상자 → 닫으면 목록에서 사라지고 포커스는 목록 제목으로, report.index 1건·감사 1행·보고서 queued', async ({
+    page,
+  }) => {
+    const [a, b] = await seedReportFailures(db, [
+      { errorCode: 'embedding_unavailable', failedMinAgo: 10 },
+      { errorCode: 'index_interrupted', failedMinAgo: 20 },
+    ]);
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await expect(rows(page)).toHaveCount(2);
+    await rows(page).nth(0).getByTestId('report-reindex').click();
+    await expectResultDialog(page, '완료', '재색인 작업을 등록했습니다. 워커가 곧 실행합니다.', {
+      title: '재색인',
+      focus: heading(page),
+    });
+    // 새로고침 뒤 처리된 보고서는 실패 목록에서 빠지고 나머지는 남는다
+    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page).nth(0)).toContainText('색인 작업이 중단됨');
+    expect(await jobCount(db, 'report.index')).toBe(1);
+    expect(await auditActions(db)).toEqual(['report.reindex']);
+    expect(await reportState(db, a!.reportId)).toEqual({ indexStatus: 'queued', errorCode: null });
+    expect(await reportState(db, b!.reportId)).toEqual({
+      indexStatus: 'failed',
+      errorCode: 'index_interrupted',
+    });
+    // 색인 대기가 1건으로 집계에 반영된다
+    await expect(page.getByTestId('pipeline-report-queued')).toContainText('1건');
+    await expect(page.getByTestId('pipeline-report-failed')).toContainText('1건');
+  });
+
+  test('화면이 낡아 다른 곳에서 먼저 재색인된 보고서를 누르면 409 안내, 작업·감사는 늘지 않고 목록은 새로고침된다', async ({
+    page,
+  }) => {
+    const [a] = await seedReportFailures(db, [{ errorCode: 'embedding_unavailable' }]);
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await expect(reindexBtn(page)).toBeVisible();
+    // 다른 관리자가 먼저 재색인했다
+    const first = await page.context().request.post(`/api/admin/reports/${a!.reportId}/reindex`, {
+      headers: { 'X-Requested-With': 'fetch' },
+    });
+    expect(first.status()).toBe(202);
+    await reindexBtn(page).click();
+    await expectResultDialog(page, '오류', '이미 색인 대기 중이거나 색인 중입니다.', {
+      title: '재색인',
+      focus: heading(page),
+    });
+    await expect(rows(page)).toHaveCount(0);
+    await expect(page.getByTestId('report-index-failures-empty')).toBeVisible();
+    expect(await jobCount(db, 'report.index')).toBe(1);
+    expect(await auditActions(db)).toEqual(['report.reindex']);
+  });
+
+  test('원문이 없는 보고서 API 재색인은 409 not_retryable (버튼이 없으므로 API 로 확인)', async ({
+    page,
+  }) => {
+    const [a] = await seedReportFailures(db, [{ errorCode: 'dart_013', docStatus: 'not_found' }]);
+    await loginAsAdminApi(page);
+    const res = await page.context().request.post(`/api/admin/reports/${a!.reportId}/reindex`, {
+      headers: { 'X-Requested-With': 'fetch' },
+    });
+    expect(res.status()).toBe(409);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('not_retryable');
+    expect(await jobCount(db, 'report.index')).toBe(0);
+    expect(await auditActions(db)).toEqual([]);
+  });
+
+  test('방문자 API 호출은 401 (재색인 작업이 생기지 않는다)', async ({ page }) => {
+    const [a] = await seedReportFailures(db, [{ errorCode: 'embedding_unavailable' }]);
+    const res = await page.context().request.post(`/api/admin/reports/${a!.reportId}/reindex`, {
+      headers: { 'X-Requested-With': 'fetch' },
+    });
+    expect(res.status()).toBe(401);
+    expect(await jobCount(db, 'report.index')).toBe(0);
+    expect(await reportState(db, a!.reportId)).toMatchObject({ indexStatus: 'failed' });
+  });
+
+  test('키보드만으로 재색인한다 (포커스 → Enter → 대화상자 확인(Enter) → 포커스 복귀)', async ({
+    page,
+  }) => {
+    await seedReportFailures(db, [{ errorCode: 'embedding_unavailable' }]);
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await reindexBtn(page).focus();
+    await expect(reindexBtn(page)).toBeFocused();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: /^완료/ });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '확인' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(await jobCount(db, 'report.index')).toBe(1);
+    // 항목이 사라졌으므로 포커스는 목록 제목으로 간다
+    await expect(heading(page)).toBeFocused();
+  });
+
+  test('axe 심각·치명 위반이 없고 가로 스크롤이 없으며 제목 단계가 건너뛰지 않는다 (관리자, 실패 목록 + 진행 + 긴 회사명)', async ({
+    page,
+  }) => {
+    await seedReportFailures(db, [
+      { errorCode: 'embedding_unavailable', failedMinAgo: 1 },
+      { errorCode: 'dart_013', docStatus: 'not_found', failedMinAgo: 2 },
+      { errorCode: 'embedding_invalid_response', failedMinAgo: 3 },
+      { errorCode: 'no_text', failedMinAgo: 4 },
+    ]);
+    await seedIndexingProgress(db, 120, 45);
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await expect(rows(page)).toHaveCount(4);
+    await expect(progress(page)).toHaveText('색인 진행 45 / 120 청크');
+    const results = await new AxeBuilder({ page }).analyze();
+    const serious = results.violations.filter(
+      (v) => v.impact === 'serious' || v.impact === 'critical',
+    );
+    expect(
+      serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`),
+    ).toEqual([]);
+    await expectNoHorizontalScroll(page);
+    const levels = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('h1,h2,h3,h4')).map((h) => Number(h.tagName[1])),
+    );
+    for (let i = 1; i < levels.length; i++) {
+      expect(
+        levels[i]! - levels[i - 1]!,
+        `제목 단계 점프 (${levels.join(',')})`,
+      ).toBeLessThanOrEqual(1);
+    }
+    // 버튼의 접근 가능한 이름은 항목을 구분한다 ("재색인 회사 사업연도")
+    const names = await reindexBtn(page).evaluateAll((els) =>
+      els.map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim()),
+    );
+    expect(new Set(names).size).toBe(names.length);
+    for (const n of names) expect(n).toMatch(/^재색인 엘앤에프 \d{4}\.12$/);
+  });
+
+  test('재색인 대화상자(오류)가 열린 상태도 axe 위반이 없다', async ({ page }) => {
+    const [a] = await seedReportFailures(db, [{ errorCode: 'embedding_unavailable' }]);
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await page.context().request.post(`/api/admin/reports/${a!.reportId}/reindex`, {
+      headers: { 'X-Requested-With': 'fetch' },
+    });
+    await reindexBtn(page).click();
+    const dialog = page.getByRole('dialog', { name: /^오류/ });
+    await expect(dialog).toBeVisible();
+    const results = await new AxeBuilder({ page }).analyze();
+    const serious = results.violations.filter(
+      (v) => v.impact === 'serious' || v.impact === 'critical',
+    );
+    expect(serious.map((v) => v.id)).toEqual([]);
+    await dialog.getByRole('button', { name: '확인' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 });
 
