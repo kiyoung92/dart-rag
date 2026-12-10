@@ -15,7 +15,8 @@
 7. 2026-12-05 M4(알림함, Slack 전송, 공시 상세, 읽음 처리)는 [ADR-040~041](DECISIONS.md)과 기능 기록의 "M4" 절 참고
 8. 2026-12-10 M5(문서 수집/추출, LLM 요약, 인용 원문 뷰어)는 [ADR-042~046](DECISIONS.md), 기능 기록의 "M5" 절, [S5 스파이크 결과](research/2026-12-09-s5-llm-spike.md) 참고
 9. 2026-12-10 M6(상태 페이지 공개 범위, `poll_stale`, 관리 작업, 뷰어 창, 하드닝, 인덱스 마이그레이션 `0006`, 전 화면 감사, README)은 [ADR-047~052](DECISIONS.md)와 기능 기록의 "M6" 절 참고. **Phase 1(M0–M6) 완료**, 다음은 Phase 2 계획
-10. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
+10. 2026-12-10 **Phase 2(사업보고서 Q&A) 시작**(이슈 #51). 사용자 결정 D1–D11, 마일스톤 P2-M0~M5, 인수 기준 P2-1~26은 [Phase 2 기능 기록](features/2026-12-10-phase2-report-qa.md), P2-M0 스파이크(이슈 #52, 완료) 결과는 [스파이크 결과](research/2026-12-10-p2-m0-spike.md), 결정은 [ADR-053~054](DECISIONS.md) 참고
+11. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
 
 주의: 2026-12-03에 "우리 회사 + 경쟁사" 모델이 단일 "관심 회사" 목록(최대 11곳, 회사별 대량보유 알림 설정)으로 전환되었고 마이그레이션 `0004_watchlist`가 추가되었다(ADR-033). 이전 문서의 `our`/`peer` 표기는 대체된 이력이다. 공개 저장소이며 누구나 자기 키로 로컬 실행한다(README "Bring your own keys"). M0, M1은 완료(`9d828f0`, `d39520a`). M2(분류, 폴링, 백필, 영속화, `/feed`, 시장 구분 일괄 갱신, ResultDialog)는 2026-12-02 구현·검증 완료이며 bb10205이다. M3(LLM 설정 UI: 제공자 선택, Ollama 모델 목록, API 키 암호화 저장, 워커 연결 테스트)는 2026-12-02 구현·검증 완료(`8cd77c5`)다. M4(알림함 `/`, Slack 전송, 공시 상세 `/filings/[rceptNo]`, 관리자 전용 읽음 상태와 헤더 배지, 상태 페이지 Slack 섹션)는 2026-12-05 구현·검증·리뷰 완료이고 `2b83b9b`이며 다음은 M5다. LLM 설정은 DB가 env보다 우선한다([ADR-032](DECISIONS.md)). 마일스톤은 M3 LLM 설정 UI, M4 알림+Slack, M5 문서+요약, M6 상태/하드닝으로 재번호되었다(ADR-026). 알림함은 M4에서 구현되었고(`ComingSoon` 삭제) 상태 페이지는 시장 구분과 Slack 섹션이 있고 나머지는 M6이다.
 
@@ -26,7 +27,7 @@
 - 제외 범위: Innoforest 류의 스타트업 데이터(국민연금 고용, 투자 라운드, 특허 등).
 - 단계별 로드맵:
   1. Phase 1 — 공시 모니터링 및 알림 (출처 인용이 있는 LLM 요약 포함)
-  2. Phase 2 — 사업보고서 Q&A (인용 포함)
+  2. Phase 2 — 사업보고서 Q&A (인용 포함) — 진행 중(2026-12-10 시작, P2-M0 완료)
   3. Phase 3 — 회사 간 재무 비교 (계정과목 정규화)
   4. Phase 4 — 지분/주주 변동 추적
 - 핵심 설계 원칙: 로컬 우선(Docker Compose Postgres), 웹과 워커는 별도 프로세스, 외부 호출은 워커만 수행(신뢰 경계), LLM은 제공자 중립 인터페이스 + 우리 코드에서 인용문 검증.

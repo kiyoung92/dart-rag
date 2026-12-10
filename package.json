@@ -28,6 +28,7 @@
     "spike:list": "tsx --env-file-if-exists=.env scripts/spikes/s2-list.ts",
     "spike:document": "tsx --env-file-if-exists=.env scripts/spikes/s3-document.ts",
     "spike:llm": "tsx --env-file-if-exists=.env scripts/spikes/s5-llm.ts",
+    "spike:report-qa": "tsx --env-file-if-exists=.env scripts/spikes/s6-report-qa.ts",
     "hash-password": "tsx scripts/hash-password.ts",
     "auth:clear-throttle": "tsx --env-file-if-exists=.env scripts/clear-login-throttle.ts"
   },
