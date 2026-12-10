@@ -38,7 +38,7 @@
 | M4: 알림함, Slack 전송, 공시 상세, 읽음 처리 (ADR-040~041) | 완료 (검증·리뷰 완료, `2b83b9b`) | [기록](features/2026-12-01-phase1-disclosure-monitoring.md) ("M4" 절) |
 | M5: 문서 수집/추출, LLM 요약(인용 검증), 원문 뷰어 (ADR-042~046) | 완료 (검증·리뷰 완료, GitHub PR #41(develop squash `b694f6d`), #42(main 병합 `993444e`), 이슈 #43) | [기록](features/2026-12-01-phase1-disclosure-monitoring.md) ("M5" 절) |
 | M6: 상태 페이지 공개 범위, `poll_stale` 배너, 관리 작업(run-now/clear-halt), 뷰어 응답 상한, 하드닝, 인덱스 `0006`, 전 화면 접근성/보안 감사, README (ADR-047~052) | 완료 (검증·리뷰 완료, 이슈 #47) | [기록](features/2026-12-01-phase1-disclosure-monitoring.md) ("M6" 절) |
-| Phase 2: 사업보고서 Q&A        | 계획         | 미작성                                                      |
+| Phase 2: 사업보고서 Q&A        | 진행 중 (2026-12-10 시작, 이슈 #51. P2-M0 스파이크 완료, 이슈 #52. 다음 P2-M1) | [기록](features/2026-12-10-phase2-report-qa.md), [스파이크](research/2026-12-10-p2-m0-spike.md) |
 | Phase 3: 회사 간 재무 비교      | 계획 (전체 상장사 주요계정 일괄 적재 + 2사 클릭 비교, ADR-028) | 미작성                                                      |
 | Phase 4: 지분/주주 변동 추적   | 계획         | 미작성                                                      |
 
