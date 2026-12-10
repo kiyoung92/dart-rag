@@ -19,6 +19,12 @@
 // 5) 성공: 한 트랜잭션에서 문서 행 FOR UPDATE 후 상태 재확인(pending/deferred_cap 이 아니면 쓰지 않고
 //    document.persist_skipped 로그, M6) → 기존 파일 행 삭제(문단은 연쇄 삭제) → 파일·문단(500행씩) 삽입 → fetched →
 //    요약 queued → summary.generate 등록 (dedupe summary:{rceptNo})
+// P2-M1 보고서 모드: report 행이 있는 공시(사업보고서)는 페이로드 변경 없이 DB 에서 모드를 정한다.
+//    - 문단 상한은 reportMaxParagraphs(REPORT_MAX_PARAGRAPHS, 기본 40,000). 그 밖의 상한은 이벤트 공시와 같다
+//    - 원문 확정 실패(not_found / extract_failed)는 기다리던 보고서를 failed(error_code = 고정 코드)로,
+//      fetched 는 기다리던 보고서를 queued(색인 대기)로 바꾼다. 보류(소프트 상한·halt)는 waiting_source 그대로 둔다
+//    - 보고서에는 filing_summary 행이 없으므로 요약 작업·알림이 생기지 않는다 (P2-3)
+//    - 잠금 순서: filing_document → filing_summary → report
 // 로그에는 본문·URL 을 남기지 않는다.
 
 import { createHash } from 'node:crypto';
@@ -59,6 +65,8 @@ export const DOCUMENT_014_RETRY_MESSAGE = 'document 014 retry';
 export const DEFAULT_DOCUMENT_MAX_ENTRIES = 200;
 /** 문서 1건의 문단 수 상한 기본값 */
 export const DEFAULT_DOCUMENT_MAX_PARAGRAPHS = 20_000;
+/** 사업보고서(report 행이 있는 공시)의 문단 수 상한 기본값 (P2-M0 실측 14.4k–15k) */
+export const DEFAULT_REPORT_MAX_PARAGRAPHS = 40_000;
 /** 문단 삽입 배치 크기 */
 const PARAGRAPH_BATCH = 500;
 
@@ -71,6 +79,8 @@ export interface DocumentWorkerConfig {
   maxUnzippedBytes: number;
   maxEntries: number;
   maxParagraphs: number;
+  /** 사업보고서 문단 수 상한 (REPORT_MAX_PARAGRAPHS). 생략 시 DEFAULT_REPORT_MAX_PARAGRAPHS */
+  reportMaxParagraphs?: number;
 }
 
 /**
@@ -106,6 +116,8 @@ interface StateRow {
   doc_error: string | null;
   summary_status: string | null;
   rcept_dt: string;
+  /** report 행이 있으면 true (보고서 모드) */
+  is_report: boolean;
 }
 
 const WAITING = sql`('queued', 'waiting_source')`;
@@ -117,7 +129,11 @@ async function setSummaryWaiting(db: DbOrTx, rceptNo: string): Promise<void> {
   `);
 }
 
-async function setSummaryNoSource(
+/**
+ * 원문 확정 실패를 기다리던 쪽에 반영한다: 요약 no_source, 원문 대기 중인 보고서 failed (P2-M1).
+ * 둘 다 조건부 갱신이라 대상 행이 없으면 아무것도 바꾸지 않는다. 잠금 순서: filing_summary → report
+ */
+async function setWaitersNoSource(
   db: DbOrTx,
   rceptNo: string,
   code: string,
@@ -127,6 +143,20 @@ async function setSummaryNoSource(
     UPDATE filing_summary SET status = 'no_source', error_class = ${code}, completed_at = ${now}
     WHERE rcept_no = ${rceptNo} AND status IN ${WAITING}
   `);
+  await db.execute(sql`
+    UPDATE report SET index_status = 'failed', error_code = ${code}, updated_at = ${now}
+    WHERE rcept_no = ${rceptNo} AND index_status = 'waiting_source'
+  `);
+}
+
+/** 원문이 저장된 뒤 원문 대기 중인 보고서를 색인 대기(queued)로 바꾼다 (P2-M1). 갱신했으면 true */
+async function markReportSourceReady(db: DbOrTx, rceptNo: string, now: Date): Promise<boolean> {
+  const res = await db.execute(sql`
+    UPDATE report SET index_status = 'queued', error_code = NULL, updated_at = ${now}
+    WHERE rcept_no = ${rceptNo} AND index_status = 'waiting_source'
+    RETURNING id
+  `);
+  return res.rows.length > 0;
 }
 
 async function setDocument(
@@ -145,7 +175,7 @@ async function setDocument(
   `);
 }
 
-/** 최종 원문 없음: 문서 not_found + 요약 no_source (한 트랜잭션) */
+/** 최종 원문 없음: 문서 not_found + 요약 no_source + 보고서 failed (한 트랜잭션) */
 async function finalizeNotFound(
   ctx: DocumentFetchContext,
   rceptNo: string,
@@ -155,12 +185,12 @@ async function finalizeNotFound(
   const now = ctx.clock.now();
   await ctx.db.transaction(async (tx) => {
     await setDocument(tx, rceptNo, 'not_found', code, now, notFoundAttempts);
-    await setSummaryNoSource(tx, rceptNo, code, now);
+    await setWaitersNoSource(tx, rceptNo, code, now);
   });
   ctx.logger.info('document.not_found', { rceptNo, code, attempts: notFoundAttempts, final: true });
 }
 
-/** 추출 실패: ZIP 바이트(있으면)를 보관하고 extract_failed + 요약 no_source */
+/** 추출 실패: ZIP 바이트(있으면)를 보관하고 extract_failed + 요약 no_source + 보고서 failed */
 async function finalizeExtractFailed(
   ctx: DocumentFetchContext,
   rceptNo: string,
@@ -179,12 +209,12 @@ async function finalizeExtractFailed(
       SET status = 'extract_failed', error = ${code}, updated_at = ${now} ${zipFields}
       WHERE rcept_no = ${rceptNo}
     `);
-    await setSummaryNoSource(tx, rceptNo, code, now);
+    await setWaitersNoSource(tx, rceptNo, code, now);
   });
   ctx.logger.warn('document.extract_failed', { rceptNo, code });
 }
 
-/** 원문을 받을 때까지 기다리는 상태 (소프트 상한·halt) */
+/** 원문을 받을 때까지 기다리는 상태 (소프트 상한·halt). 보고서는 waiting_source 그대로 둔다 */
 async function deferDocument(
   ctx: DocumentFetchContext,
   rceptNo: string,
@@ -290,7 +320,7 @@ async function persistExtraction(
   const now = ctx.clock.now();
   return ctx.db.transaction(async (tx) => {
     // M6 (DB 2): 문서 행을 먼저 잠그고 상태를 다시 확인한다. 같은 공시를 동시에 수집하거나
-    // 다운로드 중에 sweep 이 포기(not_found)한 경우 덮어쓰지 않는다. 잠금 순서: filing_document → filing_summary
+    // 다운로드 중에 sweep 이 포기(not_found)한 경우 덮어쓰지 않는다. 잠금 순서: filing_document → filing_summary → report
     const lock = await tx.execute(sql`
       SELECT status FROM filing_document WHERE rcept_no = ${rceptNo} FOR UPDATE
     `);
@@ -335,6 +365,9 @@ async function persistExtraction(
           updated_at = ${now}
       WHERE rcept_no = ${rceptNo}
     `);
+    // 보고서: 원문 대기 → 색인 대기 (P2-M1). P2-M2 의 색인 작업 등록은 이 트랜잭션의 이 지점에 붙는다
+    await markReportSourceReady(tx, rceptNo, now);
+    // 보고서(사업보고서)에는 요약 행이 없으므로 아래 갱신은 0행이고 summary.generate 를 등록하지 않는다 (P2-3)
     const queued = await tx.execute(sql`
       UPDATE filing_summary SET status = 'queued'
       WHERE rcept_no = ${rceptNo} AND status IN ${WAITING}
@@ -355,10 +388,12 @@ export async function runDocumentFetch(
   const started = clock.now();
   const res = await db.execute(sql`
     SELECT d.status AS doc_status, d.not_found_attempts, d.error AS doc_error,
-           s.status AS summary_status, to_char(f.rcept_dt, 'YYYY-MM-DD') AS rcept_dt
+           s.status AS summary_status, to_char(f.rcept_dt, 'YYYY-MM-DD') AS rcept_dt,
+           (r.id IS NOT NULL) AS is_report
     FROM filing f
     LEFT JOIN filing_document d ON d.rcept_no = f.rcept_no
     LEFT JOIN filing_summary s ON s.rcept_no = f.rcept_no
+    LEFT JOIN report r ON r.rcept_no = f.rcept_no
     WHERE f.rcept_no = ${rceptNo}
   `);
   const state = res.rows[0] as unknown as StateRow | undefined;
@@ -367,11 +402,13 @@ export async function runDocumentFetch(
     return;
   }
   if (state.doc_status === 'not_found' || state.doc_status === 'extract_failed') {
-    // 복구: 원문이 끝내 없는데 요약이 아직 기다리고 있으면 맞춘다
-    await setSummaryNoSource(db, rceptNo, state.doc_error ?? 'fetch_failed', clock.now());
+    // 복구: 원문이 끝내 없는데 요약·보고서가 아직 기다리고 있으면 맞춘다
+    await setWaitersNoSource(db, rceptNo, state.doc_error ?? 'fetch_failed', clock.now());
     return;
   }
   if (state.doc_status === 'fetched') {
+    // 복구: 원문은 있는데 보고서가 아직 원문 대기면 색인 대기로 바꾼다 (P2-M1)
+    if (state.is_report) await markReportSourceReady(db, rceptNo, clock.now());
     // 복구: 원문은 있는데 요약 작업이 없으면 다시 등록한다 (활성 작업이 있으면 dedupe)
     if (state.summary_status === 'queued') {
       await enqueueJob(db, 'summary.generate', { rceptNo }, { now: clock.now() });
@@ -398,7 +435,11 @@ export async function runDocumentFetch(
       maxUnzippedBytes: cfg.maxUnzippedBytes,
       maxEntries: cfg.maxEntries,
     });
-    files = extractDocument(entries, { maxParagraphs: cfg.maxParagraphs });
+    // 보고서 모드면 보고서 문단 상한을 쓴다 (이벤트 공시의 상한은 그대로)
+    const maxParagraphs = state.is_report
+      ? (cfg.reportMaxParagraphs ?? DEFAULT_REPORT_MAX_PARAGRAPHS)
+      : cfg.maxParagraphs;
+    files = extractDocument(entries, { maxParagraphs });
   } catch (err) {
     if (err instanceof SafeUnzipError || err instanceof ExtractError) {
       await finalizeExtractFailed(ctx, rceptNo, err.code, zip);
@@ -420,6 +461,7 @@ export async function runDocumentFetch(
     paragraphs: files.reduce((n, f) => n + f.paragraphs.length, 0),
     zipSize: zip.byteLength,
     summaryEnqueued: enqueued,
+    report: state.is_report,
     durationMs: clock.now().getTime() - started.getTime(),
   });
 }

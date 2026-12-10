@@ -36,6 +36,7 @@ import {
   DOCUMENT_STATUS_KEYS,
   POLL_STALE_MESSAGE,
   POLL_STALE_NO_SUCCESS_DETAIL,
+  REPORT_INDEX_STATUS_KEYS,
   SUMMARY_STATUS_KEYS,
   pollErrorLabel,
   slackErrorLabel,
@@ -45,6 +46,7 @@ import {
   type DeliveryStatus,
   type MarketSyncDTO,
   type PipelineStatusDTO,
+  type ReportIndexStatus,
   type SlackDeliveryIssueDTO,
   type SlackStatusDTO,
   type SourceStatus,
@@ -424,11 +426,13 @@ export async function getBanners(
 }
 
 /**
- * 원문·요약 처리 현황 (공개 집계). zip_bytes IS NOT NULL 판정은 TOAST 값을 읽지 않고,
- * 용량은 octet_length 대신 저장된 zip_size 를 더한다
+ * 원문·요약·사업보고서 처리 현황 (공개 집계). zip_bytes IS NOT NULL 판정은 TOAST 값을 읽지 않고,
+ * 용량은 octet_length 대신 저장된 zip_size 를 더한다.
+ * 원문 수집 건수와 ZIP 합계에는 사업보고서 원문도 포함된다 (실제 수집·디스크 사용량이므로, P2-M1).
+ * 사업보고서 색인은 건수만 돌려준다 (회사·rcept_no·오류 코드 없음, ADR-047)
  */
 export async function readPipelineStatus(db: DbOrTx): Promise<PipelineStatusDTO> {
-  const [docRes, sumRes] = await Promise.all([
+  const [docRes, sumRes, reportRes] = await Promise.all([
     db.execute(sql`
       SELECT status,
              count(*)::int AS n,
@@ -438,6 +442,9 @@ export async function readPipelineStatus(db: DbOrTx): Promise<PipelineStatusDTO>
       GROUP BY status
     `),
     db.execute(sql`SELECT status, count(*)::int AS n FROM filing_summary GROUP BY status`),
+    db.execute(sql`
+      SELECT is_current, index_status, count(*)::int AS n FROM report GROUP BY is_current, index_status
+    `),
   ]);
   const documents = Object.fromEntries(DOCUMENT_STATUS_KEYS.map((k) => [k, 0])) as Record<
     SourceStatus,
@@ -467,7 +474,23 @@ export async function readPipelineStatus(db: DbOrTx): Promise<PipelineStatusDTO>
       summaries[row.status as SummaryStatus] = Number(row.n ?? 0);
     }
   }
-  return { documents, summaries, zipStoredBytes, zipStoredCount };
+  const reports = Object.fromEntries(REPORT_INDEX_STATUS_KEYS.map((k) => [k, 0])) as Record<
+    ReportIndexStatus,
+    number
+  >;
+  let reportsSuperseded = 0;
+  for (const row of reportRes.rows as Array<{
+    is_current: boolean;
+    index_status: string;
+    n: unknown;
+  }>) {
+    const n = Number(row.n ?? 0);
+    if (!row.is_current) reportsSuperseded += n;
+    else if ((REPORT_INDEX_STATUS_KEYS as readonly string[]).includes(row.index_status)) {
+      reports[row.index_status as ReportIndexStatus] = n;
+    }
+  }
+  return { documents, summaries, zipStoredBytes, zipStoredCount, reports, reportsSuperseded };
 }
 
 /** 회사 마스터·시장 구분 동기화 요약 (설정 화면이 쓰는 다섯 값, 공개 정보만 담는다) */

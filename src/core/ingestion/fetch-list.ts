@@ -21,6 +21,10 @@ export interface FetchListParams {
   endDe: string;
   pageCount: number;
   pblntfTy?: string;
+  /** 공시상세유형 (예: 'A001'). pblntfTy 와 함께 쓸 수 없다 */
+  pblntfDetailTy?: string;
+  /** 최종보고서만 검색 */
+  lastReprtAt?: 'Y' | 'N';
   purpose: DartCallPurpose;
   signal?: AbortSignal;
   maxPages?: number;
@@ -71,6 +75,8 @@ export async function fetchAllListPages(params: FetchListParams): Promise<FetchL
         pageNo,
         pageCount: params.pageCount,
         pblntfTy: params.pblntfTy,
+        pblntfDetailTy: params.pblntfDetailTy,
+        lastReprtAt: params.lastReprtAt,
       },
       ctx,
     );

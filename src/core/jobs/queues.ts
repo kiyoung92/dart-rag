@@ -40,6 +40,10 @@ export const queuePayloadSchemas = {
   'document.fetch': z.object({
     rceptNo,
   }),
+  /** 사업보고서(A001) 탐색과 색인 대상 등록 (P2-M1). 스케줄러 스윕이 회사별로 등록한다 */
+  'report.discover': z.object({
+    corpCode,
+  }),
   /** Slack 알림 전송 (at-most-once 는 notification_delivery 상태로 보장, AC33) */
   'notify.slack': z.object({
     alertId: z.number().int().positive(),
@@ -87,6 +91,14 @@ const MIN = 60_000;
 export const LLM_MODELS_REFRESH_DEDUPE_KEY = 'llm.models_refresh';
 export function llmConnectionTestDedupeKey(provider: LlmProviderId): string {
   return `llm.connection_test:${provider}`;
+}
+
+/** 사업보고서 탐색·보고서 원문 수집 작업의 dart 레인 우선순위 (P2-M1) */
+export const REPORT_JOB_PRIORITY = -5;
+
+/** report.discover 의 dedupe 키 (스케줄러 스윕이 활성 작업을 찾을 때도 쓴다) */
+export function reportDiscoverDedupeKey(corpCode: string): string {
+  return `report-discover:${corpCode}`;
 }
 
 export const queueDefinitions: { [Q in QueueName]: QueueDefinition<Q> } = {
@@ -141,6 +153,18 @@ export const queueDefinitions: { [Q in QueueName]: QueueDefinition<Q> } = {
     dedupeKey: (p) => `document:${p.rceptNo}`,
     // 정기 폴링(10) 다음, 백필(0)·시장 구분 갱신(-10)보다 먼저 (요약이 백필에 밀리지 않도록)
     priority: 5,
+  },
+  'report.discover': {
+    lane: 'dart',
+    // 실패해도 스케줄러 스윕이 재시도 간격(연속 실패 수 기준) 후 다시 등록하므로 큐 재시도는 하지 않는다
+    maxAttempts: 1,
+    leaseMs: 5 * MIN,
+    backoffBaseMs: 5 * MIN,
+    backoffMaxMs: 60 * MIN,
+    dedupeKey: (p) => reportDiscoverDedupeKey(p.corpCode),
+    // 정기 폴링(10)·이벤트 원문(5)·백필(0) 다음, 시장 구분 갱신(-10)보다 먼저.
+    // 보고서 원문 document.fetch 도 같은 값(REPORT_JOB_PRIORITY)으로 등록한다
+    priority: REPORT_JOB_PRIORITY,
   },
   'notify.slack': {
     lane: 'side',

@@ -90,6 +90,8 @@ export const ALERT_ITEM_COLUMNS: SQL = sql`${FEED_ITEM_BASE_COLUMNS},
 
 function whereClause(q: FeedQuery): SQL {
   const conds: SQL[] = [];
+  // 피드에는 Phase 1 수집(폴링·백필)이 목록에서 본 공시만 보인다. 사업보고서 탐색만 넣은 행은 숨긴다 (P2-M1)
+  conds.push(sql`f.origin = 'list'`);
   conds.push(q.former ? sql`mem.member_id IS NOT NULL` : sql`mem.is_active IS TRUE`);
   if (q.companies.length > 0) conds.push(sql`f.corp_code IN (${inList(q.companies)})`);
   if (q.categories.length > 0) conds.push(sql`f.category IN (${inList(q.categories)})`);
@@ -166,7 +168,8 @@ export async function getFeedCompanies(
            wm.corp_code, c.corp_name, c.corp_cls, wm.backfill_status,
            (wm.effective_to IS NULL OR ${now}::timestamptz < wm.effective_to) AS is_active,
            s.last_success_at,
-           (SELECT count(*)::int FROM filing f WHERE f.corp_code = wm.corp_code) AS filing_count
+           (SELECT count(*)::int FROM filing f
+            WHERE f.corp_code = wm.corp_code AND f.origin = 'list') AS filing_count
     FROM workspace_member wm
     JOIN corp c ON c.corp_code = wm.corp_code
     LEFT JOIN company_poll_state s ON s.corp_code = wm.corp_code

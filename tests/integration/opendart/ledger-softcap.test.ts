@@ -126,6 +126,24 @@ describe('소프트 상한 (AC18)', () => {
     expect(h.fetch.calls).toHaveLength(fetchesBefore + 2);
   });
 
+  it('P2-M1: 소프트 상한 도달 후 report_discovery 는 fetch·원장 없이 DartSoftCapError (poll 은 계속)', async () => {
+    const h = createDartHarness({ db, routes: routes(), overrides: { softCap: 2 } });
+    await h.client.listFilings(params, { purpose: 'poll' });
+    await h.client.listFilings(params, { purpose: 'poll' });
+    const fetchesBefore = h.fetch.calls.length;
+    const err = await h.client
+      .listFilings(
+        { ...params, pblntfDetailTy: 'A001', lastReprtAt: 'Y' },
+        { purpose: 'report_discovery' },
+      )
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DartSoftCapError);
+    expect(err).toMatchObject({ count: 2, cap: 2, retryable: false, errorClass: 'soft_cap' });
+    expect(h.fetch.calls).toHaveLength(fetchesBefore);
+    expect(await countDartCalls(db, '2026-03-02')).toBe(2);
+    await expect(h.client.listFilings(params, { purpose: 'poll' })).resolves.toBeDefined();
+  });
+
   it('상한 직전(cap-1)까지는 backfill/document 도 허용된다', async () => {
     const h = createDartHarness({ db, routes: routes(), overrides: { softCap: 3 } });
     await h.client.listFilings(params, { purpose: 'poll' });
@@ -167,8 +185,13 @@ describe('소프트 상한 (AC18)', () => {
 
   it('상한 판정은 guard 단위에서도 용도별로 일관된다', async () => {
     const now = new Date('2026-03-02T00:00:00.000Z');
-    // M2: 시장 구분 갱신(market_sync)도 소프트 상한에서 막히는 용도
-    expect([...SOFT_CAP_PURPOSES].sort()).toEqual(['backfill', 'document', 'market_sync']);
+    // M2: 시장 구분 갱신(market_sync)도 소프트 상한에서 막히는 용도, P2-M1: 사업보고서 탐색(report_discovery)도 막힌다
+    expect([...SOFT_CAP_PURPOSES].sort()).toEqual([
+      'backfill',
+      'document',
+      'market_sync',
+      'report_discovery',
+    ]);
     const h = createDartHarness({ db, routes: routes() });
     await h.client.listFilings(params, { purpose: 'poll' });
     await h.client.listFilings(params, { purpose: 'poll' });
@@ -177,7 +200,7 @@ describe('소프트 상한 (AC18)', () => {
         assertDartCallAllowed(db, { now, purpose, softCap: 1 }),
       ).resolves.toBeUndefined();
     }
-    for (const purpose of ['backfill', 'document'] as const) {
+    for (const purpose of ['backfill', 'document', 'report_discovery'] as const) {
       await expect(assertDartCallAllowed(db, { now, purpose, softCap: 2 })).rejects.toBeInstanceOf(
         DartSoftCapError,
       );

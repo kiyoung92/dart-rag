@@ -385,6 +385,11 @@ export function createOpenDartClient(options: OpenDartClientOptions): OpenDartCl
     request,
 
     async listFilings(params, ctx) {
+      // pblntf_ty 와 pblntf_detail_ty 를 함께 보내면 상세유형이 무시된다 (P2-M0 실측).
+      // 잘못된 조합은 원장 기록·네트워크 호출 전에 거부한다
+      if (params.pblntfTy && params.pblntfDetailTy) {
+        throw new TypeError('pblntfTy 와 pblntfDetailTy 는 함께 지정할 수 없습니다.');
+      }
       const query: Record<string, string> = {};
       // corp_code 를 생략하면 시장 전체 조회 (시장 구분 일괄 갱신)
       if (params.corpCode) query.corp_code = params.corpCode;
@@ -393,6 +398,8 @@ export function createOpenDartClient(options: OpenDartClientOptions): OpenDartCl
       query.page_no = String(params.pageNo);
       query.page_count = String(params.pageCount);
       if (params.pblntfTy) query.pblntf_ty = params.pblntfTy;
+      if (params.pblntfDetailTy) query.pblntf_detail_ty = params.pblntfDetailTy;
+      if (params.lastReprtAt) query.last_reprt_at = params.lastReprtAt;
       const raw = await request('list.json', query, {
         ...ctx,
         corpCode: params.corpCode ?? ctx.corpCode ?? null,

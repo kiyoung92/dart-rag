@@ -35,6 +35,15 @@ export const POLL_RUN_STATUSES = [
 ] as const;
 export type PollRunStatus = (typeof POLL_RUN_STATUSES)[number];
 
+/**
+ * 공시 행의 출처 (P2-M1, 0007).
+ * - list: Phase 1 수집(폴링·백필)이 목록에서 본 공시. /feed 에 보인다.
+ * - report_discovery: 사업보고서 탐색(report.discover)만 넣은 숨은 공시. /feed 에 보이지 않으며,
+ *   이후 폴링·백필이 같은 rcept_no 를 보면 list 로 승격된다(src/core/ingestion/persist.ts).
+ */
+export const FILING_ORIGINS = ['list', 'report_discovery'] as const;
+export type FilingOrigin = (typeof FILING_ORIGINS)[number];
+
 /** 폴링 실행 1회 (정기/수동/백필) */
 export const pollRun = pgTable(
   'poll_run',
@@ -97,6 +106,8 @@ export const filing = pgTable(
     ),
     /** list.json 항목 원본 */
     raw: jsonb('raw').$type<Record<string, unknown>>().notNull(),
+    /** 행의 출처. 피드에는 origin = 'list' 만 보인다 (P2-M1, FILING_ORIGINS) */
+    origin: text('origin').$type<FilingOrigin>().notNull().default('list'),
   },
   (t) => [
     check('filing_rcept_no_chk', sql`${t.rceptNo} ~ '^[0-9]{14}$'`),
@@ -107,6 +118,7 @@ export const filing = pgTable(
       'filing_original_rcept_no_chk',
       sql`${t.originalRceptNo} is null or ${t.originalRceptNo} ~ '^[0-9]{14}$'`,
     ),
+    check('filing_origin_chk', sql`${t.origin} in ('list', 'report_discovery')`),
     index('filing_feed_idx').on(t.rceptDt.desc(), t.rceptNo.desc()),
     index('filing_corp_feed_idx').on(t.corpCode, t.rceptDt.desc(), t.rceptNo.desc()),
     index('filing_corp_base_nm_idx').on(t.corpCode, t.baseReportNm, t.rceptNo),

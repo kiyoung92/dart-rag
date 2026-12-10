@@ -51,8 +51,12 @@ export interface ListFilingsParams {
   endDe: string;
   pageNo: number;
   pageCount: number;
-  /** 공시유형 (선택) */
+  /** 공시유형 (선택). pblntfDetailTy 와 함께 쓰면 상세유형이 무시되므로 클라이언트가 거부한다 */
   pblntfTy?: string;
+  /** 공시상세유형 (선택, 예: 'A001' 사업보고서). pblntf_ty 없이 보내야 적용된다 (P2-M0) */
+  pblntfDetailTy?: string;
+  /** 최종보고서만 검색 여부 (선택). 'Y' 면 정정으로 대체된 원본을 뺀다 */
+  lastReprtAt?: 'Y' | 'N';
 }
 
 /** company.json (기업개황) 중 사용하는 필드. 013(데이터 없음)이면 null 로 반환된다 */

@@ -1,7 +1,10 @@
 // D2/D4: 0002 마이그레이션의 CHECK/UNIQUE/인덱스 (서비스 코드를 우회한 직접 쓰기에도 DB 가 막는다)
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { filingDocument } from '@/db/schema/documents';
 import { filing } from '@/db/schema/filings';
+import { corp } from '@/db/schema/master';
+import { report, reportDiscoveryState } from '@/db/schema/reports';
 import { llmCall } from '@/db/schema/summaries';
 import { createTestDb, truncateAll } from '../../support/db';
 
@@ -170,6 +173,321 @@ describe('filing', () => {
       corp: 6,
       filing: 6,
     });
+  });
+});
+
+describe('filing.origin (0007)', () => {
+  const base = (
+    rceptNo: string,
+    over: Partial<typeof filing.$inferInsert> = {},
+  ): typeof filing.$inferInsert => ({
+    rceptNo,
+    corpCode: '00126380',
+    corpName: '삼성전자',
+    reportNm: '사업보고서 (2024.12)',
+    baseReportNm: '사업보고서',
+    category: 'periodic_report',
+    classifierVersion: 1,
+    rceptDt: '2026-03-02',
+    firstSeenAt: new Date('2026-03-02T00:00:00.000Z'),
+    raw: {},
+    ...over,
+  });
+
+  it('origin 을 생략하면 list 가 기본값이다 (Phase 1 삽입 호환)', async () => {
+    await db.insert(filing).values(base('20260302000001'));
+    expect((await db.select().from(filing))[0]!.origin).toBe('list');
+  });
+
+  it.each(['list', 'report_discovery'] as const)('origin %s 는 허용된다', async (origin) => {
+    await db.insert(filing).values(base('20260302000001', { origin }));
+    expect((await db.select().from(filing))[0]!.origin).toBe(origin);
+  });
+
+  it.each(['', 'LIST', 'discovery', 'poll', 'report'])(
+    '잘못된 origin %j 는 거부된다',
+    async (origin) => {
+      await expectPg(
+        db.insert(filing).values(base('20260302000001', { origin: origin as never })),
+        '23514',
+        'filing_origin_chk',
+      );
+    },
+  );
+
+  it('origin 은 NOT NULL 이다', async () => {
+    await expectPg(
+      db.execute(sql`
+        INSERT INTO filing (rcept_no, corp_code, corp_name, report_nm, base_report_nm, category, classifier_version, rcept_dt, first_seen_at, raw, origin)
+        VALUES ('20260302000001', '00126380', 'x', 'x', 'x', 'c', 1, '2026-03-02', now(), '{}'::jsonb, NULL)`),
+      '23502',
+    );
+  });
+});
+
+describe('report (0007)', () => {
+  const doc = async (rceptNo: string) => {
+    await db.insert(filing).values({
+      rceptNo,
+      corpCode: '00126380',
+      corpName: '삼성전자',
+      reportNm: '사업보고서 (2024.12)',
+      baseReportNm: '사업보고서',
+      category: 'periodic_report',
+      classifierVersion: 1,
+      rceptDt: '2026-03-02',
+      firstSeenAt: new Date('2026-03-02T00:00:00.000Z'),
+      raw: {},
+      origin: 'report_discovery',
+    });
+    await db.insert(filingDocument).values({ rceptNo, status: 'pending' });
+    return rceptNo;
+  };
+  const at = new Date('2026-03-02T00:00:00.000Z');
+  const row = (
+    rceptNo: string,
+    over: Partial<typeof report.$inferInsert> = {},
+  ): typeof report.$inferInsert => ({
+    rceptNo,
+    corpCode: '00126380',
+    fiscalPeriod: '2024.12',
+    discoveredAt: at,
+    updatedAt: at,
+    ...over,
+  });
+
+  it('기본값: is_current true, index_status waiting_source, error_code·superseded_at NULL', async () => {
+    await doc('20260302000001');
+    await db.insert(report).values(row('20260302000001'));
+    const [r] = await db.select().from(report);
+    expect(r).toMatchObject({
+      isCurrent: true,
+      indexStatus: 'waiting_source',
+      errorCode: null,
+      supersededAt: null,
+    });
+    expect(r!.id).toBeGreaterThan(0);
+  });
+
+  it.each(['waiting_source', 'queued', 'indexing', 'ready', 'failed'] as const)(
+    '색인 상태 %s 는 허용된다',
+    async (indexStatus) => {
+      await doc('20260302000001');
+      await db.insert(report).values(row('20260302000001', { indexStatus }));
+      expect((await db.select().from(report))[0]!.indexStatus).toBe(indexStatus);
+    },
+  );
+
+  it.each(['', 'pending', 'READY', 'done', 'fetched'])(
+    '잘못된 색인 상태 %j 는 거부된다 (닫힌 집합)',
+    async (indexStatus) => {
+      await doc('20260302000001');
+      await expectPg(
+        db.insert(report).values(row('20260302000001', { indexStatus: indexStatus as never })),
+        '23514',
+        'report_index_status_chk',
+      );
+    },
+  );
+
+  it.each(['1234567', 'abcdefgh', '0012638a', '0012-380'])(
+    '잘못된 corp_code %j 는 거부된다 (숫자 8자리)',
+    async (corpCode) => {
+      await doc('20260302000001');
+      await expectPg(
+        db.insert(report).values(row('20260302000001', { corpCode })),
+        // 7자는 char(8) 로 공백 채움 → CHECK 위반, 나머지는 CHECK 위반
+        '23514',
+        'report_corp_code_chk',
+      );
+    },
+  );
+
+  it.each(['2024.12', '2025.03', '1999.01', '2030.09'])(
+    'fiscal_period %s 는 허용된다',
+    async (fiscalPeriod) => {
+      await doc('20260302000001');
+      await db.insert(report).values(row('20260302000001', { fiscalPeriod }));
+      expect(await db.select().from(report)).toHaveLength(1);
+    },
+  );
+
+  it.each(['2024.13', '2024.00', '2024-12', '24.12', '2024.1', '202412', 'abcd.12'])(
+    '잘못된 fiscal_period %j 는 거부된다',
+    async (fiscalPeriod) => {
+      await doc('20260302000001');
+      const err = await db
+        .insert(report)
+        .values(row('20260302000001', { fiscalPeriod }))
+        .then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      expect(err).toBeDefined();
+      // 길이 초과(22001)이거나 CHECK 위반(23514)
+      expect(['22001', '23514']).toContain(pgCode(err));
+    },
+  );
+
+  it('fiscal_period 정규식은 CHECK 가 막는다 (길이 7자 형식 오류)', async () => {
+    await doc('20260302000001');
+    await expectPg(
+      db.insert(report).values(row('20260302000001', { fiscalPeriod: '2024.13' })),
+      '23514',
+      'report_fiscal_period_chk',
+    );
+  });
+
+  it('rcept_no 는 filing_document 를 참조한다 (원문 행이 없으면 FK 위반)', async () => {
+    await expectPg(db.insert(report).values(row('20260302000009')), '23503');
+  });
+
+  it('원문 행이 있는 보고서의 filing_document 는 삭제할 수 없다 (CASCADE 없음)', async () => {
+    await doc('20260302000001');
+    await db.insert(report).values(row('20260302000001'));
+    await expectPg(db.delete(filingDocument).where(sql`rcept_no = '20260302000001'`), '23503');
+  });
+
+  it('rcept_no 는 유니크하다 (한 접수번호당 보고서 1행)', async () => {
+    await doc('20260302000001');
+    await db.insert(report).values(row('20260302000001', { isCurrent: false }));
+    await expectPg(
+      db.insert(report).values(row('20260302000001', { isCurrent: false })),
+      '23505',
+      'report_rcept_no_uq',
+    );
+  });
+
+  describe('report_current_uq: 회사·사업연도당 현재 버전은 1개', () => {
+    it('같은 회사·사업연도에 현재 버전 둘은 거부된다', async () => {
+      await doc('20260302000001');
+      await doc('20260302000002');
+      await db.insert(report).values(row('20260302000001'));
+      await expectPg(db.insert(report).values(row('20260302000002')), '23505', 'report_current_uq');
+    });
+
+    it('이전 버전(is_current=false)은 여러 개 있어도 된다', async () => {
+      await doc('20260302000001');
+      await doc('20260302000002');
+      await doc('20260302000003');
+      await db
+        .insert(report)
+        .values([
+          row('20260302000001', { isCurrent: false }),
+          row('20260302000002', { isCurrent: false }),
+          row('20260302000003'),
+        ]);
+      expect(await db.select().from(report)).toHaveLength(3);
+    });
+
+    it('사업연도가 다르거나 회사가 다르면 각각 현재 버전을 가질 수 있다', async () => {
+      await doc('20260302000001');
+      await doc('20260302000002');
+      await doc('20260302000003');
+      await db
+        .insert(report)
+        .values([
+          row('20260302000001', { fiscalPeriod: '2024.12' }),
+          row('20260302000002', { fiscalPeriod: '2023.12' }),
+          row('20260302000003', { fiscalPeriod: '2024.12', corpCode: '00356361' }),
+        ]);
+      expect(await db.select().from(report)).toHaveLength(3);
+    });
+
+    it('이전 버전을 내린 뒤에야 새 현재 버전을 넣을 수 있다 (같은 트랜잭션의 대체 순서)', async () => {
+      await doc('20260302000001');
+      await doc('20260302000002');
+      await db.insert(report).values(row('20260302000001'));
+      await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`UPDATE report SET is_current = false WHERE rcept_no = '20260302000001'`,
+        );
+        await tx.insert(report).values(row('20260302000002'));
+      });
+      const rows = await db.select().from(report).orderBy(report.id);
+      expect(rows.map((r) => r.isCurrent)).toEqual([false, true]);
+    });
+
+    it('동시에 같은 연도의 현재 버전을 넣으면 정확히 하나만 성공한다', async () => {
+      await doc('20260302000001');
+      await doc('20260302000002');
+      const results = await Promise.allSettled([
+        db.insert(report).values(row('20260302000001')),
+        db.insert(report).values(row('20260302000002')),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      for (const r of results) if (r.status === 'rejected') expect(pgCode(r.reason)).toBe('23505');
+    });
+  });
+});
+
+describe('report_discovery_state (0007)', () => {
+  it('corp 를 참조한다 (없는 회사는 FK 위반)', async () => {
+    await expectPg(db.insert(reportDiscoveryState).values({ corpCode: '00126380' }), '23503');
+    await db.insert(corp).values({ corpCode: '00126380', corpName: '삼성전자' });
+    await db.insert(reportDiscoveryState).values({ corpCode: '00126380' });
+    const [r] = await db.select().from(reportDiscoveryState);
+    expect(r).toMatchObject({
+      consecutiveFailures: 0,
+      lastAttemptAt: null,
+      lastSuccessAt: null,
+      lastErrorClass: null,
+    });
+  });
+
+  it('corp_code 는 기본 키다 (회사당 1행)', async () => {
+    await db.insert(corp).values({ corpCode: '00126380', corpName: '삼성전자' });
+    await db.insert(reportDiscoveryState).values({ corpCode: '00126380' });
+    await expectPg(db.insert(reportDiscoveryState).values({ corpCode: '00126380' }), '23505');
+  });
+
+  it('consecutive_failures 는 0 이상이다', async () => {
+    await db.insert(corp).values({ corpCode: '00126380', corpName: '삼성전자' });
+    await expectPg(
+      db.insert(reportDiscoveryState).values({ corpCode: '00126380', consecutiveFailures: -1 }),
+      '23514',
+      'report_discovery_state_consecutive_failures_chk',
+    );
+    await db.insert(reportDiscoveryState).values({ corpCode: '00126380', consecutiveFailures: 0 });
+    expect(await db.select().from(reportDiscoveryState)).toHaveLength(1);
+  });
+});
+
+describe('0007 객체 존재 확인', () => {
+  it('report·report_discovery_state 테이블, report_current_uq 부분 유니크 인덱스, filing_origin_chk 가 있다', async () => {
+    const tables = (
+      await db.execute(
+        sql`SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('report', 'report_discovery_state')`,
+      )
+    ).rows as Array<{ tablename: string }>;
+    expect(tables.map((t) => t.tablename).sort()).toEqual(['report', 'report_discovery_state']);
+    const idx = (
+      await db.execute(sql`SELECT indexdef FROM pg_indexes WHERE indexname = 'report_current_uq'`)
+    ).rows as Array<{ indexdef: string }>;
+    expect(idx).toHaveLength(1);
+    expect(idx[0]!.indexdef).toMatch(/CREATE UNIQUE INDEX report_current_uq ON public\.report/);
+    expect(idx[0]!.indexdef).toMatch(/\(corp_code, fiscal_period\)/);
+    expect(idx[0]!.indexdef).toMatch(/WHERE is_current/);
+    const cons = (
+      await db.execute(
+        sql`SELECT conname FROM pg_constraint WHERE conrelid IN ('report'::regclass, 'report_discovery_state'::regclass, 'filing'::regclass)`,
+      )
+    ).rows as Array<{ conname: string }>;
+    expect(cons.map((c) => c.conname)).toEqual(
+      expect.arrayContaining([
+        'filing_origin_chk',
+        'report_corp_code_chk',
+        'report_fiscal_period_chk',
+        'report_index_status_chk',
+        'report_rcept_no_uq',
+        'report_discovery_state_consecutive_failures_chk',
+      ]),
+    );
+  });
+
+  it('vector 확장이 설치되어 있다 (0007 의 CREATE EXTENSION)', async () => {
+    const res = await db.execute(sql`SELECT extname FROM pg_extension WHERE extname = 'vector'`);
+    expect(res.rows).toHaveLength(1);
   });
 });
 

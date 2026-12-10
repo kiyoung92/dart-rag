@@ -196,3 +196,64 @@ export async function mutationState(
     halt: await haltRowExists(db),
   };
 }
+
+export const REPORT_STATUS_LIST = [
+  'waiting_source',
+  'queued',
+  'indexing',
+  'ready',
+  'failed',
+] as const;
+/** 실패한 보고서 행에 넣는 오류 코드 (방문자 화면·페이로드에 나오면 안 된다) */
+export const REPORT_ERROR_SENTINEL = 'e2e_report_error_sentinel';
+
+export interface SeededReports {
+  /** 현재 버전·이전 버전 보고서의 접수번호 (방문자 화면·페이로드에 나오면 안 된다) */
+  rceptNos: string[];
+}
+
+/**
+ * 사업보고서 색인 행(P2-M1)을 상태별 N 건 시드한다. 현재 버전(is_current)은 상태별 건수만큼,
+ * 이전(대체된) 버전은 superseded 건. 공시는 탐색으로만 들어온 숨은 행(origin=report_discovery)이다.
+ * 현재 버전은 (회사, 사업연도)당 1개이므로 현재 버전마다 서로 다른 사업연도를 쓴다.
+ */
+export async function seedReportCounts(
+  db: Db,
+  counts: Partial<Record<(typeof REPORT_STATUS_LIST)[number], number>>,
+  superseded = 0,
+): Promise<SeededReports> {
+  let seq = 700;
+  let year = 1950;
+  const rceptNos: string[] = [];
+  const add = async (status: string, isCurrent: boolean) => {
+    const rceptNo = rno('2025-03-10', seq++);
+    rceptNos.push(rceptNo);
+    await addFiling(db, {
+      rceptNo,
+      corpCode: LNF.code,
+      corpName: LNF.name,
+      reportNm: '사업보고서 (2024.12)',
+      rceptDt: '2025-03-10',
+      isBackfill: true,
+    });
+    await db.execute(
+      sql`UPDATE filing SET origin = 'report_discovery' WHERE rcept_no = ${rceptNo}`,
+    );
+    await db.execute(sql`
+      INSERT INTO filing_document (rcept_no, status, created_at, updated_at)
+      VALUES (${rceptNo}, ${status === 'queued' || status === 'ready' ? 'fetched' : 'pending'}, now(), now())
+    `);
+    await db.execute(sql`
+      INSERT INTO report (rcept_no, corp_code, fiscal_period, is_current, index_status, error_code,
+                          discovered_at, updated_at, superseded_at)
+      VALUES (${rceptNo}, ${LNF.code}, ${isCurrent ? `${year++}.12` : '1900.12'}, ${isCurrent}, ${status},
+              ${status === 'failed' ? REPORT_ERROR_SENTINEL : null}, now(), now(),
+              ${isCurrent ? null : sql`now()`})
+    `);
+  };
+  for (const [status, n] of Object.entries(counts)) {
+    for (let i = 0; i < (n ?? 0); i++) await add(status, true);
+  }
+  for (let i = 0; i < superseded; i++) await add('waiting_source', false);
+  return { rceptNos };
+}

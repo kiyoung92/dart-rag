@@ -1,11 +1,18 @@
 // M6-5 / M6-25 (Q6): 상태 화면의 "문서·요약" 집계와 보관 중인 원문 ZIP 총량
+// P2-M1 (M1-10): 사업보고서 색인 상태별 건수(현재 버전만, 모든 키 0 채움)와 대체된 이전 버전 수, 방문자·관리자 동일, 식별자 비노출
 // - 상태별 건수는 시드와 같다 (모든 상태 키가 0 으로 채워짐)
 // - ZIP 바이트·개수는 zip_bytes 가 NULL 이 아닌 행만 센다 (zip_size 합계, TOAST 값을 읽지 않음)
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { filingDocument, type FilingDocumentStatus } from '@/db/schema/documents';
 import { filingSummary, type SummaryStatusValue } from '@/db/schema/summaries';
-import { DOCUMENT_STATUS_KEYS, SUMMARY_STATUS_KEYS } from '@/server/contracts';
+import { report, type ReportIndexStatus } from '@/db/schema/reports';
+import {
+  DOCUMENT_STATUS_KEYS,
+  REPORT_INDEX_STATUS_KEYS,
+  REPORT_INDEX_STATUS_LABELS,
+  SUMMARY_STATUS_KEYS,
+} from '@/server/contracts';
 import { getStatus, readPipelineStatus } from '@/server/queries/status';
 import { createFakeClock } from '../../support/clock';
 import { createTestDb, truncateAll } from '../../support/db';
@@ -119,6 +126,122 @@ describe('readPipelineStatus (M6-5)', () => {
     const p = await readPipelineStatus(db);
     expect(p.zipStoredBytes).toBe(4_500_000_000);
     expect(p.zipStoredCount).toBe(3);
+  });
+});
+
+let reportSeq = 0;
+/** 보고서 행(원문 행 포함). 같은 (회사, 사업연도)의 현재 버전은 1개이므로 현재 버전마다 서로 다른 사업연도를 쓴다 */
+async function addReport(
+  status: ReportIndexStatus,
+  o: { isCurrent?: boolean; zip?: Buffer; period?: string } = {},
+) {
+  reportSeq += 1;
+  const { rceptNo } = await seedAlert(db, clock, { reportNm: '사업보고서 (2024.12)' });
+  await db.insert(filingDocument).values({
+    rceptNo,
+    status: status === 'queued' ? 'fetched' : 'pending',
+    ...(o.zip ? { zipBytes: o.zip, zipSize: o.zip.length } : {}),
+  });
+  const year = 1900 + reportSeq; // 현재 버전은 (corp, period) 당 1개
+  await db.insert(report).values({
+    rceptNo,
+    corpCode: '00000001',
+    fiscalPeriod: o.period ?? `${year}.12`,
+    isCurrent: o.isCurrent ?? true,
+    indexStatus: status,
+    errorCode: status === 'failed' ? 'dart_013' : null,
+    discoveredAt: clock.now(),
+    updatedAt: clock.now(),
+    supersededAt: o.isCurrent === false ? clock.now() : null,
+  });
+  return rceptNo;
+}
+
+describe('readPipelineStatus: 사업보고서 색인 (P2-M1, M1-10)', () => {
+  it('빈 DB: 5개 키가 모두 0 이고 대체된 이전 버전도 0', async () => {
+    const p = await readPipelineStatus(db);
+    expect(Object.keys(p.reports).sort()).toEqual([...REPORT_INDEX_STATUS_KEYS].sort());
+    expect(REPORT_INDEX_STATUS_KEYS).toEqual([
+      'waiting_source',
+      'queued',
+      'indexing',
+      'ready',
+      'failed',
+    ]);
+    for (const k of REPORT_INDEX_STATUS_KEYS) expect(p.reports[k], k).toBe(0);
+    expect(p.reportsSuperseded).toBe(0);
+  });
+
+  it('라벨은 닫힌 집합의 모든 키에 한국어로 있다', () => {
+    expect(REPORT_INDEX_STATUS_LABELS).toEqual({
+      waiting_source: '원문 대기',
+      queued: '색인 대기',
+      indexing: '색인 중',
+      ready: '질의 가능',
+      failed: '실패',
+    });
+  });
+
+  it('현재 버전만 상태별로 세고 이전(대체된) 버전은 reportsSuperseded 로만 센다', async () => {
+    const plan: Array<[ReportIndexStatus, number]> = [
+      ['waiting_source', 3],
+      ['queued', 2],
+      ['failed', 1],
+    ];
+    for (const [status, n] of plan) for (let i = 0; i < n; i++) await addReport(status);
+    // 이전 버전: 상태와 무관하게 대체된 건수에만 들어간다
+    await addReport('waiting_source', { isCurrent: false, period: '1900.12' });
+    await addReport('queued', { isCurrent: false, period: '1900.12' });
+    await addReport('failed', { isCurrent: false, period: '1900.12' });
+    const p = await readPipelineStatus(db);
+    expect(p.reports).toEqual({
+      waiting_source: 3,
+      queued: 2,
+      indexing: 0,
+      ready: 0,
+      failed: 1,
+    });
+    expect(p.reportsSuperseded).toBe(3);
+  });
+
+  it('indexing·ready(P2-M2 예약 값)도 센다', async () => {
+    await addReport('indexing');
+    await addReport('ready');
+    await addReport('ready');
+    const p = await readPipelineStatus(db);
+    expect(p.reports).toMatchObject({ indexing: 1, ready: 2 });
+  });
+
+  it('보고서 원문도 "원문 수집" 건수와 ZIP 총량에 포함된다 (실제 수집·디스크 사용량)', async () => {
+    await addReport('queued', { zip: Buffer.alloc(700, 1) });
+    await addDoc('fetched', { bytes: Buffer.alloc(300, 2) });
+    const p = await readPipelineStatus(db);
+    expect(p.documents.fetched).toBe(2);
+    expect(p.zipStoredBytes).toBe(1000);
+    expect(p.zipStoredCount).toBe(2);
+  });
+
+  it('집계에는 건수뿐이다: 접수번호·회사 코드·오류 코드가 DTO 에 없다', async () => {
+    const no = await addReport('failed');
+    const p = await readPipelineStatus(db);
+    const json = JSON.stringify(p);
+    expect(json).not.toContain(no);
+    expect(json).not.toContain('00000001');
+    expect(json).not.toContain('dart_013');
+    expect(Object.values(p.reports).every((n) => Number.isInteger(n))).toBe(true);
+  });
+
+  it('방문자·관리자가 같은 보고서 집계를 받는다', async () => {
+    await addReport('waiting_source');
+    await addReport('failed');
+    await addReport('queued', { isCurrent: false, period: '1900.12' });
+    const visitor = await getStatus({ includeAdminDetails: false }, db);
+    const admin = await getStatus({ includeAdminDetails: true }, db);
+    expect(visitor.pipeline.reports).toEqual(admin.pipeline.reports);
+    expect(visitor.pipeline.reportsSuperseded).toBe(1);
+    expect(admin.pipeline.reportsSuperseded).toBe(1);
+    expect(visitor.pipeline.reports.waiting_source).toBe(1);
+    expect(visitor.pipeline.reports.failed).toBe(1);
   });
 });
 

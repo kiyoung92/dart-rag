@@ -15,7 +15,7 @@
 7. 2026-12-05 M4(알림함, Slack 전송, 공시 상세, 읽음 처리)는 [ADR-040~041](DECISIONS.md)과 기능 기록의 "M4" 절 참고
 8. 2026-12-10 M5(문서 수집/추출, LLM 요약, 인용 원문 뷰어)는 [ADR-042~046](DECISIONS.md), 기능 기록의 "M5" 절, [S5 스파이크 결과](research/2026-12-09-s5-llm-spike.md) 참고
 9. 2026-12-10 M6(상태 페이지 공개 범위, `poll_stale`, 관리 작업, 뷰어 창, 하드닝, 인덱스 마이그레이션 `0006`, 전 화면 감사, README)은 [ADR-047~052](DECISIONS.md)와 기능 기록의 "M6" 절 참고. **Phase 1(M0–M6) 완료**, 다음은 Phase 2 계획
-10. 2026-12-10 **Phase 2(사업보고서 Q&A) 시작**(이슈 #51). 사용자 결정 D1–D11, 마일스톤 P2-M0~M5, 인수 기준 P2-1~26은 [Phase 2 기능 기록](features/2026-12-10-phase2-report-qa.md), P2-M0 스파이크(이슈 #52, 완료) 결과는 [스파이크 결과](research/2026-12-10-p2-m0-spike.md), 결정은 [ADR-053~054](DECISIONS.md) 참고
+10. 2026-12-10 **Phase 2(사업보고서 Q&A) 시작**(이슈 #51). 사용자 결정 D1–D11, 마일스톤 P2-M0~M5, 인수 기준 P2-1~26은 [Phase 2 기능 기록](features/2026-12-10-phase2-report-qa.md), P2-M0 스파이크(이슈 #52, 완료) 결과는 [스파이크 결과](research/2026-12-10-p2-m0-spike.md), 결정은 [ADR-053~054](DECISIONS.md) 참고. **P2-M1(보고서 탐색과 수집, 이슈 #57) 완료**: 마이그레이션 `0007_p2_reports`, 숨은 공시 `filing.origin`, `report.discover`, 보고서 모드 `document.fetch`는 [ADR-055~057](DECISIONS.md), 기능 기록의 "P2-M1" 절, [아키텍처](ARCHITECTURE.md)의 "사업보고서 탐색과 수집" 참고. 다음은 P2-M2(청크·임베딩)
 11. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
 
 주의: 2026-12-03에 "우리 회사 + 경쟁사" 모델이 단일 "관심 회사" 목록(최대 11곳, 회사별 대량보유 알림 설정)으로 전환되었고 마이그레이션 `0004_watchlist`가 추가되었다(ADR-033). 이전 문서의 `our`/`peer` 표기는 대체된 이력이다. 공개 저장소이며 누구나 자기 키로 로컬 실행한다(README "Bring your own keys"). M0, M1은 완료(`9d828f0`, `d39520a`). M2(분류, 폴링, 백필, 영속화, `/feed`, 시장 구분 일괄 갱신, ResultDialog)는 2026-12-02 구현·검증 완료이며 bb10205이다. M3(LLM 설정 UI: 제공자 선택, Ollama 모델 목록, API 키 암호화 저장, 워커 연결 테스트)는 2026-12-02 구현·검증 완료(`8cd77c5`)다. M4(알림함 `/`, Slack 전송, 공시 상세 `/filings/[rceptNo]`, 관리자 전용 읽음 상태와 헤더 배지, 상태 페이지 Slack 섹션)는 2026-12-05 구현·검증·리뷰 완료이고 `2b83b9b`이며 다음은 M5다. LLM 설정은 DB가 env보다 우선한다([ADR-032](DECISIONS.md)). 마일스톤은 M3 LLM 설정 UI, M4 알림+Slack, M5 문서+요약, M6 상태/하드닝으로 재번호되었다(ADR-026). 알림함은 M4에서 구현되었고(`ComingSoon` 삭제) 상태 페이지는 시장 구분과 Slack 섹션이 있고 나머지는 M6이다.
@@ -83,9 +83,9 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | 린트                                 | `pnpm lint`                                                                       | 검증됨                                                                 |
 | 포맷                                 | `pnpm format` / `pnpm format:check`                                               | `format:check` 검증됨                                                  |
 | 타입체크                             | `pnpm typecheck`                                                                  | 검증됨                                                                 |
-| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (1233, M6 2026-12-10)                                   |
-| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (1656, M6 2026-12-10)                                  |
-| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (632, 데스크톱 1280 + 모바일 375 + `no-encryption-key` 프로젝트(포트 3101), M6 2026-12-10) |
+| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (1278, P2-M1 2026-12-10)                                   |
+| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (1894, P2-M1 2026-12-10)                                  |
+| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (648, 데스크톱 1280 + 모바일 375 + `no-encryption-key` 프로젝트(포트 3101), P2-M1 2026-12-10) |
 | 스파이크(실제 API 사용, `.env` 필요) | `pnpm spike:corpcode`, `pnpm spike:list`, `pnpm spike:document`, `pnpm spike:llm` | `spike:corpcode/list/document`는 2026-12-02 실행됨. S5(LLM)는 2026-12-09 로컬 Ollama로 1회 실행(스크립트 임시 변형, 아래 "S5" 참고) |
 
 참고: `docs/`는 `.prettierignore`에 등록되었다(과거 prettier가 문서를 재포맷한 적이 있음).
@@ -102,7 +102,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/core/**`                                | 도메인 로직(서버 전용). 웹/워커 공용. `config`, `shared`(M6: `poll-schedule.ts` 순수 폴링 일정 헬퍼), `opendart`, `master`, `workspace`, `classification`, `ingestion`, `alerts`, `notifications`, `documents`, `summaries`, `jobs` |
 | `src/db/**`                                  | Drizzle 스키마와 클라이언트                                                                                                                                                             |
-| `drizzle/`                                   | SQL 마이그레이션                                                                                                                                                                        |
+| `drizzle/`                                   | SQL 마이그레이션 `0000`–`0007`(`0007_p2_reports`: `vector` 확장, `report`, `report_discovery_state`, `filing.origin`)                                                                                                                                                                        |
 | `src/worker/**`                              | 워커 진입점, 스케줄러, 핸들러 레지스트리                                                                                                                                                |
 | `src/server/**`                              | 웹 전용 백엔드: 인증/세션, HTTP 헬퍼, 읽기 모델 쿼리(`queries/`), DTO(`contracts.ts`), 웹 쓰기 모듈(`alerts.ts`, M6 `system.ts`)                                                                                                 |
 | `src/lib/**`                                 | 양쪽에서 쓰는 동형 헬퍼 (피드 URL 쿼리, KST 표시 포맷)                                                                                                                                  |
@@ -131,6 +131,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 - OpenAI: `OPENAI_API_KEY`, `OPENAI_MODEL`
 - Ollama: `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_NUM_CTX`
 - 워커 런타임: `JOB_RETENTION_SUCCEEDED_DAYS`, `JOB_RETENTION_FAILED_DAYS`, `WORKER_TICK_SEC`, `WORKER_SIDE_CONCURRENCY`
+- 사업보고서(P2-M1, 워커 전용): `REPORT_DISCOVERY_ENABLED`(자동 탐색 스위치, 기본 `true`, `false`면 새 탐색 enqueue 없음), `REPORT_DISCOVERY_LOOKBACK_DAYS`(탐색 창 일수, 기본 730, 365–3650), `REPORT_MAX_PARAGRAPHS`(보고서 문서 문단 상한, 기본 40000, 1000–200000, 이벤트 공시는 고정 20,000)
 - 테스트 전용: `ALLOW_MOCK_LLM`
 - M3 구현: `APP_ENCRYPTION_KEY`(웹/워커 공통, 선택 항목. DB에 저장되는 LLM API 키의 AES-256-GCM 암호화 키, base64 32바이트 또는 hex 64자, 생성: `openssl rand -base64 32`; 분실하면 저장된 키를 다시 입력해야 한다; 없으면 앱은 기동하지만 키 저장은 412 `encryption_not_configured`). 위 LLM/Anthropic/OpenAI/Ollama env는 UI(DB) 설정이 없을 때의 폴백이며 DB 값이 우선한다. 워커는 제공자 키/모델 env가 없어도 부팅한다. `OLLAMA_BASE_URL`은 env로만 설정한다(UI/API 변경 불가).
 

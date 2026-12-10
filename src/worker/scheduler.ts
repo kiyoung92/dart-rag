@@ -20,12 +20,16 @@
 //     15분 → 1시간 → 6시간 → 24시간 (소프트 상한 도달 시 보류 → 다음 KST 날 재개)
 //   - document.fetch 재등록 (M5, schedule.documents 가 있을 때): 원문이 pending/deferred_cap 이고 요약이 기다리며
 //     활성 작업이 없는 공시 (소프트 상한 도달 시 보류 → 다음 KST 날 재개, halt 해제 후 재개)
+//   - report.discover (P2-M1, schedule.reports 가 있을 때 = REPORT_DISCOVERY_ENABLED): 탐색 성공 기록이 없거나,
+//     재추가되었거나, 마지막 성공 이후 폴링·백필이 새 사업보고서를 저장한 활성 관심 회사
+//     (연속 실패 수에 따른 재시도 간격, 소프트 상한 도달 시 보류 → 다음 KST 날 재개, halt 해제 후 재개)
 // 모든 등록은 큐의 dedupe 키로 중복이 막힌다.
 
 import { and, eq, isNull, max, sql } from 'drizzle-orm';
 import { purgeExpiredSessions, purgeOldLoginAttempts } from '../core/auth/maintenance';
 import { duePollSlot, type PollScheduleConfig } from '../core/ingestion/schedule';
 import { requeueDocuments } from '../core/documents/sweep';
+import { enqueueDueReportDiscoveries } from '../core/reports/sweep';
 import { purgeFinishedJobs, reapExpiredLeases } from '../core/jobs/queue';
 import { enqueueJob } from '../core/jobs/queues';
 import { sweepStaleSlackDeliveries } from '../core/notifications/slack-delivery';
@@ -71,6 +75,11 @@ export interface SchedulerConfig {
   softCap: number;
   /** 원문 수집 재등록 설정 (M5). 생략하면 재등록하지 않는다 */
   documents?: { notFoundRetryMin: readonly number[] };
+  /**
+   * 사업보고서 탐색 등록 설정 (P2-M1). 생략하면(REPORT_DISCOVERY_ENABLED=false) 탐색을 등록하지 않는다.
+   * 이미 등록된 보고서 원문의 재등록은 documents 설정을 따른다
+   */
+  reports?: { notFoundRetryMin: readonly number[] };
 }
 
 export interface TickDeps {
@@ -160,6 +169,7 @@ export async function scheduleJobs(deps: TickDeps, cfg: SchedulerConfig): Promis
     await enqueueDueMarketSync(deps, cfg, now);
     await resumeStalledBackfills(deps, now);
     if (cfg.documents) await requeueDocuments(deps.db, now, cfg.documents, deps.logger);
+    if (cfg.reports) await enqueueDueReportDiscoveries(deps.db, now, deps.logger);
   }
 }
 
