@@ -7,7 +7,7 @@ import { expect, test } from '@playwright/test';
 import { createTestDb } from '../support/db';
 import { resetAlertData } from './support/alerts-data';
 import { becomeVisitor, loginAsAdminApi } from './support/audit';
-import { E2E_SENTINELS } from './support/env';
+import { E2E_SENTINEL_FRAGMENTS, E2E_SENTINELS } from './support/env';
 import { seedMatrix, type MatrixData } from './support/matrix';
 import { resetStatusData } from './support/status-data';
 
@@ -24,13 +24,7 @@ test.afterAll(async () => {
 
 const NEEDLES = Object.values(E2E_SENTINELS);
 /** 값 전체가 아니라 식별 가능한 조각도 찾는다 (잘려 들어간 경우 대비) */
-const FRAGMENTS = [
-  'SENTINELdartKEY',
-  'sk-ant-SENTINEL',
-  'sk-SENTINEL-openai',
-  'TSENTINEL/BSENTINEL',
-  'sentinelWebhookToken',
-];
+const FRAGMENTS = E2E_SENTINEL_FRAGMENTS;
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {

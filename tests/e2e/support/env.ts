@@ -15,14 +15,28 @@ export const E2E_SESSION_SECRET = 'example-session-secret-e2e-0123456789abcdef-0
 export const E2E_ENCRYPTION_KEY = Buffer.alloc(32, 0x5e).toString('base64');
 /**
  * 키 유출 검사(M6-14)용 합성 sentinel 값. 이 키들은 워커 전용(workerEnvSchema)이라 웹 서버·빌드는 읽지 않는다.
- * 어느 산출물(.next/static, 응답 본문·헤더)에도 나타나면 안 된다. 실제 키와 무관한 가짜 값이다.
+ * 어느 산출물(.next/static, 응답 본문·헤더)에도 나타나면 안 된다. 실제 키와 무관한 가짜 값이며,
+ * 외부 비밀 스캐너가 오탐하지 않도록 벤더 접두사(sk-, sk-ant-)와 hooks.slack.com 형식을 쓰지 않는다.
  */
 export const E2E_SENTINELS = {
-  OPENDART_API_KEY: 'SENTINELdartKEY0123456789abcdefghijABCDEFGH', // 40자 영숫자
-  ANTHROPIC_API_KEY: 'sk-ant-SENTINEL-anthropic-0123456789abcdef',
-  OPENAI_API_KEY: 'sk-SENTINEL-openai-0123456789abcdefghij',
-  SLACK_WEBHOOK_URL: 'https://hooks.slack.com/services/TSENTINEL/BSENTINEL/sentinelWebhookToken01',
+  OPENDART_API_KEY: 'E2ESENTINELOPENDARTKEYNOTREAL00000000000', // 정확히 40자 영숫자 (workerEnvSchema 통과)
+  ANTHROPIC_API_KEY: 'e2e-sentinel-anthropic-not-a-real-key',
+  OPENAI_API_KEY: 'e2e-sentinel-openai-not-a-real-key',
+  // https 여야 스키마를 통과한다. RFC 2606 예약 TLD(.invalid)라 실제 Slack 웹훅 형식과 겹치지 않는다
+  SLACK_WEBHOOK_URL: 'https://e2e-sentinel-webhook.invalid/hook/e2e-sentinel-slack-not-a-real-url',
 } as const;
+
+/**
+ * 키 유출 검사에서 값 전체 외에 찾는 식별 조각 (잘려 들어간 경우 대비). 각 조각은 정확히 한 sentinel 의 부분 문자열이어야 한다
+ * (tests/unit/tooling/e2e-sentinels.test.ts 가 보장한다).
+ */
+export const E2E_SENTINEL_FRAGMENTS = [
+  'E2ESENTINELOPENDART',
+  'e2e-sentinel-anthropic',
+  'e2e-sentinel-openai',
+  'e2e-sentinel-webhook.invalid',
+  'e2e-sentinel-slack',
+] as const;
 
 export const E2E_TEST_DATABASE_URL =
   process.env.TEST_DATABASE_URL?.trim() || 'postgres://dart:dart@localhost:54339/dart_api_test';

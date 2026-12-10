@@ -68,15 +68,24 @@ function fromClause(now: Date): SQL {
   return sql`FROM filing f ${filingJoins(now)}`;
 }
 
-/** toFeedItem 이 읽는 열 목록 (filingJoins 와 함께 사용, has_alert 포함) */
-export const FEED_ITEM_COLUMNS: SQL = sql`
+/** toFeedItem 이 읽는 열 중 has_alert 를 뺀 공통 목록 (filingJoins 와 함께 사용) */
+const FEED_ITEM_BASE_COLUMNS: SQL = sql`
   f.rcept_no, f.corp_code,
   coalesce(c.corp_name, f.corp_name) AS corp_name,
   coalesce(c.corp_cls, f.corp_cls) AS corp_cls,
   f.report_nm, f.report_nm_detail, f.prefixes, f.is_amendment, f.original_rcept_no,
   f.category, to_char(f.rcept_dt, 'YYYY-MM-DD') AS rcept_dt, f.flr_nm, f.is_backfill,
-  mem.is_active,
+  mem.is_active
+`;
+
+/** toFeedItem 이 읽는 열 목록 (filingJoins 와 함께 사용, has_alert 포함) */
+export const FEED_ITEM_COLUMNS: SQL = sql`${FEED_ITEM_BASE_COLUMNS},
   EXISTS (SELECT 1 FROM alert a0 WHERE a0.rcept_no = f.rcept_no) AS has_alert
+`;
+
+/** 알림 목록용 열 목록: 알림 목록은 alert 에서 시작하므로 has_alert 는 항상 참 (EXISTS 서브플랜 생략) */
+export const ALERT_ITEM_COLUMNS: SQL = sql`${FEED_ITEM_BASE_COLUMNS},
+  true AS has_alert
 `;
 
 function whereClause(q: FeedQuery): SQL {
