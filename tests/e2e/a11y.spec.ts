@@ -1,9 +1,9 @@
 // M6 전 화면 접근성 점검 (T2): 모든 화면 × (방문자 / 관리자)에 axe(심각·치명 0건), 키보드 탭 순서·포커스 표시·트랩 없음을 확인한다.
 // 배너(중단 + 수집 지연)와 결과 대화상자가 열린 상태도 점검한다. 1280 / 375 프로젝트에서 모두 실행된다.
 // 화면별 스펙(summary.spec 등)의 개별 점검은 그대로 두고, 여기서는 교차 점검만 한다.
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { createTestDb } from '../support/db';
-import { resetAlertData } from './support/alerts-data';
+import { markAlertUnread, resetAlertData } from './support/alerts-data';
 import {
   becomeVisitor,
   expectKeyboardNavigable,
@@ -11,7 +11,13 @@ import {
   expectNoSeriousAxe,
   loginAsAdminApi,
 } from './support/audit';
-import { matrixCells, seedMatrix, type MatrixData } from './support/matrix';
+import {
+  matrixCells,
+  seedMatrix,
+  type Audience,
+  type MatrixData,
+  type MatrixPage,
+} from './support/matrix';
 import { resetStatusData } from './support/status-data';
 
 const { db, close } = createTestDb({ max: 2 });
@@ -26,6 +32,40 @@ test.afterAll(async () => {
   await close();
 });
 
+/**
+ * 화면으로 이동해 "그려지고 안정된" 뒤에 돌려준다 (axe·키보드 점검 공용).
+ * 관리자가 안 읽은 알림의 상세를 열면 MarkReadOnView 가 마운트 직후 읽음 POST → 목록 갱신 이벤트 → router.refresh()(RSC 재요청)를
+ * 비동기로 일으킨다. 이 갱신이 끝나기 전에 점검하면 화면이 다시 그려지는 도중의 상태를 보게 되어 결과가 흔들린다.
+ * 그래서 이런 화면은 매 방문마다 안 읽음으로 되돌린 뒤 방문하고, 읽음 응답(204)과 RSC 갱신 응답, 네트워크 유휴를 모두 기다린다.
+ * 점검 규칙·임계값은 그대로이며 재시도로 위반을 가리지 않는다.
+ */
+async function gotoCell(page: Page, p: MatrixPage, audience: Audience): Promise<void> {
+  const settles = audience === 'admin' && p.marksReadOnView === true;
+  if (!settles) {
+    await page.goto(p.path);
+    await page.locator(p.ready).first().waitFor({ state: 'visible' });
+    return;
+  }
+  await markAlertUnread(db, data.detailAlertId);
+  // 응답 대기는 이동 전에 등록해야 놓치지 않는다
+  const readDone = page.waitForResponse(
+    (r) =>
+      r.request().method() === 'POST' &&
+      /^\/api\/admin\/alerts\/\d+\/read$/.test(new URL(r.url()).pathname),
+  );
+  const refreshDone = page.waitForResponse((r) => {
+    const h = r.request().headers();
+    return new URL(r.url()).pathname === p.path && h['rsc'] === '1' && !h['next-router-prefetch'];
+  });
+  await page.goto(p.path);
+  await page.locator(p.ready).first().waitFor({ state: 'visible' });
+  expect((await readDone).status(), '자동 읽음 응답').toBe(204);
+  // 헤더만이 아니라 본문까지 받은 뒤(새로고침 반영 완료) 검사한다
+  await (await refreshDone).finished();
+  await page.waitForLoadState('networkidle');
+  await page.locator(p.ready).first().waitFor({ state: 'visible' });
+}
+
 test.describe('전 화면 × 방문자/관리자', () => {
   // 화면 목록은 시드 후에야 알 수 있으므로 테스트 안에서 반복한다
   test('axe: 심각·치명 위반 0건, 가로 스크롤 없음 (배너 표시 상태)', async ({ page }) => {
@@ -35,8 +75,7 @@ test.describe('전 화면 × 방문자/관리자', () => {
       for (const { page: p, audience: a } of matrixCells(data.pages)) {
         if (a !== audience) continue;
         const label = `[${p.name} / ${audience}]`;
-        await page.goto(p.path);
-        await page.locator(p.ready).first().waitFor({ state: 'visible' });
+        await gotoCell(page, p, audience);
         // 스트리밍 메타데이터(제목)가 반영된 뒤 점검한다 (document-title 오탐 방지)
         await expect(page).toHaveTitle(/.+/);
         // 중단·수집 지연 배너가 있는 상태에서 점검한다 (404 는 배너 없이도 레이아웃은 같다)
@@ -52,8 +91,7 @@ test.describe('전 화면 × 방문자/관리자', () => {
       if (audience === 'admin') await loginAsAdminApi(page);
       for (const { page: p, audience: a } of matrixCells(data.pages)) {
         if (a !== audience) continue;
-        await page.goto(p.path);
-        await page.locator(p.ready).first().waitFor({ state: 'visible' });
+        await gotoCell(page, p, audience);
         await expectKeyboardNavigable(page, `[${p.name} / ${audience}]`);
       }
     }

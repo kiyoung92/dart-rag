@@ -143,6 +143,9 @@ const intOrNull = (v: number | null) =>
  * 따라서 포함될 수 있는 모든 문단과 처음 넘치는 문단(truncated 판정용)이 항상 결과에 들어 있어
  * buildSummaryInput 결과(user, truncated, includedParagraphs, sourceTextSha256)는 전체를 읽은 것과 같다.
  * 길이는 char_end - char_start 로 구한다 (EXTRACTOR_VERSION 1 에서는 항상 length(text) 와 같다).
+ * 누적 길이는 좁은 행에서 계산하고 텍스트는 선택된 문단만 PK 로 읽는다 (M6 이월, DB LOW 2):
+ * 창 함수의 정렬 입력에 text 가 실리지 않아 work_mem 초과(디스크 정렬) 위험이 없다.
+ * 다만 행에 인라인으로 저장된 짧은 text 는 좁은 스캔에서도 힙 페이지째 읽히므로 이득은 정렬 폭이지 I/O 가 아니다.
  */
 export async function loadSource(
   db: DbOrTx,
@@ -153,9 +156,12 @@ export async function loadSource(
     SELECT file_name, seq FROM document_file WHERE rcept_no = ${rceptNo} ORDER BY seq, file_name
   `);
   const parasRes = await db.execute(sql`
-    SELECT x.file_name, x.para_id, x.text
+    SELECT w.file_name, w.para_id,
+           (SELECT p2.text FROM document_paragraph p2
+            WHERE p2.rcept_no = ${rceptNo} AND p2.file_name = w.file_name AND p2.para_id = w.para_id
+           ) AS text
     FROM (
-      SELECT p.file_name, p.para_id, p.text, f.seq AS fseq, p.seq AS pseq,
+      SELECT p.file_name, p.para_id, f.seq AS fseq, p.seq AS pseq,
              coalesce(sum(p.char_end - p.char_start) OVER (
                ORDER BY f.seq, f.file_name, p.seq
                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
@@ -163,9 +169,9 @@ export async function loadSource(
       FROM document_paragraph p
       JOIN document_file f ON f.rcept_no = p.rcept_no AND f.file_name = p.file_name
       WHERE p.rcept_no = ${rceptNo}
-    ) x
-    WHERE x.before <= ${Math.max(0, Math.floor(maxChars))}
-    ORDER BY x.fseq, x.file_name, x.pseq
+    ) w
+    WHERE w.before <= ${Math.max(0, Math.floor(maxChars))}
+    ORDER BY w.fseq, w.file_name, w.pseq
   `);
   return {
     files: (filesRes.rows as Array<{ file_name: string; seq: number | string }>).map((f) => ({

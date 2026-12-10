@@ -5,7 +5,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { getSession } from '@/server/auth/session';
 import { getLlmPublicSettings, getLlmSettings } from '@/server/queries/llm-settings';
-import { getStatus } from '@/server/queries/status';
+import { getMasterMarketStatus } from '@/server/queries/status';
 import { getWorkspace } from '@/server/queries/workspace';
 import { MarketSyncInfo } from '@/components/MarketSyncInfo';
 import { MasterInfo } from '@/components/MasterInfo';
@@ -23,7 +23,7 @@ export default async function SettingsPage() {
   const [{ isAdmin }, workspace, status] = await Promise.all([
     getSession(),
     getWorkspace(),
-    getStatus(),
+    getMasterMarketStatus(),
   ]);
   // 관리자에게만 키 상태·테스트 결과가 담긴 설정을 읽는다. 방문자는 제공자·모델만
   const [llmAdmin, llmPublic] = isAdmin

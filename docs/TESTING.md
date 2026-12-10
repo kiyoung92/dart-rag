@@ -225,7 +225,27 @@ M5 결과(2026-12-10, 최종 재검증): 단위 1160(48개 파일), 통합 1507(
 
 M6 결과(2026-12-10, 최종): 단위 1233(52개 파일), 통합 1656(70개 파일), E2E 632(데스크톱 + 모바일 + `no-encryption-key`) 통과. `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `pnpm db:generate` "No schema changes"(`0006` 외). E2E 첫 전체 실행에서 1건 간헐 실패(아래 "불안정 테스트"). 1회차 실패 3건(설정 토글 axe, README 라우트 표, `0006` 롤백 블록)은 프로덕션/문서 수정으로 해소했으며 테스트는 약화하지 않았다.
 
-M6 테스트 보조 사항: 센티널 문자열은 실제 키 형식을 닮아(`sk-ant-SENTINEL...`, `hooks.slack.com/services/TSENTINEL/...`) 저장소 공개 후 외부 비밀 스캐너가 오탐할 수 있다(실제 자격 증명 아님, 정보성). 통합 테스트는 `pnpm test:integration -- <파일>`이 전체를 실행하므로 단일 파일은 `pnpm exec vitest run --project integration <파일>`을 쓴다.
+M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 테스트" 절을 따른다. 통합 테스트는 `pnpm test:integration -- <파일>`이 전체를 실행하므로 단일 파일은 `pnpm exec vitest run --project integration <파일>`을 쓴다.
+
+## 현재 테스트 파일 (M6 이월 정리, 2026-12-10, 이슈 #50)
+
+| 위치 | 내용 |
+| ---- | ---- |
+| `tests/unit/tooling/e2e-sentinels.test.ts`(신규, 8개) | `E2E_SENTINELS`: 워커 환경 스키마 통과(`parseWorkerEnv`), 실제 비밀 형식과 겹치지 않음, 4개 키 존재/서로 다름/20자 초과, 조각(`E2E_SENTINEL_FRAGMENTS`)마다 정확히 한 센티널에만 포함, 값과 조각 모두 `src/`에 없음 |
+| `tests/integration/summaries/sweep-persist-deadlock.test.ts`(신규) | 교착 스모크: 실제 `runDocumentFetch`(`persistExtraction`) × `sweepSummaries` 3단계, 25회 × 6건, 해제 순서 섞기와 0–5 ms 지터. 모든 프로미스 fulfilled(거부 시 `code`를 출력해 `40P01` 확인), 건별로 (a) 완료(`fetched` + 파일/문단 + 요약 `queued` + `summary.generate` 작업 1개) 또는 (b) 포기(`not_found`/`abandoned` + 파일/문단 없음 + `document.persist_skipped` 로그)만 허용. 회귀 방지용이며 잠금 순서상 순환은 구조적으로 불가능하다. 두 경로가 모두 나오는지는 단언하지 않는다(관찰값: 완료 112, 포기 38) |
+| `tests/integration/alerts/alert-dto-pin.test.ts`(신규, 6개) | `AlertDTO` 전체 고정(키 집합과 모든 필드, 관리자/방문자/`unreadOnly`/빈 결과, 현재 회원/이전 회원/정정 공시/요약 상태)과 계획 가드: 페이지 SQL 계획에 별칭 `a0`(중복 `EXISTS`)가 없고, `FEED_ITEM_COLUMNS` 쿼리에는 있음을 음성 대조로 확인 |
+| `tests/integration/summaries/load-source-prefix.test.ts`(수정) | `expectSameInput`에 행 수준 동등성(`prefix.paragraphs`가 전체 읽기의 앞부분과 텍스트까지 같음, `files` 동일) 추가, 넓은 문단 동등성 사례(5000문단 × 200자), 계획 가드(`EXPLAIN (VERBOSE, FORMAT JSON)`에서 `Sort`/`WindowAgg` 출력에 `text` 없음, `p2.text`는 PK Index Scan)와 옛 쿼리 모양 음성 대조 |
+| `tests/integration/queries/status-market.test.ts`(수정) | `getMasterMarketStatus`가 `getStatus`(방문자/관리자)의 마스터·시장 5개 필드와 같음(빈 DB, 마스터 성공 뒤 실패 동기화 + 부분 시장 동기화, 손상된 `system_state` 세 상태) |
+| `tests/e2e/a11y.spec.ts`, `tests/e2e/support/{matrix,alerts-data}.ts`(수정) | `gotoCell` 헬퍼, `MatrixPage.marksReadOnView`, `MatrixData.detailAlertId`, `markAlertUnread` |
+| `tests/e2e/support/env.ts`, `tests/e2e/key-leak.spec.ts`(수정) | 새 `E2E_SENTINELS`, 공유 `E2E_SENTINEL_FRAGMENTS` |
+
+**센티널 형식 규칙**: E2E 합성 센티널은 (1) 벤더 접두(`sk-`, `sk-ant-`, `xox*-`)를 쓰지 않고, (2) `hooks.slack.com`과 `T…/B…/토큰` 경로 형태를 피하며 Slack 값은 예약 TLD `.invalid`의 https URL로 하고, (3) OpenDART 값은 소문자 16진 40자가 아닌 정확히 40자 영숫자여야 하며(워커 환경 스키마 통과), (4) 20자보다 길고 서로 겹치지 않으며, (5) 조각이 `src/`에 나타나지 않아야 한다. `.githooks/pre-commit`의 기본 패턴과 겹치지 않는다. 이 규칙은 `tests/unit/tooling/e2e-sentinels.test.ts`가 강제한다. 이전 센티널은 OpenDART 값이 43자라 워커 스키마를 통과하지 못하는 잠재 결함도 있었다. 값 자체는 `tests/e2e/support/env.ts`를 본다.
+
+**a11y 안정화 규칙**: 관리자의 `공시 상세` 방문은 읽음 처리와 `router.refresh()`가 도는 동안 `<title>`이 비는 순간이 있을 수 있어, `gotoCell`이 방문 전에 알림을 읽지 않음으로 되돌려 매 방문(`--repeat-each` 반복 포함)이 읽음 처리 경로를 지나게 하고, `goto` 전에 응답 대기자(읽음 POST 204, `rsc: 1` 헤더이며 prefetch가 아닌 같은 경로 응답)를 등록한 뒤 읽음 204, 갱신 응답 본문 완료(`.finished()`), `networkidle`, `ready`/제목 재확인 후에 axe를 실행한다. axe 규칙, 심각·치명 임계값, `retries: 0`은 그대로이며 재시도나 `skip`으로 위반을 숨기지 않는다. `refreshDone` 매처는 Next 16의 RSC 요청 헤더에 의존하므로 업그레이드로 바뀌면 조용히 통과하지 않고 시간 초과로 실패한다.
+
+**실행 환경 메모**: 교착 스모크는 `createTestDb({ max: 10 })`를 쓰고 통합 스위트와 함께 직렬 실행된다(`fileParallelism: false`). 새 가드는 옛 프로덕션 코드로 돌려 확인했다: DTO 고정과 동등성 테스트는 옛 코드에서도 통과하고(기존 동작을 고정), 두 계획 가드는 옛 코드에서 실패한다.
+
+이슈 #50 결과(2026-12-10, 최종): 단위 1241(53개 파일), 통합 1669(72개 파일), E2E 632(두 번 실행) 통과. `a11y.spec` 반복 데스크톱 ×20(80개), 모바일 ×10(40개) 통과. `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `pnpm db:generate` "No schema changes". 기존 테스트는 삭제/약화/건너뛰기 없이 유지했다.
 
 ### 실행 방법
 
@@ -316,7 +336,8 @@ M6 테스트 보조 사항: 센티널 문자열은 실제 키 형식을 닮아(`
 
 ## 불안정 테스트
 
-- **`tests/e2e/a11y.spec.ts:31` `[공시 상세 / admin]` (desktop)**: M6 첫 전체 E2E에서 1회 실패(axe `document-title`). 같은 스펙 단독 재실행(8/8)과 두 번째 전체 실행(632/632)에서는 통과했다. 추정 원인(재현 불가, 확신도 중간): `MarkReadOnView`가 읽음 처리 후 `router.refresh()`를 호출하는 동안(`src/components/MarkReadOnView.tsx:29`) `<title>`이 잠시 없는 상태에서 axe가 실행된다. 스펙은 이미 `toHaveTitle(/.+/)`를 기다리지만 갱신이 시작되기 전에 통과할 수 있다. 상태: **관찰 중**, 프로덕션 결함은 확인되지 않았다. 권고(미적용): 읽음 처리 요청에 `waitForResponse`를 걸고 `toHaveTitle`을 다시 확인한 뒤 axe를 실행(규칙과 임계값은 그대로, 재시도로 위반을 숨기지 않기). 설정 토글 수정 작업 중 프런트엔드 개발자도 원인 불명의 간헐 실패 1건과 로그인 헤딩 대기 실패(환경 상태 의심, 단독 실행 시 통과)를 보고했다.
+- 해소됨(안정화 적용, 2026-12-10, 이슈 #50; 근본 원인은 증명되지 않음, 확신도 중간): 아래 이력은 보존한다. 적용 내용은 위 "a11y 안정화 규칙", 검증은 데스크톱 ×20 + 모바일 ×10 반복과 전체 E2E 2회 통과, 리뷰 후 `gotoCell` 수정 뒤 3회 재실행 24/24 통과. 재발하면 제품 결함(갱신 중 `<title>` 소실)으로 다루고 테스트를 완화하지 않는다.
+- **`tests/e2e/a11y.spec.ts:31` `[공시 상세 / admin]` (desktop)**: M6 첫 전체 E2E에서 1회 실패(axe `document-title`). 같은 스펙 단독 재실행(8/8)과 두 번째 전체 실행(632/632)에서는 통과했다. 추정 원인(재현 불가, 확신도 중간): `MarkReadOnView`가 읽음 처리 후 `router.refresh()`를 호출하는 동안(`src/components/MarkReadOnView.tsx:29`) `<title>`이 잠시 없는 상태에서 axe가 실행된다. 스펙은 이미 `toHaveTitle(/.+/)`를 기다리지만 갱신이 시작되기 전에 통과할 수 있다. 상태(이전): 관찰 중, 프로덕션 결함은 확인되지 않았다. 권고(이슈 #50에서 적용): 읽음 처리 요청에 `waitForResponse`를 걸고 `toHaveTitle`을 다시 확인한 뒤 axe를 실행(규칙과 임계값은 그대로, 재시도로 위반을 숨기지 않기). 설정 토글 수정 작업 중 프런트엔드 개발자도 원인 불명의 간헐 실패 1건과 로그인 헤딩 대기 실패(환경 상태 의심, 단독 실행 시 통과)를 보고했다.
 - **`tests/e2e/llm-settings.spec.ts:171` LS1 (desktop)**: 하드닝 배치 E2E 첫 전체 실행에서 1회 실패했으나 이후 전체 3회(262/262)와 단독 25회 반복(`--workers=1`)에서 재현되지 않았다. 실패 단언 메시지를 캡처하지 못해 원인 불명(무거운 통합/빌드 직후의 느린 첫 서버 기동이 의심되나 미확인). 상태: **관찰 중**. 재발하면 `pnpm test:e2e 2>&1 | tee <file>`로 첫 단언 메시지와 trace를 확보한다. 참고: `--workers`를 올린 반복 실행은 공유 DB 경쟁으로 무효이므로 쓰지 않는다.
 - M4 새 테스트(7개 신규 통합 파일 3회 반복, 전체 E2E 2회 실행)에서는 불안정이 관찰되지 않았다. 타이머 의존 테스트는 실제 30ms `AbortSignal.timeout`(전송 타임아웃)과 Playwright 브라우저 시계(60초 폴링)를 쓴다.
 - 그 외 알려진 불안정 테스트 없음(M1·M2 통합/E2E 2회 이상 반복 실행 안정). M1 리뷰 2회전에서 테스트 격리 문제를 수정했다. M3: `llm-settings.spec.ts`의 하이드레이션 전 입력 경쟁은 `fillHydrated` 헬퍼로 해소했다. 잔여(수용): `tests/e2e/support/ui.ts`의 공유 `expectResultDialog`가 포커스 안정화 경쟁(focus-settle) 헬퍼를 공유한다.
