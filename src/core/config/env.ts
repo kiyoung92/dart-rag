@@ -255,6 +255,14 @@ export const workerEnvSchema = commonEnvSchema
     // 원문 응답 크기 상한이자 압축 해제 총량 상한 (MB)
     DOCUMENT_MAX_ZIP_MB: int(50, 1, 500),
 
+    // 사업보고서 (P2-M1)
+    // 자동 탐색 사용 여부 (D3). false 면 새 탐색을 등록하지 않는다 (이미 등록된 보고서 원문 재등록은 계속)
+    REPORT_DISCOVERY_ENABLED: bool(true),
+    // 탐색 조회 기간(일): 최신 사업보고서와 직전 연도 정정까지 포함
+    REPORT_DISCOVERY_LOOKBACK_DAYS: int(730, 365, 3650),
+    // 사업보고서 1건의 문단 수 상한 (이벤트 공시 상한 20,000 은 그대로)
+    REPORT_MAX_PARAGRAPHS: int(40000, 1000, 200000),
+
     // Slack (비어 있으면 비활성)
     SLACK_WEBHOOK_URL: z.preprocess(emptyToUndefined, z.url({ protocol: /^https$/ }).optional()),
     SLACK_MAX_RETRIES: int(3, 0, 10),

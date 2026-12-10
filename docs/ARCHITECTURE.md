@@ -23,7 +23,7 @@ flowchart LR
 | ---------------------------- | -------------------------------------------------------------------------------------- |
 | 웹 (`src/app`, `src/server`) | 한국어 UI, 읽기 모델 쿼리, 인증/세션, 변경용 Route Handler, 보안 헤더(`src/proxy.ts`)  |
 | 워커 (`src/worker`)          | 스케줄러 tick, job 실행, 모든 외부 호출                                                |
-| 워커 레인 `dart` (동시성 1)  | `master.sync`, `poll.run`, `backfill.company`, `document.fetch` — OpenDART 호출 직렬화 |
+| 워커 레인 `dart` (동시성 1)  | `master.sync`, `poll.run`, `backfill.company`, `document.fetch`, `report.discover`(P2-M1) — OpenDART 호출 직렬화 |
 | 워커 레인 `side` (동시성 2)  | `llm.models_refresh`, `llm.connection_test`(M3 활성), `notify.slack`(M4 활성, 항상 등록), `summary.generate` — 요약이 알림을 막지 못하게 분리(AC19) |
 | PostgreSQL                   | 도메인 데이터, `jobs` 큐, 호출 원장, 시스템 상태, 세션                                 |
 
@@ -90,6 +90,29 @@ flowchart TD
 - 웹: DB만 읽는다. `src/app`, `src/server`, `src/proxy.ts`는 `core/documents`와 `core/summaries`(및 `core/llm`, `core/notifications`)를 임포트할 수 없다(ESLint + `tests/unit/server/no-outbound-static.test.ts`). 새 HTTP 라우트는 없고 새 페이지 `/filings/{rceptNo}/source`만 있다([ADR-046](DECISIONS.md)).
 - 보안 경계: 문서 텍스트는 `<document>` 구분자 사이의 신뢰할 수 없는 데이터이고 구분자 문자열은 프롬프트용 복사본에서 전각으로 치환한다. 제공자 요청에 도구/함수가 없다. API 키는 로그, `jobs.last_error`, `error_class`, `llm_call`, HTTP 응답에 나오지 않는다(고정 코드 어휘만 사용).
 - 실제 실행으로 확인한 사실: 로컬 Ollama `qwen3:8b`로 접수번호 `20260313000741`을 요약하는 데 114.7초가 걸렸다([스파이크 결과](research/2026-12-09-s5-llm-spike.md)).
+
+### 사업보고서 탐색과 수집 (P2-M1, 2026-12-10, [ADR-055](DECISIONS.md) ~ [ADR-057](DECISIONS.md))
+
+```mermaid
+flowchart LR
+  SCH[스케줄러 틱: enqueueDueReportDiscoveries] -->|"report.discover, 우선순위 -5"| Q[(jobs, dart 레인)]
+  Q --> RD[runReportDiscovery]
+  RD -->|"list.json: A001, last_reprt_at=Y, pblntf_ty 없음, purpose report_discovery"| D[OpenDART]
+  RD --> PF[persistFiling: origin=report_discovery, 숨은 공시]
+  RD --> REG[registerReport 트랜잭션: document pending, report, document.fetch -5]
+  REG --> Q
+  Q --> DF[document.fetch 보고서 모드: 문단 한도 40,000]
+  DF -->|"document.xml, purpose document"| D
+  DF --> DB[(filing_document, document_file, document_paragraph, report=queued)]
+```
+
+1. 스케줄러 스윕(`!softCapReached` 블록, 중단이면 틱이 이미 반환)이 대상 회사(성공 기록 없음, 재추가, 새 `origin='list'` 사업보고서, 쿨다운 경과)마다 `report.discover {corpCode}`를 enqueue한다(`dart` 레인, `maxAttempts 1`, dedupe `report-discover:{corpCode}`, 우선순위 -5). 스윕이 곧 재시도이다. `REPORT_DISCOVERY_ENABLED=false`이면 `schedule.reports`가 없어 enqueue가 없다(이미 등록된 보고서 문서는 계속 재큐된다).
+2. `runReportDiscovery`: 활성 멤버가 없으면 호출 없이 건너뛴다. 아니면 `report_discovery_state.last_attempt_at`을 기록하고 `fetchAllListPages`를 `pblntf_detail_ty=A001`, `last_reprt_at=Y`, `pblntf_ty` 없음(함께 보내면 `TypeError`), KST 오늘 − `REPORT_DISCOVERY_LOOKBACK_DAYS` ~ 오늘, 최대 10쪽으로 호출한다. 원장 purpose는 `report_discovery`(소프트 상한 대상). 소프트 상한·중단은 `soft_cap`/`halted`로 기록하고 연속 실패로 세지 않으며, DART 오류와 부분 목록은 실패로 센다. 예상하지 못한 오류는 `internal_error`로 세고 그대로 전파한다(작업 `failed`). 취소는 세지 않는다.
+3. `selectReportCandidates`(순수): 같은 회사이고 접두를 제외한 기본 이름이 `사업보고서(YYYY.MM)`인 항목만 통과한다. 기간별 max `rcept_no`를 후보로 하여 최신 기간과, 이미 현재 버전이 있는 기간의 더 큰 `rcept_no`(정정)만 등록한다. 낮은 번호로 되돌리지 않는다.
+4. 후보마다 `persistFiling`(`origin='report_discovery'`, `isBackfill=true`, 숨은 공시, 알림 없음) 후 `registerReport` 한 트랜잭션: `filing_document` `pending` 보장(`FOR UPDATE`), 이전 현재 버전 대체(`is_current=false`, `superseded_at`), 새 `report` 삽입(초기 `index_status`는 문서 상태에서 유도), 문서가 `pending`/`deferred_cap`이면 `document.fetch`(우선순위 -5) enqueue.
+5. `document.fetch`는 `report` LEFT JOIN으로 보고서 모드를 DB에서 유도한다(페이로드 변경 없음). 문단 한도는 `REPORT_MAX_PARAGRAPHS`(이벤트 공시는 20,000 유지). 저장 후 `report.index_status`를 `waiting_source → queued`로 바꾸고, 확정 실패는 `failed` + 고정 오류 코드로 만든다. 소프트 상한·중단 보류는 `waiting_source`를 유지하고 `requeueDocuments`가 현재 대기 보고서를 우선순위 -5로 다시 넣는다(대체된 이전 버전은 제외). 요약 행이 없어 `summary.generate`, 알림, Slack 전송이 생기지 않는다(P2-3). 잠금 순서는 `filing_document → filing_summary → report`다. P2-M2 색인 작업 enqueue는 `markReportSourceReady`와 같은 트랜잭션에 들어간다(코드 주석 위치).
+6. 폴링·백필이 나중에 같은 `rcept_no`를 저장하면 승격(`origin='list'`)되어 피드에 보인다(알림 없음). 피드 불변식은 [ADR-055](DECISIONS.md)에 있다. `/status`는 `report`를 현재 버전 상태별 건수와 대체된 이전 버전 수로 집계해 보여준다(공개 집계, 회사·`rcept_no`·오류 코드 없음). 기존 "원문 수집" 건수와 ZIP 총량은 보고서 문서를 포함한다.
+7. `dart` 레인 우선순위: `poll.run` 10 > 이벤트 `document.fetch` 5 > `backfill.company` 0 > `report.discover` = 보고서 `document.fetch` -5 > `master.market_sync` -10.
 
 ### Slack 전송 (최대 1회, M4 구현, [ADR-040](DECISIONS.md))
 

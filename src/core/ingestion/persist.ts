@@ -7,13 +7,20 @@
 //      M4: poll.run 이 Slack 아웃박스 훅(src/core/notifications/outbox.ts)을 연결한다
 //      (notification_delivery 행 + notify.slack 작업). 백필은 알림을 만들지 않으므로 훅도 호출되지 않는다.
 //      M5 에서 요약(summary.generate/document.fetch) 등록 훅이 덧붙는다.
+// P2-M1 출처(origin):
+//   - 폴링·백필은 origin='list'(기본), 사업보고서 탐색은 origin='report_discovery'(피드에 숨김)로 저장한다.
+//   - 승격: origin='list' 저장이 origin='report_discovery' 행과 충돌하면 같은 트랜잭션에서 origin='list' 로 바꾼다
+//     (is_backfill 은 이번 수집 값, first_seen_poll_run_id 는 비어 있을 때만 채움, first_seen_at 은 유지).
+//     inserted:false 로 돌려주고 알림을 만들지 않는다. 탐색은 사업보고서(periodic_report, 알림 비대상)만 넣으므로
+//     원래 경로였어도 알림이 생기지 않는다 (src/core/reports/select.ts 가 이 불변식을 지킨다).
+//     폴링 이력의 items_new 는 승격된 행만큼 적게 센다.
 // - rcept_dt 는 API 값 그대로 사용하고 rcept_no 에서 유도하지 않는다 (ADR-016)
 // - 빈 stock_code 는 NULL 로 정규화한다 (ADR-019)
 
-import { and, eq, isNull, lte, or, gt } from 'drizzle-orm';
+import { and, eq, isNull, lte, or, gt, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../../db/client';
 import { alert } from '../../db/schema/alerts';
-import { filing } from '../../db/schema/filings';
+import { filing, type FilingOrigin } from '../../db/schema/filings';
 import type { CorpCls } from '../../db/schema/master';
 import { workspaceMember } from '../../db/schema/workspace';
 import { findOriginalRceptNo } from '../classify/amendments';
@@ -112,6 +119,8 @@ export interface PersistContext {
   pollRunId: number | null;
   isBackfill: boolean;
   onAlertCreated?: AlertCreatedHook;
+  /** 행의 출처 (기본 'list'). 'report_discovery' 는 피드에 숨는다 (P2-M1) */
+  origin?: FilingOrigin;
 }
 
 export interface PersistResult {
@@ -151,6 +160,7 @@ export async function persistFiling(
   ctx: PersistContext,
 ): Promise<PersistResult> {
   const c = classifyReportName(record.reportNm);
+  const origin: FilingOrigin = ctx.origin ?? 'list';
   return db.transaction(async (tx) => {
     const originalRceptNo = c.isAmendment
       ? await findOriginalRceptNo(tx, {
@@ -183,10 +193,24 @@ export async function persistFiling(
         firstSeenAt: ctx.now,
         firstSeenPollRunId: ctx.pollRunId,
         raw: record.raw,
+        origin,
       })
       .onConflictDoNothing({ target: filing.rceptNo })
       .returning({ rceptNo: filing.rceptNo });
-    if (inserted.length === 0) return { inserted: false, alertId: null };
+    if (inserted.length === 0) {
+      if (origin === 'list') {
+        // 탐색으로만 들어온 숨은 행을 Phase 1 수집이 다시 보면 피드에 보이도록 승격한다 (알림 없음, 헤더 주석 참고)
+        await tx
+          .update(filing)
+          .set({
+            origin: 'list',
+            isBackfill: ctx.isBackfill,
+            firstSeenPollRunId: sql`coalesce(${filing.firstSeenPollRunId}, ${ctx.pollRunId})`,
+          })
+          .where(and(eq(filing.rceptNo, record.rceptNo), eq(filing.origin, 'report_discovery')));
+      }
+      return { inserted: false, alertId: null };
+    }
     if (ctx.isBackfill) return { inserted: true, alertId: null };
 
     // 처리 시점의 활성 구성원과 그 대량보유 알림 설정으로 판단한다

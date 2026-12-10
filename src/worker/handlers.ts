@@ -7,6 +7,7 @@
 // - notify.slack (side 레인, M4): 항상 등록한다. 웹훅이 없으면 남은 pending 행을 skipped 로 정리한다
 //   (deps.slack 이 없으면 Slack 비활성 기본값을 쓴다)
 // - document.fetch (dart 레인, M5): deps.documents 가 있을 때만 등록한다
+// - report.discover (dart 레인, P2-M1): deps.documents 와 deps.reports 가 모두 있을 때만 등록한다
 // - summary.generate (llm 레인, M5): deps.summary 와 deps.llm 이 모두 있을 때 등록한다.
 //   deps.summary 만 있고 deps.llm 이 없으면 createHandlers 가 오류를 던진다 (M6, 기동 시 실패)
 // - 새 알림 아웃박스 훅(onAlertCreated): 지정하지 않으면 Slack 아웃박스 훅(deps.slack 이 있을 때)과
@@ -37,6 +38,7 @@ import { noopSlackPacer } from '../core/notifications/pacer';
 import { deliverSlackAlert } from '../core/notifications/slack-delivery';
 import { DEFAULT_SLACK_TIMEOUT_MS, type SlackWorkerDeps } from '../core/notifications/types';
 import type { OpenDartClient } from '../core/opendart/client';
+import { runReportDiscovery } from '../core/reports/discover';
 import { DartError } from '../core/opendart/types';
 import type { Db } from '../db/client';
 
@@ -75,6 +77,17 @@ export interface HandlerDeps {
    * deps.documents 와 함께 있으면 요약 아웃박스 훅을 연결한다. generate 는 테스트용 주입 (생략 시 실제 제공자 호출)
    */
   summary?: SummaryWorkerConfig & { generate?: StructuredGenerateFn };
+  /**
+   * 사업보고서 탐색 설정 (P2-M1). deps.documents 와 함께 있을 때 report.discover 를 등록한다
+   * (보고서 원문 document.fetch 의 max_attempts 는 documents.notFoundRetryMin 으로 계산한다)
+   */
+  reports?: ReportsWorkerConfig;
+}
+
+/** 사업보고서 탐색 설정 (REPORT_DISCOVERY_LOOKBACK_DAYS, LIST_PAGE_COUNT) */
+export interface ReportsWorkerConfig {
+  lookbackDays: number;
+  pageCount: number;
 }
 
 /** 재시도해도 소용없는 OpenDART 오류(halt, 요청 오류 등)는 즉시 실패로 돌린다 */
@@ -243,6 +256,24 @@ export function createSummaryGenerateHandler(
   };
 }
 
+export function createReportDiscoverHandler(
+  deps: HandlerDeps & { documents: DocumentWorkerConfig; reports: ReportsWorkerConfig },
+): JobHandler<'report.discover'> {
+  return async ({ payload, clock, logger, signal }) => {
+    // 결과(성공·보류·DART 실패)는 report_discovery_state 에 남기고 정상 종료한다 (큐 재시도 없음).
+    // 스케줄러 스윕이 연속 실패 수에 따른 간격 후 다시 등록한다. 취소는 고정 메시지 오류, DB 오류는 그대로 던진다
+    await runReportDiscovery(
+      { db: deps.db, client: deps.client, clock, logger, signal },
+      {
+        lookbackDays: deps.reports.lookbackDays,
+        pageCount: deps.reports.pageCount,
+        notFoundRetryMin: deps.documents.notFoundRetryMin,
+      },
+      { corpCode: payload.corpCode },
+    );
+  };
+}
+
 /** Slack 비활성 기본 의존성 (웹훅 없음 → 남은 pending 행은 skipped, 외부 호출 없음) */
 function disabledSlackDeps(): SlackWorkerDeps {
   return {
@@ -291,6 +322,13 @@ export function createHandlers(deps: HandlerDeps): HandlerRegistry {
   }
   if (deps.documents) {
     registry['document.fetch'] = createDocumentFetchHandler({ ...deps, documents: deps.documents });
+    if (deps.reports) {
+      registry['report.discover'] = createReportDiscoverHandler({
+        ...deps,
+        documents: deps.documents,
+        reports: deps.reports,
+      });
+    }
   }
   return registry;
 }

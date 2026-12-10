@@ -705,3 +705,36 @@
 - 검토한 대안: HNSW(5만 행에서 빌드 90–94초, 인덱스 398 MB, 보고서 범위 쿼리에서 플래너가 선택하지 않음), IVFFlat, 벡터 단독(숫자·표 질문에 약해 q02를 놓침, top-10 8–9/10, MRR 약 0.48), 키워드 단독(이 표본에서 top-10 10/10, MRR 0.750으로 하이브리드 9/10, 0.706보다 높았음), 배치 32(처리량은 같고 배치 지연이 길어 p50 3.3초 vs 1.6초), 이벤트 공시와 같은 20,000 문단 한도(보고서 72–75% 점유라 대형 보고서가 실패할 수 있음).
 - 선택 이유: 보고서 범위 B-tree + 정확 정렬은 p95 약 7 ms로 지연 목표(p95 < 200 ms)를 크게 만족하고 재현율이 정확하며 인덱스 비용이 없다. 하이브리드는 질문이 키워드로 편향된 표본(원문을 읽으며 작성, 10문항)에서 키워드 단독이 더 높았지만, 의역 질문에서는 벡터가 강하므로(q03) 선택하고 평가 편향을 P2-M5에서 다시 확인한다. 배치 16은 처리량 손실 없이 레인 양보 지연을 줄인다.
 - 영향: P2-M1–M3 설계의 근거다. 미측정 항목은 P2-M1(비 superuser 역할의 `IF NOT EXISTS`, `[첨부추가]`/`[첨부정정]` 접두와 `last_reprt_at=Y`), P2-M2(4,000자 청크의 4,096 토큰 이내 여부 — 추정 약 2.1k 토큰), P2-M5(하이브리드 재평가)로 이월한다. 24 GB 이상 장비 등 다른 환경에서는 두 모델 공존과 지연이 달라질 수 있다. 스파이크의 합성 행(49,800개, 무작위·비정규화)으로 잰 HNSW 빌드 시간과 크기는 참고용이다.
+
+## ADR-055: 탐색한 사업보고서는 `filing.origin`으로 피드에서 숨기고 폴링·백필이 보면 승격한다 (PD-1)
+
+- 날짜: 2026-12-10
+- 상태: 유효
+- 배경: P2-M1(이슈 #57)이 찾은 과거 사업보고서의 원문을 저장하려면 `filing_document.rcept_no`의 FK 때문에 `filing` 행이 필요하다. 그런데 `/feed`의 모든 쿼리와 `getFeedCompanies`의 `filing_count`는 회사 소속만으로 `filing` 행을 보여주므로, 행을 그대로 넣으면 90일보다 오래된 사업보고서가 피드에 나타난다. 이는 Phase 2 비범위 "피드 변경 없음"에 어긋난다.
+- 결정:
+  - 탐색한 보고서는 기존 `persistFiling`으로 `filing`에 넣는다. `isBackfill=true`(알림 없음)와 새 열 `filing.origin = 'report_discovery'`로 저장한다. 열은 `text NOT NULL DEFAULT 'list'`이고 체크 `filing_origin_chk`가 `list`, `report_discovery`만 허용한다(마이그레이션 `0007`). Phase 1 수집(폴링·백필)은 `list`를 쓴다.
+  - **피드 불변식: 공시는 Phase 1 수집이 목록에서 본 경우에만 /feed에 보인다.** `getFeed`의 `whereClause`와 `getFeedCompanies`의 `filing_count`가 `f.origin = 'list'`로 거른다. 알림 조인 쿼리는 숨은 행을 보지 못하고(알림 없음), 상세·원문 화면은 rcept_no 조회라 숨은 행도 열린다(P2-M4 인용에 필요하고 공개 DART 데이터다).
+  - 승격: `origin='list'`로 저장하다 `origin='report_discovery'` 행과 충돌하면 같은 트랜잭션에서 `origin='list'`, `is_backfill`=이번 수집 값, `first_seen_poll_run_id`=비어 있을 때만 채움으로 갱신한다. `inserted:false`로 반환하고 알림은 만들지 않으며 `first_seen_at`은 유지한다. 탐색은 사업보고서(`periodic_report`, 알림 비대상)만 넣으므로 승격이 알림을 놓치지 않는다. 이 불변식은 `selectReportCandidates`가 사업보고서 기본 이름만 통과시켜 강제하고 테스트한다.
+- 검토한 대안: 별도 보고서 저장소(FK 없음)는 `filing_document`, `document_file`, `document_paragraph`와 추출기 쓰기 경로를 중복시킨다. 탐색 행을 피드에 보이게 하는 방식은 비범위와 충돌한다. 백필 이후로 탐색 순서를 강제하는 방식은 백필 실패와 탐색이 먼저 새 A001을 보는 경합에서 깨진다. `is_backfill`만으로 숨기는 방식은 90일 안의 폴링 행과 구분되지 않는다.
+- 선택 이유: 분류, 정정 연결, FK를 그대로 재사용하고 피드 쿼리 변경은 조건 한 줄이다. 불변식이 단순해 누락된 소비자를 찾기 쉽다(`FROM filing`, `JOIN filing`을 점검했고 목록 소비자는 `feed.ts`뿐이다).
+- 영향: 폴링의 `items_new`가 승격된 행만큼 적게 센다(문서화됨). 폴링·백필의 충돌 경로(이미 본 항목마다)에 승격 `UPDATE`가 왕복 1회 추가된다(code F2, LOW, 이월). 롤백 SQL은 이전 코드에서 숨은 행이 피드에 보이게 되므로 `origin='report_discovery'`이면서 알림·원문이 없는 행을 지운다([데이터 모델](DATA_MODEL.md)). 기록: [기능 기록](features/2026-12-10-phase2-report-qa.md) P2-M1.
+
+## ADR-056: 보고서 탐색 트리거(D3)는 스케줄러 스윕 하나로 처리한다 (PD-5)
+
+- 날짜: 2026-12-10
+- 상태: 유효
+- 배경: D3(자동 색인)은 회사 추가와 폴링의 새 A001 감지를 트리거로 한다. 업그레이드 시 이미 있는 관심 회사, 중단·소프트 상한 해제 후 재개(S13), 실패 백오프도 같은 경로가 필요하다.
+- 결정: `src/core/reports/sweep.ts:enqueueDueReportDiscoveries`를 `scheduleJobs`의 `!softCapReached` 블록(중단이면 이미 반환)에서 `requeueDocuments` 뒤에 호출한다. `schedule.reports`가 있을 때만 돈다. 활성 `workspace_member`가 있는 회사가 아래 중 하나이면 대상이다: `last_success_at IS NULL`(추가, 업그레이드), `last_success_at < effective_from`(재추가), `origin='list'` 사업보고서가 `last_success_at` 뒤에 처음 저장됨. 그리고 쿨다운(`last_attempt_at`과 `consecutive_failures` 기준 15분/1시간/6시간/24시간)을 지나고 활성 `report-discover:{corpCode}` 작업이 없어야 한다. 틱당 50곳 상한. 소프트 상한·halt와 취소는 연속 실패로 세지 않고, 예상하지 못한 오류(`internal_error`)는 센다(수정 사이클 1). `REPORT_DISCOVERY_ENABLED=false`면 `main.ts`가 `schedule.reports`를 생략한다(D3 운영 스위치).
+- 검토한 대안: `insertMember`와 `persistFiling`에 훅을 넣는 방식은 알림 트랜잭션과 워크스페이스 서비스에 결합을 만들고 업그레이드·재개·백오프를 따로 처리해야 한다. 별도 크론은 기존 스케줄러 게이팅(중단, 소프트 상한)을 중복한다.
+- 선택 이유: 하나의 메커니즘이 모든 트리거와 재개를 덮고 `jobs` dedupe로 중복이 막힌다. 지연은 최대 한 틱(30초)에 `dart` 레인 대기를 더한 정도다. 탐색이 넣은 행은 `origin='report_discovery'`이고 `first_seen_at`이 `last_success_at` 이하라 탐색이 스스로를 다시 트리거하지 않는다.
+- 영향: 업그레이드 직후 모든 활성 회사가 한 번에 대상이 된다(회사당 `list.json` 약 1회와 `document.xml` 약 1회, `dart` 레인에서 폴링 뒤 순차, 우선순위 -5). 최종 실패한 최신 보고서는 자동 재시도하지 않는다(P2-19 관리자 재시도는 P2-M2). 쿨다운 도우미는 `core` → `worker` 임포트 순환을 피하려고 `backfillResumeCooldownMs`와 같은 단계로 복제했다.
+
+## ADR-057: D10 `llm` 레인 우선순위 조정은 P2-M2로 미룬다 (PD-10)
+
+- 날짜: 2026-12-10
+- 상태: 유효
+- 배경: D10은 단일 `llm` 레인(동시성 1)에서 답변 > 요약 > 색인 순 우선순위를 요구한다. P2-M1에는 `llm` 레인 작업이 추가되지 않는다.
+- 결정: `summary.generate` 우선순위 변경을 P2-M1에서 하지 않는다. P2-M2와 P2-M3에서 `qa.answer` 20 > `summary.generate` 10 > 보고서 색인 작업 0으로 정한다(모두 `llm` 레인). P2-M1은 `dart` 레인에서 보고서 탐색과 보고서 `document.fetch`를 -5로 두어(폴링 10 > 이벤트 `document.fetch` 5 > 백필 0 > 보고서 -5 > `master.market_sync` -10) 같은 취지를 적용했고 클레임 순서를 통합 테스트로 고정했다.
+- 검토한 대안: 지금 `summary.generate` 우선순위를 바꾸는 방식은 효과가 없고 P2-M2에서 다시 검증해야 한다.
+- 선택 이유: 효과 없는 변경을 두 번 검증하지 않는다.
+- 영향: P2-M2 계획이 우선순위 값과 색인기 선택 불변식(`is_current AND index_status='queued'`)을 함께 다룬다.

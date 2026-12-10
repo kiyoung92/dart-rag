@@ -151,6 +151,18 @@ The scheduler tick (`WORKER_TICK_SEC`) enqueues, unless a DART halt is active:
   `MARKET_SYNC_MAX_COMPANY_CALLS` per run. It is paused by the daily soft cap (`DART_DAILY_SOFT_CAP`) like
   backfills; regular polling continues.
 - Resumes unfinished backfills (after the soft cap resets on the next KST day, or after a halt clears).
+- `report.discover` (Phase 2 P2-M1, when `REPORT_DISCOVERY_ENABLED=true`, the default) for each active watched company
+  that has never been discovered (including every company already watched at upgrade), was re-added, or got a new
+  사업보고서 from polling or backfill since its last discovery. It reads `list.json` with `corp_code`,
+  `pblntf_detail_ty=A001` and `last_reprt_at=Y` over the last `REPORT_DISCOVERY_LOOKBACK_DAYS` days (ledger purpose
+  `report_discovery`), registers the latest fiscal year's report (and newer amendments of already registered years),
+  and queues its `document.fetch` (paragraph limit `REPORT_MAX_PARAGRAPHS`). Discovered reports are stored as hidden
+  `filing` rows (`origin='report_discovery'`): they do not appear in the feed and create no alerts, Slack messages or
+  summaries; if polling or backfill later lists the same filing it becomes a normal feed row (still no alert). Both
+  discovery and report document fetches run at priority -5 in the DART lane (after polling, event documents and
+  backfills) and are paused by the daily soft cap and by halts, then resume automatically. Failed discoveries back off
+  15 min → 1 h → 6 h → 24 h. `/status` shows the report counts under "사업보고서 색인"; the document counts and ZIP
+  total there include report documents.
 
 Expired `rate_limited` / `maintenance` halts are cleared by the tick; a `config_error` halt stays until the key is
 fixed.
@@ -326,6 +338,31 @@ are built with a plain `CREATE INDEX` inside the migration transaction (not `CON
 4. Start the new build (web and worker).
 
 To roll back, restore the backup and check out the previous commit. A lossless manual SQL is in `docs/DATA_MODEL.md`.
+
+### Upgrading to migration `0007_p2_reports`
+
+Migration `0007` (Phase 2 P2-M1) creates the `vector` extension (no vector columns yet), adds the tables `report` and
+`report_discovery_state`, and adds `filing.origin` (`'list'` for every existing row; a metadata-only change plus one
+short check scan of `filing`). Old code works on the new schema, but the new code **requires** it, so migrate first:
+
+1. Stop the web app and the worker.
+2. Back up the database outside the repository (e.g. `"$HOME/dart-api-backup-before-0007.sql"`, `chmod 600`).
+3. `CREATE EXTENSION vector` needs a superuser (pgvector is not a trusted extension). The local Docker role `dart`
+   is a superuser, so nothing extra is needed there. If your app role is **not** a superuser, have a superuser run
+   `CREATE EXTENSION IF NOT EXISTS vector;` in the app database first; the migration's `IF NOT EXISTS` then passes.
+   On managed Postgres, pgvector must be installed or allow-listed. If the extension cannot be created, the whole
+   migration batch rolls back and the database stays at `0006`.
+4. `pnpm db:migrate` (applies `0007`)
+5. Start the new build (web and worker).
+
+After the first start every active watched company is due for discovery at once: about one `list.json` and one
+`document.xml` call per company, run one at a time behind polling. Each report adds roughly 10–15 MB to the database
+(ZIP about 0.8 MB plus about 1M characters of extracted paragraphs; superseded versions are kept for citations). Set
+`REPORT_DISCOVERY_ENABLED=false` to postpone this.
+
+To roll back, restore the backup and check out the previous commit. A tested manual SQL is in `docs/DATA_MODEL.md`;
+it is lossy (discovered hidden filings, report documents and discovery state are deleted, and can be rebuilt by
+rediscovery after migrating forward again).
 
 ## Scripts
 

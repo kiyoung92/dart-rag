@@ -5,7 +5,8 @@
 ## 현재 목표
 
 - 커밋 해시 안내: M0–M4와 하드닝 배치 등 2026-12-09 이전 항목의 커밋 해시(`9d828f0` ~ `42d53d4`)는 공개 전 로컬 이력 기준이다. 공개 저장소 `kiyoung92/dart-rag`에서는 같은 변경이 PR #1–#38(커밋마다 feature → develop squash, develop → main 병합 커밋)로 다시 올라가 해시가 다르다. 이후 작업은 이슈와 PR 번호로 기록한다(작업 전 이슈 등록, feature PR은 `Refs #N`, release PR은 `Closes #N`).
-- **2026-12-10: 현재 목표 — Phase 2(사업보고서 Q&A), 이슈 #51. P2-M0 스파이크 완료(이슈 #52, 브랜치 `feature/52-p2-m0-spike`, 커밋 전).** 사용자 결정 D1–D11 확정([ADR-053](DECISIONS.md)), 스파이크 결론 반영([ADR-054](DECISIONS.md)): 탐색 쿼리는 `pblntf_ty` 없이 `pblntf_detail_ty=A001`, 보고서 약 100만 자, 배치 16, ANN 인덱스 없음(B-tree + 정확 정렬), 벡터 + `pg_trgm` RRF 하이브리드. 다음은 P2-M1(보고서 탐색과 수집) 계획. 상세는 [기능 기록](features/2026-12-10-phase2-report-qa.md), [스파이크 결과](research/2026-12-10-p2-m0-spike.md).
+- **2026-12-10: 현재 목표 — Phase 2(사업보고서 Q&A), 이슈 #51. P2-M1(보고서 탐색과 수집, 이슈 #57, 브랜치 `feature/57-p2-m1-report-discovery`) 구현·검증·리뷰 완료, 커밋 전.** 마이그레이션 `0007_p2_reports`(`vector` 확장, `report`, `report_discovery_state`, `filing.origin`), `report.discover` 작업과 스케줄러 스윕(D3 트리거), 보고서 모드 `document.fetch`(문단 40,000), `/status`의 "사업보고서 색인", 탐색한 보고서는 `origin='report_discovery'`로 피드에서 숨김([ADR-055](DECISIONS.md) ~ [ADR-057](DECISIONS.md)). 실제 OpenDART 3회 호출 확인, 브라우저 QA `PASS`, 리뷰 모두 통과(수정 사이클 1회). **개발 DB `dart_api`에는 아직 `0007`을 적용하지 않았다. 병합 후 메인 세션이 적용한다**(웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작, README "Upgrading to migration `0007_p2_reports`"). 상세는 [기능 기록](features/2026-12-10-phase2-report-qa.md)의 "P2-M1" 절. **다음은 P2-M2(청크와 임베딩)**: 청커, 임베딩 클라이언트, 임베딩 작업, D10 `llm` 레인 우선순위 기반(`qa.answer` 20 > `summary.generate` 10 > 색인 0, [ADR-057](DECISIONS.md)), 색인기 불변식 `is_current AND index_status='queued'`.
+- 2026-12-10: P2-M0 스파이크 완료(이슈 #52, 브랜치 `feature/52-p2-m0-spike`, 커밋 전). 사용자 결정 D1–D11 확정([ADR-053](DECISIONS.md)), 스파이크 결론 반영([ADR-054](DECISIONS.md)): 탐색 쿼리는 `pblntf_ty` 없이 `pblntf_detail_ty=A001`, 보고서 약 100만 자, 배치 16, ANN 인덱스 없음(B-tree + 정확 정렬), 벡터 + `pg_trgm` RRF 하이브리드. 다음은 P2-M1(보고서 탐색과 수집) 계획. 상세는 [기능 기록](features/2026-12-10-phase2-report-qa.md), [스파이크 결과](research/2026-12-10-p2-m0-spike.md).
 - **2026-12-10: M6 이월 정리 배치 구현·검증·리뷰 완료, 이슈 #50.** 스키마·API·마크업 변경 없음, 마이그레이션 없음, 새 의존성 없음(롤백은 코드 되돌리기뿐). 간헐 a11y E2E 안정화, E2E 센티널을 실제 키 형식과 겹치지 않게 교체, `loadSource` 좁은 창 쿼리, `getAlerts`의 상수 `has_alert`, `/settings` 전용 조회 함수 `getMasterMarketStatus`, 교착 스모크 테스트. 같은 날 개발 DB `dart_api`에 `0006`을 적용했다(마이그레이션 행 7개, 새 인덱스 2개 존재). 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "M6 이월 정리" 절. 다음은 Phase 2(이슈 #51).
 - **2026-12-10: M6(상태 페이지 공개 범위, `poll_stale` 배너, 관리 작업, 뷰어 응답 상한, 하드닝, 인덱스 마이그레이션 `0006`, 전 화면 접근성/보안 감사, README) 구현·검증·리뷰 완료, 이슈 #47. Phase 1(M0–M6) 완료**([ADR-047](DECISIONS.md) ~ [ADR-052](DECISIONS.md)). 방문자 `/status`는 집계와 건강 배지만 보고 항목별 진단(`dartMessage`, 회사별 오류, Slack 이슈)은 관리자 전용(쿼리 계층 제거), 관리자 전용 "관리 작업"(`POST /api/admin/poll/run-now`, `POST /api/admin/system/clear-halt`, 라우트 파일 19개), 문서·요약 건수와 저장된 ZIP 총량, `poll_stale` 배너와 배너 공개 범위, 뷰어는 인용 문단 주변 창(1500문단/250,000자). 하드닝: 추출기 스트리밍 문단 상한(`EXTRACTOR_VERSION` 유지), 스윕 원자성, `persistExtraction` 잠금, `getAlerts` 스냅샷, `loadSource` 접두 읽기, `createHandlers` 즉시 실패. **마이그레이션 `0006_m6_indexes`(인덱스만, 새 의존성 없음)**: 업그레이드는 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작(개발 DB `dart_api`에는 아직 적용하지 않았다). 전달은 GitHub flow이며 PR 번호는 GitHub에서 확인한다. 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "M6" 절.
 - **2026-12-10: M5(문서 수집/추출, LLM 요약, 인용 원문 뷰어) 구현·검증·리뷰 완료, GitHub PR #41(develop squash `b694f6d`), #42(main 병합 `993444e`), 이슈 #43**([ADR-042](DECISIONS.md) ~ [ADR-046](DECISIONS.md)). 알림이 생기면 문서를 수집·추출하고 로컬/클라우드 LLM이 인용이 검증된 요약을 한 번에 하나씩 만든다. 상세 페이지의 요약 섹션, 알림함의 요약 상태 문구, 공개 원문 뷰어(`/filings/{rceptNo}/source`, 스크롤+`<mark>`+포커스). **마이그레이션 없음, 새 의존성 없음**. 기본값 변경: `LLM_TIMEOUT_MS` 300000, `ANTHROPIC_SERVER_FALLBACKS` false. 전달은 GitHub flow(`kiyoung92/dart-rag`)로 진행한다: feature → develop 스쿼시, develop → main 병합 커밋. 대체됨 (2026-12-10, 위 M6): ~~다음은 M6.~~ 상세는 [기능 기록](features/2026-12-01-phase1-disclosure-monitoring.md)의 "M5" 절.
@@ -34,12 +35,13 @@ Phase 1(M0–M6)은 모두 완료되었다(2026-12-10).
 
 | Phase   | 내용                                                                                                      | 상태 |
 | ------- | --------------------------------------------------------------------------------------------------------- | ---- |
-| Phase 2 | 사업보고서 Q&A (인용 포함, pgvector 활성화)                                                               | 계획 (다음, 계획 수립부터) |
+| Phase 2 | 사업보고서 Q&A (인용 포함, pgvector 활성화)                                                               | 진행 중 (P2-M0, P2-M1 완료, 다음 P2-M2) |
 | Phase 3 | 회사 간 재무 비교: 전체 상장사 주요계정 `fnlttMultiAcnt` 일괄 적재 + 전체 재무제표 필요 시 조회, 2사 클릭 비교 UI ([ADR-028](DECISIONS.md)) | 계획 |
 | Phase 4 | 지분/주주 변동 추적                                                                                       | 계획 |
 
 ## 최근 완료
 
+- 2026-12-10: Phase 2 P2-M1 보고서 탐색과 수집 완료(이슈 #57, 커밋 전). 검증: 단위 1278(55개 파일), 통합 1894(82개 파일), E2E 648 통과, `typecheck`/`lint`/`format:check`/`build`/`build:worker` 통과, `db:generate` "No schema changes". 실제 OpenDART 3회(상한 5회): 삼성전자 `2025.12` 사업보고서 등록, 문단 14,402개 수집, 숨은 공시 확인, LG화학 10년 조회에서 `[첨부추가]`·`[첨부정정]` 없음. 브라우저 QA `PASS`(결함 없음). 리뷰: code `No blocking findings`(LOW 4건 중 F1·F3 수정, F2·F4 이월), security `No security blockers`, db `No DB blockers`(LOW 1건 이월). 수정 사이클 1회(예상하지 못한 오류를 `internal_error`로 연속 실패 집계). 상세는 [기능 기록](features/2026-12-10-phase2-report-qa.md).
 - 2026-12-10: Phase 2 P2-M0 스파이크 완료(이슈 #52, 제품 코드·스키마 변경 없음). 검증: `pnpm lint`, `pnpm format:check`, `pnpm typecheck` 통과. 리뷰: code `No blocking findings`(LOW F1–F6 수정), security `No security blockers`. OpenDART 호출 8회, 임베딩 GPU 약 4.5분, 일회용 DB·역할 삭제와 모델 언로드 확인. 상세는 [기능 기록](features/2026-12-10-phase2-report-qa.md).
 - 2026-12-10: M6 이월 정리 배치 완료(이슈 #50). 검증: 단위 1241(53개 파일), 통합 1669(72개 파일), E2E 632 두 번 모두 통과, `a11y.spec` 반복(데스크톱 ×20 = 80, 모바일 ×10 = 40) 120/120 통과, `typecheck`/`lint`/`format:check`/`build`/`build:worker` 통과, `db:generate` "No schema changes". 리뷰: code `No blocking findings`(LOW 1건은 메인 세션이 수정: `gotoCell`이 `(await refreshDone).finished()`로 갱신 응답 본문까지 기다리고 `a11y.spec` ×3 재실행 24/24 통과), security `No security blockers`(발견 없음), db `No DB blockers`(LOW 1건 수용, 정보성). QA는 사용자에게 보이는 변경이 없어 불필요로 판정. 수정 사이클·debugger 없음. 같은 날 개발 DB 백업(`dart_api`와 `dart_api_test`의 `pg_dump`, git 무시 대상 `spikes-output/`을 `~/Downloads/dart-api-backup-20261210/`에 저장), 프로젝트의 `spikes-output/` 제거, `dart_api`에 `0006` 적용(마이그레이션 행 7개, 인덱스 2개 확인). `EXPLAIN`(임시 DB, alert 10만 행): `getAlerts` 1페이지 약 21.4 → 0.32 ms, `/settings` 데이터 조회 중앙값 17.19 → 1.19 ms, `loadSource`는 넓은 문단 문서에서 디스크 정렬 12 MB → 메모리 정렬 931 kB.
 - 2026-12-10: M6 구현·검증·리뷰 완료(이슈 #47, Phase 1 완료). 사용자 결정 Q1–Q8(2026-12-10)과 Q7-B(인덱스 `0006`) 반영. 검증: 단위 1233, 통합 1656, E2E 632 통과(첫 E2E 전체 실행에서 `a11y.spec` 공시 상세/관리자 1건 간헐 실패, 단독 재실행과 두 번째 전체 실행 통과), `typecheck`/`lint`/`format:check`/`build`/`build:worker` 통과, `db:generate` "No schema changes"(`0006` 외). 수정 사이클 1회(`/settings` 토글 axe `label-content-name-mismatch`, README 라우트 표, `0006` 롤백 블록). 브라우저 QA `PASS`, code `No blocking findings`, security `No security blockers`(발견 없음), db `No DB blockers`(모두 LOW 이월). ADR-047 ~ ADR-052 추가. `EXPLAIN`(jobs 100만 행/alert 10만 행): `getAlerts` 약 250 → 약 22 ms, 백필 재개 조회 약 75 → 0.03 ms 미만.
@@ -63,7 +65,9 @@ Phase 1(M0–M6)은 모두 완료되었다(2026-12-10).
 
 1. M6 변경과 이슈 #50 변경을 GitHub flow로 전달한다(feature → develop 스쿼시, 릴리스 시 develop → main 병합 커밋). PR 번호는 GitHub에서 확인한다.
 2. 완료 (2026-12-10): ~~개발 DB(`dart_api`)에 `0006` 적용~~ 백업 후 적용했고 마이그레이션 행 7개, 새 인덱스 2개를 확인했다.
-3. **Phase 2(사업보고서 Q&A, pgvector 활성화)**: 이슈 #51. P2-M0 스파이크(이슈 #52)는 완료되었다(2026-12-10). 다음은 **P2-M1(보고서 탐색과 수집) 계획**: `solution-planner`가 마이그레이션(`vector` 확장 + 색인/보고서 테이블), `report.discover` 작업, 요약을 만들지 않는 수집 모드, 보고서 전용 문단 한도를 계획한다. 스파이크 변경은 GitHub flow로 전달한다(feature → develop 스쿼시, `Refs #N`).
+3. **P2-M1(이슈 #57) 전달과 `0007` 적용**: feature → develop 스쿼시(`Refs #57`)로 전달한다. 병합 후 메인 세션이 개발 DB(`dart_api`)에 `0007`을 적용한다(웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → 시작, 로컬 `dart` 역할은 superuser라 확장 생성이 된다). 적용 후 워커를 시작하면 활성 회사마다 탐색이 한 번씩 돈다(`REPORT_DISCOVERY_ENABLED=false`로 늦출 수 있음). 아직 적용하지 않았다.
+3a. **P2-M2(청크와 임베딩)**: `solution-planner`가 청커(문단 경계, 목표 1,000자), 임베딩 클라이언트(`/api/embed`, 배치 16, 64–128청크 단위 양보), 청크·임베딩 테이블(`report_id` 참조), 색인 작업과 `markReportSourceReady` 트랜잭션에서의 enqueue, D10 `llm` 레인 우선순위 기반, 색인기 불변식(`is_current AND index_status='queued'`), 재색인·재시도(P2-19)를 계획한다.
+3b. (이전 항목, 대체됨 2026-12-10, P2-M1 완료) **Phase 2(사업보고서 Q&A, pgvector 활성화)**: 이슈 #51. P2-M0 스파이크(이슈 #52)는 완료되었다(2026-12-10). 다음은 **P2-M1(보고서 탐색과 수집) 계획**: `solution-planner`가 마이그레이션(`vector` 확장 + 색인/보고서 테이블), `report.discover` 작업, 요약을 만들지 않는 수집 모드, 보고서 전용 문단 한도를 계획한다. 스파이크 변경은 GitHub flow로 전달한다(feature → develop 스쿼시, `Refs #N`).
 4. 사용자 수동 확인: G3, 상업적 사용 FAQ(G10 잔여), `ANTHROPIC_SERVER_FALLBACKS`를 켜기 전에 Anthropic/OpenAI 실호출로 요청 형태를 한 번 확인.
 5. 완료 (2026-12-10, 이슈 #50): ~~선택(이월 LOW 정리)~~ 해소된 항목과 남은 항목은 아래 "M6에서 이월" 참고.
 
@@ -85,6 +89,15 @@ M5 이전 항목(대체됨, 단 항목 0의 업그레이드 절차 자체는 여
 3. M5 구현 시 요약 파이프라인은 ADR-020 규약을 따르고, LLM 설정은 M3의 `resolveProviderConfig`(DB > env 우선순위)를 재사용한다.
 
 ## 이월 항목
+
+### P2-M1에서 이월 (수용/관찰, 모두 LOW)
+
+- **code F2**: `persistFiling`의 승격 `UPDATE`(`origin='report_discovery'` 행만 대상)가 폴링·백필의 모든 충돌(이미 본 항목)마다 PK 왕복 1회를 추가한다(`src/core/ingestion/persist.ts`). 기능상 정상이고 정상 상태에서는 0행이라 잠금이 없다. 단일 `INSERT ... ON CONFLICT DO UPDATE ... WHERE filing.origin='report_discovery'`로 합칠 수 있다.
+- **code F4**: `src/worker/main.ts`의 `REPORT_DISCOVERY_ENABLED=false` 배선(`schedule.reports` 생략)과 `reportMaxParagraphs`/`deps.reports` env 배선에 자동 테스트가 없다(수동 검토만). 순수 설정 빌더를 추출해 단위 테스트하는 후속이 필요하다.
+- **DB LOW 1**: 대체된 이전 버전의 대기 중 `document.fetch`가 취소되지 않아 한 번 수집되고 `is_current=false`인 채 `queued`가 될 수 있다(DART 호출 1회와 약 10–15 MB). 불변식(P2-M2 색인기는 `is_current AND index_status='queued'`만 선택)을 [데이터 모델](DATA_MODEL.md)에 기록했고, 필요하면 `registerReport`에서 취소한다.
+- **알려진 간헐 테스트**: `tests/e2e/alert-detail.spec.ts` "관리자 자동 읽음"이 P2-M1 첫 전체 E2E에서 1회 실패했고(기준선 타이밍 경쟁, 이번 변경과 무관) 이후 재현되지 않았다. [테스트 전략](TESTING.md)의 "불안정 테스트" 참고.
+- 선택 테스트: `registerReport` 트랜잭션 내부의 실제 오류 후 `markFailure`(drizzle ROLLBACK·release 순서 고정)와 후보 루프 중 취소.
+- 최종 실패한 최신 보고서는 자동 재시도하지 않는다(관리자 재색인은 P2-M2의 P2-19).
 
 ### M6에서 이월 (수용/관찰, 모두 LOW)
 
@@ -202,6 +215,11 @@ M5 이전 항목(대체됨, 단 항목 0의 업그레이드 절차 자체는 여
 
 | 날짜       | 명령                                                 | 결과                                                                                 |
 | ---------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 2026-12-10 | 이슈 #57 P2-M1: `pnpm test`, `pnpm test:integration`, `pnpm test:e2e` | 단위 1278(55개 파일), 통합 1894(82개 파일), E2E 648 통과(수정 사이클 1회 이후 최종 실행). 첫 전체 E2E에서 `alert-detail.spec` 1건 간헐 실패(기준선), 반복 21/21과 두 번째 전체 통과 |
+| 2026-12-10 | 이슈 #57 P2-M1: `typecheck`, `lint`, `format:check`, `build`, `build:worker`, `db:generate` | 통과, `db:generate` "No schema changes" |
+| 2026-12-10 | 이슈 #57 P2-M1: 일회용 DB 마이그레이션·롤백 | `0006` → `0007` 적용(기존 `filing` `origin='list'`, `vector` 확장), 0007 → 0006 → 0005 → 0004 롤백 후 재적용 통과(통합 테스트로도 검증) |
+| 2026-12-10 | 이슈 #57 P2-M1: 실제 OpenDART 확인(일회용 DB, 3회 호출 / 상한 5회, DB 삭제) | 삼성전자 `list.json` 1회로 `2025.12` 등록, `document.xml` 1회로 문단 14,402개(< 40,000)·`queued`·요약/알림 0, LG화학 10년 `list.json` 1회에서 10건 파싱 성공·`[첨부추가]` 없음, 숨은 공시 피드 비노출 |
+| 2026-12-10 | 이슈 #57 P2-M1: 브라우저 QA / 리뷰 | QA `PASS`(Q1–Q12, 결함 없음, 375px은 에뮬레이션). code `No blocking findings`, security `No security blockers`, db `No DB blockers`(재리뷰 포함, 수정 사이클 1회) |
 | 2026-12-10 | 이슈 #50: `pnpm test`, `pnpm test:integration`, `pnpm test:e2e` | 단위 1241(53개 파일), 통합 1669(72개 파일), E2E 632 두 번 모두 통과(실패 0) |
 | 2026-12-10 | 이슈 #50: `pnpm exec playwright test tests/e2e/a11y.spec.ts` 반복 | 데스크톱 `--repeat-each=20`(80개), 모바일 `--repeat-each=10`(40개) 120/120 통과. 리뷰 후 `gotoCell` 수정 뒤 `a11y.spec` ×3 재실행 24/24 통과 |
 | 2026-12-10 | 이슈 #50: `typecheck`, `lint`, `format:check`, `build`, `build:worker`, `db:generate` | 통과, `db:generate` "No schema changes, nothing to migrate" |

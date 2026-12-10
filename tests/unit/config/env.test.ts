@@ -9,6 +9,10 @@ import {
   workerEnvSchema,
   type EnvSource,
 } from '@/core/config/env';
+import {
+  DEFAULT_DOCUMENT_MAX_PARAGRAPHS,
+  DEFAULT_REPORT_MAX_PARAGRAPHS,
+} from '@/core/documents/fetch';
 import { ConfigError } from '@/core/shared/errors';
 import { MASK, clearRegisteredSecrets, maskString } from '@/core/shared/logger';
 import { SCRYPT_DEFAULTS, formatScryptHash, parseScryptHash } from '@/core/shared/scrypt-format';
@@ -271,6 +275,80 @@ describe('워커 스키마: 필수 키', () => {
     expect(
       parseWorkerEnv({ ...baseWorker, JOB_RETENTION_FAILED_DAYS: '' }).JOB_RETENTION_FAILED_DAYS,
     ).toBe(60);
+  });
+
+  // P2-M1 (M1-12): 사업보고서 탐색·원문 env
+  it('P2-M1 기본값: REPORT_DISCOVERY_ENABLED true, REPORT_DISCOVERY_LOOKBACK_DAYS 730, REPORT_MAX_PARAGRAPHS 40000', () => {
+    const env = parseWorkerEnv(baseWorker);
+    expect(env.REPORT_DISCOVERY_ENABLED).toBe(true);
+    expect(env.REPORT_DISCOVERY_LOOKBACK_DAYS).toBe(730);
+    expect(env.REPORT_MAX_PARAGRAPHS).toBe(40_000);
+    // 이벤트 공시 문단 상한(env 로 바꿀 수 없는 상수)은 그대로이고, 보고서 상한 기본값과 env 기본값이 같다
+    expect(DEFAULT_DOCUMENT_MAX_PARAGRAPHS).toBe(20_000);
+    expect(DEFAULT_REPORT_MAX_PARAGRAPHS).toBe(env.REPORT_MAX_PARAGRAPHS);
+  });
+
+  it('P2-M1: 빈 값은 기본값, 명시한 값(문자열 숫자·불리언)이 우선한다', () => {
+    const empty = parseWorkerEnv({
+      ...baseWorker,
+      REPORT_DISCOVERY_ENABLED: '',
+      REPORT_DISCOVERY_LOOKBACK_DAYS: '',
+      REPORT_MAX_PARAGRAPHS: '',
+    });
+    expect(empty).toMatchObject({
+      REPORT_DISCOVERY_ENABLED: true,
+      REPORT_DISCOVERY_LOOKBACK_DAYS: 730,
+      REPORT_MAX_PARAGRAPHS: 40_000,
+    });
+    const set = parseWorkerEnv({
+      ...baseWorker,
+      REPORT_DISCOVERY_ENABLED: 'false',
+      REPORT_DISCOVERY_LOOKBACK_DAYS: '365',
+      REPORT_MAX_PARAGRAPHS: '200000',
+    });
+    expect(set).toMatchObject({
+      REPORT_DISCOVERY_ENABLED: false,
+      REPORT_DISCOVERY_LOOKBACK_DAYS: 365,
+      REPORT_MAX_PARAGRAPHS: 200_000,
+    });
+    for (const v of ['0', 'no']) {
+      expect(parseWorkerEnv({ ...baseWorker, REPORT_DISCOVERY_ENABLED: v })).toMatchObject({
+        REPORT_DISCOVERY_ENABLED: false,
+      });
+    }
+  });
+
+  it('P2-M1: 범위를 벗어난 값은 기동 검증에서 실패하고 키 이름을 알려준다', () => {
+    const bad: Array<[string, string[]]> = [
+      ['REPORT_DISCOVERY_LOOKBACK_DAYS', ['364', '3651', '0', '-1', '1.5', 'abc']],
+      ['REPORT_MAX_PARAGRAPHS', ['999', '200001', '0', '-1', '1.5', 'abc']],
+      ['REPORT_DISCOVERY_ENABLED', ['maybe', 'TRUE2', '2']],
+    ];
+    for (const [key, values] of bad) {
+      for (const v of values) {
+        const msg = configErrorMessage(() => parseWorkerEnv({ ...baseWorker, [key]: v }));
+        expect(msg, `${key}=${v}`).toContain(key);
+      }
+    }
+    // 경계 값은 통과한다
+    expect(
+      parseWorkerEnv({
+        ...baseWorker,
+        REPORT_DISCOVERY_LOOKBACK_DAYS: '3650',
+        REPORT_MAX_PARAGRAPHS: '1000',
+      }),
+    ).toMatchObject({ REPORT_DISCOVERY_LOOKBACK_DAYS: 3650, REPORT_MAX_PARAGRAPHS: 1000 });
+  });
+
+  it('P2-M1: 사업보고서 env 키는 워커 스키마에만 있다', () => {
+    for (const key of [
+      'REPORT_DISCOVERY_ENABLED',
+      'REPORT_DISCOVERY_LOOKBACK_DAYS',
+      'REPORT_MAX_PARAGRAPHS',
+    ]) {
+      expect(Object.keys(workerEnvSchema.shape)).toContain(key);
+      expect(Object.keys(webEnvSchema.shape)).not.toContain(key);
+    }
   });
 
   it('작업 보존 기간 키는 워커 스키마에만 있다', () => {

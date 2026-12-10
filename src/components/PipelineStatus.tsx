@@ -1,10 +1,14 @@
-// 상태 화면의 "문서·요약" 섹션 (M6, M6-5 · Q6).
+// 상태 화면의 "문서·요약·사업보고서" 섹션 (M6, M6-5 · Q6, P2-M1).
 // - 원문 수집 상태별·요약 상태별 건수를 고정 순서(DOCUMENT_STATUS_KEYS / SUMMARY_STATUS_KEYS)로 모두 보여 준다. 0건도 "0건"으로 표시한다.
 // - 상태 이름은 색이 아닌 텍스트 라벨로 구분한다 (dl/dt/dd).
 // - 공개 집계만 다룬다 (공시별 진단 정보 없음).
+// - 사업보고서 색인은 현재 버전(is_current) 상태별 건수와, 정정 등으로 대체된 이전 버전 수만 보여 준다
+//   (회사명·접수번호·오류 코드 없음, 방문자와 관리자가 같은 내용을 본다).
 import {
   DOCUMENT_PIPELINE_STATUS_LABELS,
   DOCUMENT_STATUS_KEYS,
+  REPORT_INDEX_STATUS_KEYS,
+  REPORT_INDEX_STATUS_LABELS,
   SUMMARY_PIPELINE_STATUS_LABELS,
   SUMMARY_STATUS_KEYS,
   type PipelineStatusDTO,
@@ -63,6 +67,18 @@ export function PipelineStatus({ pipeline }: { pipeline: PipelineStatusDTO }) {
         counts={pipeline.summaries}
         testIdPrefix="pipeline-summary"
       />
+      <div>
+        <CountGrid
+          heading="사업보고서 색인"
+          keys={REPORT_INDEX_STATUS_KEYS}
+          labels={REPORT_INDEX_STATUS_LABELS}
+          counts={pipeline.reports}
+          testIdPrefix="pipeline-report"
+        />
+        <p className="mt-2 text-xs text-slate-600" data-testid="pipeline-report-superseded">
+          대체된 이전 버전 {numberFormat.format(pipeline.reportsSuperseded)}건
+        </p>
+      </div>
     </div>
   );
 }

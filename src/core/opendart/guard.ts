@@ -1,6 +1,7 @@
 // OpenDART 호출 가드: 모든 HTTP 시도 직전에 실행된다.
 // - halt(rate_limited / config_error / maintenance)가 유효하면 어떤 용도든 호출을 거부한다 (AC14–16).
-// - 일일 소프트 상한(오늘 KST 원장 전체 합계)에 도달하면 backfill/document/market_sync 용도만 거부한다 (AC18).
+// - 일일 소프트 상한(오늘 KST 원장 전체 합계)에 도달하면 backfill/document/market_sync/report_discovery 용도만
+//   거부한다 (AC18, P2-1).
 //   정기 폴링(poll)과 마스터 동기화(master)는 020 을 받을 때까지 계속한다.
 
 import { eq, sql } from 'drizzle-orm';
@@ -23,6 +24,8 @@ export const SOFT_CAP_PURPOSES: readonly DartCallPurpose[] = [
   'backfill',
   'document',
   'market_sync',
+  // 사업보고서 탐색 (P2-M1). 보고서 원문 다운로드는 document 용도로 이미 상한 대상이다
+  'report_discovery',
 ];
 
 /** rate_limited 해제 시각에 더하는 여유 (계획: +5분) */
