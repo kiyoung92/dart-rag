@@ -7,6 +7,8 @@
 //   env 의 LLM 키·모델이 비어 있어도 기동은 막지 않고 경고만 남긴다 (설정 화면에서 지정 가능).
 // - 새 알림마다 원문 수집(document.fetch, dart 레인)과 요약 생성(summary.generate, llm 레인)을 처리한다 (M5).
 //   원문 응답·해제 크기 상한은 DOCUMENT_MAX_ZIP_MB, 요약 호출 상한은 LLM_DAILY_CAP.
+// - 사업보고서 탐색(report.discover, dart 레인, P2-M1)을 처리한다. REPORT_DISCOVERY_ENABLED=false 면 스케줄러가
+//   탐색을 등록하지 않는다. 보고서 원문의 문단 상한은 REPORT_MAX_PARAGRAPHS.
 // - WORKER_TICK_SEC 마다 스케줄러 tick 을 실행한다 (만료 리스 회수·완료 작업 정리·만료 halt 정리,
 //   정기 폴링·마스터 동기화·시장 구분 갱신 등록, 멈춘 백필 재개).
 // - 기동 직후 markWorkerProcess() 로 워커 프로세스임을 표시한다 (LLM API 키 복호화 런타임 경계).
@@ -67,6 +69,7 @@ async function main(): Promise<void> {
     maxUnzippedBytes: documentMaxBytes,
     maxEntries: DEFAULT_DOCUMENT_MAX_ENTRIES,
     maxParagraphs: DEFAULT_DOCUMENT_MAX_PARAGRAPHS,
+    reportMaxParagraphs: env.REPORT_MAX_PARAGRAPHS,
   };
   const logger = createLogger({ level: env.LOG_LEVEL, bindings: { proc: 'worker' } });
   const clock = systemClock;
@@ -144,6 +147,10 @@ async function main(): Promise<void> {
     llm,
     slack,
     documents,
+    reports: {
+      lookbackDays: env.REPORT_DISCOVERY_LOOKBACK_DAYS,
+      pageCount: env.LIST_PAGE_COUNT,
+    },
     summary: {
       envProvider: env.LLM_PROVIDER,
       dailyCap: env.LLM_DAILY_CAP,
@@ -181,6 +188,10 @@ async function main(): Promise<void> {
     marketSyncIntervalDays: env.MARKET_SYNC_INTERVAL_DAYS,
     softCap: env.DART_DAILY_SOFT_CAP,
     documents: { notFoundRetryMin: env.DOCUMENT_NOT_FOUND_RETRY_MIN },
+    // 사업보고서 자동 탐색 (D3). 끄면 탐색만 멈추고 이미 등록된 보고서 원문은 documents 재등록을 따른다
+    ...(env.REPORT_DISCOVERY_ENABLED
+      ? { reports: { notFoundRetryMin: env.DOCUMENT_NOT_FOUND_RETRY_MIN } }
+      : {}),
   };
 
   const runner = createRunner({

@@ -4,7 +4,7 @@
 
 ## 개요
 
-상태: 진행 중 (Phase 2 시작 2026-12-10, 이슈 #51. P2-M0 스파이크 완료 2026-12-10, 이슈 #52. 다음은 P2-M1 계획)
+상태: 진행 중 (Phase 2 시작 2026-12-10, 이슈 #51. P2-M0 스파이크 완료 2026-12-10, 이슈 #52. P2-M1 보고서 탐색·수집 완료 2026-12-10, 이슈 #57, 커밋 전. 다음은 P2-M2 청크·임베딩)
 
 관심 회사의 사업보고서(A001)를 수집·색인하고, 사용자가 선택한 보고서 한 건에 대해 한국어로 질문하면 출처 인용이 검증된 답변을 비동기로 제공한다. 모든 답변 문장은 검증된 원문 인용(verbatim)을 1개 이상 가지며, 인용은 기존 원문 뷰어에서 해당 문단이 하이라이트된다. 근거가 없으면 답변하지 않고 "근거를 찾지 못했습니다"를 표시한다. 사용자 결정 D1–D11 승인일: 2026-12-10(모두 분석가 권장안).
 
@@ -130,7 +130,7 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
 | 마일스톤 | 내용                                                                                                                          | 상태                 |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------- |
 | P2-M0    | 스파이크(제품 코드 없음): `list.json` 다년 범위와 `last_reprt_at`, 실제 보고서 크기, bge-m3 시간/메모리/공존, `CREATE EXTENSION vector`, 골든 질문 10개 검색 평가 | 완료 (2026-12-10, 이슈 #52) |
-| P2-M1    | 보고서 탐색과 수집: 마이그레이션(확장 + 색인/보고서 테이블), `report.discover` 작업, 원장 purpose(소프트 상한), 정정본 선택, 요약을 만들지 않는 `document.fetch` 재사용, 색인 상태 데이터 | 계획                 |
+| P2-M1    | 보고서 탐색과 수집: 마이그레이션(확장 + 색인/보고서 테이블), `report.discover` 작업, 원장 purpose(소프트 상한), 정정본 선택, 요약을 만들지 않는 `document.fetch` 재사용, 색인 상태 데이터 | 완료 (2026-12-10, 이슈 #57, 커밋 전) |
 | P2-M2    | 청크와 임베딩: 청커, 임베딩 클라이언트(`/api/embed`), 임베딩 작업, 멱등성과 재색인 규칙, `/status` 집계                       | 계획                 |
 | P2-M3    | Q&A 백엔드: 질문 라우트(큐 등록만), `qa.answer` 작업(질문 임베딩 → 검색 → 프롬프트 → 생성 → 검증 → 저장), 상한, 스윕, `llm_call` purpose | 계획                 |
 | P2-M4    | Q&A UI: 질문 페이지, 대기 폴링, 답변 보기, 이력, 뷰어 `qa_answer` 인용, AI 라벨, 1280/375 axe                                 | 계획                 |
@@ -146,9 +146,39 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
 - **임베딩 배치**: 배치 16, `truncate:true`. 처리량은 배치 32와 같고(약 4,010 vs 4,040 토큰/초) 배치 지연이 짧다(p50 1.6초 vs 3.3초). 보고서 1건에 GPU 약 2–2.3분이므로 D3(자동 색인)는 유지 가능하다. 색인 작업을 64–128청크 단위로 나눠 단위 사이에 레인을 양보한다. bge-m3 메모리 689 MB, 100% GPU.
 - **ANN 인덱스 없음**: HNSW/IVFFlat을 만들지 않는다. D4로 질문이 보고서 1건에 한정되므로 `(report_id, chunk_no)` B-tree + 정확 정렬이 p50 5.3 ms, p95 약 7 ms로 목표를 만족하고 재현율이 정확하다. 보고서 범위 쿼리에서 플래너는 HNSW를 선택하지 않았다(반복 스캔을 켜도). 전역 쿼리만 HNSW를 썼다(p50 2.4 ms). HNSW는 5만 행에서 빌드 90–94초, 398 MB다. Phase 3에서 보고서 간 질의가 생기면 재검토한다.
 - **하이브리드 검색**: 벡터 + `pg_trgm` 키워드를 RRF(k=60)로 결합한다. 표본 10문항에서 키워드 단독이 top-10 10/10, MRR 0.750으로 하이브리드(9/10, 0.706)보다 높았다. 질문이 키워드 쪽으로 편향되었고(원문을 읽으며 작성), 벡터가 의역 질문에 더 강하므로(q03) 하이브리드를 선택하며 P2-M5에서 원문을 보지 않고 쓴 질문으로 키워드 단독과 함께 재평가한다. 벡터 단독은 숫자·표 질문에 약했다. top-K는 10–12청크(약 10–12k자).
-- **마이그레이션**: `CREATE EXTENSION IF NOT EXISTS vector`를 P2-M1 drizzle 마이그레이션에 넣는다. 로컬 docker 앱 역할(superuser)에서는 성공한다. superuser가 아닌 역할은 `vector`가 trusted 확장이 아니라 `permission denied to create extension "vector"`로 실패한다(`pg_trgm`은 trusted라 성공). superuser가 아닌 환경에서는 superuser가 먼저 확장을 만드는 절차를 문서화한다. 확장이 이미 있을 때 비 superuser의 `IF NOT EXISTS`는 원리상 성공하나 미측정이다.
+- **마이그레이션**: `CREATE EXTENSION IF NOT EXISTS vector`를 P2-M1 drizzle 마이그레이션에 넣는다. 로컬 docker 앱 역할(superuser)에서는 성공한다. superuser가 아닌 역할은 `vector`가 trusted 확장이 아니라 `permission denied to create extension "vector"`로 실패한다(`pg_trgm`은 trusted라 성공). superuser가 아닌 환경에서는 superuser가 먼저 확장을 만드는 절차를 문서화한다. 확장이 이미 있을 때 비 superuser의 `IF NOT EXISTS`는 원리상 성공하나 미측정이다. 대체됨 (2026-12-10, P2-M1 통합 테스트: 임시 비 superuser 역할로 확장이 있으면 성공, 없으면 `0007`이 실패하고 `0006`에 머문다).
 - **모델 교체 비용**: 16 GB 기기에서 qwen3:8b(`num_ctx` 32768, 9.9 GB)를 올리면 bge-m3가 내려가고, 임베딩을 하면 qwen3:8b가 내려간다. 답변 1건마다 모델 교체 약 8.5초를 예산에 넣는다(D10의 단일 레인 유지).
 - **저장량**: 보고서 1건의 벡터는 약 4.9 MB(1,200청크, 1024차원). 5만 1천 행 테이블은 684 MB(합성 행 포함, 참고용).
+
+### P2-M1 구현 계획 (2026-12-10 사용자 승인, 이슈 #57)
+
+플래그: `Security review: required`, `DB review: required`, `QA: required`. 사용자 결정이 필요한 열린 항목은 없었다(D1–D11, ADR-053/054와 Phase 2 비범위 "피드 변경 없음"에 부합). 계획은 `solution-planner`가 작성했고 사용자가 승인했다. 범위는 마이그레이션, 보고서 탐색, D3 트리거, 보고서 모드 `document.fetch`, `/status` 색인 상태 집계다. 청크·임베딩·Q&A는 P2-M2 이후다.
+
+설계 결정(PD-1 ~ PD-10):
+
+| ID | 결정 | 이유 / 기록 |
+| -- | ---- | ----------- |
+| PD-1 | 탐색한 보고서는 기존 `persistFiling`으로 `filing`에 넣되 새 열 `filing.origin`(`list` / `report_discovery`)과 `is_backfill=true`로 숨긴다. **피드 불변식: 공시는 Phase 1 수집(폴링·백필)이 목록에서 본 경우에만 /feed에 보인다**(`f.origin = 'list'`). 폴링·백필이 같은 rcept_no를 저장하면 같은 트랜잭션에서 `origin='list'`로 승격한다(알림 없음, `first_seen_at` 유지) | `filing_document`의 FK 때문에 `filing` 행이 필요하다. 분류·정정 연결을 재사용한다. 별도 저장소는 파이프라인을 중복시키고, 피드에 노출하면 Phase 2 비범위를 어긴다. [ADR-055](../DECISIONS.md) |
+| PD-2 | 마이그레이션 `0007_p2_reports`: `CREATE EXTENSION IF NOT EXISTS vector`(맨 앞, 벡터 열은 아직 없음), `report`, `report_discovery_state`, `filing.origin`. 청크·임베딩 테이블은 P2-M2로 미룬다 | 확장 권한 요구를 지금 드러내고, 청커가 정할 테이블 모양을 두 번 설계하지 않는다 |
+| PD-3 | `list.json`에 `pblntf_detail_ty=A001`과 `last_reprt_at=Y`를 보내고 `pblntf_ty`는 보내지 않는다. 둘을 함께 주면 클라이언트가 `TypeError`를 던진다(네트워크·원장 이전). 새 purpose `report_discovery`를 `SOFT_CAP_PURPOSES`에 추가한다. 보고서 `document.xml`은 purpose `document` 유지 | P2-M0 결론(상세 유형이 무시됨) |
+| PD-4 | `report.discover` 작업(`dart` 레인, `maxAttempts 1`, 리스 5분, dedupe `report-discover:{corpCode}`, 우선순위 -5). 연도별 max `rcept_no`를 후보로 하고 최신 연도(D2)와 이미 현재 버전이 있는 연도의 더 큰 `rcept_no`(S11 정정)만 등록한다. 낮은 `rcept_no`로 되돌리지 않는다 | 스윕이 재시도 담당. 등록은 한 트랜잭션(이전 현재 버전 대체 → 새 `report` → `document.fetch` enqueue) |
+| PD-5 | D3 트리거는 훅이 아니라 스케줄러 스윕 하나(`enqueueDueReportDiscoveries`)로 처리한다. 성공 기록 없음, 재추가(`last_success_at < effective_from`), 마지막 성공 이후 `origin='list'` 사업보고서가 새로 저장됨 중 하나이면 대상이고, 실패 횟수별 15분/1시간/6시간/24시간 쿨다운과 틱당 50곳 상한을 둔다. `!softCapReached` 블록 안에서만 돈다 | 회사 추가, 업그레이드 시 기존 목록, 새 A001, 중단·상한 해제 후 재개, 실패 백오프를 한 메커니즘으로 처리하고 알림 트랜잭션과 워크스페이스 서비스에 결합을 만들지 않는다. [ADR-056](../DECISIONS.md) |
+| PD-6 | `document.fetch` 보고서 모드: `report` LEFT JOIN으로 모드를 DB에서 유도(페이로드 변경 없음). 문단 한도 `REPORT_MAX_PARAGRAPHS`(기본 40,000), 이벤트 공시 한도 20,000 유지. 대기자 갱신은 일반화(`setWaitersNoSource`, `markReportSourceReady`)하고 잠금 순서는 `filing_document → filing_summary → report` | 요약 행이 없으면 요약 작업이 생기지 않아 P2-3이 성립한다 |
+| PD-7 | `requeueDocuments`는 현재(`is_current`) 대기 보고서 문서도 다시 넣는다(우선순위 -5). 대체된 이전 버전은 다시 넣지 않는다 | S13: 중단·소프트 상한 해제 후 수동 조치 없이 재개 |
+| PD-8 | `/status`(공개 집계, ADR-047 호환)에 `reports`(현재 버전 상태별 5개 키)와 `reportsSuperseded`를 추가한다. 기존 "원문 수집" 건수와 ZIP 총량은 보고서 문서를 **포함**한다(실제 수집·저장이므로). 회사명, rcept_no, 오류 코드는 표시하지 않는다 | 상세와 재시도는 P2-M2(P2-19) |
+| PD-9 | 워커 env: `REPORT_DISCOVERY_ENABLED`(기본 `true`), `REPORT_DISCOVERY_LOOKBACK_DAYS`(기본 730, 365–3650), `REPORT_MAX_PARAGRAPHS`(기본 40000, 1000–200000). 비활성이면 `main.ts`가 `schedule.reports`를 생략한다 | D3 운영 스위치 |
+| PD-10 | D10 `llm` 레인 우선순위 조정은 P2-M2로 미룬다. P2-M1에는 `llm` 레인 작업이 없어 `summary.generate` 우선순위를 바꿔도 효과가 없다. 예정 값 `qa.answer` 20 > `summary.generate` 10 > 색인 작업 0. P2-M1은 `dart` 레인에서 보고서 탐색·수집을 -5로 두어(폴링 10, 이벤트 문서 5, 백필 0 아래, `master.market_sync` -10 위) 같은 취지를 적용했다 | 효과 없는 변경을 두 번 검증하지 않기 위해 |
+
+마이그레이션과 업그레이드 순서(0004–0006과 같은 방식에 확장 단계 추가): 웹/워커 중지 → `pg_dump` → (앱 역할이 superuser가 아니면) superuser가 앱 DB에서 `CREATE EXTENSION IF NOT EXISTS vector;` 실행 → `pnpm db:migrate` → 시작. `CREATE EXTENSION`은 drizzle의 단일 트랜잭션 안에 있어 권한이 없으면 배치 전체가 `0006` 상태로 되돌아간다. 새 코드는 이전 스키마에서 동작하지 않으므로 마이그레이션을 먼저 한다. 이전 코드는 새 스키마에서 동작한다(`origin` 기본값 `list`). 첫 시작 후에는 모든 활성 회사가 한 번에 대상이 되어(틱당 50곳) 회사당 `list.json` 약 1회와 `document.xml` 약 1회가 `dart` 레인에서 폴링 뒤에 순차 실행되고, 보고서당 DB는 약 10–15 MB 늘어난다. `REPORT_DISCOVERY_ENABLED=false`로 늦출 수 있다. 1차 롤백은 `pg_dump` 복원이며, 수동 롤백 SQL(마커 `<!-- test:rollback-0007 -->`)은 [데이터 모델](../DATA_MODEL.md)에 있다(손실 있음, 0006 → 0005 → 0004보다 먼저 실행).
+
+인수 기준(M1-1 ~ M1-14, 계획의 관측 가능한 기준 요약):
+
+- M1-1: 탐색 쿼리 형태(`corp_code`, KST 기준 `bgn_de`/`end_de`, `pblntf_detail_ty=A001`, `last_reprt_at=Y`, `pblntf_ty` 없음), HTTP 시도마다 원장 1행(purpose `report_discovery`), 소프트 상한·중단 시 HTTP 0회이고 `consecutive_failures` 불변. M1-2: 둘 다 지정하면 호출 전 `TypeError`, 원장 0행.
+- M1-3: 같은 연도의 원본 + `[기재정정]`이면 현재 버전 1건(max `rcept_no`), 최신 연도만, 정정은 대체(이전 문단 보존), 재실행 시 새 행·작업 0, 낮은 `rcept_no`로 되돌리지 않음.
+- M1-4: 보고서 수집 후 `filing_document` `fetched`, 파일·문단 저장, `report.index_status='queued'`, `filing_summary`·`summary.generate`·알림·전송 행 0. M1-5: 25,000문단은 보고서 모드에서 성공, 이벤트 공시로는 `too_many_paragraphs`, 보고서 한도 초과 시 `failed`/`too_many_paragraphs`.
+- M1-6: 탐색한 보고서가 `getFeed`(기본, `former`, 카테고리, 날짜)와 `getFeedCompanies.filingCount`에 나타나지 않고, 폴링·백필이 나중에 같은 `rcept_no`를 보면 `origin='list'`로 보이되 중복·알림이 없음. M1-7: 트리거 (a) 성공 기록 없음(업그레이드 시 기존 회사 포함) (b) 재추가 (c) 폴링이 새 사업보고서 저장은 enqueue 1건(우선순위 -5), (d) 트리거 없음 (e) 제거된 회사 (f) 중단·소프트 상한 (g) 쿨다운 (h) `REPORT_DISCOVERY_ENABLED=false`는 enqueue 없음.
+- M1-8: 색인 상태는 닫힌 집합, 실패는 고정 코드(`dart_013`, `dart_014`, `too_large`, `zip_corrupt` 등, `fetch_failed`), 보류·재개(S13)와 대체된 대기 보고서 비재큐. M1-9: `0007`이 빈 DB와 `0006` DB에서 적용되고 기존 `filing`이 `origin='list'`, `vector` 확장 존재, 제약·부분 유니크 테스트, 롤백 SQL 통합 테스트(0007 → 0006 → 0005 → 0004, 이후 0004–0007 재적용), 비 superuser의 `IF NOT EXISTS` 성공(확장이 이미 있을 때).
+- M1-10: `/status`에 "사업보고서 색인" 5개 라벨(0은 "0건")과 "대체된 이전 버전 N건", 방문자·관리자 동일, 방문자 HTML·RSC에 rcept_no·오류 코드 없음, axe serious/critical 0, 1280·375 가로 스크롤 없음. M1-11: 클레임 순서 poll > 이벤트 문서 > 백필 > (`report.discover` = 보고서 문서) > `market_sync`. M1-12: env 기본값·범위, 로그와 `jobs.last_error`에 id·건수·고정 코드만. M1-13: 실제 OpenDART 확인(5회 이하). M1-14: lint·format·typecheck·단위·통합·E2E 통과.
 
 ## 구현 내역
 
@@ -159,6 +189,19 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
 - `docs/research/2026-12-10-p2-m0-spike.md`(신규): 방법, 수치, 결론과 P2-M1–M3 권고, 미해결 항목.
 - 제품 코드, 스키마, 마이그레이션, API 변경 없음. 일회용 DB `dart_api_spike`와 임시 역할 `dart_spike_app`은 생성 후 삭제했고 `dart_api`, `dart_api_test`는 건드리지 않았다.
 - OpenDART 호출 8회(`list.json` 6, `document.xml` 2, 상한 12). 임베딩 GPU 시간 약 4.5분과 1토큰 생성 1회. 종료 후 `ollama ps`가 비어 있다.
+
+### P2-M1 보고서 탐색과 수집 (2026-12-10, 이슈 #57, 브랜치 `feature/57-p2-m1-report-discovery`)
+
+- 스키마와 마이그레이션: `src/db/schema/reports.ts`(신규, `report`, `report_discovery_state`, `REPORT_INDEX_STATUSES`), `src/db/schema/filings.ts`(`origin`, `filing_origin_chk`), `src/db/schema/ops.ts`(purpose `report_discovery`), `drizzle/0007_p2_reports.sql`(+ 스냅샷, 저널 `when` = `1796883292104`; 생성 후 맨 앞에 `CREATE EXTENSION IF NOT EXISTS vector;`와 한글 머리 주석 추가). 상세는 [데이터 모델](../DATA_MODEL.md)의 "사업보고서" 절과 0007 이력·롤백 절.
+- OpenDART: `src/core/opendart/types.ts`, `client.ts`(`pblntf_detail_ty`, `last_reprt_at` 전송, 둘 다 지정 시 `TypeError`), `guard.ts`(`SOFT_CAP_PURPOSES`에 `report_discovery`), `src/core/ingestion/fetch-list.ts`(새 파라미터 전달).
+- 가시성: `src/core/ingestion/persist.ts`(`PersistContext.origin`, 충돌 시 `report_discovery → list` 승격, 알림 없음), `src/server/queries/feed.ts`(`f.origin = 'list'`).
+- 탐색: `src/core/reports/select.ts`(순수 선택), `discover.ts`(`runReportDiscovery`, `registerReport`), `sweep.ts`(`enqueueDueReportDiscoveries`, 쿨다운), `src/core/jobs/queues.ts`(`report.discover`, `REPORT_JOB_PRIORITY = -5`), `src/worker/handlers.ts`(`HandlerDeps.reports`, `documents`와 `reports`가 모두 있을 때만 등록), `src/worker/scheduler.ts`(`schedule.reports`가 있을 때 `!softCapReached` 블록에서 스윕 호출), `src/worker/main.ts`와 `src/core/config/env.ts`(env 3개).
+- 수집: `src/core/documents/fetch.ts`(보고서 모드, `DEFAULT_REPORT_MAX_PARAGRAPHS = 40_000`, 대기자 갱신 일반화), `src/core/documents/sweep.ts`(현재 대기 보고서 재큐, 우선순위 -5).
+- `/status`: `src/server/contracts.ts`(`ReportIndexStatus`, `REPORT_INDEX_STATUS_KEYS`/`LABELS`, `PipelineStatusDTO.reports`/`reportsSuperseded`), `src/server/queries/status.ts`(세 번째 집계 쿼리), `src/components/PipelineStatus.tsx`(세 번째 `CountGrid` "사업보고서 색인", `pipeline-report-*`, `pipeline-report-superseded`), `src/app/status/page.tsx`(제목 "문서·요약·사업보고서").
+- 설정·문서: `.env.example`(주석은 기존 파일 관례에 따라 영어), `README.md`("What the worker schedules"와 "Upgrading to migration `0007_p2_reports`" 절).
+- API 변경: HTTP 라우트 변경 없음(내부 RSC DTO 추가만, [API 명세](../API.md)). 큐 `report.discover`(페이로드 `{ corpCode }`). 로그 이벤트 `report.discover.skipped|deferred|failed|done|mark_failure_failed`, `scheduler.report_discovery_enqueued`(id·건수·고정 코드만).
+- 데이터 변경: 신규 테이블 2개, `filing.origin`, `vector` 확장, 새 env 3개: `REPORT_DISCOVERY_ENABLED`, `REPORT_DISCOVERY_LOOKBACK_DAYS`, `REPORT_MAX_PARAGRAPHS`. 새 의존성 없음.
+- 계획과의 차이(기록): 쿨다운 도우미를 `backfillResumeCooldownMs`와 같은 단계로 `src/core/reports/sweep.ts`에 복제했다(`core` → `worker` 임포트 순환 방지, 주석으로 상호 참조). `schedule.reports.notFoundRetryMin`은 형태만 유지하고 스윕은 쓰지 않는다(핸들러가 `deps.documents.notFoundRetryMin`으로 계산). 수정 사이클 1회로 예상하지 못한 오류도 연속 실패로 센다(아래 검증 이력).
 
 ## 검증 이력
 
@@ -177,15 +220,47 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
   - F6: 4,000자 청크가 4,096 토큰에 들어간다는 주장을 "미측정, 추정 약 2.1k 토큰"으로 정정.
 - 수정 후 `pnpm lint`, `pnpm format:check`, `pnpm typecheck` 통과. 스파이크 단계는 다시 실행하지 않았다(코드 읽기와 타입 검사로 F1 확인).
 
+### P2-M1 1회차 (2026-12-10, 이슈 #57)
+
+- 구현: backend-developer가 B1–B6(스키마·마이그레이션, OpenDART, 가시성, 탐색, 수집·재큐, 상태·문서), frontend-developer가 `/status` UI를 구현했다. 일회용 DB에서 0006 → 0007 적용, 롤백 SQL(0007 → 0006 → 0005 → 0004), 재마이그레이션을 수동 확인했다.
+- 테스트(test-engineer, `Sufficient automated evidence`): 신규·수정 스위트는 [테스트 전략](../TESTING.md)의 "P2-M1" 절. 전체 실행에서 E2E 첫 실행 1건 실패(`alert-detail.spec.ts`의 "관리자 자동 읽음", 기준선 타이밍 경쟁, 이번 변경과 무관), 단독 반복 21/21과 두 번째 전체 실행 648/648 통과. 이후 재현되지 않았다.
+- 실제 OpenDART 확인(M1-13, 메인 세션, 일회용 DB `dart_api_p2m1_live`, 호출 3회 / 상한 5회, 이후 DB 삭제): 모두 기대대로였다.
+  - 호출 1: 삼성전자 `00126380` 탐색 → `list.json` 1회(purpose `report_discovery`), 항목 2건 중 후보 1건 등록(`20260310002820`, `2025.12`), `filing.origin='report_discovery'`, `filing_document` `pending`, `document.fetch`(우선순위 -5).
+  - 호출 2: `runDocumentFetch` → `fetched`, 파일 3개, 문단 14,402개(`REPORT_MAX_PARAGRAPHS` 40,000 이하), ZIP 780,394바이트, `report.index_status='queued'`, `filing_summary`·알림 0행, 다른 작업 없음.
+  - 호출 3: LG화학 `00356361`을 A001 + `last_reprt_at=Y`로 10년 조회 → 10건 모두 기간 파싱 성공(미파싱 0), 선택 결과는 최신 `2025.12` 한 건. **`[첨부추가]`·`[첨부정정]` 행은 나타나지 않아** 계획의 대체 규칙(첨부만 있는 버전 회피)은 적용하지 않았다.
+  - 피드 확인: 탐색한 행은 `getFeed`에서 숨겨졌고, 임시로 `origin='list'`로 바꾸면 보였다(되돌림). 원장은 `report_discovery` 2건 + `document` 1건.
+  - 관찰하지 못한 것: 정정본이 현재 버전을 대체하는 경로는 실호출로 보지 못했고 통합 테스트가 다룬다.
+- 브라우저 QA(qa-engineer): `PASS`, 결함 없음. 시나리오 Q1–Q12(방문자·관리자 동일 출력, 값 변화 반영, 방문자 HTML·관리자 HTML·RSC에 숨은 rcept_no·오류 센티널·`report_discovery` 없음, 피드 불변식, 숨은 공시 상세 200, 1280, 375 에뮬레이션, 제목 순서, 키보드, 콘솔·CSP·네트워크). 한계: Chrome에서 실제 375px 뷰포트를 만들지 못해 모바일은 에뮬레이션이며 Playwright `responsive.spec.ts` 모바일 프로젝트가 보완한다. 메모: "원문 수집" 건수가 보고서 문서를 포함한다(계획된 동작).
+- code-reviewer: `No blocking findings`. LOW 4건: F1(예상하지 못한 비 DART 오류가 연속 실패로 세어지지 않아 쿨다운이 15분에 머묾), F2(승격 `UPDATE`가 이미 본 항목마다 왕복 1회 추가), F3(`ReportIndexStatus` 수동 복제의 동기화 테스트 없음), F4(`main.ts` env 배선 자동 테스트 없음).
+- security-reviewer: `No security blockers`.
+- db-reviewer: `No DB blockers`. LOW 1건: 대체된 이전 버전의 대기 중 `document.fetch`가 취소되지 않아 한 번 수집되고 `is_current=false`인 채 `queued`가 될 수 있다. 조치: 불변식을 [데이터 모델](../DATA_MODEL.md)에 기록(P2-M2 색인기는 `is_current AND index_status='queued'`만 선택).
+
+### P2-M1 수정 사이클 1 (2026-12-10)
+
+- 대상: code-reviewer F1. 근본 원인: `report.discover`가 예상하지 못한 오류(비 DART 원인, DB 오류, `persistFiling`·`registerReport` 제약 오류)를 전파만 하고 `consecutive_failures`를 늘리지 않아, 지속적인 실패 시 스윕이 15분마다 `list.json`을 다시 호출했다(회사당 하루 약 96회, 소프트 상한을 다른 작업과 나눠 씀).
+- 수정(backend-developer): `markAttempt` 이후의 본문을 `discoverAfterAttempt`로 옮기고 try/catch로 감쌌다. 취소(abort)는 그대로 던지고 세지 않는다. 그 밖의 오류는 최선 노력으로 `markFailure(db, corpCode, 'internal_error')`를 기록한 뒤 원래 오류를 다시 던진다(작업은 계속 `failed`). `markFailure` 자체가 실패하면 `report.discover.mark_failure_failed`(`corpCode`만)를 로그로 남기고 원래 오류를 가리지 않는다. 새 상수 `INTERNAL_ERROR_CLASS`. 스키마·마이그레이션 변경 없음.
+- 테스트(test-engineer): 기존 단언 "예상하지 못한 DB 오류는 연속 실패로 세지 않음(0)"을 승인된 수정에 맞게 `internal_error`로 +1로 바꿨고(약화가 아니라 의도된 동작 변경), 반복 실패 누적과 성공 시 복구, 목록 이후 `select` 실패, `markFailure` 실패 시 원래 오류 유지, 취소 두 경우(이미 취소됨 / 목록 직후) 미집계, 스윕 쿨다운 상승(+15분 0건, +1시간 −1ms 0건, +1시간 1건)을 추가했다. F3은 `tests/unit/reports/index-status-parity.test.ts`로 해소했다.
+- 최종 결과: `pnpm typecheck`, `pnpm lint`, `pnpm format:check` 통과. `pnpm test` 단위 1278(55개 파일), `pnpm test:integration` 1894(82개 파일), `pnpm test:e2e` 648(데스크톱, 모바일, `no-encryption-key`) 모두 통과. `pnpm build`, `pnpm build:worker` 통과, `pnpm db:generate` "No schema changes".
+- 재리뷰: code-reviewer `No blocking findings`(F1 해소 확인, 이중 집계 없음. 새 LOW R2-F1: 데이터 모델의 `last_error_class` 값 목록에 `internal_error` 누락, 이 문서 갱신에서 반영함), security-reviewer `No security blockers`(발견 없음, 새 로그는 `corpCode`·`errorClass`만, 쿼터 소모 감소), db-reviewer `No DB blockers`(실패 트랜잭션은 drizzle이 ROLLBACK·release한 뒤 `markFailure`가 자동 커밋으로 실행됨, 이중 집계 없음, LOW 1건은 위 R2-F1과 동일한 문서 누락).
+- 이월된 LOW(수정하지 않음): code F2(승격 `UPDATE`의 추가 왕복), F4(`main.ts` env 배선 테스트), DB LOW 1(대체된 이전 버전의 대기 `document.fetch` 미취소). 선택 테스트: `registerReport` 트랜잭션 내부의 실제 오류와 후보 루프 중 취소.
+
 ## 커밋
 
 - P2-M0: 커밋 전. 전달은 GitHub flow(이슈 #52, feature `feature/52-p2-m0-spike` → develop 스쿼시, `Refs #N`).
+- P2-M1: 커밋 전. 전달은 GitHub flow(이슈 #57, feature `feature/57-p2-m1-report-discovery` → develop 스쿼시, `Refs #57`). 병합 후 PR 번호와 해시를 기록한다.
 
 ## 후속 작업
 
-남은 기술 항목(스파이크 `미해결`과 분석가의 기술 조사 목록 중 미해결 부분):
+P2-M1에서 해소된 항목(2026-12-10): 탐색된 보고서는 `filing`에 `origin='report_discovery'`로 넣고 피드에서 숨긴다(PD-1, ADR-055). 보고서 모드가 요약 결합을 끊는다(PD-6). 보고서 문단 한도는 40,000(`REPORT_MAX_PARAGRAPHS`). `last_reprt_at=Y`는 원본을 제외하고 `[기재정정]`을 남기며, LG화학 10년 조회와 삼성전자 조회에서 `[첨부추가]`·`[첨부정정]`이 나타나지 않았다(대체 규칙은 적용하지 않음, 다른 회사·연도는 미측정). 비 superuser 역할의 `CREATE EXTENSION IF NOT EXISTS vector`는 확장이 이미 있을 때 성공함을 로컬 테스트(임시 역할)로 확인했고, 확장이 없으면 `0007` 전체가 `0006` 상태로 롤백된다.
 
-- **P2-M1**: 과거 연도 확대 시 `[첨부추가]`/`[첨부정정]` 처리와 `last_reprt_at=Y` 동작(미측정). 비 superuser 역할로 확장이 이미 있을 때 `CREATE EXTENSION IF NOT EXISTS vector` 성공 여부 검증. 탐색된 과거 사업보고서 행을 `filing`에 넣어야 하는지(`filing_document`의 FK 때문). 넣으면 `/feed`(카테고리 `periodic_report`)에 나타나는 부작용을 허용할지, `is_backfill`로 표시할지 결정. `document.fetch`/`persistExtraction`이 항상 요약을 큐에 넣는 결합(`src/core/documents/fetch.ts`)을 끊는 보고서 모드. 보고서 전용 문단 한도 값 확정.
+P2-M2 착수 시 반영할 항목:
+
+- 색인기는 `is_current AND index_status='queued'`인 `report`만 고른다(불변식, 대체된 이전 버전이 `queued`로 남을 수 있음). 색인 작업 등록은 `persistExtraction`의 `markReportSourceReady`와 같은 트랜잭션에 넣는다(코드 주석 위치).
+- D10 `llm` 레인 우선순위 기반 작업(PD-10): `qa.answer` 20 > `summary.generate` 10 > 색인 작업 0. 이때 `summary.generate` 우선순위 변경과 재검증을 함께 한다.
+- 관리자 재색인·재시도 동작(P2-19)과 `/status`의 보고서별 실패 상세. 최종 실패한 최신 보고서는 P2-M1에서 자동으로 재시도되지 않는다.
+- 이월 LOW: code F2(승격 `UPDATE`가 이미 본 항목마다 왕복 1회 추가, 단일 `INSERT ... ON CONFLICT DO UPDATE ... WHERE`로 합칠 수 있음), F4(`main.ts` env 배선 테스트, 순수 설정 빌더 추출 필요), DB LOW 1(대체된 이전 버전의 대기 `document.fetch` 미취소, 필요하면 `registerReport`에서 취소).
+
+남은 기술 항목(스파이크 `미해결`과 분석가의 기술 조사 목록 중 미해결 부분):
 - **P2-M2**: 4,000자 근처 청크의 bge-m3 4,096 토큰 이내 여부 측정. 제목만 있는 청크 병합 규칙. 임베딩 배치 16과 64–128청크 작업 단위 구현.
 - **P2-M3/M5**: 원문을 보지 않고 쓴 골든 질문으로 하이브리드 우위를 키워드 단독과 비교해 재확인.
 - 24 GB 이상 장비나 `num_ctx` 축소 시 두 모델 동시 상주 여부(미측정). 운영 Postgres 역할의 superuser 여부(배포 환경에 따름). LG화학 보고서는 크기·청크만 측정했다.

@@ -247,6 +247,32 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 
 이슈 #50 결과(2026-12-10, 최종): 단위 1241(53개 파일), 통합 1669(72개 파일), E2E 632(두 번 실행) 통과. `a11y.spec` 반복 데스크톱 ×20(80개), 모바일 ×10(40개) 통과. `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `pnpm db:generate` "No schema changes". 기존 테스트는 삭제/약화/건너뛰기 없이 유지했다.
 
+## 현재 테스트 파일 (P2-M1, 2026-12-10, 이슈 #57)
+
+| 위치 | 내용 |
+| ---- | ---- |
+| `tests/unit/reports/select.test.ts`(신규, 30개) | `parseFiscalPeriod`, `selectReportCandidates`: 접두 허용, 다른 회사·반기·잘못된 `rcept_no` 제외, 기간별 max `rcept_no`, 최신 기간만, 현재 기간의 정정, 낮은 번호로 되돌리지 않음, 멱등 |
+| `tests/unit/reports/index-status-parity.test.ts`(신규) | 스키마 `REPORT_INDEX_STATUSES`와 계약 `REPORT_INDEX_STATUS_KEYS`의 집합 동일, 중복 없음, 라벨이 모든 상태를 덮음 |
+| `tests/unit/config/env.test.ts`(수정) | `REPORT_DISCOVERY_ENABLED`(`true`), `REPORT_DISCOVERY_LOOKBACK_DAYS`(730, 365–3650), `REPORT_MAX_PARAGRAPHS`(40000, 1000–200000) 기본값·범위·경계, 이벤트 문단 한도 20,000 불변 |
+| `tests/integration/opendart/list-report-params.test.ts`(신규) | 질의 문자열(`pblntf_detail_ty=A001`, `last_reprt_at=Y`, `pblntf_ty` 없음), 재시도마다 원장 1행, 둘 다 지정하면 `TypeError`(fetch 0, 원장 0) |
+| `tests/integration/opendart/ledger-softcap.test.ts`(수정) | 정확한 `SOFT_CAP_PURPOSES` 목록에 `report_discovery` 추가, 소프트 상한 도달 시 `report_discovery` 거절(fetch 0, 원장 0) |
+| `tests/integration/reports/discover.test.ts`(신규) | 탐색 종단: KST 창, 원장 purpose, 선택·등록·대체·멱등, 등록 시 원문 상태 반영, 013, 소프트 상한·중단·부분 목록, 활성 멤버 없음 건너뜀, 상태 기록, 로그에 `report_nm`·URL·키 없음, 핸들러 종단. 수정 사이클 1: `internal_error` 연속 실패 +1과 전파, 반복·복구, `select` 실패, `markFailure` 실패 시 원래 오류 유지, 취소 미집계(이미 취소 / 목록 직후), 스윕 쿨다운 상승(+15분 0건, +1시간 −1ms 0건, +1시간 1건) |
+| `tests/integration/reports/report-fetch.test.ts`(신규) | 보고서 모드 수집: 요약·알림·전송 행 0, 25,000문단(보고서 성공 / 이벤트 `too_many_paragraphs` / 보고서 한도 초과 `failed`), 실패 코드(`dart_013`, `dart_014`, `too_large`, `zip_corrupt`, `no_paragraphs`, `fetch_failed`), 소프트 상한·중단 보류, 회복 분기 |
+| `tests/integration/reports/requeue.test.ts`(신규) | 현재 대기 보고서만 우선순위 -5로 재큐, 대체된 이전 버전·종결 상태 제외, 이벤트 문서 동작 불변, 중단·소프트 상한 해제 뒤 재개(S13) |
+| `tests/integration/worker/scheduler-report-discovery.test.ts`(신규) | 스윕 트리거(신규 멤버, 업그레이드 시 기존 멤버, 재추가, 폴링이 새 사업보고서 저장)와 비트리거(없음, 제거된 멤버, 쿨다운 15분/1시간/6시간/24시간, `schedule.reports` 없음, 탐색 행은 재트리거 안 함), 중단·소프트 상한 게이팅과 자동 재개 |
+| `tests/integration/worker/handlers-report-registration.test.ts`(신규) | `report.discover` 핸들러는 `documents`와 `reports`가 모두 있을 때만 등록 |
+| `tests/integration/ingestion/persist-origin.test.ts`(신규) | 폴링·백필의 승격: `origin='list'`, 행 1개, 알림 0, `first_seen_at` 유지, `first_seen_poll_run_id` coalesce, `items_new` 0, 탐색이 목록 행을 바꾸지 않음 |
+| `tests/integration/queries/feed-origin.test.ts`(신규) | 숨은 행이 `getFeed`(기본, `former`, 카테고리, 날짜, 회사, 정정, 알림만)와 `getFeedCompanies.filingCount`에 없음, 승격 후 보임, 상세는 rcept_no로 열림 |
+| `tests/integration/queries/status-pipeline.test.ts`(수정) | 보고서 5개 키(0 포함), 현재 / 대체 구분, 문서 건수·ZIP 총량에 보고서 포함, DTO에 rcept_no·회사·오류 코드 없음, 방문자 = 관리자 |
+| `tests/integration/jobs/priority-order.test.ts`(신규) | 실제 클레임 순서 `poll.run` 10 > 이벤트 문서 5 > 백필 0 > `report.discover` = 보고서 문서 -5 > `market_sync` -10(삽입 순서 두 가지) |
+| `tests/integration/db/migration-0007.test.ts`(신규) | `0006` DB의 `filing`이 `origin='list'`로 채워짐, `vector` 확장, 새 객체 동작, 저널 `when`, 임시 비 superuser 역할(확장 없으면 `0007` 실패 후 `0006` 유지, 확장이 있으면 `IF NOT EXISTS` 성공 후 적용, 역할·DB는 `afterAll`에서 삭제) |
+| `tests/integration/db/migration-rollback.test.ts`(수정) | 0007 → 0006 → 0005 → 0004 순서로 문서의 롤백 블록 실행, 숨은 공시·보고서 문서 삭제와 알림·요약 있는 행·Phase 1 공시 보존, `report.discover` 작업만 삭제, 원장 보존, `0004`–`0007` 재적용 |
+| `tests/integration/db/schema-constraints.test.ts`(수정) | `filing.origin` 기본값·CHECK, `report` CHECK 3개·FK·유니크·`report_current_uq`(동시 삽입 포함), `report_discovery_state` FK·PK·CHECK |
+| `tests/e2e/status.spec.ts`, `tests/e2e/support/status-data.ts`(수정) | `/status`의 "문서·요약·사업보고서" 제목과 "사업보고서 색인" 5개 라벨(`pipeline-report-*`, 0건 포함), 대체 건수, 방문자 = 관리자, 방문자 HTML·RSC에 rcept_no·오류 코드 없음, axe serious/critical 0, 1280·375 가로 스크롤 없음 |
+| `tests/support/reports.ts`(신규) | 보고서 시드·조회 도우미 |
+
+결과(2026-12-10, 최종, 수정 사이클 1 이후): 단위 1278(55개 파일), 통합 1894(82개 파일), E2E 648(데스크톱, 모바일, `no-encryption-key`) 통과. `typecheck`, `lint`, `format:check`, `build`, `build:worker` 통과, `pnpm db:generate` "No schema changes". 기존 테스트는 삭제·건너뛰기 없이 유지했고 두 단언만 의도된 계약 변경에 맞춰 바꿨다(소프트 상한 목록에 `report_discovery`, 예상하지 못한 오류의 연속 실패 집계). 이전 실행(1차 회차)은 단위 1241 → 이후 신규 테스트로 증가했다.
+
 ### 실행 방법
 
 1. `docker compose up -d` (Postgres `127.0.0.1:54339`)
@@ -316,6 +342,14 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 - 3000문단 원문의 `?cite=`(범위 밖 문단): 안내문과 DART 링크, `<mark>` 1개와 포커스, 응답 크기. 소규모 문서는 안내 없음.
 - 375/1280 가로 스크롤 없음, 키보드 Tab 순서와 대화상자 포커스 복귀. 한계: Chrome 확장은 창 크기를 바꾸지 못해 375px은 srcdoc 에뮬레이션(또는 Playwright Chromium)이며 CSP 때문에 axe를 주입할 수 없다(E2E `a11y.spec`이 담당). "처리 중 비활성"은 요청이 빨라 브라우저에서 직접 보기 어렵다.
 
+### P2-M1 QA 시나리오 추가 (2026-12-10)
+
+- `/status`의 "문서·요약·사업보고서" 제목과 "사업보고서 색인" 5개 타일(`pipeline-report-waiting_source|queued|indexing|ready|failed`, 0은 "0건")과 "대체된 이전 버전 N건"(`pipeline-report-superseded`)을 방문자와 관리자로 열어 값과 DOM 텍스트가 같은지 본다. 시드한 값을 DB에서 바꾸고 새로고침해 반영을 확인한다.
+- 방문자 HTML(`credentials: 'omit'`), 관리자 HTML, `Accept: RSC` 페이로드에 숨은 보고서의 `rcept_no`, 오류 코드 센티널, `report_discovery`가 없는지 검색한다.
+- 피드 불변식: `origin='report_discovery'` 숨은 공시(예: 2025-03-10 사업보고서 12건)를 시드하고 `/feed`를 기본, `category=periodic_report`, 회사, 날짜 범위, `former=1` 조합으로 열어 숨은 행이 나타나지 않는지, 숨은 공시만 있는 회사가 "공시가 없는 회사"로 나오는지(`filing_count` 0), 숨은 공시의 상세 `/filings/{rceptNo}`가 200으로 열리는지 확인한다.
+- 1280에서 가로 스크롤 없음과 타일 5열, 375(에뮬레이션)에서 2열과 넘침 없음, 제목 순서(h1 > h2 > h3), 새 구역에 포커스 가능한 요소가 없음(탭 정지 없음), 콘솔·CSP·네트워크 오류 0. 한계: Chrome 확장은 실제 375px 뷰포트를 만들지 못해 모바일은 에뮬레이션이며 Playwright `responsive.spec.ts` 모바일 프로젝트가 보완한다.
+- 워커·실제 OpenDART 경로는 브라우저 QA 범위가 아니다. 실제 호출 확인은 메인 세션의 일회용 DB 점검(3회 호출)으로 수행했다([기능 기록](features/2026-12-10-phase2-report-qa.md)).
+
 ### 하드닝 배치 QA 시나리오 추가 (2026-12-03)
 
 - 요청 제한 429: 서버를 `ADMIN_MUTATION_RATE_LIMIT_PER_MIN=2`, `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR=1`로 띄우고 설정 화면에서 대량보유 알림 토글을 창 안에서 3번 변경 → 3번째가 ResultDialog "요청이 너무 많습니다. 잠시 후 다시 시도하세요."(제목 "대량보유 알림 설정", 태그 "오류"), 포커스가 "확인" 버튼으로 이동, Enter로 닫으면 포커스가 토글로 복귀, 토글 상태 불변, 창이 지난 뒤 다시 성공.
@@ -336,6 +370,7 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 
 ## 불안정 테스트
 
+- **`tests/e2e/alert-detail.spec.ts` 관리자 자동 읽음(M4-14), 데스크톱 (관찰 중, 기준선)**: P2-M1 첫 전체 E2E에서 1회 실패했다(`expect(await alertReadAt(db, seeded.formerAlert)).not.toBeNull()`, 화면의 "읽음" 텍스트가 나타난 직후 DB의 `read_at`이 아직 `null`). 단독 `--repeat-each=3`(21/21)과 두 번째 전체 실행(648/648)에서 재현되지 않았다. P2-M1이 이 스펙·알림 코드·시드를 건드리지 않았고 보고서 행도 없어 변경과 무관한 기준선으로 분류했다(확신도 중간, 기준 리비전에서의 확인은 안 함). 추정 원인: 읽음 POST의 DB 쓰기와 화면 갱신 사이의 타이밍 경쟁(`alert-detail.spec.ts:339-346`에서 DB 읽기를 폴링하지 않음). 재발하면 DB 단언을 폴링으로 바꾸는 테스트 수정을 검토한다(제품 결함이 아님을 먼저 확인).
 - 해소됨(안정화 적용, 2026-12-10, 이슈 #50; 근본 원인은 증명되지 않음, 확신도 중간): 아래 이력은 보존한다. 적용 내용은 위 "a11y 안정화 규칙", 검증은 데스크톱 ×20 + 모바일 ×10 반복과 전체 E2E 2회 통과, 리뷰 후 `gotoCell` 수정 뒤 3회 재실행 24/24 통과. 재발하면 제품 결함(갱신 중 `<title>` 소실)으로 다루고 테스트를 완화하지 않는다.
 - **`tests/e2e/a11y.spec.ts:31` `[공시 상세 / admin]` (desktop)**: M6 첫 전체 E2E에서 1회 실패(axe `document-title`). 같은 스펙 단독 재실행(8/8)과 두 번째 전체 실행(632/632)에서는 통과했다. 추정 원인(재현 불가, 확신도 중간): `MarkReadOnView`가 읽음 처리 후 `router.refresh()`를 호출하는 동안(`src/components/MarkReadOnView.tsx:29`) `<title>`이 잠시 없는 상태에서 axe가 실행된다. 스펙은 이미 `toHaveTitle(/.+/)`를 기다리지만 갱신이 시작되기 전에 통과할 수 있다. 상태(이전): 관찰 중, 프로덕션 결함은 확인되지 않았다. 권고(이슈 #50에서 적용): 읽음 처리 요청에 `waitForResponse`를 걸고 `toHaveTitle`을 다시 확인한 뒤 axe를 실행(규칙과 임계값은 그대로, 재시도로 위반을 숨기지 않기). 설정 토글 수정 작업 중 프런트엔드 개발자도 원인 불명의 간헐 실패 1건과 로그인 헤딩 대기 실패(환경 상태 의심, 단독 실행 시 통과)를 보고했다.
 - **`tests/e2e/llm-settings.spec.ts:171` LS1 (desktop)**: 하드닝 배치 E2E 첫 전체 실행에서 1회 실패했으나 이후 전체 3회(262/262)와 단독 25회 반복(`--workers=1`)에서 재현되지 않았다. 실패 단언 메시지를 캡처하지 못해 원인 불명(무거운 통합/빌드 직후의 느린 첫 서버 기동이 의심되나 미확인). 상태: **관찰 중**. 재발하면 `pnpm test:e2e 2>&1 | tee <file>`로 첫 단언 메시지와 trace를 확보한다. 참고: `--workers`를 올린 반복 실행은 공유 DB 경쟁으로 무효이므로 쓰지 않는다.

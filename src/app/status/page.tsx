@@ -1,4 +1,4 @@
-// 상태 화면: 호출 수·중단 상태·마스터 동기화·문서·요약 처리 현황·시장 구분 갱신·Slack 전송·회사별 수집 상태.
+// 상태 화면: 호출 수·중단 상태·마스터 동기화·문서·요약·사업보고서 처리 현황·시장 구분 갱신·Slack 전송·회사별 수집 상태.
 // - 세션을 읽어 관리자면 진단 정보를 포함한 상태를, 그 밖(세션 조회 실패 포함)에는 방문자용 상태를 받는다.
 //   방문자용 데이터는 서버(getStatus)에서 이미 비워져 있다 (M6, ADR-047). 화면에서 숨기는 것에 의존하지 않는다.
 // - 관리자에게는 OpenDART 응답 메시지(dartMessage, 텍스트로만 표시)와 "관리 작업" 섹션(지금 폴링·중단 해제)을 보여 준다.
@@ -142,7 +142,7 @@ export default async function StatusPage() {
 
       <section aria-labelledby="pipeline-heading" className="mb-8">
         <h2 id="pipeline-heading" className="mb-3 text-lg font-semibold">
-          문서·요약
+          문서·요약·사업보고서
         </h2>
         <PipelineStatus pipeline={status.pipeline} />
       </section>

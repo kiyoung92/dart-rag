@@ -16,9 +16,12 @@ import {
   emptyWorkspace,
   haltRowExists,
   jobCount,
+  REPORT_ERROR_SENTINEL,
+  REPORT_STATUS_LIST,
   resetStatusData,
   seedMembers,
   seedPipelineCounts,
+  seedReportCounts,
   setHalt,
   setPollState,
 } from './support/status-data';
@@ -405,6 +408,133 @@ test.describe('M6: 문서·요약 처리 현황과 ZIP 총량', () => {
     await page.goto('/status');
     await expect(page.getByTestId('zip-stored-bytes')).toHaveText('0 B');
     await expect(page.getByText('0개 파일')).toBeVisible();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// P2-M1: 사업보고서 색인 현황 (M1-10) — 현재 버전 상태별 건수 + 대체된 이전 버전 수, 방문자·관리자 동일, 식별자 비노출
+// ---------------------------------------------------------------------------------------------------------
+test.describe('P2-M1: 사업보고서 색인 현황', () => {
+  const REPORT_LABELS: Record<(typeof REPORT_STATUS_LIST)[number], string> = {
+    waiting_source: '원문 대기',
+    queued: '색인 대기',
+    indexing: '색인 중',
+    ready: '질의 가능',
+    failed: '실패',
+  };
+  const cell = (page: Page, key: string) => page.getByTestId(`pipeline-report-${key}`);
+  const superseded = (page: Page) => page.getByTestId('pipeline-report-superseded');
+
+  test('섹션 제목이 "문서·요약·사업보고서" 이고 하위 제목 "사업보고서 색인" 이 있다', async ({
+    page,
+  }) => {
+    await page.goto('/status');
+    await expect(
+      page.getByRole('heading', { name: '문서·요약·사업보고서', level: 2 }),
+    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: '사업보고서 색인', level: 3 })).toBeVisible();
+  });
+
+  test('데이터가 없으면 5개 상태 라벨이 모두 "0건"이고 대체된 이전 버전도 0건 (방문자)', async ({
+    page,
+  }) => {
+    await page.goto('/status');
+    for (const key of REPORT_STATUS_LIST) {
+      await expect(cell(page, key)).toContainText(REPORT_LABELS[key]);
+      await expect(cell(page, key)).toContainText('0건');
+    }
+    await expect(superseded(page)).toHaveText('대체된 이전 버전 0건');
+    await expectNoHorizontalScroll(page);
+  });
+
+  test('상태별 건수가 시드와 같고 이전(대체된) 버전은 현재 건수에 들어가지 않는다 (방문자)', async ({
+    page,
+  }) => {
+    await seedReportCounts(db, { waiting_source: 3, queued: 2, failed: 1 }, 4);
+    await page.goto('/status');
+    await expect(cell(page, 'waiting_source')).toContainText('3건');
+    await expect(cell(page, 'queued')).toContainText('2건');
+    await expect(cell(page, 'indexing')).toContainText('0건');
+    await expect(cell(page, 'ready')).toContainText('0건');
+    await expect(cell(page, 'failed')).toContainText('1건');
+    await expect(superseded(page)).toHaveText('대체된 이전 버전 4건');
+    for (const key of REPORT_STATUS_LIST) {
+      await expect(cell(page, key)).toContainText(REPORT_LABELS[key]);
+    }
+    await expectNoHorizontalScroll(page);
+  });
+
+  test('관리자도 방문자와 같은 건수를 본다', async ({ page }) => {
+    await seedReportCounts(db, { waiting_source: 2, queued: 1, ready: 0, failed: 2 }, 1);
+    await page.goto('/status');
+    const visitor: Record<string, string> = {};
+    for (const key of REPORT_STATUS_LIST) visitor[key] = (await cell(page, key).innerText()).trim();
+    const visitorSuperseded = (await superseded(page).innerText()).trim();
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    for (const key of REPORT_STATUS_LIST) {
+      expect((await cell(page, key).innerText()).trim()).toBe(visitor[key]);
+    }
+    expect((await superseded(page).innerText()).trim()).toBe(visitorSuperseded);
+    expect(visitorSuperseded).toBe('대체된 이전 버전 1건');
+    await expect(page.getByTestId('admin-actions')).toBeVisible();
+    await expectNoHorizontalScroll(page);
+  });
+
+  test('방문자 HTML·RSC 페이로드 어디에도 보고서 접수번호·오류 코드가 없다 (집계만 공개)', async ({
+    page,
+  }) => {
+    const { rceptNos } = await seedReportCounts(db, { waiting_source: 1, failed: 2, queued: 1 }, 2);
+    const html = await (await page.request.get('/status')).text();
+    expect(html).toContain('__next_f');
+    expect(html).toContain('사업보고서 색인');
+    for (const needle of [...rceptNos, REPORT_ERROR_SENTINEL, '사업보고서 (2024.12)']) {
+      expect(html, `방문자 HTML 에 "${needle}" 가 있습니다`).not.toContain(needle);
+    }
+    // 클라이언트 탐색(RSC) 응답에도 없다
+    const rscRes = await page.request.get('/status', { headers: { RSC: '1' } });
+    expect(rscRes.headers()['content-type'] ?? '').toContain('text/x-component');
+    const rsc = await rscRes.text();
+    expect(rsc).toContain('사업보고서 색인'); // 실제 페이로드를 받았는지 확인 (빈 응답으로 통과하지 않도록)
+    for (const needle of [...rceptNos, REPORT_ERROR_SENTINEL]) {
+      expect(rsc, `방문자 RSC 에 "${needle}" 가 있습니다`).not.toContain(needle);
+    }
+  });
+
+  test('관리자 HTML 에도 보고서 접수번호·오류 코드는 없다 (이 섹션은 집계만)', async ({ page }) => {
+    const { rceptNos } = await seedReportCounts(db, { failed: 2, queued: 1 }, 1);
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    const html = await page.content();
+    for (const needle of [...rceptNos, REPORT_ERROR_SENTINEL]) {
+      expect(html).not.toContain(needle);
+    }
+  });
+
+  test('"원문 수집" 문서 건수에 보고서 원문도 포함된다 (실제 수집량)', async ({ page }) => {
+    await seedReportCounts(db, { queued: 2, waiting_source: 1 });
+    await page.goto('/status');
+    // 보고서 원문 3건: queued 2건은 fetched, waiting_source 1건은 pending
+    await expect(page.getByTestId('pipeline-document-fetched')).toContainText('2건');
+    await expect(page.getByTestId('pipeline-document-pending')).toContainText('1건');
+  });
+
+  test('axe 심각·치명 위반이 없고 가로 스크롤이 없다 (건수가 있는 상태)', async ({ page }) => {
+    await seedReportCounts(
+      db,
+      { waiting_source: 12, queued: 3, indexing: 1, ready: 5, failed: 2 },
+      7,
+    );
+    await page.goto('/status');
+    await expect(cell(page, 'ready')).toContainText('5건');
+    const results = await new AxeBuilder({ page }).analyze();
+    const serious = results.violations.filter(
+      (v) => v.impact === 'serious' || v.impact === 'critical',
+    );
+    expect(
+      serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`),
+    ).toEqual([]);
+    await expectNoHorizontalScroll(page);
   });
 });
 

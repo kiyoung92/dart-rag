@@ -89,6 +89,7 @@ export type JobRow = typeof jobs.$inferSelect;
 // 용도 목록은 DB CHECK 로 닫지 않는다 (Phase 3/4 가 용도를 추가해도 마이그레이션이 필요 없도록, ADR-010).
 // 대신 TS 유니언과 기록 시점의 런타임 검증(src/core/opendart/ledger.ts)으로 강제한다.
 // market_sync: 시장 구분(corp_cls) 일괄 갱신 (M2, master.market_sync 작업)
+// report_discovery: 사업보고서(A001) 탐색 목록 조회 (P2-M1, report.discover 작업). 보고서 원문 다운로드는 document 로 기록한다
 export const DART_CALL_PURPOSES = [
   'poll',
   'backfill',
@@ -96,6 +97,7 @@ export const DART_CALL_PURPOSES = [
   'master',
   'market_sync',
   'spike',
+  'report_discovery',
 ] as const;
 export type DartCallPurpose = (typeof DART_CALL_PURPOSES)[number];
 

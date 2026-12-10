@@ -2,7 +2,7 @@
 
 최종 수정: 2026-12-10
 
-상태: 2026-12-10 M6로 마이그레이션 `0006_m6_indexes` 추가(인덱스만: `jobs_dedupe_key_terminal_idx`, `alert_created_id_idx`, `alert_created_idx` 대체). 2026-12-03 하드닝 배치로 마이그레이션 `0005_audit_rate_limit` 추가(`admin_audit_log`, `rate_limit_bucket`, [ADR-034](DECISIONS.md), [ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 마이그레이션 `0004_watchlist` 추가(`workspace_member.large_holding_alert` 추가, `role`/`role_at_detection` 삭제, [ADR-033](DECISIONS.md)). M3에서 마이그레이션 `0003_llm_settings` 추가(`llm_settings`, `llm_provider_config` 2개 테이블 + `system_state` 키 `llm_ollama_models`). M2는 마이그레이션 없음. M1에서 전체 Phase 1 스키마(`drizzle/0002_phase1_schema.sql`, 20개 테이블 + M0의 `jobs`) 구현 완료. 아래 제약/인덱스는 구현 기준이며 계획과의 차이는 [ADR-019](DECISIONS.md)에 기록했다. 모든 테이블은 M1에서 일괄 생성한다(ADR-010; M3의 LLM 설정 테이블 2개 제외). 모든 타임스탬프는 UTC `timestamptz`, 영업일 날짜는 KST 기준 `date`. LLM 설정 테이블은 ER 다이어그램에 관계가 없다(독립 테이블).
+상태: 2026-12-10 P2-M1로 마이그레이션 `0007_p2_reports` 추가(`vector` 확장 생성, `report`·`report_discovery_state` 테이블, `filing.origin` 열). 2026-12-10 M6로 마이그레이션 `0006_m6_indexes` 추가(인덱스만: `jobs_dedupe_key_terminal_idx`, `alert_created_id_idx`, `alert_created_idx` 대체). 2026-12-03 하드닝 배치로 마이그레이션 `0005_audit_rate_limit` 추가(`admin_audit_log`, `rate_limit_bucket`, [ADR-034](DECISIONS.md), [ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 마이그레이션 `0004_watchlist` 추가(`workspace_member.large_holding_alert` 추가, `role`/`role_at_detection` 삭제, [ADR-033](DECISIONS.md)). M3에서 마이그레이션 `0003_llm_settings` 추가(`llm_settings`, `llm_provider_config` 2개 테이블 + `system_state` 키 `llm_ollama_models`). M2는 마이그레이션 없음. M1에서 전체 Phase 1 스키마(`drizzle/0002_phase1_schema.sql`, 20개 테이블 + M0의 `jobs`) 구현 완료. 아래 제약/인덱스는 구현 기준이며 계획과의 차이는 [ADR-019](DECISIONS.md)에 기록했다. 모든 테이블은 M1에서 일괄 생성한다(ADR-010; M3의 LLM 설정 테이블 2개 제외). 모든 타임스탬프는 UTC `timestamptz`, 영업일 날짜는 KST 기준 `date`. LLM 설정 테이블은 ER 다이어그램에 관계가 없다(독립 테이블).
 
 ## ER 다이어그램
 
@@ -38,7 +38,8 @@ erDiagram
 
 ### 공시/알림
 
-- `filing`(`rcept_dt`는 API 값을 사용하며 `rcept_no`에서 유도하지 않음 — ADR-016; `corp_cls`는 `list.json`/`company.json`에서 취득 — ADR-013): `rcept_no char(14) PK`(체크 `filing_rcept_no_chk` `^[0-9]{14}$`), `corp_code`(체크 8자리 숫자; **corp FK 없음**, ADR-019), `corp_name`, `stock_code char(6) null`(corp와 같은 체크; 수집 시 공백은 NULL로 정규화해야 함), `corp_cls`(체크 `Y/K/N/E`), `report_nm`(원문), `report_nm_detail text null`(패딩 뒤 자유 텍스트 접미, ADR-014), `base_report_nm`, `prefixes text[]`, `is_amendment bool`, `original_rcept_no null`(휴리스틱, 값이 있으면 14자리 숫자 체크), `category text`, `classifier_version`, `flr_nm`, `rcept_dt date`, `rm`, `is_backfill bool`, `first_seen_at`, `first_seen_poll_run_id`(FK `poll_run`, ON DELETE SET NULL), `raw jsonb`. 인덱스: `filing_feed_idx` `(rcept_dt DESC, rcept_no DESC)`, `filing_corp_feed_idx` `(corp_code, rcept_dt DESC, rcept_no DESC)`, `filing_corp_base_nm_idx` `(corp_code, base_report_nm, rcept_no)`, `filing_category_idx` `(category)`, `filing_first_seen_poll_run_idx` `(first_seen_poll_run_id)`. 피드 쿼리는 `corp`에 LEFT JOIN하거나 `filing.corp_name`을 사용한다.
+- `filing`(`rcept_dt`는 API 값을 사용하며 `rcept_no`에서 유도하지 않음 — ADR-016; `corp_cls`는 `list.json`/`company.json`에서 취득 — ADR-013): `rcept_no char(14) PK`(체크 `filing_rcept_no_chk` `^[0-9]{14}$`), `corp_code`(체크 8자리 숫자; **corp FK 없음**, ADR-019), `corp_name`, `stock_code char(6) null`(corp와 같은 체크; 수집 시 공백은 NULL로 정규화해야 함), `corp_cls`(체크 `Y/K/N/E`), `report_nm`(원문), `report_nm_detail text null`(패딩 뒤 자유 텍스트 접미, ADR-014), `base_report_nm`, `prefixes text[]`, `is_amendment bool`, `original_rcept_no null`(휴리스틱, 값이 있으면 14자리 숫자 체크), `category text`, `classifier_version`, `flr_nm`, `rcept_dt date`, `rm`, `is_backfill bool`, `first_seen_at`, `first_seen_poll_run_id`(FK `poll_run`, ON DELETE SET NULL), `raw jsonb`, `origin text NOT NULL DEFAULT 'list'`(`0007`, 체크 `filing_origin_chk` `origin IN ('list','report_discovery')`). 인덱스: `filing_feed_idx` `(rcept_dt DESC, rcept_no DESC)`, `filing_corp_feed_idx` `(corp_code, rcept_dt DESC, rcept_no DESC)`, `filing_corp_base_nm_idx` `(corp_code, base_report_nm, rcept_no)`, `filing_category_idx` `(category)`, `filing_first_seen_poll_run_idx` `(first_seen_poll_run_id)`. 피드 쿼리는 `corp`에 LEFT JOIN하거나 `filing.corp_name`을 사용한다.
+  - `origin`(P2-M1): `list`는 Phase 1 수집(폴링·백필)이 목록에서 본 공시, `report_discovery`는 사업보고서 탐색(`report.discover`)만 넣은 숨은 공시다. **피드 불변식: 공시는 Phase 1 수집이 목록에서 본 경우에만 /feed에 보인다.** `getFeed`의 조건과 `getFeedCompanies`의 `filing_count`가 `f.origin = 'list'`로 거른다. 숨은 행은 `is_backfill = true`로 저장되어 알림이 없고, 상세·원문 화면은 rcept_no 조회라 그대로 열린다. 승격: 폴링·백필이 같은 rcept_no를 저장하려다 충돌하면 같은 트랜잭션에서 `origin='list'`, `is_backfill`=이번 수집 값, `first_seen_poll_run_id`=비어 있을 때만 채움으로 바꾼다(`first_seen_at` 유지, 알림 없음, `inserted:false`). 탐색은 사업보고서(`periodic_report`, 알림 비대상)만 넣으므로 승격이 알림을 놓치지 않는다.
 - `alert`: `id`, `rcept_no UNIQUE`(FK filing, AC7), `corp_code`, `category`, `created_at`, `read_at null`(워크스페이스 단위 읽음 상태, M4에서 사용 시작: 단일 전역 읽음 상태로 관리자에게만 보인다. `markAlertRead`는 `COALESCE(read_at, now)`로 최초 읽은 시각을 유지하고, `markAllAlertsRead`는 `WHERE read_at IS NULL [AND id <= upToId]`로 갱신한다. 방문자 응답에서는 서버가 `readAt`을 `null`로 만든다). `role_at_detection` 컬럼과 체크 `alert_role_chk`는 `0004`에서 삭제되었다(감지 시점 역할 기록 없음). 알림 생성 자격은 처리 시점의 멤버십 `large_holding_alert`로 판정하며 기존 알림은 재평가하지 않는다. 인덱스 `alert_rcept_no_uq`(유니크), `alert_created_id_idx` `(created_at DESC NULLS FIRST, id DESC NULLS FIRST)`(`0006`부터. 기존 `alert_created_idx`는 `NULLS LAST`라 `ORDER BY created_at DESC`에 쓰이지 못해 대체됨), `alert_unread_idx` `(created_at DESC) WHERE read_at IS NULL`(ADR-019), `alert_corp_idx`. FK `rcept_no → filing`.
 - `notification_delivery`: `id`, `alert_id`, `channel`(`slack`), `status`(`pending`,`sending`,`sent`,`failed`,`unknown`,`skipped`), `attempts`, `last_error`, `sent_at`. `UNIQUE (alert_id, channel)`(`notification_delivery_alert_channel_uq`). 체크: `channel='slack'`, status 집합. FK `alert_id → alert` ON DELETE CASCADE.
   - M4 상태 기계(마이그레이션 없음, 코드 수준, [ADR-040](DECISIONS.md)): 행은 새 알림과 같은 트랜잭션에서만 생긴다(`pending`, `attempts=0`, `created_at=updated_at=알림 created_at`. 웹훅이 없으면 `skipped`/`webhook_unset`). M4 이전 알림에는 행이 없고 만들어지지도 않는다. 전이: `pending → sending`(`attempts+1`, POST 전에 커밋) → `sent` | `pending`(재시도 가능한 확정 실패, 예산 `1 + SLACK_MAX_RETRIES` 이내) | `failed`(영구 4xx 또는 예산 소진, 종결) | `unknown`(모호한 실패나 `sending` 재진입, 다시 보내지 않음). `sent`, `failed`, `unknown`, `skipped`는 종결 상태이며 `pending`만 전송할 수 있다. 전송 후 전이는 `WHERE id AND status='sending' AND attempts=n`으로 펜싱한다.
@@ -56,6 +57,16 @@ erDiagram
 - `filing_document`: `rcept_no PK`, `status`(`pending`,`fetched`,`not_found`,`extract_failed`,`deferred_cap`), `zip_sha256`, `zip_bytes bytea`(M6 결정 Q6: 영구 보관, `/status`에 `zip_bytes IS NOT NULL`인 행의 `zip_size` 합계와 개수를 표시, [ADR-051](DECISIONS.md)), `zip_size`, `fetched_at`, `not_found_attempts`, `extractor_version`, `error`. 체크: status 집합, `not_found_attempts >= 0`(ADR-015 백오프용). FK `rcept_no → filing`.
 - `document_file`: `rcept_no`, `file_name`, `seq`, `encoding`, `text_sha256`, `char_count`. PK `(rcept_no, file_name)`, FK `filing_document` ON DELETE CASCADE.
 - `document_paragraph`: `rcept_no`, `file_name`, `para_id`(예 `p00042`), `seq`, `kind`(`heading`,`para`,`table_row`), `text`(공백 정규화), `char_start`, `char_end`(파일 정규화 텍스트 기준), `section_path text[]`. PK `(rcept_no, file_name, para_id)`, 복합 FK `document_file` ON DELETE CASCADE, 체크 `kind` 집합과 `char_start >= 0 AND char_end >= char_start`. 같은 바이트와 `EXTRACTOR_VERSION`이면 `para_id`는 결정적.
+
+### 사업보고서 (P2-M1, 마이그레이션 `0007`)
+
+- `report`(색인 대상, 사업보고서 버전 1개당 1행): `id bigserial PK`(P2-M2 청크가 참조), `rcept_no char(14) NOT NULL`(유니크 `report_rcept_no_uq`, FK `filing_document(rcept_no)`, CASCADE 없음), `corp_code char(8)`(체크 `report_corp_code_chk` 8자리 숫자), `fiscal_period char(7)`(사업연도 말, 예 `2025.12`, 체크 `report_fiscal_period_chk` `^[0-9]{4}\.(0[1-9]|1[0-2])$`), `is_current boolean DEFAULT true`, `index_status text DEFAULT 'waiting_source'`(체크 `report_index_status_chk`: `waiting_source`,`queued`,`indexing`,`ready`,`failed`. P2-M1은 `waiting_source`·`queued`·`failed`만 쓰고 `indexing`·`ready`는 P2-M2용), `error_code text null`(고정 코드만: `DocumentErrorCode`와 추출·압축 해제 코드. DB CHECK 없음, `filing_document.error`와 같은 규칙), `discovered_at`, `updated_at`, `superseded_at null`. 부분 유니크 `report_current_uq` `(corp_code, fiscal_period) WHERE is_current`(회사·사업연도마다 현재 버전 1개, P2-2). 그 밖의 인덱스 없음(회사당 연 1행 규모).
+  - 전이: 등록 시 원문 상태로 초기값을 정한다(`fetched` → `queued`, `not_found`/`extract_failed` → `failed` + `error_code`, 그 밖 `waiting_source`). `document.fetch`가 원문을 저장하면 `waiting_source → queued`, 원문 확정 실패면 `waiting_source → failed`. 소프트 상한·halt 보류는 `waiting_source` 유지. 정정 버전이 등록되면 이전 현재 버전은 `is_current=false`, `superseded_at` 설정(문단은 인용용으로 보존).
+  - 불변식: P2-M2 색인기는 `is_current AND index_status='queued'`인 행만 고른다(대체된 이전 버전이 `queued`로 남아 있어도 색인하지 않는다).
+  - 잠금 순서: `filing_document → filing_summary → report`.
+- `report_discovery_state`(회사별 탐색 기록): `corp_code char(8) PK`(FK `corp`), `last_attempt_at`, `last_success_at`, `last_error_class`(`soft_cap`, `halted`, `partial_list`, DART `errorClass`, `internal_error`=예상하지 못한 비 DART 오류), `consecutive_failures integer DEFAULT 0`(체크 `>= 0`). 스케줄러 스윕이 트리거(성공 기록 없음, 재추가, 마지막 성공 이후 `origin='list'` 사업보고서)와 재시도 간격(15분/1시간/6시간/24시간)을 판단한다. 예상하지 못한 오류(`internal_error`, 오류는 그대로 전파되어 작업은 `failed`)는 연속 실패로 세어 간격이 늘어나고, 소프트 상한·halt와 취소(abort)는 연속 실패로 세지 않는다. 컬럼은 CHECK 없는 `text`다.
+- `api_call_ledger.purpose`에 `report_discovery` 추가(코드 수준, DB CHECK 없음). 소프트 상한 대상이다. 보고서 원문 다운로드는 `document`로 기록한다.
+- `vector` 확장은 `0007`에서 생성하지만 벡터 열은 아직 없다(청크·임베딩 테이블은 P2-M2).
 
 ### 요약/LLM
 
@@ -101,7 +112,7 @@ erDiagram
 
 ### 이후 단계 (계획, Phase 1 범위 밖)
 
-Phase 2: `document_chunk`(+ `embedding vector`), `qa_question`, `qa_answer`. Phase 3: `fin_raw_statement`, `account_mapping`, `fin_normalized_metric`. Phase 4: `ownership_report`.
+Phase 2: `document_chunk`(+ `embedding vector`, P2-M2), `qa_question`, `qa_answer`(`report`와 `report_discovery_state`는 P2-M1 `0007`에서 추가됨). Phase 3: `fin_raw_statement`, `account_mapping`, `fin_normalized_metric`. Phase 4: `ownership_report`.
 
 ## 마이그레이션 이력
 
@@ -119,12 +130,13 @@ Phase 2: `document_chunk`(+ `embedding vector`), `qa_question`, `qa_answer`. Pha
 | 2026-12-05 | (M4) 없음 | M4는 스키마 변경이 없다(`pnpm db:generate` 변경 없음). 코드 수준 추가: `system_state` 키 `slack_notify`, `notification_delivery.last_error` 고정 코드 어휘, `failed` 종결 의미, `alert.read_at` 사용 시작 | 해당 없음(코드 되돌리기만, 남은 `notification_delivery` 행, `read_at` 값, `slack_notify` 키는 이전 코드에 무해. 선택 정리: `DELETE FROM jobs WHERE queue='notify.slack' AND status IN ('queued','running'); DELETE FROM system_state WHERE key='slack_notify';`) |
 | 2026-12-10 | (M5) 없음 | M5는 스키마 변경이 없다(`pnpm db:generate` "No schema changes"). 모든 컬럼과 인덱스는 `0002`에 이미 있다. 코드 수준 사용 규약은 위 "M5 사용 규약" 참고. `jobs (dedupe_key, id)` 종료 상태 부분 인덱스는 M6의 `0006`에서 추가했다(해결됨, 아래 행) | 해당 없음 |
 | 2026-12-10 | `drizzle/0006_m6_indexes.sql` (+ `drizzle/meta/0006_snapshot.json`, 저널 항목 1개, `when` = `1796833298023`) | 인덱스만 변경(컬럼, 제약, 데이터 변경 없음): `jobs_dedupe_key_terminal_idx` `(dedupe_key, id DESC NULLS FIRST) WHERE status in ('succeeded','failed','dead') AND dedupe_key IS NOT NULL` 추가(백필 재개의 종료된 잡 조회), `alert_created_id_idx` `(created_at DESC NULLS FIRST, id DESC NULLS FIRST)` 추가(`getAlerts`), `alert_created_idx` 삭제(drizzle `.desc()`는 `DESC NULLS LAST`를 내보내는데 SQL `ORDER BY ... DESC`는 기본이 `NULLS FIRST`라 플래너가 쓰지 못한다. 새 인덱스는 `.desc().nullsFirst()`). `CREATE INDEX CONCURRENTLY`는 쓰지 않는다: drizzle `migrate()`가 대기 중인 마이그레이션을 한 트랜잭션으로 실행하고 `CONCURRENTLY`는 트랜잭션 안에서 실행할 수 없으며, 0001~0005도 일반 `CREATE INDEX`다. 빌드 중 `jobs`, `alert`에 SHARE 잠금(쓰기 차단)이 걸리지만 업그레이드 순서가 웹/워커 중지 후 `pnpm db:migrate`라 영향이 없다(1M jobs / 100k alerts 일회용 DB 실측: 전체 약 1.8초). 이전 코드와 새 코드는 양방향 호환(인덱스는 계획만 바꾼다) | 전진 전용. 1차 롤백: `pg_dump` 복원 + 이전 커밋. 수동 롤백 SQL은 아래(손실 없음, 통합 테스트로 검증됨, 0005, 0004보다 먼저 실행) |
+| 2026-12-10 | `drizzle/0007_p2_reports.sql` (+ `drizzle/meta/0007_snapshot.json`, 저널 항목 1개, `when` = `1796883292104`) | 생성 후 맨 앞에 손으로 `CREATE EXTENSION IF NOT EXISTS vector;`와 한글 머리 주석을 붙였다(`0000` 선례). 신규 테이블 `report`(유니크 `report_rcept_no_uq`, 부분 유니크 `report_current_uq`, CHECK 3개, FK `filing_document`), `report_discovery_state`(CHECK 1개, FK `corp`), `filing.origin text NOT NULL DEFAULT 'list'` + `filing_origin_chk`. 기존 `filing` 행은 모두 `origin='list'`. `ADD COLUMN ... DEFAULT`는 PG11+에서 메타데이터만 바꾸고(짧은 ACCESS EXCLUSIVE), CHECK 추가는 `filing`을 한 번 검사한다. 한 트랜잭션(drizzle `migrate()`): `CREATE EXTENSION vector`는 superuser가 필요하며(pgvector는 trusted 아님) 실패하면 전체가 `0006` 상태로 되돌아간다. superuser가 아닌 앱 역할은 superuser가 먼저 확장을 만든다(README). **새 코드는 이전 스키마와 호환되지 않는다**(열·테이블 없음) → 새 코드 시작 전에 `pnpm db:migrate`. 이전 코드는 새 스키마에서 동작한다(INSERT 기본값 `list`) | 전진 전용. 1차 롤백: `pg_dump` 복원 + 이전 커밋. 수동 롤백 SQL은 아래(손실 있음: 탐색으로 들어온 숨은 공시, 보고서 원문, 탐색 기록 삭제. 재마이그레이션 후 재탐색으로 복구 가능. 0006, 0005, 0004보다 먼저 실행) |
 
 ### 0004 수동 롤백 SQL (손실 있음, 통합 테스트로 검증됨)
 
 DB 리뷰(LOW) 지적에 따라 기록한다. `tests/integration/db/migration-rollback.test.ts`가 이 문서의 SQL 블록을 마커로 추출해 일회용 DB에서 그대로 실행하며 검증한다(2026-12-03). 1차 롤백은 `pg_dump` 복원이며 이 SQL은 백업이 없을 때의 근사 복원이다. `alert.role_at_detection`의 원래 값은 복구할 수 없고 감지 시점 멤버십으로 추정한다. 이전 코드로 되돌려도 `pnpm db:migrate`가 `0004`를 다시 적용하지 않도록 마지막 단계에서 `drizzle.__drizzle_migrations`의 0004 행을 지운다. 0004 행은 저널 `when` 값인 `created_at = 1796228328349`로 식별한다(`max(id)`는 0005 이후 다른 행을 지우므로 쓰지 않는다).
 
-**선행 조건:** 0006이 적용되어 있으면 아래 "0006 수동 롤백 SQL"을, 그다음 "0005 수동 롤백 SQL"을 먼저 실행한다(순서 0006 → 0005 → 0004). `created_at`이 더 큰 행(0005, 0006)이 남은 채 0004 행만 지우면 drizzle migrator가 그 행 때문에 0004를 다시 적용하지 않는다.
+**선행 조건:** 0007이 적용되어 있으면 아래 "0007 수동 롤백 SQL"을, 0006이 적용되어 있으면 "0006 수동 롤백 SQL"을, 그다음 "0005 수동 롤백 SQL"을 먼저 실행한다(순서 0007 → 0006 → 0005 → 0004). `created_at`이 더 큰 행(0005, 0006)이 남은 채 0004 행만 지우면 drizzle migrator가 그 행 때문에 0004를 다시 적용하지 않는다.
 
 <!-- test:rollback-0004 -->
 ```sql
@@ -172,7 +184,7 @@ COMMIT;
 
 ### 0006 수동 롤백 SQL (손실 없음, 통합 테스트로 검증됨)
 
-0006(인덱스 2개 추가, `alert_created_idx` 교체)을 되돌린다. 순서: 웹/워커 중지 → 코드를 0006 이전 커밋으로 되돌리기 → 이 SQL 실행 → 시작. 인덱스만 바뀌므로 데이터 손실이 없다. 이전 코드는 이 SQL 없이도 동작하므로 이 롤백은 재마이그레이션 위생을 위한 것이다. 실행 순서는 0006 → 0005 → 0004다. 1차 롤백은 여전히 `pg_dump` 복원이다. 0006 행은 저널 `when` 값인 `created_at`으로 식별한다.
+0006(인덱스 2개 추가, `alert_created_idx` 교체)을 되돌린다. 순서: 웹/워커 중지 → 코드를 0006 이전 커밋으로 되돌리기 → 이 SQL 실행 → 시작. 인덱스만 바뀌므로 데이터 손실이 없다. 이전 코드는 이 SQL 없이도 동작하므로 이 롤백은 재마이그레이션 위생을 위한 것이다. 0007이 적용되어 있으면 아래 "0007 수동 롤백 SQL"을 먼저 실행한다. 실행 순서는 0007 → 0006 → 0005 → 0004다. 1차 롤백은 여전히 `pg_dump` 복원이다. 0006 행은 저널 `when` 값인 `created_at`으로 식별한다.
 
 0006 `created_at` 값 `1796833298023`은 `drizzle/meta/_journal.json`의 0006 항목 `when` 값이다(0006을 병합 전에 다시 생성하면 이 숫자를 갱신해야 한다). 이 SQL은 `tests/integration/db/migration-rollback.test.ts`가 실행해 검증한다.
 
@@ -186,6 +198,37 @@ DROP INDEX jobs_dedupe_key_terminal_idx;
 -- 마이그레이션 기록 삭제(저널 when 으로 0006 행만 지운다)
 DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1796833298023;
 COMMIT;
+```
+
+### 0007 수동 롤백 SQL (손실 있음, 통합 테스트로 검증됨)
+
+0007(`vector` 확장, `report`, `report_discovery_state`, `filing.origin`)을 되돌린다. 순서: 웹/워커 중지 → 코드를 0007 이전 커밋으로 되돌리기 → 이 SQL 실행 → 시작. 0006, 0005, 0004 롤백보다 **먼저** 실행한다(순서 0007 → 0006 → 0005 → 0004). 1차 롤백은 여전히 `pg_dump` 복원이다.
+
+손실: 탐색으로만 들어온 숨은 공시(`origin='report_discovery'`), 요약이 없는 보고서 원문(`filing_document`와 연쇄 삭제되는 파일·문단), 탐색 기록이 사라진다. 이전 코드에서는 `origin` 구분이 없어 숨은 공시가 피드에 보이게 되므로 지운다. 모두 다시 마이그레이션한 뒤 재탐색으로 만들 수 있다. `api_call_ledger`의 `report_discovery` 행은 호출 기록이 사실대로 남도록 지우지 않는다(이전 코드는 원장 용도를 검증하지 않고 센다). 보고서 원문의 남은 `document.fetch` 작업은 이전 코드에서 `document.missing` 로그만 남기고 끝난다.
+
+0007 `created_at` 값 `1796883292104`은 `drizzle/meta/_journal.json`의 0007 항목 `when` 값이다(0007을 병합 전에 다시 생성하면 이 숫자를 갱신해야 한다). 이 SQL은 `tests/integration/db/migration-rollback.test.ts`가 실행해 검증한다. 마지막 `DROP EXTENSION`은 확장 소유자(superuser)만 실행할 수 있다. superuser가 아니면 그 줄은 superuser가 실행하거나 생략한다(벡터 열이 없는 빈 확장은 무해하다).
+
+<!-- test:rollback-0007 -->
+```sql
+BEGIN;
+CREATE TEMP TABLE _r7 ON COMMIT DROP AS SELECT rcept_no FROM report;
+DROP TABLE report;
+DROP TABLE report_discovery_state;
+-- 요약이 없는 보고서 원문 삭제(파일·문단은 CASCADE). 알림 공시 원문은 건드리지 않는다
+DELETE FROM filing_document d USING _r7 WHERE d.rcept_no = _r7.rcept_no
+  AND NOT EXISTS (SELECT 1 FROM filing_summary s WHERE s.rcept_no = d.rcept_no);
+-- 탐색으로만 들어온 숨은 공시 삭제(이전 코드에서는 피드에 보이게 되므로). 알림·원문이 없음을 조건으로 확인
+DELETE FROM filing f WHERE f.origin = 'report_discovery'
+  AND NOT EXISTS (SELECT 1 FROM alert a WHERE a.rcept_no = f.rcept_no)
+  AND NOT EXISTS (SELECT 1 FROM filing_document d WHERE d.rcept_no = f.rcept_no);
+ALTER TABLE filing DROP CONSTRAINT filing_origin_chk;
+ALTER TABLE filing DROP COLUMN origin;
+DELETE FROM jobs WHERE queue = 'report.discover';
+-- 마이그레이션 기록 삭제(저널 when 으로 0007 행만 지운다)
+DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1796883292104;
+COMMIT;
+-- superuser 전용(확장 소유자). superuser 가 아니면 이 줄은 superuser 가 실행하거나 생략한다(빈 확장은 무해)
+DROP EXTENSION IF EXISTS vector;
 ```
 
 ### jobs 인덱스와 보존 (M0 구현)

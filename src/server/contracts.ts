@@ -756,6 +756,31 @@ export const SUMMARY_PIPELINE_STATUS_LABELS: Record<SummaryStatus, string> = {
   disabled: '비활성',
 };
 
+/**
+ * 사업보고서 색인 상태 (report.index_status, 닫힌 집합 — P2-7).
+ * src/db/schema/reports.ts 의 REPORT_INDEX_STATUSES 와 같아야 한다 (이 파일은 db 모듈을 import 하지 않는다).
+ * P2-M1 은 waiting_source·queued·failed 만 쓰고 indexing·ready 는 P2-M2 에서 쓴다.
+ */
+export type ReportIndexStatus = 'waiting_source' | 'queued' | 'indexing' | 'ready' | 'failed';
+
+/** 사업보고서 색인 상태 표시 순서 (상태 화면 "사업보고서 색인" 집계용) */
+export const REPORT_INDEX_STATUS_KEYS: readonly ReportIndexStatus[] = [
+  'waiting_source',
+  'queued',
+  'indexing',
+  'ready',
+  'failed',
+];
+
+/** 사업보고서 색인 상태별 건수 표시 문구 (상태 화면 집계용) */
+export const REPORT_INDEX_STATUS_LABELS: Record<ReportIndexStatus, string> = {
+  waiting_source: '원문 대기',
+  queued: '색인 대기',
+  indexing: '색인 중',
+  ready: '질의 가능',
+  failed: '실패',
+};
+
 /** 원문·요약 처리 현황 (상태 화면, 공개 집계) */
 export interface PipelineStatusDTO {
   /** 원문 수집 상태별 건수 (모든 키 포함, 없으면 0) */
@@ -766,6 +791,10 @@ export interface PipelineStatusDTO {
   zipStoredBytes: number;
   /** 보관 중인 원문 ZIP 수 */
   zipStoredCount: number;
+  /** 현재 버전(is_current) 사업보고서 색인 상태별 건수 (모든 키 포함, 없으면 0) */
+  reports: Record<ReportIndexStatus, number>;
+  /** 정정 등으로 대체된 이전 버전 수 (is_current = false) */
+  reportsSuperseded: number;
 }
 
 /** 방문자 화면에서 관리자 전용 진단 정보를 감췄을 때의 안내 */
