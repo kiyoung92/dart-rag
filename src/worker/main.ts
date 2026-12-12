@@ -12,6 +12,9 @@
 // - 사업보고서 청크·임베딩 색인(report.index, llm 레인, P2-M2)과 색인 스윕을 처리한다. 임베딩은 Ollama
 //   (OLLAMA_BASE_URL, OLLAMA_EMBED_MODEL)만 쓰며 텍스트 생성 제공자와 무관하다. REPORT_INDEX_ENABLED=false 면
 //   핸들러와 스윕을 두지 않는다 (등록된 작업은 실행되지 않고 남는다).
+// - 사업보고서 Q&A(qa.answer, llm 레인 우선순위 20, P2-M3)를 처리한다. 질문 임베딩은 OLLAMA_EMBED_MODEL,
+//   생성은 요약과 같은 제공자·LLM_* 설정·OLLAMA_NUM_CTX 를 쓰고, 호출 상한은 QA_DAILY_CAP (요약과 별도).
+//   스케줄러 tick 이 작업 없이 남은 질문을 정리한다 (failed/lease_expired).
 // - WORKER_TICK_SEC 마다 스케줄러 tick 을 실행한다 (만료 리스 회수·완료 작업 정리·만료 halt 정리,
 //   정기 폴링·마스터 동기화·시장 구분 갱신 등록, 멈춘 백필 재개).
 // - 기동 직후 markWorkerProcess() 로 워커 프로세스임을 표시한다 (LLM API 키 복호화 런타임 경계).
@@ -159,6 +162,9 @@ async function main(): Promise<void> {
     embedModel: env.OLLAMA_EMBED_MODEL,
   });
 
+  // 사업보고서 Q&A (P2-M3). 모델 이름은 비밀값이 아니다
+  logger.info('worker.qa', { dailyCap: env.QA_DAILY_CAP, embedModel: env.OLLAMA_EMBED_MODEL });
+
   const handlers = createHandlers({
     db,
     client: dartClient,
@@ -170,6 +176,18 @@ async function main(): Promise<void> {
       pageCount: env.LIST_PAGE_COUNT,
     },
     ...(reportIndex ? { reportIndex } : {}),
+    qa: {
+      envProvider: env.LLM_PROVIDER,
+      dailyCap: env.QA_DAILY_CAP,
+      maxInputChars: env.LLM_MAX_INPUT_CHARS,
+      maxOutputTokens: env.LLM_MAX_OUTPUT_TOKENS,
+      timeoutMs: env.LLM_TIMEOUT_MS,
+      // 요약과 같은 num_ctx (Ollama 가 다른 컨텍스트 크기로 모델을 다시 올리지 않도록)
+      ollamaNumCtx: env.OLLAMA_NUM_CTX,
+      anthropicEffort: env.ANTHROPIC_EFFORT,
+      anthropicServerFallbacks: env.ANTHROPIC_SERVER_FALLBACKS,
+      embedModel: env.OLLAMA_EMBED_MODEL,
+    },
     summary: {
       envProvider: env.LLM_PROVIDER,
       dailyCap: env.LLM_DAILY_CAP,
@@ -223,7 +241,7 @@ async function main(): Promise<void> {
     lanes: [
       { name: 'dart', concurrency: 1 },
       { name: 'side', concurrency: env.WORKER_SIDE_CONCURRENCY },
-      // 요약 생성·보고서 색인은 프로세스당 1건씩 (로컬 모델 중복 로드 방지, Slack 슬롯 비점유, P2-26)
+      // 질의 응답·요약 생성·보고서 색인은 프로세스당 1건씩 (로컬 모델 중복 로드 방지, Slack 슬롯 비점유, P2-26)
       { name: 'llm', concurrency: 1 },
     ],
   });

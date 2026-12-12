@@ -1,15 +1,33 @@
 // 수집 오류 코드 라벨(M6-6)과 파이프라인 상태 라벨 완비(M6-5)
 import { describe, expect, it } from 'vitest';
 import {
+  AI_ANSWER_LABEL,
   DOCUMENT_PIPELINE_STATUS_LABELS,
   DOCUMENT_STATUS_KEYS,
   POLL_ERROR_LABELS,
+  QA_ERROR_LABELS,
+  QA_NO_EVIDENCE_MESSAGE,
+  QA_NUMBER_WARNING_LABEL,
+  QA_PAGE_SIZE,
+  QA_PARTIAL_NOTICE,
+  QA_QUESTION_STATUS_KEYS,
+  QA_STATUS_LABELS,
+  QUESTION_MAX_CHARS as CONTRACT_QUESTION_MAX_CHARS,
   SUMMARY_PIPELINE_STATUS_LABELS,
   SUMMARY_STATUS_KEYS,
   pollErrorLabel,
+  qaErrorLabel,
 } from '@/server/contracts';
 import { FILING_DOCUMENT_STATUSES } from '@/db/schema/documents';
 import { SUMMARY_STATUSES } from '@/db/schema/summaries';
+import { LLM_ERROR_CODES } from '@/lib/llm-settings';
+import {
+  QA_NO_EVIDENCE_CODES,
+  QA_QUESTION_STATUSES,
+  QA_RUN_ERROR_CODES,
+  QA_VALIDATION_FAILURE_CODES,
+  QUESTION_MAX_CHARS,
+} from '@/db/schema/qa';
 
 describe('pollErrorLabel', () => {
   it('null/빈 문자열은 null', () => {
@@ -74,5 +92,68 @@ describe('파이프라인 상태 라벨 (M6-5)', () => {
   it('문서 라벨도 서로 다르다', () => {
     const labels = DOCUMENT_STATUS_KEYS.map((k) => DOCUMENT_PIPELINE_STATUS_LABELS[k]);
     expect(new Set(labels).size).toBe(labels.length);
+  });
+});
+
+// P2-M3-12: Q&A 상태·오류 라벨 (contracts 는 db 를 import 하지 않아 목록을 복제한다 — 어긋나면 여기서 잡는다)
+describe('Q&A 상태·오류 라벨 (P2-M3)', () => {
+  it('QA_QUESTION_STATUS_KEYS 는 스키마의 QA_QUESTION_STATUSES 와 같은 집합이고 라벨이 모두 있다', () => {
+    expect([...QA_QUESTION_STATUS_KEYS].sort()).toEqual([...QA_QUESTION_STATUSES].sort());
+    expect(Object.keys(QA_STATUS_LABELS).sort()).toEqual([...QA_QUESTION_STATUSES].sort());
+    for (const k of QA_QUESTION_STATUSES) expect(QA_STATUS_LABELS[k], k).toMatch(/\S/);
+  });
+
+  it('대기 중이 아닌 상태의 라벨은 서로 다르다 (이력에서 구분된다), queued·generating 은 같은 문구다', () => {
+    const terminal = QA_QUESTION_STATUSES.filter((k) => k !== 'queued' && k !== 'generating');
+    const labels = terminal.map((k) => QA_STATUS_LABELS[k]);
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(QA_STATUS_LABELS.queued).toBe(QA_STATUS_LABELS.generating);
+  });
+
+  it('QA_ERROR_LABELS 는 스키마의 실행·검증·근거없음 코드 전체와 같은 집합이다 (각 라벨 비어 있지 않음)', () => {
+    const codes = [
+      ...QA_RUN_ERROR_CODES,
+      ...QA_VALIDATION_FAILURE_CODES,
+      ...QA_NO_EVIDENCE_CODES,
+    ].sort();
+    expect(Object.keys(QA_ERROR_LABELS).sort()).toEqual(codes);
+    for (const c of codes)
+      expect(qaErrorLabel(c), c).toBe(QA_ERROR_LABELS[c as keyof typeof QA_ERROR_LABELS]);
+    for (const l of Object.values(QA_ERROR_LABELS)) expect(l).toMatch(/\S/);
+  });
+
+  it('context_budget_too_small 은 실행 오류 코드이며 설정 확인을 안내하는 전용 라벨이 있다 (기타 오류 폴백이 아님)', () => {
+    expect(QA_RUN_ERROR_CODES).toContain('context_budget_too_small');
+    const label = qaErrorLabel('context_budget_too_small');
+    expect(label).toBe(QA_ERROR_LABELS.context_budget_too_small);
+    expect(label).toMatch(/LLM_MAX_INPUT_CHARS/);
+    expect(label).toMatch(/OLLAMA_NUM_CTX/);
+    expect(label).toMatch(/LLM_MAX_OUTPUT_TOKENS/);
+    expect(label).not.toMatch(/^기타 오류/);
+    // report_not_ready 와는 다른 라벨이다 (구분 목적)
+    expect(label).not.toBe(qaErrorLabel('report_not_ready'));
+  });
+
+  it('qaErrorLabel: null 은 null, LLM 오류 코드는 LLM 라벨, 모르는 코드는 폴백, 프로토타입 키는 라벨이 아니다', () => {
+    expect(qaErrorLabel(null)).toBeNull();
+    for (const c of LLM_ERROR_CODES) expect(qaErrorLabel(c), c).toMatch(/\S/);
+    expect(qaErrorLabel('timeout')).not.toMatch(/^기타 오류/);
+    expect(qaErrorLabel('weird_code')).toBe('기타 오류 (weird_code)');
+    expect(qaErrorLabel('constructor')).toBe('기타 오류 (constructor)');
+    expect(qaErrorLabel('__proto__')).toBe('기타 오류 (__proto__)');
+  });
+
+  it('화면 문구·상수: 질문 최대 글자 수는 스키마와 같고, 이력 페이지 크기는 20이며 고정 안내문이 있다', () => {
+    expect(CONTRACT_QUESTION_MAX_CHARS).toBe(QUESTION_MAX_CHARS);
+    expect(QUESTION_MAX_CHARS).toBe(500);
+    expect(QA_PAGE_SIZE).toBe(20);
+    for (const m of [
+      AI_ANSWER_LABEL,
+      QA_NO_EVIDENCE_MESSAGE,
+      QA_PARTIAL_NOTICE,
+      QA_NUMBER_WARNING_LABEL,
+    ]) {
+      expect(m).toMatch(/\S/);
+    }
   });
 });

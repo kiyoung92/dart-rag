@@ -1,4 +1,5 @@
-// OpenAI 구조화 출력 생성 (워커 전용, M5 요약).
+// OpenAI 구조화 출력 생성 (워커 전용, M5 요약·P2-M3 Q&A).
+// - 스키마 이름은 input.schemaName (생략 시 'filing_summary').
 // - Responses API, text.format = json_schema(strict). store: false (요청·응답을 OpenAI 에 보관하지 않음). 도구 정의 없음.
 // - baseURL·organization·project 를 명시해 환경 변수의 영향을 받지 않게 하고, 재시도 없이(maxRetries: 0) 시간 제한을 둔다.
 // - 중단 사유: 응답에 refusal 이 있으면 'refusal', incomplete 면 'incomplete:<사유>', 그 밖에는 status.
@@ -29,7 +30,7 @@ export async function generateOpenAI(
       text: {
         format: {
           type: 'json_schema',
-          name: 'filing_summary',
+          name: input.schemaName ?? 'filing_summary',
           strict: true,
           schema: input.schema,
         },

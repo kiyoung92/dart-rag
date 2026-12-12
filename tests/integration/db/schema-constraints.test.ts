@@ -1432,3 +1432,358 @@ describe('0006 인덱스 (M6)', () => {
     expect(plan).not.toContain('"Node Type":"Sort"');
   });
 });
+
+// P2-M3 (0009): qa_question·qa_answer — 서비스 코드를 우회한 직접 쓰기에도 DB 가 막는다
+describe('qa_question·qa_answer (0009)', () => {
+  const at = new Date('2026-03-02T00:00:00.000Z');
+  const NO = '20260302000001';
+  let reportId: number;
+
+  beforeEach(async () => {
+    await db.insert(filing).values({
+      rceptNo: NO,
+      corpCode: '00126380',
+      corpName: '삼성전자',
+      reportNm: '사업보고서 (2025.12)',
+      baseReportNm: '사업보고서',
+      category: 'periodic_report',
+      classifierVersion: 1,
+      rceptDt: '2026-03-02',
+      firstSeenAt: at,
+      raw: {},
+      origin: 'report_discovery',
+    });
+    await db.insert(filingDocument).values({ rceptNo: NO, status: 'fetched' });
+    const [r] = await db
+      .insert(report)
+      .values({
+        rceptNo: NO,
+        corpCode: '00126380',
+        fiscalPeriod: '2025.12',
+        discoveredAt: at,
+        updatedAt: at,
+      })
+      .returning({ id: report.id });
+    reportId = r!.id;
+  });
+
+  /** 직접 SQL 삽입 (상태별 필수 열을 채운 기본 행) */
+  const insQ = async (
+    over: {
+      status?: string;
+      question?: string;
+      completed?: boolean | null;
+      callId?: number | null;
+      reportId?: number;
+      dropped?: [number, number];
+    } = {},
+  ) => {
+    const status = over.status ?? 'failed';
+    const pendingStatus = status === 'queued' || status === 'generating';
+    const completed = over.completed === undefined ? !pendingStatus : over.completed;
+    const res = await db.execute(sql`
+      INSERT INTO qa_question
+        (report_id, question, status, llm_call_id, dropped_statements, dropped_citations, created_at, completed_at)
+      VALUES (${over.reportId ?? reportId}, ${over.question ?? '질문입니다'}, ${status}, ${over.callId ?? null},
+              ${over.dropped?.[0] ?? 0}, ${over.dropped?.[1] ?? 0}, ${at}, ${completed ? at : null})
+      RETURNING id
+    `);
+    return Number((res.rows[0] as { id: number | string }).id);
+  };
+  const insCall = async () => {
+    const [c] = await db
+      .insert(llmCall)
+      .values(llm({ purpose: 'qa_answer' as never, rceptNo: NO }))
+      .returning({ id: llmCall.id });
+    return c!.id;
+  };
+  const insA = (questionId: number, seq: number, text = '답변 문장') =>
+    db.execute(sql`
+      INSERT INTO qa_answer (question_id, seq, text) VALUES (${questionId}, ${seq}, ${text})
+    `);
+
+  describe('qa_question CHECK', () => {
+    it('질문은 1~500자 (char_length): 0자·501자는 거부, 1자·500자는 허용 (코드 포인트 기준)', async () => {
+      await expectPg(insQ({ question: '' }), '23514', 'qa_question_text_chk');
+      await expectPg(insQ({ question: '가'.repeat(501) }), '23514', 'qa_question_text_chk');
+      await insQ({ question: '가' });
+      await insQ({ question: '가'.repeat(500) });
+      // 보충 평면 문자(이모지)는 JS 길이 2, PG char_length 1 — JS 500 이하이면 DB 도 통과한다
+      await insQ({ question: '😀'.repeat(250) });
+      expect(await db.execute(sql`SELECT count(*)::int AS n FROM qa_question`)).toMatchObject({
+        rows: [{ n: 3 }],
+      });
+    });
+
+    it('상태는 닫힌 집합 7개만 허용한다', async () => {
+      await expectPg(insQ({ status: 'done' }), '23514', 'qa_question_status_chk');
+      await expectPg(insQ({ status: '' }), '23514', 'qa_question_status_chk');
+      const callId = await insCall();
+      for (const status of [
+        'no_evidence',
+        'cap_exceeded',
+        'failed',
+        'validation_failed',
+        'ready',
+      ]) {
+        // ready·no_evidence·validation_failed 는 호출 행이 필요하고 호출은 질문당 유니크라 호출마다 새로 만든다
+        const needsCall = ['ready', 'no_evidence', 'validation_failed'].includes(status);
+        await insQ({ status, callId: needsCall ? await insCall() : null });
+      }
+      expect(callId).toBeGreaterThan(0);
+    });
+
+    it('끝난 상태는 completed_at 이 반드시 있고, 대기 중 상태는 반드시 없다 (qa_question_terminal_chk)', async () => {
+      await expectPg(
+        insQ({ status: 'failed', completed: false }),
+        '23514',
+        'qa_question_terminal_chk',
+      );
+      await expectPg(
+        insQ({ status: 'cap_exceeded', completed: false }),
+        '23514',
+        'qa_question_terminal_chk',
+      );
+      await expectPg(
+        insQ({ status: 'queued', completed: true }),
+        '23514',
+        'qa_question_terminal_chk',
+      );
+      await expectPg(
+        insQ({ status: 'generating', completed: true }),
+        '23514',
+        'qa_question_terminal_chk',
+      );
+      await insQ({ status: 'queued' });
+    });
+
+    it('ready·no_evidence·validation_failed 는 llm_call_id 가 필수다 (qa_question_call_chk), failed·cap_exceeded 는 없어도 된다', async () => {
+      for (const status of ['ready', 'no_evidence', 'validation_failed']) {
+        await expectPg(insQ({ status, callId: null }), '23514', 'qa_question_call_chk');
+      }
+      await insQ({ status: 'failed', callId: null });
+      await insQ({ status: 'cap_exceeded', callId: null });
+      await insQ({ status: 'ready', callId: await insCall() });
+    });
+
+    it('버린 문장·인용 수는 음수가 될 수 없다 (qa_question_dropped_chk)', async () => {
+      await expectPg(insQ({ dropped: [-1, 0] }), '23514', 'qa_question_dropped_chk');
+      await expectPg(insQ({ dropped: [0, -1] }), '23514', 'qa_question_dropped_chk');
+      await insQ({ dropped: [2, 3] });
+    });
+
+    it('기본값: 상태 queued, 버린 수 0, 선택 열은 모두 NULL', async () => {
+      const res = await db.execute(sql`
+        INSERT INTO qa_question (report_id, question, created_at) VALUES (${reportId}, '질문', ${at}) RETURNING *
+      `);
+      expect(res.rows[0]).toMatchObject({
+        status: 'queued',
+        dropped_statements: 0,
+        dropped_citations: 0,
+        error_class: null,
+        provider: null,
+        llm_call_id: null,
+        output_raw: null,
+        completed_at: null,
+        started_at: null,
+      });
+    });
+  });
+
+  describe('대기 중 질문은 전체에서 최대 1건 (qa_question_pending_uq, D9·P2-11)', () => {
+    it('queued 가 있으면 queued·generating 을 더 넣을 수 없다 (23505, 제약 이름)', async () => {
+      await insQ({ status: 'queued' });
+      await expectPg(insQ({ status: 'queued' }), '23505', 'qa_question_pending_uq');
+      await expectPg(insQ({ status: 'generating' }), '23505', 'qa_question_pending_uq');
+    });
+
+    it('generating 이 있어도 마찬가지이고, 다른 보고서의 질문도 막는다 (전체 1건)', async () => {
+      await insQ({ status: 'generating' });
+      await db.insert(filing).values({
+        rceptNo: '20260302000009',
+        corpCode: '00126380',
+        corpName: '삼성전자',
+        reportNm: '사업보고서 (2024.12)',
+        baseReportNm: '사업보고서',
+        category: 'periodic_report',
+        classifierVersion: 1,
+        rceptDt: '2026-03-02',
+        firstSeenAt: at,
+        raw: {},
+        origin: 'report_discovery',
+      });
+      await db.insert(filingDocument).values({ rceptNo: '20260302000009', status: 'fetched' });
+      const [other] = await db
+        .insert(report)
+        .values({
+          rceptNo: '20260302000009',
+          corpCode: '00126380',
+          fiscalPeriod: '2024.12',
+          isCurrent: false,
+          discoveredAt: at,
+          updatedAt: at,
+        })
+        .returning({ id: report.id });
+      await expectPg(
+        insQ({ status: 'queued', reportId: other!.id }),
+        '23505',
+        'qa_question_pending_uq',
+      );
+    });
+
+    it('끝난 질문은 몇 건이든 허용되고, 대기 질문 1건과도 공존한다', async () => {
+      await insQ({ status: 'failed' });
+      await insQ({ status: 'failed' });
+      await insQ({ status: 'cap_exceeded' });
+      await insQ({ status: 'queued' });
+      expect(await db.execute(sql`SELECT count(*)::int AS n FROM qa_question`)).toMatchObject({
+        rows: [{ n: 4 }],
+      });
+    });
+
+    it('대기 질문이 끝나면(failed) 슬롯이 비어 새 질문을 넣을 수 있다', async () => {
+      const id = await insQ({ status: 'queued' });
+      await expectPg(insQ({ status: 'queued' }), '23505', 'qa_question_pending_uq');
+      await db.execute(
+        sql`UPDATE qa_question SET status = 'failed', completed_at = ${at} WHERE id = ${id}`,
+      );
+      await insQ({ status: 'queued' });
+    });
+
+    it('대기 질문이 있는 상태에서 끝난 질문을 다시 대기로 되돌릴 수 없다 (UPDATE 도 막는다)', async () => {
+      await insQ({ status: 'queued' });
+      const done = await insQ({ status: 'failed' });
+      await expectPg(
+        db.execute(
+          sql`UPDATE qa_question SET status = 'queued', completed_at = NULL WHERE id = ${done}`,
+        ),
+        '23505',
+        'qa_question_pending_uq',
+      );
+    });
+
+    it('동시에 대기 질문 2건을 넣으면 정확히 1건만 성공한다', async () => {
+      const results = await Promise.allSettled([
+        insQ({ status: 'queued' }),
+        insQ({ status: 'queued' }),
+        insQ({ status: 'queued' }),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      for (const r of results.filter((x) => x.status === 'rejected')) {
+        expect(pgCode((r as PromiseRejectedResult).reason)).toBe('23505');
+      }
+      expect(
+        await db.execute(sql`SELECT count(*)::int AS n FROM qa_question WHERE status = 'queued'`),
+      ).toMatchObject({ rows: [{ n: 1 }] });
+    });
+  });
+
+  describe('FK·유니크', () => {
+    it('report_id 는 report 를 참조한다 (없는 보고서는 FK 위반)', async () => {
+      await expectPg(insQ({ reportId: 999_999 }), '23503');
+    });
+
+    it('질문이 있는 보고서는 지울 수 없다 (CASCADE 없음)', async () => {
+      await insQ({ status: 'failed' });
+      await expectPg(db.execute(sql`DELETE FROM report WHERE id = ${reportId}`), '23503');
+    });
+
+    it('llm_call_id 는 llm_call 을 참조한다 (없는 호출은 FK 위반)', async () => {
+      await expectPg(insQ({ status: 'ready', callId: 999_999 }), '23503');
+    });
+
+    it('질문이 참조하는 llm_call 행은 지울 수 없다 (원장 보존)', async () => {
+      const callId = await insCall();
+      await insQ({ status: 'ready', callId });
+      await expectPg(db.execute(sql`DELETE FROM llm_call WHERE id = ${callId}`), '23503');
+    });
+
+    it('같은 llm_call 을 두 질문이 가질 수 없다 (qa_question_llm_call_uq: 질문당 호출 1건), NULL 은 여러 건 허용', async () => {
+      const callId = await insCall();
+      await insQ({ status: 'ready', callId });
+      await expectPg(insQ({ status: 'no_evidence', callId }), '23505', 'qa_question_llm_call_uq');
+      await insQ({ status: 'failed', callId: null });
+      await insQ({ status: 'failed', callId: null });
+    });
+
+    it('질문을 지워도 llm_call 행은 남는다 (일일 상한 집계 유지)', async () => {
+      const callId = await insCall();
+      const id = await insQ({ status: 'ready', callId });
+      await db.execute(sql`DELETE FROM qa_question WHERE id = ${id}`);
+      expect(
+        await db.execute(sql`SELECT count(*)::int AS n FROM llm_call WHERE id = ${callId}`),
+      ).toMatchObject({ rows: [{ n: 1 }] });
+    });
+  });
+
+  describe('qa_answer', () => {
+    it('seq 는 1~5, 문장은 1~300자만 허용한다', async () => {
+      const q1 = await insQ();
+      await expectPg(insA(q1, 0), '23514', 'qa_answer_seq_chk');
+      await expectPg(insA(q1, 6), '23514', 'qa_answer_seq_chk');
+      await expectPg(insA(q1, 1, ''), '23514', 'qa_answer_text_chk');
+      await expectPg(insA(q1, 1, '가'.repeat(301)), '23514', 'qa_answer_text_chk');
+      await insA(q1, 1, '가');
+      await insA(q1, 2, '가'.repeat(300));
+      for (const seq of [3, 4, 5]) await insA(q1, seq);
+    });
+
+    it('같은 질문의 같은 seq 는 중복될 수 없고 다른 질문은 같은 seq 를 쓸 수 있다', async () => {
+      const q1 = await insQ();
+      const q2 = await insQ();
+      await insA(q1, 1);
+      await expectPg(insA(q1, 1), '23505', 'qa_answer_question_seq_uq');
+      await insA(q2, 1);
+    });
+
+    it('question_id 는 qa_question 을 참조한다 (없는 질문은 FK 위반)', async () => {
+      await expectPg(insA(999_999, 1), '23503');
+    });
+
+    it('기본값: number_warning false', async () => {
+      const q1 = await insQ();
+      await insA(q1, 1);
+      expect(await db.execute(sql`SELECT number_warning FROM qa_answer`)).toMatchObject({
+        rows: [{ number_warning: false }],
+      });
+    });
+
+    it('질문을 지우면 답변 문장도 함께 지워진다 (ON DELETE CASCADE), 다른 질문의 문장은 남는다', async () => {
+      const q1 = await insQ();
+      const q2 = await insQ();
+      await insA(q1, 1);
+      await insA(q1, 2);
+      await insA(q2, 1);
+      await db.execute(sql`DELETE FROM qa_question WHERE id = ${q1}`);
+      expect(
+        await db.execute(sql`SELECT question_id::int AS question_id FROM qa_answer`),
+      ).toMatchObject({ rows: [{ question_id: q2 }] });
+    });
+  });
+
+  it('제약·인덱스 이름이 계획한 대로 존재한다', async () => {
+    const names = async (table: string, kind: 'index' | 'constraint') => {
+      const q =
+        kind === 'index'
+          ? sql`SELECT indexname AS n FROM pg_indexes WHERE tablename = ${table}`
+          : sql`SELECT conname AS n FROM pg_constraint WHERE conrelid = ${table}::regclass`;
+      return (await db.execute(q)).rows.map((r) => (r as { n: string }).n);
+    };
+    expect(await names('qa_question', 'constraint')).toEqual(
+      expect.arrayContaining([
+        'qa_question_text_chk',
+        'qa_question_status_chk',
+        'qa_question_dropped_chk',
+        'qa_question_terminal_chk',
+        'qa_question_call_chk',
+      ]),
+    );
+    expect(await names('qa_question', 'index')).toEqual(
+      expect.arrayContaining(['qa_question_pending_uq', 'qa_question_llm_call_uq']),
+    );
+    expect(await names('qa_answer', 'constraint')).toEqual(
+      expect.arrayContaining(['qa_answer_seq_chk', 'qa_answer_text_chk']),
+    );
+    expect(await names('qa_answer', 'index')).toContain('qa_answer_question_seq_uq');
+  });
+});

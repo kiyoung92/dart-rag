@@ -310,12 +310,15 @@ export function parseSlackNotifyStateValue(value: unknown): SlackNotifyStateValu
 // action 은 DB CHECK 로 닫지 않는다 (api_call_ledger.purpose 와 같은 방식, ADR-019).
 // 새 감사 대상이 생겨도 마이그레이션이 필요 없도록 TS 유니언으로만 강제한다.
 // poll.run_now: 관리자 즉시 폴링 등록 (M6), dart_halt.clear: config_error 중단 해제 (M6),
-// report.reindex: 색인 실패 사업보고서 재색인 등록 (P2-M2)
+// report.reindex: 색인 실패 사업보고서 재색인 등록 (P2-M2),
+// qa.ask: 사업보고서 질문 등록, qa.question_delete: 질문 삭제 (P2-M3, 질문 원문은 기록하지 않는다)
 export const ADMIN_AUDIT_ACTIONS = [
   'workspace.large_holding_alert_set',
   'poll.run_now',
   'dart_halt.clear',
   'report.reindex',
+  'qa.ask',
+  'qa.question_delete',
 ] as const;
 export type AdminAuditAction = (typeof ADMIN_AUDIT_ACTIONS)[number];
 

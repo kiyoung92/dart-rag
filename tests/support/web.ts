@@ -48,6 +48,10 @@ export interface InstallOptions {
   llmProvider?: string;
   /** ADMIN_MUTATION_RATE_LIMIT_PER_MIN (기본: 스키마 기본값 60) */
   adminMutationRateLimitPerMin?: number;
+  /** QA_DAILY_CAP (기본: 스키마 기본값 50, P2-M3) */
+  qaDailyCap?: number;
+  /** LLM_DAILY_CAP (기본: 스키마 기본값 50) */
+  llmDailyCap?: number;
   /** LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR (기본: 스키마 기본값 10, 제공자별) */
   llmConnectionTestRateLimitPerHour?: number;
 }
@@ -67,6 +71,8 @@ export async function installWebDeps(opts: InstallOptions): Promise<WebTestConte
     ...(opts.adminMutationRateLimitPerMin !== undefined
       ? { ADMIN_MUTATION_RATE_LIMIT_PER_MIN: String(opts.adminMutationRateLimitPerMin) }
       : {}),
+    ...(opts.qaDailyCap !== undefined ? { QA_DAILY_CAP: String(opts.qaDailyCap) } : {}),
+    ...(opts.llmDailyCap !== undefined ? { LLM_DAILY_CAP: String(opts.llmDailyCap) } : {}),
     ...(opts.llmConnectionTestRateLimitPerHour !== undefined
       ? { LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR: String(opts.llmConnectionTestRateLimitPerHour) }
       : {}),

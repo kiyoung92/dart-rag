@@ -7,6 +7,7 @@
 // - 공시 카테고리 표는 isomorphic 모듈 src/lib/categories.ts 에서 다시 내보낸다.
 
 import type { CategoryKey } from '@/lib/categories';
+import { LLM_ERROR_LABELS as LLM_ERROR_LABEL_MAP } from '@/lib/llm-settings';
 import type {
   LlmActiveProvider,
   LlmErrorCode,
@@ -81,6 +82,10 @@ export type ApiErrorCode =
   | 'not_config_error'
   | 'already_indexing'
   | 'not_retryable'
+  | 'report_not_ready'
+  | 'llm_disabled'
+  | 'already_pending'
+  | 'question_pending'
   | 'config_error'
   | 'model_not_available'
   | 'encryption_not_configured'
@@ -864,8 +869,14 @@ export interface StatusDTO {
   softCap: number;
   softCapReached: boolean;
   halt: DartHaltDTO | null;
+  /** 오늘(KST) 요약(filing_summary) LLM 호출 수. P2-M3 부터 Q&A 호출은 포함하지 않는다 (LLM_DAILY_CAP 과 같은 기준) */
   llmCallsToday: number;
+  /** LLM_DAILY_CAP (요약 상한) */
   llmDailyCap: number;
+  /** 오늘(KST) 사업보고서 Q&A(qa_answer) LLM 호출 수 (P2-M3, 공개 집계) */
+  qaCallsToday: number;
+  /** QA_DAILY_CAP (Q&A 상한, P2-M3) */
+  qaDailyCap: number;
   /** 실제 적용 중인 LLM 제공자 (DB 설정 우선, 없으면 env LLM_PROVIDER) */
   llmProvider: LlmActiveProvider | 'mock';
   /** llmProvider 의 출처 */
@@ -907,6 +918,15 @@ export interface StatusDTO {
 //        400 invalid_input (reportId 가 양의 정수가 아님) → 404 not_found (보고서 없음)
 //        → 409 already_indexing (색인 대기·진행 중) → 409 not_retryable (ready·원문 대기·대체됨·원문 미수집)
 //        감사 기록 action 'report.reindex' (target = rcept_no)
+
+//   POST /api/admin/qa/questions { reportId, question } (P2-M3) → 202 QaQuestionAcceptedResponse
+//        400 invalid_input (본문 형식, 정규화한 질문이 비었거나 QUESTION_MAX_CHARS 초과) → 404 not_found (보고서 없음)
+//        → 409 report_not_ready (현재 버전·색인 완료가 아님) → 409 llm_disabled (실제 제공자 none)
+//        → 409 already_pending (대기 중 질문이 있음, 전체 1건)
+//        질문(queued)·qa.answer 작업·감사 기록 action 'qa.ask'(target = rcept_no, 질문 원문 없음)를 한 트랜잭션으로
+//   DELETE /api/admin/qa/questions/{questionId} (본문 없음, P2-M3) → 204
+//        400 invalid_input (questionId 가 양의 정수가 아님) → 404 not_found → 409 question_pending (generating)
+//        질문·답변 문장·인용을 지우고 llm_call 원장은 남긴다. 감사 기록 action 'qa.question_delete' (target = rcept_no)
 
 /** 즉시 폴링 성공 안내 (202) */
 export const RUN_NOW_SUCCESS_MESSAGE = '폴링 작업을 등록했습니다. 워커가 곧 실행합니다.';
@@ -1047,4 +1067,226 @@ export interface LlmProviderModelRequest {
 /** PUT /api/admin/llm/providers/{provider}/api-key 요청 */
 export interface LlmApiKeyRequest {
   apiKey: string;
+}
+
+// ---------------------------------------------------------------------------
+// 사업보고서 Q&A (P2-M3 백엔드 계약, 화면은 P2-M4)
+// ---------------------------------------------------------------------------
+//
+// 질문·답변은 모두에게 공개한다 (D1). 진단 정보(오류 코드·토큰·입력 크기·버린 수)는 관리자에게만 채우고
+// 방문자에게는 admin = null 이다 (ADR-047, 쿼리 단계에서 선택하지 않는다). output_raw 는 어떤 웹 쿼리도 읽지 않는다.
+// 관리자 API 는 위 "관리자 운영 작업 API" 주석 참고 (POST /api/admin/qa/questions, DELETE /api/admin/qa/questions/{id}).
+// 폴링용 공개 GET API 는 아직 없다 (P2-M4 가 RSC 새로고침 또는 별도 검토로 정한다).
+
+/**
+ * 질문 상태 (닫힌 집합).
+ * src/db/schema/qa.ts 의 QA_QUESTION_STATUSES 와 같아야 한다 (이 파일은 db 모듈을 import 하지 않는다).
+ */
+export type QaQuestionStatus =
+  | 'queued'
+  | 'generating'
+  | 'ready'
+  | 'no_evidence'
+  | 'validation_failed'
+  | 'cap_exceeded'
+  | 'failed';
+
+export const QA_QUESTION_STATUS_KEYS: readonly QaQuestionStatus[] = [
+  'queued',
+  'generating',
+  'ready',
+  'no_evidence',
+  'validation_failed',
+  'cap_exceeded',
+  'failed',
+];
+
+/** 질문 상태별 화면 문구 */
+export const QA_STATUS_LABELS: Record<QaQuestionStatus, string> = {
+  queued: '답변 생성 중',
+  generating: '답변 생성 중',
+  ready: '답변 완료',
+  no_evidence: '근거를 찾지 못함',
+  validation_failed: '답변 검증 실패',
+  cap_exceeded: 'Q&A 일일 한도 초과',
+  failed: '답변 실패',
+};
+
+/** 정규화(공백 정리)한 질문의 최대 글자 수. src/db/schema/qa.ts 의 QUESTION_MAX_CHARS 와 같아야 한다 */
+export const QUESTION_MAX_CHARS = 500;
+/** 질문 이력 페이지 크기 */
+export const QA_PAGE_SIZE = 20;
+
+/**
+ * Q&A 고정 오류 코드 (qa_question.error_class). 제공자 설정·호출 코드(LlmErrorCode)도 failed 에 쓰인다.
+ * src/db/schema/qa.ts 의 QA_RUN_ERROR_CODES·QA_VALIDATION_FAILURE_CODES·QA_NO_EVIDENCE_CODES 와 같아야 한다
+ */
+export type QaRunErrorCode =
+  | 'llm_disabled'
+  | 'report_not_ready'
+  | 'context_budget_too_small'
+  | 'embedding_unavailable'
+  | 'embedding_model_missing'
+  | 'embedding_invalid_response'
+  | 'aborted'
+  | 'lease_expired';
+export type QaValidationFailureCode =
+  | 'invalid_json'
+  | 'schema_mismatch'
+  | 'statement_count'
+  | 'statement_length'
+  | 'citation_count'
+  | 'refusal';
+export type QaNoEvidenceCode = 'model_no_evidence' | 'no_valid_citations';
+export type QaErrorCode = QaRunErrorCode | QaValidationFailureCode | QaNoEvidenceCode;
+
+export const QA_ERROR_LABELS: Record<QaErrorCode, string> = {
+  llm_disabled: 'LLM 제공자가 꺼져 있음',
+  report_not_ready: '질의 가능한(색인 완료) 현재 사업보고서가 아님',
+  context_budget_too_small:
+    '발췌를 넣을 입력 예산이 너무 작음 (LLM_MAX_INPUT_CHARS·OLLAMA_NUM_CTX·LLM_MAX_OUTPUT_TOKENS 설정 확인)',
+  embedding_unavailable: '임베딩 서버(Ollama)에 연결할 수 없음',
+  embedding_model_missing: '임베딩 모델이 설치되지 않음',
+  embedding_invalid_response: '임베딩 응답 형식 오류',
+  aborted: '작업이 취소됨',
+  lease_expired: '작업이 중단됨 (워커 종료 등)',
+  invalid_json: '응답이 JSON 이 아님',
+  schema_mismatch: '응답 형식이 다름',
+  statement_count: '답변 문장 수가 허용 범위를 벗어남',
+  statement_length: '답변 문장 길이가 허용 범위를 벗어남',
+  citation_count: '문장별 인용 수가 허용 범위를 벗어남',
+  refusal: '모델이 답변을 거부함',
+  model_no_evidence: '모델이 발췌에서 근거를 찾지 못함',
+  no_valid_citations: '검증을 통과한 인용이 없음',
+};
+
+/** Q&A 오류 표시 문구. Q&A 코드 → LLM 오류 코드 → '기타 오류 (<code>)' 순서로 찾는다. null 이면 null */
+export function qaErrorLabel(code: string | null): string | null {
+  if (code === null) return null;
+  if (Object.hasOwn(QA_ERROR_LABELS, code)) return QA_ERROR_LABELS[code as QaErrorCode];
+  if (Object.hasOwn(LLM_ERROR_LABEL_MAP, code)) return LLM_ERROR_LABEL_MAP[code as LlmErrorCode];
+  return `기타 오류 (${code})`;
+}
+
+/** 모든 답변에 표시해야 하는 라벨 (문구는 P2-M4 에서 다듬을 수 있다) */
+export const AI_ANSWER_LABEL = 'AI 생성 답변 — 원문을 확인하세요';
+/** no_evidence 질문에 표시하는 안내 */
+export const QA_NO_EVIDENCE_MESSAGE = '보고서에서 근거를 찾지 못했습니다';
+/** 일부 문장을 버린 답변에 표시하는 안내 */
+export const QA_PARTIAL_NOTICE = '일부 문장은 인용 검증에 실패해 제외되었습니다';
+/** number_warning 문장에 표시하는 경고 (D7) */
+export const QA_NUMBER_WARNING_LABEL = '숫자가 인용문과 일치하지 않습니다 — 원문을 확인하세요';
+/** 질문 등록 성공 안내 (202) */
+export const QA_ASK_SUCCESS_MESSAGE =
+  '질문을 등록했습니다. 답변을 생성하는 데 몇 분 걸릴 수 있습니다.';
+/** 질문 삭제 성공 안내 (204) */
+export const QA_DELETE_SUCCESS_MESSAGE = '질문을 삭제했습니다.';
+
+/** POST /api/admin/qa/questions 요청 */
+export interface CreateQaQuestionRequest {
+  reportId: number;
+  /** 원문 질문 (서버가 공백을 정리한 뒤 1~QUESTION_MAX_CHARS 자인지 검사한다) */
+  question: string;
+}
+
+/** POST /api/admin/qa/questions 응답 (202) */
+export interface QaQuestionAcceptedResponse {
+  questionId: number;
+}
+
+/** 질문 목록 항목 (이력, 공개) */
+export interface QaQuestionSummaryDTO {
+  id: number;
+  reportId: number;
+  corpCode: string;
+  corpName: string;
+  /** 사업연도 말 (예: '2025.12') */
+  fiscalPeriod: string;
+  rceptNo: string;
+  /** 정규화한 질문 (텍스트 노드로만 그린다) */
+  question: string;
+  status: QaQuestionStatus;
+  /** QA_STATUS_LABELS[status] */
+  label: string;
+  /** ISO 시각 */
+  createdAt: string;
+  /** 끝난 시각 (ISO). 대기 중이면 null */
+  completedAt: string | null;
+}
+
+/** 질문 이력 페이지 (id DESC, QA_PAGE_SIZE 개씩) */
+export interface QaHistoryPage {
+  items: QaQuestionSummaryDTO[];
+  /** 1부터. 범위를 넘으면 items 가 빈 배열 */
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
+/** 답변 문장 1개 (ready 일 때만, seq 순) */
+export interface QaStatementDTO {
+  text: string;
+  /** 문장의 숫자가 인용과 일치하지 않음 (true 일 때 QA_NUMBER_WARNING_LABEL 표시, D7) */
+  numberWarning: boolean;
+  /** citation id 순. 원문 링크는 /filings/{rceptNo}/source?cite={id} */
+  citations: CitationDTO[];
+}
+
+/** 관리자 전용 진단 정보 (방문자에게는 null — ADR-047) */
+export interface QaAdminDetailsDTO {
+  errorCode: string | null;
+  /** qaErrorLabel(errorCode) */
+  errorLabel: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  contextChunks: number | null;
+  inputChars: number | null;
+  droppedCitations: number;
+  droppedStatements: number;
+  /** 작업이 질문을 가져간 시각 (ISO). 아직이면 null */
+  startedAt: string | null;
+}
+
+/** 질문 1건 상세 */
+export interface QaQuestionDTO extends QaQuestionSummaryDTO {
+  /** status 가 ready 일 때만 채운다. 그 밖에는 빈 배열 */
+  statements: QaStatementDTO[];
+  /** ready 이고 인용·문장을 버렸으면 true (QA_PARTIAL_NOTICE 표시) */
+  partial: boolean;
+  /** status 가 no_evidence 인지 (QA_NO_EVIDENCE_MESSAGE 표시) */
+  noEvidence: boolean;
+  provider: string | null;
+  modelUsed: string | null;
+  promptVersion: string | null;
+  /** ready 일 때 completed_at (ISO), 그 밖에는 null */
+  generatedAt: string | null;
+  admin: QaAdminDetailsDTO | null;
+}
+
+/** 질문 대상 보고서 선택지 (관리자 질문 화면, 현재 버전만) */
+export interface QaReportOptionDTO {
+  reportId: number;
+  corpCode: string;
+  corpName: string;
+  fiscalPeriod: string;
+  rceptNo: string;
+  indexStatus: ReportIndexStatus;
+  /** 현재 버전이고 색인 완료(ready) — 질문 가능 */
+  askable: boolean;
+  /** 현재는 관심 회사가 아닌 회사의 보고서 */
+  isFormer: boolean;
+}
+
+/** 관리자 질문 화면 상태 (getQaAskState) */
+export interface QaAskStateDTO {
+  /** 회사명 → 사업연도 최신 순 */
+  reports: QaReportOptionDTO[];
+  /** 실제 제공자가 none 이 아님 */
+  providerEnabled: boolean;
+  /** 대기 중(queued·generating) 질문 id. 없으면 null */
+  pendingQuestionId: number | null;
+  /** 오늘(KST) Q&A 호출 수 */
+  callsToday: number;
+  /** QA_DAILY_CAP */
+  dailyCap: number;
 }
