@@ -156,7 +156,26 @@ flowchart LR
 4. 프롬프트·검증: `<question>`과 `<document>` 구분 블록, 구분자 무력화, 도구 없음, JSON 스키마 출력, M5 인용 규칙 재사용(`matchQuotes`)([ADR-068](DECISIONS.md)). 문장마다 D7 숫자 검사 결과를 `number_warning`으로 저장한다([ADR-069](DECISIONS.md)).
 5. 스윕(`sweepQaQuestions`, tick에서 요약 스윕 옆, DART 중단 중에도 동작, DB만 사용): 활성 작업이 없는 `generating` 질문을 `failed/lease_expired`로 바꾸면서 해당 `pending` `llm_call`을 같은 트랜잭션에서 `failed`로 바꾸고, 작업이 사라진 `queued` 질문도 같은 코드로 끝낸다. 제공자는 다시 호출하지 않는다. 한 번에 최대 100건.
 6. 상한과 상태 집계: `QA_DAILY_CAP`(기본 50)은 오늘(KST) `purpose='qa_answer'` 호출만 세고 `LLM_DAILY_CAP`과 독립이다([ADR-066](DECISIONS.md)). `/status`에 `qaCallsToday`·`qaDailyCap`이 추가되었고 `llmCallsToday`는 `filing_summary`만 센다.
-7. 읽기 모델: `getQaQuestions`, `getQaQuestion`, `getQaAskState`(화면은 P2-M4). 질문·답변은 모두에게 공개하고 진단 열은 `includeAdminDetails`일 때만 읽으며 `output_raw`는 어떤 웹 쿼리도 읽지 않는다. 뷰어 `getSource`는 `qa_answer` 인용도 해석한다.
+7. 읽기 모델: `getQaQuestions`, `getQaQuestion`, `getQaAskState`(화면은 P2-M4에서 구현, 아래 "Q&A 화면"). 질문·답변은 모두에게 공개하고 진단 열은 `includeAdminDetails`일 때만 읽으며 `output_raw`는 어떤 웹 쿼리도 읽지 않는다. 뷰어 `getSource`는 `qa_answer` 인용도 해석한다.
+
+### Q&A 화면 (P2-M4, 2026-12-12, [ADR-072](DECISIONS.md) ~ [ADR-075](DECISIONS.md))
+
+```mermaid
+flowchart LR
+  B["브라우저"] -->|"GET /qa, /qa/{id}"| P["서버 컴포넌트 페이지"]
+  P -->|"getQaQuestions, getQaQuestion(includeAdminDetails: isAdmin)"| DB[(DB)]
+  P -->|"관리자만: getQaAskState"| DB
+  P -->|"스칼라 props만"| C["클라이언트: QaAskForm, QaDeleteButton, QaStatusPoller"]
+  C -->|"POST/DELETE /api/admin/qa/questions"| R["기존 라우트(P2-M3)"]
+  C -->|"대기 중일 때만 5초마다 router.refresh()"| P
+```
+
+1. 페이지: `/qa`(이력 20건, `?page=N`, 비정규 URL은 정규 URL로 리다이렉트, 관리자에게 질문 폼)와 `/qa/{questionId}`(`^\d{1,16}$` + 안전한 정수가 아니면 404). 새 API 라우트는 없다(라우트 파일 22개). 내비게이션 항목 '사업보고서 Q&A'는 모두에게 보인다.
+2. 가시성(D1, ADR-047): 읽기는 공개이고 질문 폼·삭제 버튼·진단 정보는 관리자 전용이다. `getQaAskState()`는 `src/app/qa/page.tsx`의 `if (isAdmin)` 안에서만 호출하고, 상세 페이지는 `includeAdminDetails: session.isAdmin`으로 읽으며 `dto.admin`은 서버 컴포넌트 `QaAdminDetails`만 렌더링한다. 클라이언트 컴포넌트는 스칼라 props만 받고 `@/server/contracts` 외의 `@/server/*`를 가져오지 않는다(정적 테스트로 강제).
+3. 대기 중 갱신(ADR-072): 대기(`queued`·`generating`) 질문이 있는 동안 `QaStatusPoller`가 5초마다 `router.refresh()`로 서버 컴포넌트를 다시 읽고, 끝나면 멈춘다. 항상 렌더링되는 `role="status" aria-live="polite"` 영역이 상태 변화를 알린다. 워커가 꺼져 있으면 질문이 대기로 남아 열린 탭이 계속 읽는다(수용).
+4. 쓰기: 질문 폼과 삭제 버튼은 기존 `POST /api/admin/qa/questions`, `DELETE /api/admin/qa/questions/{questionId}`를 `apiRequest`로 호출하고 결과는 `ResultDialog`(ADR-029)로 알린다. 삭제는 이력 목록에서만 제공하고 대화상자 공급자는 이력 섹션 전체를 감싼다(ADR-074).
+5. 답변 보기: 상태별 본문(`ready`는 "AI 생성 답변" 라벨, 부분 답변 안내, 문장별 숫자 경고, "인용 n 원문 보기" 링크 `/filings/{rceptNo}/source?cite={id}`, 제공자·모델·KST 시각, "출처: 금융감독원 DART"). 질문·답변·인용문은 텍스트 노드로만 렌더링한다.
+6. `/status`: "오늘 요약 LLM 호출"과 "오늘 Q&A 호출" 카드를 따로 보인다(ADR-075).
 
 ### Slack 전송 (최대 1회, M4 구현, [ADR-040](DECISIONS.md))
 

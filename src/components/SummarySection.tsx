@@ -34,7 +34,7 @@ const STATUS_TONES: Record<SummaryStatus, BadgeTone> = {
 };
 
 /** 저장된 제공자 값 → 화면 라벨 (알 수 없는 값은 그대로 보여 준다) */
-function providerLabel(provider: string): string {
+export function providerLabel(provider: string): string {
   return Object.hasOwn(LLM_PROVIDER_LABELS, provider)
     ? LLM_PROVIDER_LABELS[provider as keyof typeof LLM_PROVIDER_LABELS]
     : provider;

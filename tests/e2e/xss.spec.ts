@@ -1,10 +1,12 @@
 // M6 XSS 교차 점검 (T2): 외부에서 오는 문자열(공시 보고서명, OpenDART 응답 메시지, Slack 오류, 수집 오류 코드)에
 // <script>·이벤트 핸들러가 들어 있어도 화면은 그대로 글자로만 보여 주고 아무것도 실행하지 않는다.
+// P2-M4: 사업보고서 Q&A 의 질문·답변 문장·인용문(저장된 비신뢰 텍스트)도 같은 방식으로 점검한다 (P2-20, M4-11).
 import { expect, test } from '@playwright/test';
 import { createTestDb } from '../support/db';
 import { addAlert, addDelivery, resetAlertData, setSlackReport } from './support/alerts-data';
 import { loginAsAdminApi } from './support/audit';
 import { LNF, addMember, rno } from './support/feed-data';
+import { QA_XSS, resetQaData, seedQaQuestion, seedQaReport } from './support/qa-data';
 import { resetStatusData, setHalt, setPollState } from './support/status-data';
 
 const { db, close } = createTestDb({ max: 2 });
@@ -18,8 +20,11 @@ const XSS =
   '<script>window.__xss=1</script><img src=x onerror=window.__xss=2><svg onload=window.__xss=3>';
 const REPORT = `주요사항보고서(유상증자결정) ${XSS}`;
 
+let qaQuestionId = 0;
+
 test.beforeEach(async () => {
   await resetStatusData(db);
+  await resetQaData(db);
   await addMember(db, LNF.code);
   await setHalt(db, { reason: 'config_error', dartStatus: '010', dartMessage: `응답 ${XSS}` });
   await setPollState(db, LNF.code, { errorClass: `dart_${XSS}`, dartStatus: '020', failures: 1 });
@@ -37,16 +42,32 @@ test.beforeEach(async () => {
     lastError: `http_404:${XSS}`,
     updatedAt: new Date(),
   });
+  // P2-M4: 질문·문장·인용문에 태그가 든 사업보고서 Q&A (인용문은 원문 문단 안의 구절이어야 한다)
+  const report = await seedQaReport(db, {
+    paragraphs: [
+      { kind: 'heading', text: '사업의 내용' },
+      { kind: 'para', text: `근거 문단 ${QA_XSS} 끝` },
+    ],
+  });
+  const q = await seedQaQuestion(db, {
+    reportId: report.reportId,
+    question: `질문 ${QA_XSS}`,
+    status: 'ready',
+    statements: [{ text: `문장 ${QA_XSS}`, citations: [{ paraId: 'p00001', quote: QA_XSS }] }],
+  });
+  qaQuestionId = q.questionId;
 });
 
-for (const path of ['/status', '/', '/feed']) {
+// 'QA_DETAIL' 은 시드한 질문의 상세 경로로 바뀐다 (질문 ID 는 시드 뒤에 정해진다)
+for (const route of ['/status', '/', '/feed', '/qa', 'QA_DETAIL']) {
+  const path = route === 'QA_DETAIL' ? '/qa/{id}' : route;
   test(`${path}: 주입한 문자열이 실행되지 않고 요소로 만들어지지 않는다 (관리자)`, async ({
     page,
   }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await loginAsAdminApi(page);
-    await page.goto(path);
+    await page.goto(route === 'QA_DETAIL' ? `/qa/${qaQuestionId}` : route);
     await page.waitForLoadState('networkidle');
     expect(
       await page.evaluate(() => (window as unknown as { __xss?: number }).__xss),
@@ -76,4 +97,39 @@ test('/(방문자): 보고서명의 태그가 글자로만 보인다', async ({ 
     await page.evaluate(() => (window as unknown as { __xss?: number }).__xss),
   ).toBeUndefined();
   await expect(page.getByText('<script>window.__xss=1</script>').first()).toBeVisible();
+});
+
+test('/qa, /qa/{id}(방문자): 질문·답변 문장·인용문의 태그가 글자 그대로 보이고 실행되지 않는다', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const injected = 'main img[src="x"], main svg[onload], main [onerror]';
+  const evaluateXss = () => page.evaluate(() => (window as unknown as { __xss?: number }).__xss);
+
+  await page.goto('/qa');
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByTestId('qa-history-link')).toHaveText(`질문 ${QA_XSS}`);
+  expect(await evaluateXss()).toBeUndefined();
+  expect(await page.locator(injected).count()).toBe(0);
+  expect(await page.locator('main script').count()).toBe(0);
+
+  await page.goto(`/qa/${qaQuestionId}`);
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByTestId('qa-question')).toHaveText(`질문 ${QA_XSS}`);
+  await expect(page.getByTestId('qa-statement')).toContainText(`문장 ${QA_XSS}`);
+  await expect(page.getByTestId('qa-statement').locator('q')).toHaveText(QA_XSS);
+  // 제목(<title>)에는 질문 본문을 넣지 않는다
+  await expect(page).toHaveTitle(new RegExp(`^질문 ${qaQuestionId}`));
+  expect(await page.title()).not.toContain('<script>');
+  expect(await evaluateXss()).toBeUndefined();
+  expect(await page.locator(injected).count()).toBe(0);
+  expect(await page.locator('main script').count()).toBe(0);
+
+  // 원문 뷰어의 인용 구절 강조도 글자로만 보인다
+  await page.getByTestId('qa-citation-link').click();
+  await expect(page.getByTestId('source-highlight')).toHaveText(QA_XSS);
+  expect(await evaluateXss()).toBeUndefined();
+  expect(await page.locator(injected).count()).toBe(0);
+  expect(errors).toEqual([]);
 });

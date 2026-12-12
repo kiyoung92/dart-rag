@@ -1,11 +1,13 @@
 // 전 화면 교차 스펙(a11y / responsive / auth-mutations / key-leak / xss)이 공유하는 화면 목록과 시드 (M6, T2).
-// 화면: 알림함(/), 피드, 공시 상세(요약 포함), 원문 뷰어(인용), 설정, 상태, 로그인, 404.
+// 화면: 알림함(/), 피드, 공시 상세(요약 포함), 원문 뷰어(인용), 설정, 상태, 로그인, 404,
+// 사업보고서 Q&A 5개(이력, 답변 완료, 근거 없음, 실패, 생성 중 — P2-M4).
 // 모든 화면을 방문자와 관리자로 점검한다 (/login 은 방문자만 — 관리자는 이미 로그인 상태라 이동한다).
 import { sql } from 'drizzle-orm';
 import type { Db } from '../../../src/db/client';
 import { addAlert, addDelivery, setSlackReport } from './alerts-data';
 import { ECO_BM, LNF, POSCO, addMember, rno } from './feed-data';
 import { resetStatusData, setHalt, setPollState } from './status-data';
+import { LONG_TOKEN, QA_ADMIN_INPUT_TOKENS, seedQaQuestion, seedQaReport } from './qa-data';
 import { addSummaryFiling, seedDocument, seedSummary } from './summary-data';
 
 export type Audience = 'visitor' | 'admin';
@@ -28,6 +30,15 @@ export interface MatrixData {
   citationId: number;
   /** 공시 상세에서 자동 읽음 대상이 되는 알림 ID */
   detailAlertId: number;
+  /** P2-M4 Q&A 시드 (질문 ID, 사업보고서 접수번호, 인용 ID) */
+  qa: {
+    reportRceptNo: string;
+    readyId: number;
+    noEvidenceId: number;
+    failedId: number;
+    pendingId: number;
+    citationIds: number[];
+  };
   pages: MatrixPage[];
 }
 
@@ -125,11 +136,59 @@ export async function seedMatrix(
       dartMessage: `등록되지 않은 인증키입니다 ${'긴응답메시지'.repeat(30)}`,
     });
   }
+  // P2-M4: 사업보고서 Q&A. 질의 가능한 보고서 1개 + 질문 불가 보고서 1개, 질문 4건
+  // (긴 토큰이 든 완료 답변(부분 답변 + 숫자 경고), 근거 없음, 실패(관리자 전용 값 포함), 생성 중 1건)
+  const qaReport = await seedQaReport(db, { corpCode: LNF.code, corpName: LNF.name });
+  await seedQaReport(db, { corpCode: ECO_BM.code, corpName: ECO_BM.name, indexStatus: 'indexing' });
+  const ready = await seedQaQuestion(db, {
+    reportId: qaReport.reportId,
+    question: `${LONG_TOKEN} 매출액과 원재료 가격은 어떻게 달라졌나요?`,
+    status: 'ready',
+    droppedStatements: 1,
+    statements: [
+      {
+        text: `매출액은 1,234억원입니다. ${LONG_TOKEN}`,
+        citations: [{ paraId: 'p00001', quote: '매출액은 1,234억원' }],
+      },
+      {
+        text: '니켈 가격은 톤당 2만 달러였습니다.',
+        numberWarning: true,
+        citations: [{ paraId: 'p00002', quote: '니켈의 가격은 톤당 1만 6천 달러' }],
+      },
+    ],
+  });
+  const noEvidence = await seedQaQuestion(db, {
+    reportId: qaReport.reportId,
+    question: '임원 보수 한도는 얼마인가요?',
+    status: 'no_evidence',
+    errorClass: 'model_no_evidence',
+  });
+  const failed = await seedQaQuestion(db, {
+    reportId: qaReport.reportId,
+    question: '배당 계획은 무엇인가요?',
+    status: 'failed',
+    errorClass: 'embedding_unavailable',
+    inputTokens: QA_ADMIN_INPUT_TOKENS,
+  });
+  const pending = await seedQaQuestion(db, {
+    reportId: qaReport.reportId,
+    question: '설비 투자 계획을 알려 주세요.',
+    status: 'queued',
+  });
+
   const citationId = s.citationIds[0]![0]!;
   return {
     rceptNo,
     citationId,
     detailAlertId,
+    qa: {
+      reportRceptNo: qaReport.rceptNo,
+      readyId: ready.questionId,
+      noEvidenceId: noEvidence.questionId,
+      failedId: failed.questionId,
+      pendingId: pending.questionId,
+      citationIds: ready.citationIds.flat(),
+    },
     pages: [
       { name: '알림함', path: '/', audiences: ['visitor', 'admin'], ready: 'main h1' },
       { name: '피드', path: '/feed', audiences: ['visitor', 'admin'], ready: 'main h1' },
@@ -149,6 +208,31 @@ export async function seedMatrix(
       { name: '설정', path: '/settings', audiences: ['visitor', 'admin'], ready: 'main h1' },
       { name: '상태', path: '/status', audiences: ['visitor', 'admin'], ready: 'main h1' },
       { name: '로그인', path: '/login', audiences: ['visitor'], ready: 'main h1, form' },
+      { name: 'Q&A 이력', path: '/qa', audiences: ['visitor', 'admin'], ready: 'main h1' },
+      {
+        name: 'Q&A 답변',
+        path: `/qa/${ready.questionId}`,
+        audiences: ['visitor', 'admin'],
+        ready: 'main h1',
+      },
+      {
+        name: 'Q&A 근거 없음',
+        path: `/qa/${noEvidence.questionId}`,
+        audiences: ['visitor', 'admin'],
+        ready: 'main h1',
+      },
+      {
+        name: 'Q&A 실패',
+        path: `/qa/${failed.questionId}`,
+        audiences: ['visitor', 'admin'],
+        ready: 'main h1',
+      },
+      {
+        name: 'Q&A 생성 중',
+        path: `/qa/${pending.questionId}`,
+        audiences: ['visitor', 'admin'],
+        ready: 'main h1',
+      },
       {
         name: '404',
         path: '/filings/99999999999999',
