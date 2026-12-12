@@ -2,6 +2,7 @@
 // - M4: Slack 전송 섹션(워커 보고, 상태별 건수, 결과 불명·실패 최근 항목). M6(ADR-047)부터 최근 항목은 관리자 전용이라
 //   그 검증은 관리자로 로그인해서 한다.
 // - P2-M2: 사업보고서 색인 지표(질의 가능 청크 수·진행, 방문자 공개)와 색인 실패 목록·재색인(관리자 전용).
+// - P2-M4: LLM 호출 카드 구분("오늘 요약 LLM 호출" / "오늘 Q&A 호출"), 방문자·관리자 동일한 공개 집계.
 // - M6: 방문자 비공개(HTML + RSC 페이로드 grep), 관리 작업(지금 폴링·중단 해제), 문서·요약 집계, ZIP 보관 총량,
 //   수집 오류 한국어 라벨, poll_stale 배너와 공개 범위.
 // 데이터는 테스트 DB 에 직접 시드한다 (워커·Slack 없음, 실제 외부 호출 없음). 1280 / 375 프로젝트에서 모두 실행된다.
@@ -11,6 +12,7 @@ import { createTestDb } from '../support/db';
 import { addAlert, addDelivery, resetAlertData, setSlackReport } from './support/alerts-data';
 import { becomeVisitor, expectNoHorizontalScroll, loginAsAdminApi } from './support/audit';
 import { LNF, POSCO, addMember, rno } from './support/feed-data';
+import { addQaLlmCalls, addSummaryLlmCalls, resetQaData } from './support/qa-data';
 import {
   auditActions,
   clearHaltRow,
@@ -1071,6 +1073,70 @@ test.describe('M6: 관리 작업', () => {
     await loginAsAdminApi(page);
     await page.goto('/status');
     await expect(clearBtn(page)).toBeVisible();
+    await expectNoHorizontalScroll(page);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// P2-M4: 요약 호출과 Q&A 호출을 따로 보여 준다 (M4-13, P2-24, ADR-066)
+// ---------------------------------------------------------------------------------------------------------
+test.describe('P2-M4: LLM 호출 카드 (요약 / Q&A)', () => {
+  const card = (page: Page, label: string) =>
+    page
+      .locator('dl > div')
+      .filter({ has: page.locator('dt', { hasText: label }) })
+      .locator('dd');
+
+  test.beforeEach(async () => {
+    await resetQaData(db);
+  });
+
+  for (const audience of ['visitor', 'admin'] as const) {
+    test(`${audience}: 요약 호출 1건·Q&A 호출 2건이 각자의 카드와 상한으로 보이고 옛 라벨은 없다`, async ({
+      page,
+    }) => {
+      await addSummaryLlmCalls(db, 1);
+      await addQaLlmCalls(db, 2);
+      if (audience === 'admin') await loginAsAdminApi(page);
+      await page.goto('/status');
+      await expect(card(page, '오늘 요약 LLM 호출')).toContainText(/^1 \/ 50/);
+      await expect(card(page, '오늘 Q&A 호출')).toContainText(/^2 \/ 50/);
+      await expect(card(page, '오늘 Q&A 호출')).toContainText('사업보고서 Q&A (KST)');
+      await expect(card(page, '오늘 요약 LLM 호출')).toContainText('제공자:');
+      // 옛 라벨("오늘 LLM 호출")은 어떤 항목에도 없다
+      await expect(page.locator('dt', { hasText: '오늘 LLM 호출' })).toHaveCount(0);
+      await expect(page.getByText('오늘 LLM 호출')).toHaveCount(0);
+      await expect(page.locator('dt', { hasText: /LLM 호출|Q&A 호출/ })).toHaveCount(2);
+    });
+  }
+
+  test('호출이 없으면 두 카드 모두 0 / 상한이고, 서로의 호출을 세지 않는다', async ({ page }) => {
+    await page.goto('/status');
+    await expect(card(page, '오늘 요약 LLM 호출')).toContainText(/^0 \/ 50/);
+    await expect(card(page, '오늘 Q&A 호출')).toContainText(/^0 \/ 50/);
+    await addQaLlmCalls(db, 3);
+    await page.goto('/status');
+    await expect(card(page, '오늘 요약 LLM 호출')).toContainText(/^0 \/ 50/);
+    await expect(card(page, '오늘 Q&A 호출')).toContainText(/^3 \/ 50/);
+  });
+
+  test('요약 카드 6장: 넓은 화면은 3열 격자로 놓이고 가로 스크롤이 없다', async ({ page }) => {
+    await page.goto('/status');
+    const summary = page.getByRole('region', { name: '요약', exact: true });
+    const cards = summary.locator('dl > div');
+    await expect(cards).toHaveCount(6);
+    const tops = await cards.evaluateAll((els) =>
+      els.map((e) => Math.round(e.getBoundingClientRect().top)),
+    );
+    const width = page.viewportSize()!.width;
+    if (width >= 1024) {
+      // 3 × 2: 첫 줄 3장은 같은 높이, 넷째 장부터 아래 줄
+      expect(new Set(tops.slice(0, 3)).size).toBe(1);
+      expect(tops[3]!).toBeGreaterThan(tops[0]!);
+      expect(new Set(tops.slice(3)).size).toBe(1);
+    } else if (width < 640) {
+      expect(new Set(tops).size).toBe(6); // 한 줄에 한 장
+    }
     await expectNoHorizontalScroll(page);
   });
 });

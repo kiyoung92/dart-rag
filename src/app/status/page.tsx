@@ -5,6 +5,8 @@
 // - 관리자에게는 "관리 작업" 섹션 안에 사업보고서 색인 실패 목록과 재색인 버튼도 보여 준다 (P2-M2 PD-18).
 //   방문자에게는 서버가 reportIndexFailures 를 null 로 주며, 이 목록을 렌더링하지 않는다.
 // - 클라이언트 컴포넌트에는 스칼라 값만 넘긴다 (RSC 페이로드에 DTO 전체를 싣지 않는다).
+// - LLM 호출 수는 용도별로 나눠 보여 준다: "오늘 요약 LLM 호출"(filing_summary)과 "오늘 Q&A 호출"(qa_answer)
+//   (P2-M4 PD-42, P2-24, ADR-066). 둘 다 방문자·관리자에게 같은 공개 집계다.
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { ADMIN_DETAILS_HIDDEN_NOTICE, LLM_PROVIDER_LABELS } from '@/server/contracts';
@@ -116,7 +118,7 @@ export default async function StatusPage() {
         <h2 id="summary-heading" className="mb-3 text-lg font-semibold">
           요약
         </h2>
-        <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <StatCard label="오늘 OpenDART 호출 (KST)">
             {numberFormat.format(status.dartCallsToday)} / {numberFormat.format(status.softCap)}
             {status.softCapReached ? (
@@ -153,12 +155,16 @@ export default async function StatusPage() {
               {numberFormat.format(status.pipeline.zipStoredCount)}개 파일
             </span>
           </StatCard>
-          <StatCard label="오늘 LLM 호출">
+          <StatCard label="오늘 요약 LLM 호출">
             {numberFormat.format(status.llmCallsToday)} / {numberFormat.format(status.llmDailyCap)}
             <span className="block text-xs font-normal text-slate-600">
               제공자: {LLM_PROVIDER_LABELS[status.llmProvider]}
               {status.llmProviderSource === 'env' ? ' (.env)' : ''}
             </span>
+          </StatCard>
+          <StatCard label="오늘 Q&A 호출">
+            {numberFormat.format(status.qaCallsToday)} / {numberFormat.format(status.qaDailyCap)}
+            <span className="block text-xs font-normal text-slate-600">사업보고서 Q&A (KST)</span>
           </StatCard>
         </dl>
       </section>
