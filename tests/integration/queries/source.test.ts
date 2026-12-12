@@ -235,7 +235,9 @@ describe('cite: 하이라이트 (M5-24)', () => {
     }
   });
 
-  it('owner_type 이 summary_bullet 이 아닌 인용(qa_answer)은 쓰지 않는다', async () => {
+  // P2-M3-16 (PD-34): 하이라이트 대상 인용은 summary_bullet 과 qa_answer 두 종류다.
+  // (P2-M3 이전에는 qa_answer 를 무시했으나 Q&A 답변 인용도 같은 뷰어로 연다 — 의도된 동작 변경)
+  it('owner_type 이 qa_answer 인 인용도 하이라이트가 된다 (같은 rcept_no, 범위가 인용 구절과 정확히 같다)', async () => {
     const f = await seedFetched();
     const [row] = await db
       .insert(citation)
@@ -251,7 +253,67 @@ describe('cite: 하이라이트 (M5-24)', () => {
       })
       .returning({ id: citation.id });
     const s = (await getSource(f.rceptNo, { cite: row!.id }))!;
+    expect(s.highlight).toMatchObject({
+      fileName: MAIN,
+      paraId: 'p00001',
+      charStart: 0,
+      charEnd: 5,
+      citationId: row!.id,
+    });
+    const para = s.paragraphs.find((p) => p.paraId === s.highlight!.paraId)!;
+    expect(para.text.slice(s.highlight!.charStart, s.highlight!.charEnd)).toBe(P1.slice(0, 5));
+  });
+
+  it('qa_answer 인용이 다른 파일을 가리키면 그 파일이 선택된다 (P7)', async () => {
+    const f = await seedFetched({ files: 'two' });
+    const [row] = await db
+      .insert(citation)
+      .values({
+        ownerType: 'qa_answer',
+        ownerId: 7,
+        rceptNo: f.rceptNo,
+        fileName: ATT,
+        paraId: 'p00000',
+        charStart: 0,
+        charEnd: 5,
+        quote: A0.slice(0, 5),
+      })
+      .returning({ id: citation.id });
+    const s = (await getSource(f.rceptNo, { cite: row!.id }))!;
+    expect(s.selectedFile).toBe(ATT);
+    expect(s.highlight).toMatchObject({ fileName: ATT, paraId: 'p00000' });
+  });
+
+  it('다른 공시(rcept_no)의 qa_answer 인용 ID 는 무시한다: 하이라이트 없이 문서를 보여 주고 오류가 아니다', async () => {
+    const f = await seedFetched();
+    const other = await seedAlert(db, clock, { corpCode: '00000002' });
+    await seedDocument(db, other.rceptNo, 'fetched', [
+      { fileName: 'o.xml', paragraphs: [{ text: '다른 공시 문단입니다 입니다' }] },
+    ]);
+    const [row] = await db
+      .insert(citation)
+      .values({
+        ownerType: 'qa_answer',
+        ownerId: 3,
+        rceptNo: other.rceptNo,
+        fileName: 'o.xml',
+        paraId: 'p00000',
+        charStart: 0,
+        charEnd: 5,
+        quote: '다른 공시 ',
+      })
+      .returning({ id: citation.id });
+    const s = (await getSource(f.rceptNo, { cite: row!.id }))!;
     expect(s.highlight).toBeNull();
+    expect(s.selectedFile).toBe(MAIN);
+    expect(s.paragraphs).toHaveLength(3);
+    expect(JSON.stringify(s)).not.toContain('다른 공시 문단');
+  });
+
+  it('summary_bullet 인용은 그대로 하이라이트가 된다 (회귀: 필터 확장이 기존 동작을 바꾸지 않는다)', async () => {
+    const f = await seedFetched();
+    const s = (await getSource(f.rceptNo, { cite: f.cites[0]! }))!;
+    expect(s.highlight).toMatchObject({ paraId: 'p00001', citationId: f.cites[0] });
   });
 
   it('범위가 문단 길이를 넘는 비정상 인용은 하이라이트하지 않되 해당 파일은 보여 준다', async () => {

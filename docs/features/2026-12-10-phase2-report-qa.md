@@ -1,10 +1,10 @@
 # Phase 2 사업보고서 Q&A
 
-최종 수정: 2026-12-10
+최종 수정: 2026-12-12
 
 ## 개요
 
-상태: 진행 중 (Phase 2 시작 2026-12-10, 이슈 #51. P2-M0 스파이크 완료 2026-12-10, 이슈 #52. P2-M1 보고서 탐색·수집 완료 2026-12-10, 이슈 #57, 커밋 전. P2-M2 청크·임베딩 완료 2026-12-10, 이슈 #60, 커밋 전. 다음은 P2-M3 Q&A 백엔드)
+상태: 진행 중 (Phase 2 시작 2026-12-10, 이슈 #51. P2-M0 스파이크 완료 2026-12-10, 이슈 #52. P2-M1 보고서 탐색·수집 완료 2026-12-10, 이슈 #57, PR #58. P2-M2 청크·임베딩 완료 2026-12-10, 이슈 #60, PR #61. P2-M3 Q&A 백엔드 완료 2026-12-12, 이슈 #66, 브랜치 `feature/66-p2m3-qa-backend`, 1~4라운드 리뷰 통과. 다음은 P2-M4 Q&A UI)
 
 관심 회사의 사업보고서(A001)를 수집·색인하고, 사용자가 선택한 보고서 한 건에 대해 한국어로 질문하면 출처 인용이 검증된 답변을 비동기로 제공한다. 모든 답변 문장은 검증된 원문 인용(verbatim)을 1개 이상 가지며, 인용은 기존 원문 뷰어에서 해당 문단이 하이라이트된다. 근거가 없으면 답변하지 않고 "근거를 찾지 못했습니다"를 표시한다. 사용자 결정 D1–D11 승인일: 2026-12-10(모두 분석가 권장안).
 
@@ -130,9 +130,9 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
 | 마일스톤 | 내용                                                                                                                          | 상태                 |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------- |
 | P2-M0    | 스파이크(제품 코드 없음): `list.json` 다년 범위와 `last_reprt_at`, 실제 보고서 크기, bge-m3 시간/메모리/공존, `CREATE EXTENSION vector`, 골든 질문 10개 검색 평가 | 완료 (2026-12-10, 이슈 #52) |
-| P2-M1    | 보고서 탐색과 수집: 마이그레이션(확장 + 색인/보고서 테이블), `report.discover` 작업, 원장 purpose(소프트 상한), 정정본 선택, 요약을 만들지 않는 `document.fetch` 재사용, 색인 상태 데이터 | 완료 (2026-12-10, 이슈 #57, 커밋 전) |
-| P2-M2    | 청크와 임베딩: 청커, 임베딩 클라이언트(`/api/embed`), 임베딩 작업, 멱등성과 재색인 규칙, `/status` 집계                       | 완료 (2026-12-10, 이슈 #60, 커밋 전) |
-| P2-M3    | Q&A 백엔드: 질문 라우트(큐 등록만), `qa.answer` 작업(질문 임베딩 → 검색 → 프롬프트 → 생성 → 검증 → 저장), 상한, 스윕, `llm_call` purpose | 계획                 |
+| P2-M1    | 보고서 탐색과 수집: 마이그레이션(확장 + 색인/보고서 테이블), `report.discover` 작업, 원장 purpose(소프트 상한), 정정본 선택, 요약을 만들지 않는 `document.fetch` 재사용, 색인 상태 데이터 | 완료 (2026-12-10, 이슈 #57, PR #58) |
+| P2-M2    | 청크와 임베딩: 청커, 임베딩 클라이언트(`/api/embed`), 임베딩 작업, 멱등성과 재색인 규칙, `/status` 집계                       | 완료 (2026-12-10, 이슈 #60, PR #61) |
+| P2-M3    | Q&A 백엔드: 질문 라우트(큐 등록만), `qa.answer` 작업(질문 임베딩 → 검색 → 프롬프트 → 생성 → 검증 → 저장), 상한, 스윕, `llm_call` purpose | 완료 (2026-12-12, 이슈 #66) |
 | P2-M4    | Q&A UI: 질문 페이지, 대기 폴링, 답변 보기, 이력, 뷰어 `qa_answer` 인용, AI 라벨, 1280/375 axe                                 | 계획                 |
 | P2-M5    | 평가와 하드닝: 로컬 모델로 골든 검색·답변 평가(원문을 보지 않고 쓴 질문 포함), 새 입력 표면 보안 리뷰, README, 문서            | 계획                 |
 
@@ -202,6 +202,33 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
 
 업그레이드 순서(운영 절차, README "Upgrading to migration `0008_p2_chunks`"): 웹/워커 중지 → `pg_dump` → `ollama pull bge-m3`(약 1.2 GB) → `pnpm db:migrate` → 시작. 첫 시작 후 워커가 대기 중인 현재 보고서를 하나씩 색인한다(보고서당 GPU 약 2.3분 burst, 요약은 64청크 단위 사이에 먼저 실행). `REPORT_INDEX_ENABLED=false`로 늦출 수 있다. 롤백은 `pg_dump` 복원이 1차이고, 수동 SQL(`<!-- test:rollback-0008 -->`, 손실 있음)은 다른 롤백보다 먼저 실행한다(순서 0008 → 0007 → 0006 → 0005 → 0004).
 
+### P2-M3 구현 계획 (2026-12-10 사용자 승인(마이그레이션 `0009` 포함), 이슈 #66)
+
+플래그: `Security review: required`, `DB review: required`, `QA: not required`(사용자에게 보이는 화면 없음, 화면은 P2-M4). 브랜치 `feature/66-p2m3-qa-backend`. 범위: 마이그레이션 `0009_p2_qa`, 질문 라우트 2개, `qa.answer` 작업, 검색, 프롬프트, 검증, D7 숫자 검사, 일일 상한, 스윕, 읽기 모델, 뷰어 `qa_answer` 인용 해석(서버 쿼리만). 범위 밖: Q&A 페이지·폴링·`/status` Q&A 줄·AI 라벨(P2-M4), 평가와 검색 성능 튜닝(P2-M5).
+
+설계 결정(PD-22 ~ PD-35):
+
+| ID    | 결정 | 기록 |
+| ----- | ---- | ---- |
+| PD-22 | 저장: `qa_question`(질문 1건당 1행, 제약 `qa_question_text_chk`·`qa_question_status_chk`·`qa_question_dropped_chk`·`qa_question_terminal_chk`·`qa_question_call_chk`, 부분 유니크 `qa_question_pending_uq`, 유니크 `qa_question_llm_call_uq`), `qa_answer`(답변 문장 1개당 1행, `(question_id, seq)` 유니크), 인용은 제네릭 `citation`(`owner_type='qa_answer'`, DDL 없음). `llm_call` DDL 없음. 마이그레이션 `0009_p2_qa` | [ADR-064](../DECISIONS.md), [데이터 모델](../DATA_MODEL.md) |
+| PD-23 | 대기(`queued`·`generating`) 질문은 앱 전체에서 최대 1건. 라우트 사전 조회 + 부분 유니크 인덱스의 `23505`를 409 `already_pending`으로 변환 | [ADR-065](../DECISIONS.md) |
+| PD-24 | 상태 기계 `queued → generating → ready / no_evidence / validation_failed / cap_exceeded / failed`와 고정 오류 코드 어휘. 일부 제외 답변은 `ready` + 버린 수 > 0 | [데이터 모델](../DATA_MODEL.md) |
+| PD-25 | 큐 `qa.answer`(`llm` 레인, 우선순위 20, `maxAttempts 1`, 임대 5분, dedupe `qa-answer:{id}`)와 핸들러 흐름: 클레임 → 제공자 확인 → 보고서 확인 → 상한 사전 확인 → 질문 임베딩 1회 → 검색·프롬프트 → 예약 트랜잭션(`llm_call` `pending`) → 제공자 호출 1회 → 검증·D7 → 저장 트랜잭션. 자동 재시도 없음 | [ADR-065](../DECISIONS.md) |
+| PD-26 | 검색: 보고서 범위 정확 벡터(상위 50) + `pg_trgm` 키워드(`<%`, 상위 50, 키워드 최대 8개)를 RRF(k=60)로 결합, 상위 K=12, 맥락 예산 12,000자, 해석 후보 24개. 모든 레그는 `report_id`와 현재·`ready` 조건으로 한정 | [ADR-067](../DECISIONS.md) |
+| PD-27 | 프롬프트 `report-qa@1`: `<question>`과 `<document>` 별도 구분 블록, 구분자 무력화(`neutralizeQaDelimiters`), 도구 없음, 구조화 JSON 출력(`schemaName: 'report_qa'`), 숫자는 인용 그대로 | [ADR-068](../DECISIONS.md) |
+| PD-28 | 검증: M5 인용 규칙을 `matchQuotes`로 추출해 재사용(5–300자, 프롬프트 문단의 부분 문자열, 첫 출현), 인용 없는 문장 제거, 남은 것이 없으면 `no_evidence`. D7 결정적 숫자 검사는 문장을 버리지 않고 `number_warning`만 표시 | [ADR-069](../DECISIONS.md) |
+| PD-29 | `QA_DAILY_CAP`(기본 50, 0이면 전부 `cap_exceeded`)은 `LLM_DAILY_CAP`과 별도이고 advisory lock 키 `qa_daily_cap` 아래에서 재확인. `/status`에 `qaCallsToday`·`qaDailyCap` 추가, `llmCallsToday`는 `filing_summary`만 센다 | [ADR-066](../DECISIONS.md) |
+| PD-30 | 스윕 `sweepQaQuestions`: 활성 작업 없는 `generating`·`queued` 질문을 `failed/lease_expired`로 바꾸고 해당 `llm_call`도 함께 정리. DART 중단 중에도 동작 | [아키텍처](../ARCHITECTURE.md) |
+| PD-31 | 라우트 `POST /api/admin/qa/questions`(202), `DELETE /api/admin/qa/questions/{questionId}`(204, `generating`은 409 `question_pending`). 감사 `qa.ask`, `qa.question_delete`(질문 원문 없음). `llm_call` 행은 삭제 후에도 남긴다 | [API 명세](../API.md) |
+| PD-32 | 읽기 모델 `getQaQuestions`, `getQaQuestion`, `getQaAskState`. 질문·답변은 모두에게 공개(D1)하고 진단 열은 `includeAdminDetails`일 때만 읽으며 `output_raw`는 웹이 읽지 않는다(ADR-047) | [API 명세](../API.md) |
+| PD-33 | `src/core/qa/**`는 워커 전용(ESLint 경계 + 정적 테스트). `normalizeText`는 `src/lib/normalize-text.ts`로 옮기고 기존 위치에서 다시 내보낸다 | [ADR-070](../DECISIONS.md) |
+| PD-34 | 뷰어 `getSource`의 `cite` 필터를 `summary_bullet`과 `qa_answer`로 넓힘(서버 쿼리만). `<mark>`·포커스 E2E는 P2-M4 | [API 명세](../API.md) |
+| PD-35 | 새 환경 변수는 `QA_DAILY_CAP` 하나. 나머지는 상수이거나 기존 `LLM_*`, `OLLAMA_*` 재사용. `HandlerDeps.qa`로 `qa.answer`를 등록하고 `main.ts`가 항상 전달 | [프로젝트 컨텍스트](../PROJECT_CONTEXT.md) |
+
+마이그레이션 `0009_p2_qa`와 업그레이드 순서: 순수 추가(새 테이블 2개, 기존 테이블 DDL 없음, 백필 없음). 웹/워커 중지 → `pg_dump` → `pnpm db:migrate` → (선택) `QA_DAILY_CAP` → 시작. 이전 코드는 새 스키마에서 동작하고 새 코드는 마이그레이션을 먼저 요구한다. 새 모델은 필요 없다(요약용 텍스트 제공자와 P2-M2의 `bge-m3`를 쓴다). 1차 롤백은 `pg_dump` 복원이고, 수동 롤백 SQL(`<!-- test:rollback-0009 -->`, 손실 있음, `purpose='qa_answer'`인 `llm_call`과 감사 행은 남김)은 다른 롤백보다 먼저 실행한다(순서 0009 → 0008 → 0007 → 0006 → 0005 → 0004). 개발 DB `dart_api`의 `0009` 적용은 병합 후 메인 세션이 한다(`pg_dump` 백업 먼저).
+
+인수 기준 M3-1 ~ M3-21 요약: 마이그레이션·제약·롤백(M3-1), 질문 라우트의 검사 순서·정규화·원자성(M3-2), 동시 요청에서 대기 질문 1건(M3-3), 질문 임베딩 1회·보고서 범위 검색·구분 블록·도구 없음(M3-4), `llm_call` 원장과 별도 상한(M3-5), 인용 검증(M3-6), D7 숫자 경고(M3-7), 스윕과 실패 처리(M3-8), 임베딩·제공자·설정 실패 코드(M3-9), 로그·`jobs.last_error` 위생(M3-10), 재실행·삭제·경합(M3-11 ~ M3-15), 뷰어 `qa_answer` 인용(M3-16), 실행 시점 `report_not_ready`와 `context_budget_too_small`(M3-17), env와 핸들러 등록(M3-18), 실제 qwen3:8b + bge-m3 확인(M3-19), 전체 검사(M3-20), 검색 성능 목표(M3-21).
+
 ## 구현 내역
 
 ### P2-M0 스파이크 (2026-12-10, 이슈 #52)
@@ -237,6 +264,25 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
 - API 변경: 라우트 파일 19 → 20개(`POST /api/admin/reports/{reportId}/reindex`). 읽기 모델 필드 추가는 비파괴. 새 내부 큐 `report.index`. 새 의존성 없음.
 - 데이터 변경: 신규 테이블 `report_chunk`, `report` 열 4개, 새 env 2개.
 - 계획과의 차이(기록): (1) 재시도 백오프를 러너가 아니라 `report.index` 핸들러에서 `failureOrdinal`로 계산한다(일부 큐가 enqueue 시점에 `max_attempts`를 바꿔 러너가 기준값을 알 수 없다). (2) 진행률의 목표 모델을 위해 `indexing` 동안 `report.embed_model`에 목표 모델을 기록한다(열 추가 없음, `failed`이면 NULL). (3) `invalidateReportIndex`가 이미 `queued`인 현재 보고서도 enqueue 대상으로 반환한다(dedupe로 무해). (4) 청크 크기 상한 2,000자와 조각 청크는 실측 이후 추가된 규칙이다(수정 사이클 1).
+
+### P2-M3 사업보고서 Q&A 백엔드 (이슈 #66, 브랜치 `feature/66-p2m3-qa-backend`)
+
+- 스키마와 마이그레이션: `src/db/schema/qa.ts`(신규: `qaQuestion`, `qaAnswer`, 상태·오류 코드 상수, `QUESTION_MAX_CHARS = 500`, `MAX_STATEMENTS = 5`), `src/db/schema/summaries.ts`(`LlmCallPurpose`에 `qa_answer`), `src/db/schema/ops.ts`(`ADMIN_AUDIT_ACTIONS`에 `qa.ask`, `qa.question_delete`), `drizzle/0009_p2_qa.sql`(+ 스냅샷, 저널 `when` = `1796946264689`, 맨 앞에 한글 머리 주석만 추가). 상세는 [데이터 모델](../DATA_MODEL.md).
+- 워커 전용 코어 `src/core/qa/`(신규): `answer.ts`(`runQaAnswer`), `retrieve.ts`(벡터·키워드 레그, 문단 해석, 맥락 채우기, `QA_MIN_CONTEXT_CHARS = 1_000`), `keywords.ts`, `rrf.ts`, `prompt.ts`(`QA_PROMPT_VERSION = 'report-qa@1'`, `neutralizeQaDelimiters`), `validate.ts`, `numbers.ts`(D7), `sweep.ts`, `codes.ts`.
+- 기존 모듈 변경: `src/core/summaries/validate.ts`(`matchQuotes` 추출·내보내기, 요약 동작 불변), `src/core/summaries/generate.ts`(영속화 실패 위생 `PERSIST_FAILED_MESSAGE`, `sanitizeStoredText`, `dbErrorCode`, `errorName`), `src/core/llm/types.ts`(`schemaName?`), `generate-openai.ts`(`schemaName ?? 'filing_summary'`), `generate-mock.ts`(스키마에 `statements`가 있으면 Q&A 형태 출력), `src/core/jobs/queues.ts`(`qa.answer`, `qaAnswerDedupeKey`, `QA_ANSWER_PRIORITY = 20`), `src/lib/normalize-text.ts`(신규, `src/core/documents/normalize.ts`가 다시 내보냄).
+- 배선: `src/worker/handlers.ts`(`HandlerDeps.qa`, `createQaAnswerHandler`), `scheduler.ts`(tick에서 요약 스윕 옆에 `sweepQaQuestions`, 실패 시 `scheduler.qa_sweep_failed` 경고), `main.ts`(`qa` 항상 전달, 시작 로그 `worker.qa`), `src/core/config/env.ts`(`QA_DAILY_CAP: int(50, 0)`), `.env.example`, `eslint.config.mjs`(`core/qa`를 웹 외부 호출 금지 패턴과 동적 import 금지에 추가).
+- 웹: `src/server/qa.ts`(`createQaQuestion`, `deleteQaQuestion`), `src/app/api/admin/qa/questions/route.ts`(POST), `src/app/api/admin/qa/questions/[questionId]/route.ts`(DELETE), `src/server/queries/qa.ts`(`getQaQuestions`, `getQaQuestion`, `getQaAskState`), `src/server/queries/status.ts`(`llmCallsToday`는 `filing_summary`만, `qaCallsToday`·`qaDailyCap` 추가), `src/server/queries/source.ts`(`cite` 필터 확대), `src/server/contracts.ts`(`ApiErrorCode`에 `report_not_ready`·`llm_disabled`·`already_pending`·`question_pending`, Q&A DTO·라벨·문구).
+- 문서: `README.md`("Annual-report Q&A" 절, 관리자 API 표 2행, "Upgrading to migration `0009_p2_qa`", 롤백 순서), [API 명세](../API.md), [데이터 모델](../DATA_MODEL.md), [아키텍처](../ARCHITECTURE.md), [테스트 전략](../TESTING.md), [프로젝트 컨텍스트](../PROJECT_CONTEXT.md), [의사결정 기록](../DECISIONS.md)(ADR-064 ~ ADR-071).
+- API 변경: 라우트 파일 20 → 22개(`POST /api/admin/qa/questions`, `DELETE /api/admin/qa/questions/{questionId}`). 읽기 모델 변경: `StatusDTO.qaCallsToday`·`qaDailyCap` 추가(비파괴), **`llmCallsToday`의 의미 변경**(요약 호출만 센다, Q&A 호출이 없으면 값 동일). 새 내부 큐 `qa.answer`(페이로드 `{ questionId }`).
+- 데이터 변경: 신규 테이블 `qa_question`, `qa_answer`, 새 env `QA_DAILY_CAP`. 새 의존성 없음.
+- 동작 요약:
+  - 질문 흐름: 관리자 `POST` → 한 트랜잭션에서 보고서 `FOR SHARE`, 대기 질문 확인, `qa_question(queued)`, `qa.answer` 작업, 감사 행 → 202 `{questionId}`. 워커가 `llm` 레인에서 우선순위 20으로 먼저 실행한다. 질문을 `OLLAMA_EMBED_MODEL`로 한 번 임베딩하고 보고서 범위 하이브리드 검색(벡터 + 트라이그램, RRF k=60, K=12, 12,000자 예산)으로 발췌를 만들어 제공자를 최대 한 번 호출한다. 자동 재시도는 없다.
+  - 상한: `QA_DAILY_CAP`은 `LLM_DAILY_CAP`과 별도이며 오늘(KST) `purpose='qa_answer'` 호출만 센다. 예약 트랜잭션이 advisory lock `qa_daily_cap` 아래에서 다시 센다. 임베딩 호출은 세지 않는다.
+  - 스윕: 작업이 없는 `generating`·`queued` 질문을 `failed/lease_expired`로 바꾸고 `pending` `llm_call`을 같은 트랜잭션에서 `failed`로 바꾼다(제공자 재호출 없음).
+  - `context_budget_too_small`: 발췌 예산이 1,000자 미만인 설정이면 임베딩 전에, 검색 뒤 발췌가 0개이고 예산 때문에 건너뛴 후보(`budgetSkipped`)가 있으면 같은 코드로 `failed`(두 경우 모두 `llm_call` 없음).
+  - D7 숫자 검사(`numbers.ts`): 문장의 숫자가 그 문장의 검증된 인용에 없으면 `number_warning`. 한국어 큰 단위 합성 수(조·억·만)는 정확한 BigInt 값으로 계산하고, 문장 합성 수는 (a) 단위가 붙지 않은 인용 숫자(표 단위 일치, 예: 5억 ↔ `500`, 130조 1,282억 ↔ `1,301,282`)를 단위 후보(1, 천, 만, 백만, 억, 조)로 맞추거나 (b) 인용의 합성 수와 정확한 값이 같아야 통과한다. 일반 숫자는 인용의 숫자 조각만으로 확인한다(5억원 인용으로 500명이 통과하지 않는다). 연도(`년`·`년도`·`회계연도`·`사업연도` 앞 또는 `FY` 뒤의 19xx/20xx)는 인용, 질문, 보고서 사업연도에 있으면 통과한다. 천·백 같은 작은 단위 합성(예: 500백만원)은 해석하지 않는다(보수적, 경고 유지).
+  - 영속화 실패 위생: 저장 트랜잭션의 예상하지 못한 DB 오류는 고정 메시지 `PERSIST_FAILED_MESSAGE`를 던지고 로그에는 고정 코드, SQLSTATE 5자, 생성자 이름(`errName`, 식별자 64자 이하)만 남긴다(`qa.persist_failed`, `summary.persist_failed`). 질문·답변·DB 메시지·파라미터는 남기지 않는다. 모델 출력 텍스트와 `stop_reason`은 NUL과 짝 없는 서로게이트를 정리한 뒤 jsonb에 넣는다.
+- 계획과의 차이(기록): (1) `context_budget_too_small` 코드는 계획에 없던 것으로 리뷰 F1·R2-2에서 추가했다. (2) D7은 계획의 단순 숫자 집합 비교에서 한국어 단위·연도 규칙으로 확장되었다(실제 확인에서 정상 문장이 모두 경고를 받아 사용성이 없었기 때문). (3) 요약 파이프라인(`generate.ts`)에도 같은 영속화 위생을 적용했다(요약 동작은 그대로).
 
 ## 검증 이력
 
@@ -312,11 +358,67 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
   - DB3(수용): 대체된 `ready`가 아닌 보고서의 부분 청크는 그 보고서의 `report.index` 작업이 실행될 때만 지워진다. 대체된 `failed` 보고서나 작업이 없는 보고서는 정리 단계가 생길 때까지 청크가 남는다([데이터 모델](../DATA_MODEL.md)).
   - 테스트 관찰: 한 tick에 죽은 `queued`가 50건을 넘으면 초과분은 작업이 한 번 더 등록된 뒤 실패 처리된다(유한하고 스스로 교정됨).
 
+### P2-M3 1회차 (이슈 #66)
+
+- 구현: backend-developer가 마이그레이션부터 라우트·워커·읽기 모델·문서까지 한 번에 구현했다(프런트엔드 변경 없음).
+- 테스트(test-engineer, `Sufficient automated evidence`): 신규·수정 스위트는 [테스트 전략](../TESTING.md)의 "P2-M3" 절. `pnpm test` 단위 1545(65개 파일), `pnpm test:integration` 2445(97개 파일), `pnpm test:e2e` 694 통과(회귀만), `lint`/`format:check`/`typecheck`/`build`/`build:worker` 통과. 신규·시간 민감 스위트를 두 번 반복해 불안정 없음. 실패는 모두 테스트 결함(작성 중 기대값 오류)이었고 제품 결함은 없었다. 기존 테스트의 의도된 변경: 라우트 수 20 → 22, 마이그레이션 개수 9 → 10과 롤백 순서, 뷰어가 `qa_answer` 인용을 더 이상 무시하지 않음(M3-16 반전), `/status` 상수. 검색 성능(M3-21): 합성 5만 청크에서 p95 벡터 14.6 ms, 키워드 16.8 ms(목표 200 ms) — **실제 보고서에서는 다름, 아래 실제 확인 참고**.
+- 브라우저 QA: 해당 없음(사용자에게 보이는 화면 없음, `QA: not required`).
+- 리뷰 1라운드: code `No blocking findings`(LOW F1: 작은 `OLLAMA_NUM_CTX`가 임베딩 호출 뒤 `report_not_ready`로 오보됨, F2: 영속화 실패 시 모델 출력·답변 텍스트가 `jobs.last_error`와 로그에 들어갈 수 있음), security `No security blockers`(LOW F1: 구분자 무력화가 `</ document>`처럼 공백을 낀 변형을 놓침), db `No DB blockers`(LOW 1: 원문 모델 텍스트의 NUL·짝 없는 서로게이트가 `::jsonb` 변환을 실패시킬 수 있음, 2: 스윕 잠금 순서 창, 3: 키워드 레그 비용 증가 위험, 4: 문단 해석 IN 목록 무제한, 5: 데이터 모델의 낡은 표현).
+
+### P2-M3 실제 확인 (M3-19)
+
+- 방법(backend-developer, 일회용 DB, 이후 DB 삭제와 모델 언로드): 개발 DB `dart_api`에는 보고서가 없어 새 일회용 DB를 썼다. OpenDART 2회 호출, 로컬 qwen3:8b와 bge-m3만 사용(Claude/OpenAI 호출 없음).
+- 색인: 삼성전자 사업보고서 `20260310002820`이 청크 1,187개로 143초에 `ready`.
+- Q1 "주요 제품별 매출 비중은 어떻게 되나요?": `ready`, 문장 4개, 검증된 인용 4개(버린 것 0), 종단 78초. 질문당 `/api/embed` 1회와 `/api/chat` 1회. 인용 문구는 `document_paragraph.text`의 해당 구간과 일치하고 모두 프롬프트에 있던 문단에서 왔다. **문장 4개가 모두 `number_warning`이었다**(조·억 단위와 표의 백만 단위, 연도 표기 때문). 사용성 결함으로 수정 사이클 1에서 D7 한국어 단위·연도 규칙으로 해소했다.
+- Q2 "이 회사의 2030년 목표 주가는 얼마인가요?": `no_evidence`/`model_no_evidence`, 문장 0개, 종단 51초.
+- `llm_call` 2행(`qa_answer`, 모두 `succeeded`). 비 Ollama 호출 0회.
+- **발견(미해소)**: 실제 보고서(청크 약 1,200개)에서 키워드 레그가 0.72–0.89초(중앙값 724–760 ms, 최대 892 ms, 키워드 4개)로 PD-26의 200 ms 목표를 넘는다. 벡터 레그는 약 8 ms. 합성 5만 청크 테스트(약 17 ms)와 달리 `word_similarity` CPU 비용이 지배한다. 처리 방침은 [ADR-067](../DECISIONS.md)과 후속 작업(P2-M5로 이월).
+
+### P2-M3 수정 사이클 1 — 1라운드 LOW와 D7 사용성
+
+- 대상: security F1, code F1·F2, db 1·4·5(db 2는 문서화만), 실제 확인의 D7 사용성. 마이그레이션 변경 없음.
+  - 구분자 무력화: 정규식을 `/<(?=\s*\/?\s*(?:document|question))/gi` 꼴로 바꿔 공백·NBSP·U+3000을 낀 변형을 무력화한다(`<`만 치환해 길이 불변).
+  - 영속화 위생: `PERSIST_FAILED_MESSAGE`, `sanitizeStoredText`, `dbErrorCode`를 도입하고 Q&A와 요약 파이프라인 양쪽에 적용했다. 저장 실패 시 원래 오류를 로그나 `jobs.last_error`에 남기지 않는다.
+  - `context_budget_too_small`: 새 코드와 라벨, 임베딩 전 예산 사전 확인(`QA_MIN_CONTEXT_CHARS = 1_000`).
+  - 문단 해석: IN 목록 대신 `unnest(text[], text[])`로 바인딩해 파라미터 3개로 고정(drizzle 템플릿에서 배열은 `sql.param`이 필요).
+  - 스윕 잠금 순서 창은 코드 변경 없이 헤더 주석으로 기록했다(PostgreSQL이 한쪽을 중단하고 결과는 일관되며 다음 tick이 정리).
+  - D7: 한국어 조·억·만 합성 수(BigInt 정확 계산, 단위 후보 1·천·만·백만·억·조)와 연도 규칙을 추가했다. 실제 Q1 문장 4개가 모두 경고 없음이 되고, "약 35,000억 원" vs "35,000,016,135원" 같은 실제 불일치는 계속 경고한다.
+- 테스트(test-engineer, `Sufficient automated evidence`): 단위 1589(65개 파일), 통합 2462(97개 파일), E2E 694 통과. 의도된 변경으로 갱신한 단언 1건(공백 변형 무력화). 영속화 정화가 필요함을 임시 테스트로 확인했다(PostgreSQL이 `\u0000`과 짝 없는 서로게이트를 실제로 거부).
+- 리뷰 2라운드: security `No security blockers`(발견 없음), db `No DB blockers`(발견 없음), code `No blocking findings`(MEDIUM R2-1: 인용 쪽 단위 후보가 단위 없는 일반 숫자까지 통과시켜 "500명"이 "5억원" 인용으로 통과, LOW R2-2: 검색 뒤 예산 부족이 `report_not_ready`로 오보되고 라벨이 `LLM_MAX_INPUT_CHARS`를 안내하지 않음).
+
+### P2-M3 수정 사이클 2 — R2-1, R2-2, errName
+
+- D7(R2-1): 인용 쪽 숫자 집합을 조각(`fragments`)과 합성 수(`composites`)로 나눠, 단위 없는 일반 숫자는 인용의 숫자 조각만으로 확인한다. 500명·50,000명은 5억원 인용으로, 10개는 1만명 인용으로 통과하지 않는다.
+- R2-2: `buildExcerpts`가 `budgetSkipped`를 돌려주고, 발췌가 0개인데 예산 때문에 건너뛴 후보가 있으면 `context_budget_too_small`(`llm_call` 없음, `embed_model` 기록)로 끝낸다. 라벨이 `LLM_MAX_INPUT_CHARS`·`OLLAMA_NUM_CTX`·`LLM_MAX_OUTPUT_TOKENS`를 안내한다. `QA_MIN_CONTEXT_CHARS`는 1,000으로 유지했다.
+- 선택 항목: 영속화 실패 로그에 `errName`(생성자 이름, 식별자 64자 이하, `err.name`·메시지·파라미터는 읽지 않음)을 추가했다.
+- 테스트(test-engineer, `Sufficient automated evidence`): 단위 1605(66개 파일), 통합 2469(97개 파일), E2E 694 통과, 신규·시간 민감 스위트 반복 2회 불안정 없음. 기존 단언 3건이 새 필드(`budgetSkipped`, `errName`)에 맞게 갱신되었다(필드 집합은 정확 비교 유지, 약화 아님).
+- 리뷰 3라운드: security `No security blockers`(발견 없음), db `No DB blockers`(LOW A: 실제 키워드 레그 지연을 기록), code `No blocking findings`(MEDIUM R3-1: 합성 수끼리 단위를 섞어 맞춰 500억 vs 5억 같은 10배·100배 오류가 경고되지 않음).
+
+### P2-M3 수정 사이클 3 — R3-1 합성 수 정확 값 규칙
+
+- 대상: code R3-1. 문장의 조·억·만 합성 수는 다음 중 하나일 때만 통과한다. (a) 단위 후보(1, 천, 만, 백만, 억, 조) 중 하나가 인용의 **단위가 붙지 않은** 숫자 조각(표 단위 일치)에 있다. (b) 정확한 값(단위 1 기준 BigInt 합)이 인용의 합성 수의 정확한 값과 같다. 일반 숫자 그룹과 연도 규칙은 그대로다.
+- 계획 문구와 다른 점(근거 포함): 지시서의 (a)는 "인용 숫자 조각 전체"였으나 그대로 구현하면 "5억원" vs "500억원 인용", "50억원" vs "5,000만원 인용"(둘 다 통과해야 하는 사례)이 실패했다. 단위가 붙은 인용 토큰의 조각(500억의 "500")이 표 단위 일치로 잘못 쓰였기 때문이다. 그래서 (a)는 단위가 붙지 않은 조각만 쓰고 단위가 붙은 토큰은 (b)의 정확한 값으로 처리한다.
+- 부작용(수용, 리뷰어 확인 요청): 인용의 합성 수 일부만 말하는 문장(예: "1,282억원" vs 인용 "130조 1,282억원")은 이제 경고를 받는다(환각 표시로는 맞다고 판단).
+- 순수 함수 확인(`tsx` 임시 스크립트, 프로젝트 밖): 500억 vs 5억 → 경고, 5억 vs 500억 → 경고, 50억 vs 5,000만 → 경고, 500명 vs 5억원 → 경고, 5억원 vs `500` → 통과, 1조 2,000억원 vs `1.2조원` → 통과, 130조 1,282억원 vs `1,301,282` → 통과, "약 35,000억 원" vs "35,000,016,135원" → 경고, 187조 9,673억원 vs `1,879,673억` → 통과. `pnpm exec vitest run --project unit tests/unit/qa` 4개 파일 144개 통과, `pnpm test` 단위 1605 통과, `lint`/`format:check`/`typecheck`/`build:worker` 통과.
+- 테스트(test-engineer, `Sufficient automated evidence`): `tests/unit/qa/numbers.test.ts`에 신규 9개(500억 vs 5억, 5억 vs 500억, 50억 vs 5,000만, 50억 vs 5억 경고, 같은 금액 통과, 187조 9,673억 ↔ `1,879,673억` 통과, 1조 2,000억 ↔ `1.2조` 통과, 표 단위 일치 유지, "1,282억" vs "130조 1,282억" 경고 고정)를 추가했다(66개). 기존 케이스는 그대로다. `pnpm test` 단위 1614(66개 파일), `pnpm test:integration` 2469(97개 파일, 변화 없음), `lint`/`format:check`/`typecheck`/`build:worker` 통과. E2E와 `pnpm build`는 의도적으로 다시 돌리지 않았다(`src/core/qa/numbers.ts`만 바뀌었고 웹·UI 코드 변경 없음, 마지막 E2E 694 통과 유지). 불안정·실패 없음.
+- 수정 사이클 3 리뷰(4라운드): code `No blocking findings`(R3-1 해결 확인, 규칙 (a) 축소와 부분 인용 경고 강화가 의도대로임을 확인, LOW 1건은 문서 자리표시로 반영), security `No security blockers`(지적 없음, 문서 포함).
+
+### P2-M3 최종 상태 요약
+
+| 항목 | 결과 |
+| ---- | ---- |
+| 단위 / 통합 / E2E (마지막 확인) | 1614 / 2469 / 694 통과(E2E는 수정 사이클 2 이후 마지막 실행, 수정 사이클 3은 웹 변경이 없어 생략) |
+| `lint`, `format:check`, `typecheck`, `build`, `build:worker` | 통과(수정 사이클 3 test-engineer 보고 기준 `lint`·`format:check`·`typecheck`·`build:worker`, `pnpm build`는 수정 사이클 2 기준) |
+| 브라우저 QA | 해당 없음(화면 없음) |
+| 실제 확인(로컬 qwen3:8b + bge-m3) | Q1 `ready` 78초, Q2 `no_evidence` 51초, OpenDART 2회 |
+| 리뷰 | 1~3라운드 code `No blocking findings`, security `No security blockers`, db `No DB blockers`. 4라운드 code `No blocking findings`, security `No security blockers` |
+
 ## 커밋
 
-- P2-M0: 커밋 전. 전달은 GitHub flow(이슈 #52, feature `feature/52-p2-m0-spike` → develop 스쿼시, `Refs #N`).
-- P2-M2: 커밋 전. 전달은 GitHub flow(이슈 #60, feature `feature/60-p2m2-chunk-embed` → develop 스쿼시, `Refs #60`). 병합 후 PR 번호와 해시를 기록한다.
-- P2-M1: 커밋 전. 전달은 GitHub flow(이슈 #57, feature `feature/57-p2-m1-report-discovery` → develop 스쿼시, `Refs #57`). 병합 후 PR 번호와 해시를 기록한다.
+- P2-M3: 전달은 GitHub flow(이슈 #66, feature `feature/66-p2m3-qa-backend` → develop 스쿼시, `Refs #66`). 병합 후 PR 번호와 해시를 기록한다.
+- P2-M0: 반영 완료(커밋 `2cc35de`, PR #55, 이슈 #52).
+- P2-M2: 반영 완료(커밋 `c96ced9`, PR #61, 이슈 #60).
+- P2-M1: 반영 완료(커밋 `a7ba423`, PR #58, 이슈 #57).
 
 ## 후속 작업
 
@@ -337,11 +439,21 @@ P2-M2 착수 시 반영할 항목(P2-M2에서 처리됨):
 - 24 GB 이상 장비나 `num_ctx` 축소 시 두 모델 동시 상주 여부(미측정). 운영 Postgres 역할의 superuser 여부(배포 환경에 따름). LG화학 보고서는 크기·청크만 측정했다.
 - 사용자 수동 확인 기존 항목: 상업적 사용 FAQ(G10 잔여).
 
-P2-M3 착수 시 반영할 항목과 P2-M2 이월:
+대체됨 (2026-12-12, P2-M3 완료, 이슈 #66): 아래 항목의 P2-M3 부분은 구현되었다. 이월 항목은 위 "P2-M3 완료 시 반영할 이월과 P2-M4·M5 항목"에 이어진다.
+
+P2-M3 착수 시 반영할 항목과 P2-M2 이월(P2-M3에서 처리됨):
 
 - P2-M3(Q&A 백엔드): 질문 라우트(큐 등록만), `qa.answer`(우선순위 `QA_ANSWER_PRIORITY = 20`). 검색은 보고서 범위 정확 벡터 + `pg_trgm` RRF이며 **`is_current`이고 `index_status='ready'`인 보고서의 청크만** 조회한다(대체된 `ready` 보고서는 청크를 이력으로 가진다). 질문 임베딩은 `OLLAMA_EMBED_MODEL`로 만들어야 `report.embed_model`과 같은 공간에서 비교된다.
 - 이월 LOW(P2-M2): code R2-1(스윕 순서: 죽은 `queued` 단계를 모델·청커 변경 단계보다 먼저), DB3 수용 잔여(대체된 비-ready 보고서의 고아 청크), test-engineer 관찰(한 tick 50건 초과 죽은 `queued`는 작업이 한 번 더 등록됨). P2-M1 이월(code F2, F4, DB LOW 1, `alert-detail` 간헐 E2E)도 그대로다.
 - 개발 DB `dart_api`의 `0008` 적용은 병합 후 메인 세션이 한다(백업 `dart_api-pre0008.dump` 생성됨).
+
+P2-M3 완료 시 반영할 이월과 P2-M4·M5 항목(2026-12-12):
+
+- P2-M4(Q&A UI): `getQaQuestion`은 `includeAdminDetails`를 관리자에게만 켠다. 질문·답변 텍스트는 텍스트 노드로만 렌더링하고 `dangerouslySetInnerHTML`을 쓰지 않는다(P2-20). `/status`의 Q&A 호출 수(`qaCallsToday` / `qaDailyCap`)를 표시하고 "오늘 LLM 호출" 라벨을 요약 의미로 바꾼다. AI 생성 라벨(`AI_ANSWER_LABEL`), `QA_NUMBER_WARNING_LABEL` 표시, 인용 링크의 `<mark>`·포커스 E2E, 대기 중 폴링(10초 이내 갱신, `aria-live="polite"`), 1280/375 axe.
+- P2-M5(평가와 하드닝): (1) **키워드 레그 지연**: 실제 보고서(청크 약 1,200개)에서 중앙값 724–760 ms, 최대 892 ms(키워드 4개). `QA_MAX_KEYWORDS=8`이면 약 1.5–2초로 예상된다. CPU가 `word_similarity`에 쓰인다. PD-26의 검색 SQL p95 200 ms 목표는 미충족이며 합성 5만 청크 테스트의 약 17 ms는 이를 드러내지 못했다. 선택지: 키워드×청크마다 `LATERAL`로 한 번만 계산, `QA_MAX_KEYWORDS` 축소, 문서 빈도가 높은 키워드 제외, 또는 PD-26 목표를 벡터 레그 기준으로 다시 쓰기([ADR-067](../DECISIONS.md)). (2) 골든 질문 평가(원문을 보지 않고 쓴 질문 포함)와 키워드 단독 대비 하이브리드 재평가. (3) 이월: P2-M2 code R2-1(스윕 단계 순서) 계속 열림.
+- 보안 잔여(수용, 심층 방어): U+FE64 같은 호모글리프 구분자 유사 문자는 무력화하지 않는다. 웹 라우트의 예상하지 못한 DB 오류는 drizzle 파라미터를 로그에 남길 수 있다(프로젝트 전체 `describeError` 강화 후보).
+- D7 한계(보수적, 의도): 천·백 같은 작은 단위 합성(예: 500백만원)은 해석하지 않아 경고가 남는다. 표 단위 일치는 본질적으로 10^k 오차를 완전히 막을 수 없다(예: 5조 vs 단독 `5`는 설계상 통과).
+- 개발 DB `dart_api`의 `0009` 적용은 병합 후 메인 세션이 한다(`pg_dump` 백업 먼저, 웹/워커 중지 → `pnpm db:migrate` → 시작).
 
 ## 미해결 질문
 

@@ -69,6 +69,47 @@ export function normalizeQuote(raw: string): string {
   return normalizeText(normalizeText(raw).replace(LABEL_PREFIX_RE, ''));
 }
 
+/**
+ * 인용 목록 1개(글머리표·답변 문장 하나의 quotes)를 P5 규칙으로 검증해 문단에 대응시킨다 (요약·Q&A 공용, P2-M3).
+ * normalizeQuote → 같은 목록 안 중복 제거(제외 수에 넣지 않음) → 5~300자 → 입력 순서상 처음 포함하는 문단.
+ * 반환: 유효한 인용(입력 순서)과 버린 인용 수
+ */
+export function matchQuotes(
+  rawQuotes: readonly string[],
+  paragraphs: readonly SourceParagraph[],
+): { citations: ValidatedCitation[]; dropped: number } {
+  const seen = new Set<string>();
+  const citations: ValidatedCitation[] = [];
+  let dropped = 0;
+  for (const q of rawQuotes) {
+    const quote = normalizeQuote(q);
+    // 같은 목록 안의 중복은 하나만 남긴다 (검증 실패가 아니므로 제외 수에 넣지 않는다)
+    if (seen.has(quote)) continue;
+    seen.add(quote);
+    if (quote.length < MIN_QUOTE_CHARS || quote.length > MAX_QUOTE_CHARS) {
+      dropped += 1;
+      continue;
+    }
+    let mapped: ValidatedCitation | null = null;
+    for (const p of paragraphs) {
+      const idx = p.text.indexOf(quote);
+      if (idx >= 0) {
+        mapped = {
+          fileName: p.fileName,
+          paraId: p.paraId,
+          charStart: idx,
+          charEnd: idx + quote.length,
+          quote,
+        };
+        break;
+      }
+    }
+    if (mapped) citations.push(mapped);
+    else dropped += 1;
+  }
+  return { citations, dropped };
+}
+
 export function validateSummaryOutput(
   text: string,
   stopReason: string | null,
@@ -98,36 +139,10 @@ export function validateSummaryOutput(
   let droppedBullets = 0;
   const bullets: ValidatedBullet[] = [];
   raw.forEach((b, i) => {
-    const seen = new Set<string>();
-    const citations: ValidatedCitation[] = [];
-    for (const q of b.quotes) {
-      const quote = normalizeQuote(q);
-      // 같은 글머리표 안의 중복은 하나만 남긴다 (검증 실패가 아니므로 제외 수에 넣지 않는다)
-      if (seen.has(quote)) continue;
-      seen.add(quote);
-      if (quote.length < MIN_QUOTE_CHARS || quote.length > MAX_QUOTE_CHARS) {
-        droppedCitations += 1;
-        continue;
-      }
-      let mapped: ValidatedCitation | null = null;
-      for (const p of paragraphs) {
-        const idx = p.text.indexOf(quote);
-        if (idx >= 0) {
-          mapped = {
-            fileName: p.fileName,
-            paraId: p.paraId,
-            charStart: idx,
-            charEnd: idx + quote.length,
-            quote,
-          };
-          break;
-        }
-      }
-      if (mapped) citations.push(mapped);
-      else droppedCitations += 1;
-    }
-    if (citations.length === 0) droppedBullets += 1;
-    else bullets.push({ text: bulletTexts[i]!, citations });
+    const matched = matchQuotes(b.quotes, paragraphs);
+    droppedCitations += matched.dropped;
+    if (matched.citations.length === 0) droppedBullets += 1;
+    else bullets.push({ text: bulletTexts[i]!, citations: matched.citations });
   });
 
   if (bullets.length === 0) return failed('no_valid_citations', droppedCitations, droppedBullets);

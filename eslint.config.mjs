@@ -68,11 +68,11 @@ function dynamicImportBans(regexSource, message) {
 }
 
 // src/core/llm(복호화·외부 호출)·src/core/notifications(Slack 전송)·src/core/documents(원문 수집·해제)·
-// src/core/summaries(요약 생성)·src/worker 동적 import 금지 — 웹 코드·UI·src/lib
+// src/core/summaries(요약 생성)·src/core/qa(Q&A 임베딩·생성, P2-M3)·src/worker 동적 import 금지 — 웹 코드·UI·src/lib
 // (src/worker/main 을 불러오면 markWorkerProcess() 가 실행되어 런타임 복호화 가드가 풀리므로 함께 막는다)
 const noDynamicCoreLlm = dynamicImportBans(
-  '(^|\\W)(core\\W+(llm|notifications|documents|summaries)|worker)(?![\\w-])',
-  '웹 코드·UI 는 src/core/llm, src/core/notifications, src/core/documents, src/core/summaries, src/worker 를 동적 import 할 수 없습니다 (복호화·외부 호출은 워커 전용).',
+  '(^|\\W)(core\\W+(llm|notifications|documents|summaries|qa)|worker)(?![\\w-])',
+  '웹 코드·UI 는 src/core/llm, src/core/notifications, src/core/documents, src/core/summaries, src/core/qa, src/worker 를 동적 import 할 수 없습니다 (복호화·외부 호출은 워커 전용).',
 );
 
 // src/core/llm-settings 에서는 상대 경로 '../llm' 도 막는다 ('llm-settings' 는 허용)
@@ -91,18 +91,18 @@ const noDecipherPaths = ['node:crypto', 'crypto'].map((name) => ({
 
 // 웹 프로세스(라우트 핸들러, 서버 읽기 모델, proxy)가 import 할 수 없는 워커 전용 모듈 패턴
 const webOutboundMessage =
-  '웹 코드는 src/core/opendart, src/core/llm, src/core/notifications, src/core/documents, src/core/summaries, src/worker 를 import 할 수 없습니다 (외부 호출·복호화는 워커 전용).';
+  '웹 코드는 src/core/opendart, src/core/llm, src/core/notifications, src/core/documents, src/core/summaries, src/core/qa, src/worker 를 import 할 수 없습니다 (외부 호출·복호화는 워커 전용).';
 const webOutboundPatterns = [
   dotSegmentPattern,
   pathAnomalyPattern,
   {
     regex:
-      '^@/(core/opendart|core/llm|core/notifications|core/documents|core/summaries|worker)(/|$)',
+      '^@/(core/opendart|core/llm|core/notifications|core/documents|core/summaries|core/qa|worker)(/|$)',
     message: webOutboundMessage,
   },
   {
     regex:
-      '^(\\.\\./)+(core/opendart|core/llm|core/notifications|core/documents|core/summaries|worker)(/|$)',
+      '^(\\.\\./)+(core/opendart|core/llm|core/notifications|core/documents|core/summaries|core/qa|worker)(/|$)',
     message: webOutboundMessage,
   },
 ];
@@ -176,7 +176,7 @@ export default defineConfig([
             ...webOutboundPatterns,
             {
               regex:
-                '^\\./(core/opendart|core/llm|core/notifications|core/documents|core/summaries|worker)(/|$)',
+                '^\\./(core/opendart|core/llm|core/notifications|core/documents|core/summaries|core/qa|worker)(/|$)',
               message: webOutboundMessage,
             },
           ],

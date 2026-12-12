@@ -12,6 +12,8 @@
 //   텍스트 생성 제공자(deps.llm·LLM_PROVIDER)와 무관하다 (임베딩은 Ollama 전용, D11)
 // - summary.generate (llm 레인, M5): deps.summary 와 deps.llm 이 모두 있을 때 등록한다.
 //   deps.summary 만 있고 deps.llm 이 없으면 createHandlers 가 오류를 던진다 (M6, 기동 시 실패)
+// - qa.answer (llm 레인, P2-M3): deps.qa 와 deps.llm 이 모두 있을 때 등록한다.
+//   deps.qa 만 있고 deps.llm 이 없으면 createHandlers 가 오류를 던진다 (summary 와 같은 규칙)
 // - 새 알림 아웃박스 훅(onAlertCreated): 지정하지 않으면 Slack 아웃박스 훅(deps.slack 이 있을 때)과
 //   요약 아웃박스 훅(deps.summary 와 deps.documents 가 있을 때, Slack 과 무관)을 이 순서로 묶어
 //   poll.run 에만 연결한다 (같은 트랜잭션. 백필은 알림을 만들지 않는다)
@@ -34,6 +36,8 @@ import {
 } from '../core/documents/fetch';
 import type { StructuredGenerateFn } from '../core/llm/types';
 import { composeAlertHooks, createAlertOutboxHook } from '../core/notifications/outbox';
+import { runQaAnswer, type QaWorkerConfig } from '../core/qa/answer';
+import type { EmbedFn } from '../core/llm/embed-ollama';
 import { runSummaryGenerate, type SummaryWorkerConfig } from '../core/summaries/generate';
 import { createSummaryOutboxHook } from '../core/summaries/hook';
 import { noopSlackPacer } from '../core/notifications/pacer';
@@ -80,6 +84,11 @@ export interface HandlerDeps {
    * deps.documents 와 함께 있으면 요약 아웃박스 훅을 연결한다. generate 는 테스트용 주입 (생략 시 실제 제공자 호출)
    */
   summary?: SummaryWorkerConfig & { generate?: StructuredGenerateFn };
+  /**
+   * 사업보고서 Q&A 설정 (P2-M3). deps.llm 이 반드시 함께 있어야 하며(없으면 createHandlers 가 던진다) qa.answer 를 등록한다.
+   * generate·embed 는 테스트용 주입 (생략 시 실제 제공자 호출·Ollama /api/embed)
+   */
+  qa?: QaWorkerConfig & { generate?: StructuredGenerateFn; embed?: EmbedFn };
   /**
    * 사업보고서 탐색 설정 (P2-M1). deps.documents 와 함께 있을 때 report.discover 를 등록한다
    * (보고서 원문 document.fetch 의 max_attempts 는 documents.notFoundRetryMin 으로 계산한다)
@@ -264,6 +273,20 @@ export function createSummaryGenerateHandler(
   };
 }
 
+export function createQaAnswerHandler(
+  deps: HandlerDeps & { llm: LlmWorkerDeps; qa: NonNullable<HandlerDeps['qa']> },
+): JobHandler<'qa.answer'> {
+  const { generate, embed, ...cfg } = deps.qa;
+  return async ({ payload, clock, logger, signal }) => {
+    // 결과(ready·근거 없음·검증 실패·한도 초과·실패)는 qa_question 에 남기고 정상 종료한다 (큐 재시도 없음, P2-18).
+    // 예상하지 못한 DB 오류는 던진다 — 작업이 끝나면 스윕이 질문을 failed(lease_expired)로 정리한다
+    await runQaAnswer(
+      { db: deps.db, llm: deps.llm, generate, embed, clock, logger, signal, cfg },
+      payload.questionId,
+    );
+  };
+}
+
 export function createReportDiscoverHandler(
   deps: HandlerDeps & { documents: DocumentWorkerConfig; reports: ReportsWorkerConfig },
 ): JobHandler<'report.discover'> {
@@ -321,6 +344,10 @@ export function createHandlers(deps: HandlerDeps): HandlerRegistry {
   if (deps.summary && !deps.llm) {
     throw new Error('createHandlers: summary 설정에는 llm 의존성이 필요합니다');
   }
+  // P2-M3: qa 도 같은 이유로 llm 없이 주면 기동 시점에 실패시킨다
+  if (deps.qa && !deps.llm) {
+    throw new Error('createHandlers: qa 설정에는 llm 의존성이 필요합니다');
+  }
   const registry: HandlerRegistry = {
     'master.sync': createMasterSyncHandler(deps),
     'master.market_sync': createMarketSyncHandler(deps),
@@ -338,6 +365,9 @@ export function createHandlers(deps: HandlerDeps): HandlerRegistry {
         llm: deps.llm,
         summary: deps.summary,
       });
+    }
+    if (deps.qa) {
+      registry['qa.answer'] = createQaAnswerHandler({ ...deps, llm: deps.llm, qa: deps.qa });
     }
   }
   if (deps.reportIndex) {

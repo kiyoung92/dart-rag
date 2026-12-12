@@ -7,6 +7,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { claim, complete } from '@/core/jobs/queue';
 import {
   QA_ANSWER_PRIORITY,
+  qaAnswerDedupeKey,
   REPORT_INDEX_PRIORITY,
   REPORT_JOB_PRIORITY,
   SUMMARY_GENERATE_PRIORITY,
@@ -219,5 +220,59 @@ describe('P2-M2 M2-7 (D10): llm 레인 우선순위와 report.index 정의', () 
     await enqueueJob(db, 'summary.generate', { rceptNo: '20260302000002' }, { now: NOW });
     const [second] = await claim(db, { queues, workerId: 'w', now: NOW, leaseMs: 60_000 });
     expect(second).toMatchObject({ queue: 'summary.generate', priority: 10 });
+  });
+});
+
+describe('P2-M3 (D10): qa.answer 정의와 llm 레인 우선순위 20 > 10 > 0', () => {
+  it('qa.answer: llm 레인, 우선순위 20, maxAttempts 1(숨은 재시도 없음), 리스 5분, dedupe 키 qa-answer:{id}', () => {
+    const def = queueDefinitions['qa.answer'];
+    expect(def).toMatchObject({ lane: 'llm', maxAttempts: 1, leaseMs: 5 * 60_000, priority: 20 });
+    expect(def.dedupeKey({ questionId: 42 })).toBe('qa-answer:42');
+    expect(qaAnswerDedupeKey(42)).toBe('qa-answer:42');
+    expect(QA_ANSWER_PRIORITY).toBe(20);
+  });
+
+  it('qa.answer 페이로드는 양의 정수 questionId 만 받는다, 같은 질문은 중복 등록되지 않는다', async () => {
+    for (const bad of [0, -1, 1.5, '1', null, undefined, Number.NaN]) {
+      await expect(
+        enqueueJob(db, 'qa.answer', { questionId: bad as never }, { now: NOW }),
+      ).rejects.toThrow();
+    }
+    await expect(enqueueJob(db, 'qa.answer', {} as never, { now: NOW })).rejects.toThrow();
+    expect((await enqueueJob(db, 'qa.answer', { questionId: 7 }, { now: NOW })).deduped).toBe(
+      false,
+    );
+    expect((await enqueueJob(db, 'qa.answer', { questionId: 7 }, { now: NOW })).deduped).toBe(true);
+    expect((await enqueueJob(db, 'qa.answer', { questionId: 8 }, { now: NOW })).deduped).toBe(
+      false,
+    );
+  });
+
+  it('새로 등록한 qa.answer 행은 priority 20, max_attempts 1 로 저장된다', async () => {
+    await enqueueJob(db, 'qa.answer', { questionId: 3 }, { now: NOW });
+    const rows = (await db.execute(sql`SELECT queue, priority, max_attempts, dedupe_key FROM jobs`))
+      .rows;
+    expect(rows).toEqual([
+      { queue: 'qa.answer', priority: 20, max_attempts: 1, dedupe_key: 'qa-answer:3' },
+    ]);
+  });
+
+  it('llm 레인 실제 클레임 순서: 색인·요약이 먼저 등록되어 있어도 질의 응답(20) > 요약(10) > 색인(0)', async () => {
+    await enqueueJob(db, 'report.index', { reportId: 1 }, { now: NOW });
+    await enqueueJob(db, 'summary.generate', { rceptNo: '20260302000001' }, { now: NOW });
+    await enqueueJob(db, 'qa.answer', { questionId: 1 }, { now: NOW });
+    const queues = ['summary.generate', 'report.index', 'qa.answer'];
+    const order: Array<[string, number]> = [];
+    for (let i = 0; i < 3; i++) {
+      const [job] = await claim(db, { queues, workerId: 'w', now: NOW, leaseMs: 60_000 });
+      expect(job, `${i + 1}번째 클레임`).toBeDefined();
+      order.push([job!.queue, job!.priority]);
+      await complete(db, job!.id, { workerId: 'w', attempt: job!.attempts, now: NOW });
+    }
+    expect(order).toEqual([
+      ['qa.answer', 20],
+      ['summary.generate', 10],
+      ['report.index', 0],
+    ]);
   });
 });

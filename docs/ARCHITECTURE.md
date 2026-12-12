@@ -1,6 +1,6 @@
 # 아키텍처
 
-최종 수정: 2026-12-10
+최종 수정: 2026-12-12
 
 상태: Phase 1 완료(M0–M6, 2026-12-10). Phase 1 승인된 설계(2026-12-01). 아래 "M6 구조 변경"과 "읽기 모델" 끝부분이 M6 변경이며 본문 중 "아직 계획" 같은 표현은 이력이다. 2026-12-03 "우리 회사/경쟁사" 모델을 단일 "관심 회사" 목록으로 전환([ADR-033](DECISIONS.md)). M0–M3 구현 완료(2026-12-02; M3은 LLM 설정/연결 테스트와 워커 side 레인 LLM 작업): 작업 큐, OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, 보안 헤더, 설정 UI. 폴링/분류/알림/문서/요약(M2 이후)은 아직 "계획"이다.
 
@@ -25,7 +25,7 @@ flowchart LR
 | 워커 (`src/worker`)          | 스케줄러 tick, job 실행, 모든 외부 호출                                                |
 | 워커 레인 `dart` (동시성 1)  | `master.sync`, `poll.run`, `backfill.company`, `document.fetch`, `report.discover`(P2-M1) — OpenDART 호출 직렬화 |
 | 워커 레인 `side` (동시성 2)  | `llm.models_refresh`, `llm.connection_test`(M3 활성), `notify.slack`(M4 활성, 항상 등록), `summary.generate` — 요약이 알림을 막지 못하게 분리(AC19) |
-| 워커 레인 `llm` (동시성 1)   | `summary.generate`(우선순위 10), `report.index`(P2-M2, 우선순위 0). `qa.answer`(20)는 P2-M3 예약 |
+| 워커 레인 `llm` (동시성 1)   | `qa.answer`(P2-M3, 우선순위 20), `summary.generate`(10), `report.index`(P2-M2, 0) |
 | PostgreSQL                   | 도메인 데이터, `jobs` 큐, 호출 원장, 시스템 상태, 세션                                 |
 
 스케줄러 tick(30초마다, `WORKER_TICK_SEC`): `isPollDue(now, lastSlot, cfg)`가 참이면 `poll.run` enqueue(dedupe key `poll`), 마스터가 비었거나 `MASTER_SYNC_INTERVAL_DAYS`보다 오래되면 `master.sync` enqueue, 만료된 lease 회수, 만료된 halt 해제. 폴링 단일 실행은 `jobs` dedupe 키와 `pg_try_advisory_lock(hashtext('dart-poll'))`로 보장한다.
@@ -87,7 +87,7 @@ flowchart TD
 - 훅: `src/core/summaries/hook.ts`의 `createSummaryOutboxHook`은 Slack 훅과 독립이며 `poll.run`에만 연결된다(백필 없음). `src/worker/handlers.ts`의 `resolveAlertHook`이 Slack 훅(있으면)과 요약 훅(`deps.summary && deps.documents`)을 같은 트랜잭션에서 순서대로 실행한다.
 - 문서 수집: `src/core/documents/{fetch,unzip,decode,extract,normalize,sweep}.ts`. 응답 상한 초과는 `DartResponseTooLargeError`(`response_too_large`). 상태 전이 표와 014 일정은 [ADR-042](DECISIONS.md), 추출 규칙은 [ADR-043](DECISIONS.md).
 - 요약: `src/core/summaries/{hook,prompt,validate,generate,sweep,codes}.ts`. 검증기 규칙 5의 "단일 문단의 정확한 부분 문자열"은 입력 순서상 첫 출현 문단 기준이며 잘못된 인용은 인용 단위로 버린다(P5, [ADR-044](DECISIONS.md)). 프롬프트 버전 `filing-summary@1`.
-- 레인: `LaneName = 'dart' | 'side' | 'llm'`. `summary.generate`(우선순위 10)와 `report.index`(P2-M2, 0)가 `llm`(동시성 1). `qa.answer`(20)는 P2-M3 예약. `document.fetch` 우선순위는 5(폴링 10보다 낮고 백필 0보다 높다).
+- 레인: `LaneName = 'dart' | 'side' | 'llm'`. `qa.answer`(P2-M3, 우선순위 20), `summary.generate`(10), `report.index`(P2-M2, 0)가 `llm`(동시성 1). `document.fetch` 우선순위는 5(폴링 10보다 낮고 백필 0보다 높다).
 - 웹: DB만 읽는다. `src/app`, `src/server`, `src/proxy.ts`는 `core/documents`와 `core/summaries`(및 `core/llm`, `core/notifications`)를 임포트할 수 없다(ESLint + `tests/unit/server/no-outbound-static.test.ts`). 새 HTTP 라우트는 없고 새 페이지 `/filings/{rceptNo}/source`만 있다([ADR-046](DECISIONS.md)).
 - 보안 경계: 문서 텍스트는 `<document>` 구분자 사이의 신뢰할 수 없는 데이터이고 구분자 문자열은 프롬프트용 복사본에서 전각으로 치환한다. 제공자 요청에 도구/함수가 없다. API 키는 로그, `jobs.last_error`, `error_class`, `llm_call`, HTTP 응답에 나오지 않는다(고정 코드 어휘만 사용).
 - 실제 실행으로 확인한 사실: 로컬 Ollama `qwen3:8b`로 접수번호 `20260313000741`을 요약하는 데 114.7초가 걸렸다([스파이크 결과](research/2026-12-09-s5-llm-spike.md)).
@@ -135,6 +135,28 @@ flowchart LR
 5. 스윕(`TickDeps.reportIndex`가 있을 때, DART 중단 중에도 동작): (a) 활성 작업이 없고 최신 종료 작업이 `dead`인 `queued` 현재 보고서와 작업 없는 `indexing` 보고서를 `failed/index_interrupted`로, (b) 모델이 다르거나 `chunker_version`이 다른 현재 `ready` 보고서를 `queued`로, (c) 활성 작업이 없는 `queued` 현재 보고서(최대 50건)를 다시 등록한다. 실제 코드는 (b)를 (a)의 죽은 `queued` 단계보다 먼저 실행하며 이 순서는 이월 항목(code R2-1)이다.
 6. 가시성: `/status`는 모두에게 `reportChunks`(질의 가능 청크 수)와 `reportIndexProgress`(목표 모델 임베딩 완료 / 전체)를 보여주고, 보고서별 실패 목록과 "재색인"은 관리자에게만 보인다(ADR-047, ADR-063).
 7. 운영: `REPORT_INDEX_ENABLED=false`이면 핸들러와 스윕이 없고 보고서는 `queued`로 남는다. 임베딩 모델은 `keep_alive 5m`이라 작업이 끝나면 5분 뒤 내려간다. 한 대형 보고서는 GPU 약 2.3분이다(실측 143초, 청크 1,153개).
+
+### 사업보고서 Q&A (P2-M3, 2026-12-12, [ADR-064](DECISIONS.md) ~ [ADR-071](DECISIONS.md))
+
+```mermaid
+flowchart LR
+  A["관리자: POST /api/admin/qa/questions"] -->|"한 트랜잭션: qa_question(queued) + qa.answer + 감사 행"| Q[(jobs, llm 레인, 우선순위 20)]
+  Q --> H["runQaAnswer (워커)"]
+  H -->|"질문 임베딩 1회: POST /api/embed"| O[Ollama bge-m3]
+  H -->|"벡터 + 트라이그램, RRF, 보고서 범위"| DB[(report_chunk, document_paragraph)]
+  H -->|"예약: llm_call pending, 제공자 호출 최대 1회"| L[텍스트 제공자]
+  H -->|"검증 + D7: qa_answer, citation, qa_question"| DB
+  SW[틱: sweepQaQuestions] -->|"작업 없는 generating/queued → failed/lease_expired"| DB
+  V["원문 뷰어 /filings/.../source?cite="] -->|"summary_bullet 또는 qa_answer 인용 해석"| DB
+```
+
+1. 등록(웹): 라우트는 401 → 403 → 429 → 400 → 404 → 409(`report_not_ready` → `llm_disabled` → `already_pending`) 순서로 검사하고, 통과하면 한 트랜잭션에서 보고서를 `FOR SHARE`로 잠근 뒤 질문 행, `qa.answer` 작업(`{questionId}`, dedupe `qa-answer:{id}`), 감사 행 `qa.ask`를 쓰고 202 `{questionId}`를 돌려준다. 웹은 Ollama와 제공자를 호출하지 않는다(`src/core/qa/**`는 ESLint와 정적 테스트가 막는 워커 전용 경계, [ADR-070](DECISIONS.md)).
+2. 실행(워커, `runQaAnswer`): 질문을 `queued → generating`으로 클레임(0행이면 `qa.skip`으로 종료, 재실행과 삭제된 질문은 외부 호출 0회) → 활성 제공자 확인(`none`이면 `llm_disabled`) → 발췌 예산 사전 확인(1,000자 미만이면 `context_budget_too_small`) → 보고서가 현재·`ready`이고 `embed_model`이 설정과 같은지 확인 → 일일 상한 사전 확인(`cap_exceeded`) → 질문 임베딩 1회 → 검색과 프롬프트 → 예약 트랜잭션(advisory lock `qa_daily_cap` 아래에서 재집계, `llm_call` `pending`, `qa_question.llm_call_id` 연결, 커밋 후에만 제공자 호출) → 제공자 호출 1회 → `llm_call`을 `succeeded`(검증 실패여도) 또는 `failed` → 검증과 D7 → 저장 트랜잭션(질문 `FOR UPDATE`, 문장·인용 삽입, 질문 종료 상태). 자동 재시도는 없다(`maxAttempts 1`, [ADR-065](DECISIONS.md)).
+3. 검색(`src/core/qa/retrieve.ts`): 벡터 레그(정확 정렬 상위 50)와 키워드 레그(`<%`와 `word_similarity` 합 상위 50, 키워드 최대 8개)를 RRF(k=60)로 결합하고, 상위 24개 청크의 문단을 PK 조회(`unnest`)로 해석해 12청크·12,000자 예산까지 채운다. 모든 레그는 `report_id`와 현재·`ready` 조건으로 한정된다([ADR-067](DECISIONS.md)). **알려진 격차**: 실제 보고서의 키워드 레그가 중앙값 약 0.72–0.76초로 200 ms 목표를 넘는다(P2-M5로 이월).
+4. 프롬프트·검증: `<question>`과 `<document>` 구분 블록, 구분자 무력화, 도구 없음, JSON 스키마 출력, M5 인용 규칙 재사용(`matchQuotes`)([ADR-068](DECISIONS.md)). 문장마다 D7 숫자 검사 결과를 `number_warning`으로 저장한다([ADR-069](DECISIONS.md)).
+5. 스윕(`sweepQaQuestions`, tick에서 요약 스윕 옆, DART 중단 중에도 동작, DB만 사용): 활성 작업이 없는 `generating` 질문을 `failed/lease_expired`로 바꾸면서 해당 `pending` `llm_call`을 같은 트랜잭션에서 `failed`로 바꾸고, 작업이 사라진 `queued` 질문도 같은 코드로 끝낸다. 제공자는 다시 호출하지 않는다. 한 번에 최대 100건.
+6. 상한과 상태 집계: `QA_DAILY_CAP`(기본 50)은 오늘(KST) `purpose='qa_answer'` 호출만 세고 `LLM_DAILY_CAP`과 독립이다([ADR-066](DECISIONS.md)). `/status`에 `qaCallsToday`·`qaDailyCap`이 추가되었고 `llmCallsToday`는 `filing_summary`만 센다.
+7. 읽기 모델: `getQaQuestions`, `getQaQuestion`, `getQaAskState`(화면은 P2-M4). 질문·답변은 모두에게 공개하고 진단 열은 `includeAdminDetails`일 때만 읽으며 `output_raw`는 어떤 웹 쿼리도 읽지 않는다. 뷰어 `getSource`는 `qa_answer` 인용도 해석한다.
 
 ### Slack 전송 (최대 1회, M4 구현, [ADR-040](DECISIONS.md))
 
@@ -294,6 +316,7 @@ flowchart LR
 | LLM(M3 설정/연결 테스트) | `src/core/llm/*`(워커 전용): Anthropic/OpenAI는 SDK에 `fetch`, 명시적 `baseURL`, `maxRetries: 0`, 타임아웃 30초를 주입. Ollama는 주입된 `fetch`로 `/api/tags`, `/api/show`, `/api/chat`을 호출(`redirect: 'error'`, 응답 크기 상한). 벤더 오류 본문은 저장하지 않고 고정 코드만 저장 |
 | LLM(요약, M5)       | `src/core/summaries/provider.ts` 인터페이스: `generateSummary(req) → {json, modelUsed, stopReason, usage}`. 어댑터 anthropic/openai/ollama/mock. SDK `maxRetries: 0` |
 | 임베딩(P2-M2) | `src/core/llm/embed-ollama.ts`(워커 전용): 주입된 `fetch`로 `POST {OLLAMA_BASE_URL}/api/embed`(`redirect: 'error'`, 요청당 60초, 응답 2 MiB 상한, 입력 1–16개, `truncate: true`, `keep_alive: '5m'`). 개수·차원(1024)·유한값·float4 범위를 검증하고 위반은 `embedding_invalid_response`. `llm_call`에 기록하지 않는다(ADR-062) |
+| Q&A 생성(P2-M3) | 워커의 `src/core/qa/answer.ts`만 호출: 질문 임베딩은 위 임베딩 클라이언트(`OLLAMA_EMBED_MODEL`), 답변 생성은 요약과 같은 제공자 중립 `StructuredGenerateFn`(스키마 이름 `report_qa`, 도구·함수 없음). 호출 전에 `llm_call`을 `pending`으로 기록하고 질문당 최대 1회, 자동 재시도 없음. 제공자 오류 문구는 저장·로그하지 않고 고정 코드만 쓴다 |
 | Slack     | `SLACK_WEBHOOK_URL`이 있을 때만. 워커의 `src/core/notifications`만 호출(주입된 `fetch`, `redirect:'manual'`, 10초 타임아웃, 응답 본문 1 KiB 상한). 없으면 delivery는 `skipped`/`webhook_unset` |
 | DART 뷰어 | 링크만 제공(`DART_VIEWER_URL_TEMPLATE`)                                                                                                                              |
 

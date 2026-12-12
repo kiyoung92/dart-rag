@@ -8,6 +8,7 @@ import { companyPollState } from '@/db/schema/filings';
 import { addCompany, removeCompany } from '@/core/workspace/service';
 import { upsertActiveProvider } from '@/core/llm-settings/repository';
 import { getBanners, getStatus } from '@/server/queries/status';
+import { seedLlmCalls } from '../../support/qa';
 import { createFakeClock } from '../../support/clock';
 import { createTestDb, truncateAll } from '../../support/db';
 import { installWebDeps, uninstallWebDeps } from '../../support/web';
@@ -503,3 +504,66 @@ describe('poll_stale 배너 (M6-7)', () => {
 });
 
 const VISITOR_OPTS = { includeAdminDetails: false };
+
+// P2-M3: 호출 집계 분리 — llmCallsToday 는 요약(filing_summary)만 (LLM_DAILY_CAP 과 같은 기준), Q&A 는 qaCallsToday / qaDailyCap
+describe('getStatus LLM 호출 집계 (P2-M3)', () => {
+  const VISITOR = { includeAdminDetails: false };
+
+  it('호출이 없으면 llmCallsToday·qaCallsToday 는 0, 상한은 env 값(기본 50)이다', async () => {
+    expect(await getStatus(ADMIN, db)).toMatchObject({
+      llmCallsToday: 0,
+      llmDailyCap: 50,
+      qaCallsToday: 0,
+      qaDailyCap: 50,
+    });
+  });
+
+  it('llmCallsToday 는 filing_summary 만 세고 qaCallsToday 는 qa_answer 만 센다', async () => {
+    await seedLlmCalls(db, clock, 3, 'filing_summary');
+    await seedLlmCalls(db, clock, 5, 'qa_answer');
+    const s = await getStatus(ADMIN, db);
+    expect(s.llmCallsToday).toBe(3);
+    expect(s.qaCallsToday).toBe(5);
+  });
+
+  it('Q&A 호출만 있어도 llmCallsToday 는 0 이다 (요약 상한에 Q&A 가 섞이지 않는다)', async () => {
+    await seedLlmCalls(db, clock, 4, 'qa_answer');
+    const s = await getStatus(ADMIN, db);
+    expect(s.llmCallsToday).toBe(0);
+    expect(s.qaCallsToday).toBe(4);
+  });
+
+  it('실패·진행 중(pending) 호출도 센다 (상한은 호출 시도 기준)', async () => {
+    await seedLlmCalls(db, clock, 1, 'qa_answer', { status: 'failed' });
+    await seedLlmCalls(db, clock, 1, 'qa_answer', { status: 'pending' });
+    await seedLlmCalls(db, clock, 1, 'qa_answer', { status: 'succeeded' });
+    expect((await getStatus(ADMIN, db)).qaCallsToday).toBe(3);
+  });
+
+  it('어제(KST) 호출은 오늘 집계에 포함하지 않는다', async () => {
+    await seedLlmCalls(db, clock, 2, 'qa_answer');
+    await seedLlmCalls(db, clock, 2, 'filing_summary');
+    clock.advance(24 * 3_600_000);
+    expect(await getStatus(ADMIN, db)).toMatchObject({ llmCallsToday: 0, qaCallsToday: 0 });
+  });
+
+  it('QA_DAILY_CAP·LLM_DAILY_CAP 은 서로 독립이다 (qaDailyCap 만 바꿔도 llmDailyCap 은 그대로)', async () => {
+    uninstallWebDeps();
+    await installWebDeps({ db, clock, qaDailyCap: 9, llmDailyCap: 4 });
+    expect(await getStatus(ADMIN, db)).toMatchObject({ qaDailyCap: 9, llmDailyCap: 4 });
+    uninstallWebDeps();
+    await installWebDeps({ db, clock, qaDailyCap: 0 });
+    expect(await getStatus(ADMIN, db)).toMatchObject({ qaDailyCap: 0, llmDailyCap: 50 });
+  });
+
+  it('호출 집계는 방문자에게도 같다 (공개 집계, 관리자 상세가 아니다)', async () => {
+    await seedLlmCalls(db, clock, 2, 'filing_summary');
+    await seedLlmCalls(db, clock, 3, 'qa_answer');
+    const v = await getStatus(VISITOR, db);
+    const a = await getStatus(ADMIN, db);
+    for (const k of ['llmCallsToday', 'llmDailyCap', 'qaCallsToday', 'qaDailyCap'] as const) {
+      expect(v[k], k).toEqual(a[k]);
+    }
+    expect([v.llmCallsToday, v.qaCallsToday]).toEqual([2, 3]);
+  });
+});

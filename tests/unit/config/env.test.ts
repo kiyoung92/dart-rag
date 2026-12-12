@@ -236,6 +236,31 @@ describe('워커 스키마: 필수 키', () => {
     expect(env.WORKER_SIDE_CONCURRENCY).toBe(2);
   });
 
+  // P2-M3-18: 사업보고서 Q&A 일일 상한 (요약 LLM_DAILY_CAP 과 별도, 웹·워커 공통)
+  it('QA_DAILY_CAP: 기본 50, 0 허용, 명시값 우선, 빈 값은 기본값 (공통·웹·워커 스키마 모두)', () => {
+    expect(parseCommonEnv(baseCommon).QA_DAILY_CAP).toBe(50);
+    expect(parseWebEnv(baseWeb).QA_DAILY_CAP).toBe(50);
+    expect(parseWorkerEnv(baseWorker).QA_DAILY_CAP).toBe(50);
+    expect(parseCommonEnv({ ...baseCommon, QA_DAILY_CAP: '0' }).QA_DAILY_CAP).toBe(0);
+    expect(parseWebEnv({ ...baseWeb, QA_DAILY_CAP: '7' }).QA_DAILY_CAP).toBe(7);
+    expect(parseWorkerEnv({ ...baseWorker, QA_DAILY_CAP: '120' }).QA_DAILY_CAP).toBe(120);
+    expect(parseCommonEnv({ ...baseCommon, QA_DAILY_CAP: '' }).QA_DAILY_CAP).toBe(50);
+    // 요약 상한과 독립이다
+    expect(parseWorkerEnv({ ...baseWorker, LLM_DAILY_CAP: '3' })).toMatchObject({
+      LLM_DAILY_CAP: 3,
+      QA_DAILY_CAP: 50,
+    });
+  });
+
+  it('QA_DAILY_CAP: 음수·소수·숫자가 아닌 값은 기동 오류이고 키 이름을 알려준다', () => {
+    for (const bad of ['-1', '1.5', 'abc', '10x']) {
+      const msg = configErrorMessage(() => parseCommonEnv({ ...baseCommon, QA_DAILY_CAP: bad }));
+      expect(msg, bad).toContain('QA_DAILY_CAP');
+      expect(() => parseWebEnv({ ...baseWeb, QA_DAILY_CAP: bad }), bad).toThrow(ConfigError);
+      expect(() => parseWorkerEnv({ ...baseWorker, QA_DAILY_CAP: bad }), bad).toThrow(ConfigError);
+    }
+  });
+
   it('M5: 명시한 값이 기본값보다 우선한다 (LLM_TIMEOUT_MS, ANTHROPIC_SERVER_FALLBACKS, DOCUMENT_MAX_ZIP_MB)', () => {
     const env = parseWorkerEnv({
       ...baseWorker,

@@ -1,6 +1,6 @@
 # 프로젝트 컨텍스트
 
-최종 수정: 2026-12-10
+최종 수정: 2026-12-12
 
 ## 새 세션 시작 가이드
 
@@ -15,7 +15,7 @@
 7. 2026-12-05 M4(알림함, Slack 전송, 공시 상세, 읽음 처리)는 [ADR-040~041](DECISIONS.md)과 기능 기록의 "M4" 절 참고
 8. 2026-12-10 M5(문서 수집/추출, LLM 요약, 인용 원문 뷰어)는 [ADR-042~046](DECISIONS.md), 기능 기록의 "M5" 절, [S5 스파이크 결과](research/2026-12-09-s5-llm-spike.md) 참고
 9. 2026-12-10 M6(상태 페이지 공개 범위, `poll_stale`, 관리 작업, 뷰어 창, 하드닝, 인덱스 마이그레이션 `0006`, 전 화면 감사, README)은 [ADR-047~052](DECISIONS.md)와 기능 기록의 "M6" 절 참고. **Phase 1(M0–M6) 완료**, 다음은 Phase 2 계획
-10. 2026-12-10 **Phase 2(사업보고서 Q&A) 시작**(이슈 #51). 사용자 결정 D1–D11, 마일스톤 P2-M0~M5, 인수 기준 P2-1~26은 [Phase 2 기능 기록](features/2026-12-10-phase2-report-qa.md), P2-M0 스파이크(이슈 #52, 완료) 결과는 [스파이크 결과](research/2026-12-10-p2-m0-spike.md), 결정은 [ADR-053~054](DECISIONS.md) 참고. **P2-M1(보고서 탐색과 수집, 이슈 #57) 완료**: 마이그레이션 `0007_p2_reports`, 숨은 공시 `filing.origin`, `report.discover`, 보고서 모드 `document.fetch`는 [ADR-055~057](DECISIONS.md), 기능 기록의 "P2-M1" 절, [아키텍처](ARCHITECTURE.md)의 "사업보고서 탐색과 수집" 참고. **P2-M2(청크·임베딩, 이슈 #60) 완료**: 마이그레이션 `0008_p2_chunks`, `report.index`(`llm` 레인, 양보 프리미티브), bge-m3 임베딩, 관리자 재색인은 [ADR-058~063](DECISIONS.md)(ADR-057은 ADR-061로 대체), 기능 기록의 "P2-M2" 절, [아키텍처](ARCHITECTURE.md)의 "사업보고서 청크와 임베딩 색인" 참고. 다음은 P2-M3(Q&A 백엔드)
+10. 2026-12-10 **Phase 2(사업보고서 Q&A) 시작**(이슈 #51). 사용자 결정 D1–D11, 마일스톤 P2-M0~M5, 인수 기준 P2-1~26은 [Phase 2 기능 기록](features/2026-12-10-phase2-report-qa.md), P2-M0 스파이크(이슈 #52, 완료) 결과는 [스파이크 결과](research/2026-12-10-p2-m0-spike.md), 결정은 [ADR-053~054](DECISIONS.md) 참고. **P2-M1(보고서 탐색과 수집, 이슈 #57) 완료**: 마이그레이션 `0007_p2_reports`, 숨은 공시 `filing.origin`, `report.discover`, 보고서 모드 `document.fetch`는 [ADR-055~057](DECISIONS.md), 기능 기록의 "P2-M1" 절, [아키텍처](ARCHITECTURE.md)의 "사업보고서 탐색과 수집" 참고. **P2-M2(청크·임베딩, 이슈 #60) 완료**: 마이그레이션 `0008_p2_chunks`, `report.index`(`llm` 레인, 양보 프리미티브), bge-m3 임베딩, 관리자 재색인은 [ADR-058~063](DECISIONS.md)(ADR-057은 ADR-061로 대체), 기능 기록의 "P2-M2" 절, [아키텍처](ARCHITECTURE.md)의 "사업보고서 청크와 임베딩 색인" 참고. **P2-M3(Q&A 백엔드, 이슈 #66) 완료(커밋 전, 4라운드 리뷰 진행 중)**: 마이그레이션 `0009_p2_qa`(`qa_question`, `qa_answer`), 관리자 질문 라우트 `POST /api/admin/qa/questions`와 `DELETE /api/admin/qa/questions/{questionId}`, 워커 `qa.answer`(`llm` 레인 우선순위 20), 하이브리드 검색, D7 숫자 경고, `QA_DAILY_CAP`은 [ADR-064~071](DECISIONS.md), 기능 기록의 "P2-M3" 절, [아키텍처](ARCHITECTURE.md)의 "사업보고서 Q&A" 참고. 다음은 P2-M4(Q&A UI)
 11. 필요 시 `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`, `docs/TESTING.md`, `docs/REQUIREMENTS.md`
 
 주의: 2026-12-03에 "우리 회사 + 경쟁사" 모델이 단일 "관심 회사" 목록(최대 11곳, 회사별 대량보유 알림 설정)으로 전환되었고 마이그레이션 `0004_watchlist`가 추가되었다(ADR-033). 이전 문서의 `our`/`peer` 표기는 대체된 이력이다. 공개 저장소이며 누구나 자기 키로 로컬 실행한다(README "Bring your own keys"). M0, M1은 완료(`9d828f0`, `d39520a`). M2(분류, 폴링, 백필, 영속화, `/feed`, 시장 구분 일괄 갱신, ResultDialog)는 2026-12-02 구현·검증 완료이며 bb10205이다. M3(LLM 설정 UI: 제공자 선택, Ollama 모델 목록, API 키 암호화 저장, 워커 연결 테스트)는 2026-12-02 구현·검증 완료(`8cd77c5`)다. M4(알림함 `/`, Slack 전송, 공시 상세 `/filings/[rceptNo]`, 관리자 전용 읽음 상태와 헤더 배지, 상태 페이지 Slack 섹션)는 2026-12-05 구현·검증·리뷰 완료이고 `2b83b9b`이며 다음은 M5다. LLM 설정은 DB가 env보다 우선한다([ADR-032](DECISIONS.md)). 마일스톤은 M3 LLM 설정 UI, M4 알림+Slack, M5 문서+요약, M6 상태/하드닝으로 재번호되었다(ADR-026). 알림함은 M4에서 구현되었고(`ComingSoon` 삭제) 상태 페이지는 시장 구분과 Slack 섹션이 있고 나머지는 M6이다.
@@ -27,7 +27,7 @@
 - 제외 범위: Innoforest 류의 스타트업 데이터(국민연금 고용, 투자 라운드, 특허 등).
 - 단계별 로드맵:
   1. Phase 1 — 공시 모니터링 및 알림 (출처 인용이 있는 LLM 요약 포함)
-  2. Phase 2 — 사업보고서 Q&A (인용 포함) — 진행 중(2026-12-10 시작, P2-M0 완료)
+  2. Phase 2 — 사업보고서 Q&A (인용 포함) — 진행 중(2026-12-10 시작, P2-M0~M3 완료, 다음 P2-M4)
   3. Phase 3 — 회사 간 재무 비교 (계정과목 정규화)
   4. Phase 4 — 지분/주주 변동 추적
 - 핵심 설계 원칙: 로컬 우선(Docker Compose Postgres), 웹과 워커는 별도 프로세스, 외부 호출은 워커만 수행(신뢰 경계), LLM은 제공자 중립 인터페이스 + 우리 코드에서 인용문 검증.
@@ -102,7 +102,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/core/**`                                | 도메인 로직(서버 전용). 웹/워커 공용. `config`, `shared`(M6: `poll-schedule.ts` 순수 폴링 일정 헬퍼), `opendart`, `master`, `workspace`, `classification`, `ingestion`, `alerts`, `notifications`, `documents`, `summaries`, `jobs` |
 | `src/db/**`                                  | Drizzle 스키마와 클라이언트                                                                                                                                                             |
-| `drizzle/`                                   | SQL 마이그레이션 `0000`–`0008`(`0007_p2_reports`: `vector` 확장, `report`, `report_discovery_state`, `filing.origin`; `0008_p2_chunks`: `report_chunk`(`vector(1024)`), `report` 색인 메타데이터 열)                                                                                                                                                                        |
+| `drizzle/`                                   | SQL 마이그레이션 `0000`–`0009`(`0009_p2_qa`: `qa_question`, `qa_answer`, 대기 질문 1건 부분 유니크 인덱스; `0007_p2_reports`: `vector` 확장, `report`, `report_discovery_state`, `filing.origin`; `0008_p2_chunks`: `report_chunk`(`vector(1024)`), `report` 색인 메타데이터 열)                                                                                                                                                                        |
 | `src/worker/**`                              | 워커 진입점, 스케줄러, 핸들러 레지스트리                                                                                                                                                |
 | `src/server/**`                              | 웹 전용 백엔드: 인증/세션, HTTP 헬퍼, 읽기 모델 쿼리(`queries/`), DTO(`contracts.ts`), 웹 쓰기 모듈(`alerts.ts`, M6 `system.ts`)                                                                                                 |
 | `src/lib/**`                                 | 양쪽에서 쓰는 동형 헬퍼 (피드 URL 쿼리, KST 표시 포맷)                                                                                                                                  |
@@ -126,7 +126,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 - 폴링: `POLL_PEAK_DAYS`, `POLL_PEAK_START`, `POLL_PEAK_END`, `POLL_PEAK_INTERVAL_MIN`, `POLL_OFFPEAK_INTERVAL_MIN`, `POLL_LOOKBACK_DAYS`, `BACKFILL_DAYS`, `LIST_PAGE_COUNT`, `MASTER_SYNC_INTERVAL_DAYS`, `MARKET_SYNC_INTERVAL_DAYS`(시장 구분 일괄 갱신 주기, 기본 7일), `MARKET_SYNC_MAX_COMPANY_CALLS`(실행당 `company.json` 호출 상한, 기본 1000)
 - 문서: `DOCUMENT_NOT_FOUND_RETRY_MIN`, `DOCUMENT_MAX_ZIP_MB`(M5부터 응답 크기와 압축 해제 총 크기에 적용)
 - Slack: `SLACK_WEBHOOK_URL`(워커 전용, https만, 비어 있으면 비활성. M4부터 사용: 비활성이면 새 알림의 전송 행은 `skipped`), `SLACK_MAX_RETRIES`(기본 3, 0–10, 총 POST ≤ 1 + 값). Slack 메시지의 상세 링크는 `APP_BASE_URL`로 만들어지므로 기본값 `http://localhost:3000`에서는 로컬에서만 열린다. M4에서 새 환경 변수는 없다
-- LLM 공통: `LLM_PROVIDER`(`ollama|anthropic|openai|none`, `mock`은 테스트 전용), `LLM_DAILY_CAP`, `LLM_MAX_INPUT_CHARS`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_MS`(M5에서 기본값 120000 → **300000**, [ADR-045](DECISIONS.md)). `LLM_DAILY_CAP`은 요약 호출(`llm_call`, `purpose=filing_summary`)만 센다(기본 50)
+- LLM 공통: `LLM_PROVIDER`(`ollama|anthropic|openai|none`, `mock`은 테스트 전용), `LLM_DAILY_CAP`, `LLM_MAX_INPUT_CHARS`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_MS`(M5에서 기본값 120000 → **300000**, [ADR-045](DECISIONS.md)). `LLM_DAILY_CAP`은 요약 호출(`llm_call`, `purpose=filing_summary`)만 센다(기본 50). `QA_DAILY_CAP`(P2-M3, 공통, 정수 0 이상, 기본 50)은 사업보고서 Q&A 호출(`purpose=qa_answer`)만 세며 요약 상한과 독립이다(0이면 모든 질문이 `cap_exceeded`). 웹은 `/status` 표시에, 워커는 상한 판정에 쓴다. P2-M3의 다른 설정(검색 K, 예산, 키워드 수 등)은 코드 상수이고 기존 `LLM_*`, `OLLAMA_*`를 재사용한다
 - Anthropic: `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`(기본 `claude-opus-5-5`), `ANTHROPIC_EFFORT`, `ANTHROPIC_SERVER_FALLBACKS`(M5에서 기본값 true → **false**, 베타 조합이 실호출로 검증되기 전까지)
 - OpenAI: `OPENAI_API_KEY`, `OPENAI_MODEL`
 - Ollama: `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_NUM_CTX`, `OLLAMA_EMBED_MODEL`(P2-M2, 워커 전용, 기본 `bge-m3`, 임베딩 모델. `report.embed_model`과 글자 그대로 비교하며 바꾸면 현재 `ready` 보고서를 다시 임베딩한다. 사용 전 `ollama pull bge-m3`)
@@ -207,4 +207,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | `market_sync`     | 시장 구분 일괄 갱신 작업(`master.market_sync`)과 원장 purpose (ADR-025) |
 | ResultDialog      | 작업 결과를 알리는 모달 컴포넌트(`<dialog>`, ADR-029)                  |
 | 인용(citation)    | LLM 요약 불릿이 가리키는 원문 문단과 인용문                            |
+| `qa_question` / `qa_answer` | Q&A 질문 1건당 1행 / 답변 문장 1개당 1행(P2-M3). 인용은 `owner_type='qa_answer'`, `owner_id = qa_answer.id` |
+| `number_warning`  | D7: 답변 문장의 숫자가 그 문장의 검증된 인용에 모두 있지 않을 때 true. 문장은 버리지 않고 경고만 표시 |
+| RRF               | Reciprocal Rank Fusion. 벡터와 키워드 검색 순위를 `1/(60+순위)` 합으로 결합(P2-M3, k=60) |
 | 아웃박스          | 같은 트랜잭션에서 작업(job)을 enqueue하는 패턴                         |

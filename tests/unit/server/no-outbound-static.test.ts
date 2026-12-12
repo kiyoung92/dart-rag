@@ -41,7 +41,7 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
 
   it('src/app/api 와 src/server 는 OpenDART 클라이언트·마스터 동기화·LLM·Slack 모듈을 import 하지 않는다', () => {
     const forbidden =
-      /from\s+['"][^'"]*(core\/opendart|opendart\/client|core\/summaries|core\/notifications|core\/ingestion|core\/documents|master\/sync|@anthropic-ai|openai|worker\/)[^'"]*['"]/;
+      /from\s+['"][^'"]*(core\/opendart|opendart\/client|core\/summaries|core\/qa|core\/notifications|core\/ingestion|core\/documents|master\/sync|@anthropic-ai|openai|worker\/)[^'"]*['"]/;
     const offenders = serverSide.filter((f) => forbidden.test(stripComments(read(f)))).map(rel);
     expect(offenders).toEqual([]);
   });
@@ -74,6 +74,67 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
       `import { x } from '@/core/classify/classify';`,
     ]) {
       expect(pattern.test(ok), ok).toBe(false);
+    }
+  });
+
+  // P2-M3: Q&A 워커 모듈(src/core/qa — 임베딩·생성 호출)도 워커 전용이다. UI·lib 포함 모든 웹 코드가
+  // 정적·동적·상대 경로 어떤 형태로도 import 할 수 없다 (M3-15)
+  it('UI·lib 를 포함한 모든 웹 코드는 core/qa 를 어떤 형태로도 import 하지 않는다 (정적·동적·상대 경로)', () => {
+    const pattern = /(['"`])[^'"`\n]*(?:core\/qa|\.\.\/qa)(?:\/[^'"`\n]*)?\1/;
+    const offenders = allWeb.filter((f) => pattern.test(stripComments(read(f)))).map(rel);
+    expect(offenders).toEqual([]);
+    // 검사기 자체 검증
+    for (const bad of [
+      `import { x } from '@/core/qa/answer';`,
+      `import { x } from '../../core/qa/retrieve';`,
+      `const m = await import('@/core/qa/prompt');`,
+      'const m = await import(`../qa/sweep`);',
+    ]) {
+      expect(pattern.test(bad), bad).toBe(true);
+    }
+    for (const ok of [
+      `import { x } from '@/server/qa';`,
+      `import { x } from '@/server/queries/qa';`,
+      `import { x } from '@/db/schema/qa';`,
+    ]) {
+      expect(pattern.test(ok), ok).toBe(false);
+    }
+  });
+
+  it('P2-M3 Q&A 라우트·서비스·읽기 모델이 수집 대상에 있다 (정적 검사가 새 파일을 건너뛰지 않는다)', () => {
+    expect(serverSide.map(rel)).toEqual(
+      expect.arrayContaining([
+        'src/app/api/admin/qa/questions/route.ts',
+        'src/app/api/admin/qa/questions/[questionId]/route.ts',
+        'src/server/qa.ts',
+        'src/server/queries/qa.ts',
+      ]),
+    );
+  });
+
+  it('P2-M3 Q&A 쓰기 모듈 src/server/qa.ts 는 UI(src/app 페이지·src/components)에서 import 하지 않는다', () => {
+    const uiFiles = [
+      ...listTs(path.join(ROOT, 'src/components')),
+      ...listTs(path.join(ROOT, 'src/app')).filter((f) => !f.includes(`${path.sep}api${path.sep}`)),
+    ];
+    const offenders = uiFiles
+      .filter((f) => /from\s+['"]@\/server\/qa['"]/.test(stripComments(read(f))))
+      .map(rel);
+    expect(offenders).toEqual([]);
+  });
+
+  it('P2-M3 Q&A 라우트·서비스는 허용된 모듈만 import 한다 (normalizeText 는 lib 에서)', () => {
+    const code = stripComments(read(path.join(ROOT, 'src/server/qa.ts')));
+    expect(code).toMatch(/from\s+['"]@\/lib\/normalize-text['"]/);
+    expect(code).not.toMatch(/core\/documents/);
+    for (const f of [
+      'src/app/api/admin/qa/questions/route.ts',
+      'src/app/api/admin/qa/questions/[questionId]/route.ts',
+    ]) {
+      const c = stripComments(read(path.join(ROOT, f)));
+      expect(c, f).not.toMatch(/core\/(qa|documents|llm|summaries)/);
+      expect(c, f).toContain('requireAdmin(req)');
+      expect(c, f).toContain('runRoute');
     }
   });
 
@@ -168,7 +229,8 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
     // M4: /api/admin/alerts/** 라우트 3개(unread-count, [id]/read, read-all)가 추가되어 14 → 17
     // M6: POST /api/admin/poll/run-now, POST /api/admin/system/clear-halt 2개가 추가되어 17 → 19
     // P2-M2: POST /api/admin/reports/[reportId]/reindex 1개가 추가되어 19 → 20
-    expect(routes.length).toBe(20);
+    // P2-M3: POST /api/admin/qa/questions, DELETE /api/admin/qa/questions/[questionId] 2개가 추가되어 20 → 22
+    expect(routes.length).toBe(22);
     for (const f of routes) {
       const code = stripComments(read(f));
       expect(code, rel(f)).toContain('runRoute');

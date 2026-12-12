@@ -134,6 +134,57 @@ describe('핸들러 등록', () => {
   });
 });
 
+describe('P2-M3: qa.answer 핸들러 등록', () => {
+  const qa = {
+    envProvider: 'mock',
+    dailyCap: 50,
+    maxInputChars: 30_000,
+    maxOutputTokens: 2000,
+    timeoutMs: 300_000,
+    ollamaNumCtx: 32_768,
+    anthropicEffort: 'medium',
+    anthropicServerFallbacks: false,
+    embedModel: 'bge-m3',
+  } as const;
+
+  it('qa 설정이 있는데 llm 의존성이 없으면 createHandlers 가 던진다 (기동 시 실패, 조용한 오설정 방지)', () => {
+    expect(() => createHandlers({ db, client, qa })).toThrow(
+      'createHandlers: qa 설정에는 llm 의존성이 필요합니다',
+    );
+  });
+
+  it('qa 와 llm 이 모두 있으면 qa.answer 가 llm 레인에 등록되고 다른 레인은 그대로다', () => {
+    const { deps } = makeLlmDeps();
+    const handlers = createHandlers({ db, client, llm: deps, qa });
+    expect(Object.keys(handlers)).toContain('qa.answer');
+    expect(queuesForLane('llm', handlers)).toEqual(['qa.answer']);
+    expect(queuesForLane('side', handlers).sort()).toEqual([
+      'llm.connection_test',
+      'llm.models_refresh',
+      'notify.slack',
+    ]);
+    expect(queuesForLane('dart', handlers).sort()).toEqual([
+      'backfill.company',
+      'master.market_sync',
+      'master.sync',
+      'poll.run',
+    ]);
+  });
+
+  it('summary·qa 가 함께 있으면 llm 레인에 두 큐가 모두 등록된다', () => {
+    const { deps } = makeLlmDeps();
+    const { embedModel: _embedModel, ...summary } = qa;
+    const handlers = createHandlers({ db, client, llm: deps, summary, qa });
+    expect(queuesForLane('llm', handlers).sort()).toEqual(['qa.answer', 'summary.generate']);
+  });
+
+  it('qa 없이 llm 만 있으면 qa.answer 는 등록되지 않는다 (예외 없음)', () => {
+    const { deps } = makeLlmDeps();
+    const handlers = createHandlers({ db, client, llm: deps });
+    expect(Object.keys(handlers)).not.toContain('qa.answer');
+  });
+});
+
 describe('llm.models_refresh 작업 실행', () => {
   it('성공: 작업이 succeeded 로 끝나고 목록이 jobId 와 함께 저장된다', async () => {
     const { deps, fake } = makeLlmDeps({

@@ -11,6 +11,9 @@
 //    작업 취소면 가능한 만큼 기록한 뒤 고정 메시지 오류를 던진다. 응답을 받으면 llm_call succeeded (검증 실패여도)
 // 7) 검증(P5) → 저장 트랜잭션: 기존 인용·글머리표 삭제 후 삽입, ready / validation_failed
 // output_raw 는 우리 형식의 봉투 { v: 1, text(최대 65,536자), validation: { droppedCitations, droppedBullets, failure } }.
+// 응답 원문·중단 사유는 저장 전에 sanitizeStoredText 로 U+0000 을 지우고 짝 없는 서로게이트를 U+FFFD 로 바꾼다
+// (PostgreSQL jsonb·text 가 거부하는 값 — 22P05 등). 저장 트랜잭션의 DB 오류는 매개변수(답변 원문 등)를 담을 수 있으므로
+// 로그에는 코드만 남기고 고정 문구 오류(PERSIST_FAILED_MESSAGE)를 던진다 (jobs.last_error 에 본문이 남지 않게).
 // 제공자 오류 문구·API 키는 저장하지 않는다 (error_class 는 codes.ts 의 고정 코드만, M5-30).
 
 import { sql } from 'drizzle-orm';
@@ -47,6 +50,40 @@ export const LLM_CAP_LOCK = 'llm_daily_cap';
 export const OUTPUT_RAW_MAX_CHARS = 65_536;
 /** Ollama 입력 예산에서 프롬프트·라벨 몫으로 남겨 두는 토큰 수 */
 const OLLAMA_PROMPT_RESERVE = 1024;
+/** 저장 트랜잭션이 예상 밖 오류로 실패했을 때 던지는 고정 문구 (DB 오류 문구·매개변수를 싣지 않는다) */
+export const PERSIST_FAILED_MESSAGE = 'persist failed: database error while saving LLM result';
+
+/** 서로게이트 짝이 맞지 않는 UTF-16 코드 단위 (slice 로 잘린 경우 등) */
+const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/**
+ * DB 에 저장할 외부 문자열 정리: U+0000 제거, 짝 없는 서로게이트 → U+FFFD (String.prototype.toWellFormed 와 같은 결과).
+ * jsonb·text 컬럼이 거부하는 값을 없앤다. 길이를 자른 뒤에 호출해야 한다
+ */
+export function sanitizeStoredText(value: string): string {
+  return value.replaceAll('\u0000', '').replace(LONE_SURROGATE_RE, '\uFFFD');
+}
+
+/** 예상 밖 DB 오류의 SQLSTATE 코드만 꺼낸다 (문구·매개변수는 버린다). drizzle 은 원래 오류를 cause 에 둔다 */
+export function dbErrorCode(err: unknown): string | null {
+  const pick = (e: unknown): string | null => {
+    if (typeof e !== 'object' || e === null) return null;
+    const code = (e as { code?: unknown }).code;
+    return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : null;
+  };
+  return pick(err) ?? pick((err as { cause?: unknown } | null)?.cause) ?? null;
+}
+
+/**
+ * 예상 밖 오류의 생성자 이름만 꺼낸다 (예: TypeError, DrizzleQueryError). 문구·매개변수는 보지 않는다.
+ * err.name 은 임의 문자열일 수 있으므로 쓰지 않고, 식별자 형태(64자 이하)가 아니면 null 이다
+ */
+export function errorName(err: unknown): string | null {
+  if (typeof err !== 'object' || err === null) return null;
+  const name = (err as { constructor?: { name?: unknown } }).constructor?.name;
+  return typeof name === 'string' && /^[A-Za-z_$][\w$]{0,63}$/.test(name) ? name : null;
+}
+
 /** 응답이 알려 준 모델 이름·중단 사유 최대 길이 */
 const REPORTED_TEXT_MAX = 200;
 
@@ -110,10 +147,11 @@ async function finishWaiting(
   `);
 }
 
-/** 외부가 알려 준 문자열(모델 이름·중단 사유)의 길이를 제한한다 */
+/** 외부가 알려 준 문자열(모델 이름·중단 사유)의 길이를 제한하고 저장 가능한 문자열로 정리한다 */
 function clip(value: string | null | undefined): string | null {
   if (typeof value !== 'string' || value.length === 0) return null;
-  return value.slice(0, REPORTED_TEXT_MAX);
+  const out = sanitizeStoredText(value.slice(0, REPORTED_TEXT_MAX));
+  return out.length > 0 ? out : null;
 }
 
 /** 응답 모델 이름은 외부 입력이므로 형식이 맞지 않으면 요청한 모델 이름을 쓴다 */
@@ -187,7 +225,7 @@ export async function loadSource(
 function outputEnvelope(text: string, validation: SummaryValidation) {
   return {
     v: 1,
-    text: text.slice(0, OUTPUT_RAW_MAX_CHARS),
+    text: sanitizeStoredText(text.slice(0, OUTPUT_RAW_MAX_CHARS)),
     validation: {
       droppedCitations: validation.droppedCitations,
       droppedBullets: validation.droppedBullets,
@@ -475,7 +513,13 @@ export async function runSummaryGenerate(
       logger.warn('summary.persist_skipped', { rceptNo });
       return 'persist_skipped';
     }
-    throw err;
+    // DB 오류 문구에는 매개변수(글머리표·인용·응답 원문)가 실릴 수 있으므로 코드와 오류 이름만 남긴다
+    logger.error('summary.persist_failed', {
+      rceptNo,
+      code: dbErrorCode(err),
+      errName: errorName(err),
+    });
+    throw new Error(PERSIST_FAILED_MESSAGE);
   }
 
   logger.info('summary.finished', {

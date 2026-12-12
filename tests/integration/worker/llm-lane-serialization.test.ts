@@ -166,3 +166,117 @@ describe('P2-26: 요약과 색인은 같은 llm 레인이고 레인 동시성은
     expect((await getJob(db, row.id))!.status).toBe('succeeded');
   });
 });
+
+describe('P2-M3: 질의 응답(qa.answer)도 같은 llm 레인(동시성 1)이고 색인 단위 사이에 끼어든다', () => {
+  it('세 큐 모두 llm 레인이며 핸들러가 모두 있으면 llm 레인 큐 목록에 함께 들어간다', () => {
+    expect(queueDefinitions['qa.answer'].lane).toBe('llm');
+    const handlers: HandlerRegistry = {
+      'qa.answer': async () => undefined,
+      'summary.generate': async () => undefined,
+      'report.index': async () => undefined,
+    };
+    expect(queuesForLane('llm', handlers).sort()).toEqual([
+      'qa.answer',
+      'report.index',
+      'summary.generate',
+    ]);
+    expect(queuesForLane('dart', handlers)).toEqual([]);
+    expect(queuesForLane('side', handlers)).toEqual([]);
+  });
+
+  it('질의 응답 2건·요약 2건·색인 1건(3단위)을 섞어도 동시에 실행되는 핸들러는 최대 1개고 질의 > 요약 > 색인 순으로 시작한다', async () => {
+    let active = 0;
+    let maxActive = 0;
+    const started: string[] = [];
+    const track = async (label: string) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      started.push(label);
+      await sleep(15);
+      active -= 1;
+    };
+    let unit = 0;
+    const handlers: HandlerRegistry = {
+      'qa.answer': async ({ payload }) => track(`qa:${payload.questionId}`),
+      'summary.generate': async ({ payload }) => track(`summary:${payload.rceptNo}`),
+      'report.index': async ({ payload }) => {
+        unit += 1;
+        await track(`index:${payload.reportId}:${unit}`);
+        if (unit < 3) return YIELD_JOB;
+      },
+    };
+    const now = realClock.now();
+    // 낮은 우선순위부터 등록한다
+    await enqueueJob(db, 'report.index', { reportId: 1 }, { now });
+    for (const n of [1, 2]) {
+      await enqueueJob(db, 'summary.generate', { rceptNo: `2026030200000${n}` }, { now });
+    }
+    for (const n of [1, 2]) await enqueueJob(db, 'qa.answer', { questionId: n }, { now });
+    const runner = createRunner({
+      db,
+      clock: realClock,
+      sleep: realSleep,
+      logger,
+      workerId: 'lane-test-qa',
+      handlers,
+      lanes: [{ name: 'llm', concurrency: 1 }],
+      idlePollMs: 20,
+      heartbeatMs: 1000,
+    });
+    runner.start();
+    await until(async () => {
+      const rows = await db.execute(
+        sql`SELECT count(*)::int AS n FROM jobs WHERE status IN ('queued','running')`,
+      );
+      return (rows.rows[0] as { n: number }).n === 0;
+    });
+    await runner.stop(5000);
+    expect(maxActive).toBe(1);
+    expect(started).toEqual([
+      'qa:1',
+      'qa:2',
+      'summary:20260302000001',
+      'summary:20260302000002',
+      'index:1:1',
+      'index:1:2',
+      'index:1:3',
+    ]);
+  });
+
+  it('색인 도중 들어온 질문은 현재 단위가 끝나면 다음 단위보다 먼저 실행된다 (한 단위 이상 기다리지 않는다)', async () => {
+    const order: string[] = [];
+    let injected = false;
+    let n = 0;
+    const handlers: HandlerRegistry = {
+      'qa.answer': async ({ payload }) => {
+        order.push(`qa:${payload.questionId}`);
+      },
+      'report.index': async ({ payload }) => {
+        n += 1;
+        order.push(`index:${payload.reportId}:${n}`);
+        if (!injected) {
+          injected = true;
+          await enqueueJob(db, 'qa.answer', { questionId: 9 }, { now: new Date() });
+        }
+        await sleep(20);
+        if (n < 3) return YIELD_JOB;
+      },
+    };
+    await enqueueJob(db, 'report.index', { reportId: 1 }, { now: new Date() });
+    const runner = createRunner({
+      db,
+      clock: realClock,
+      sleep: realSleep,
+      logger,
+      workerId: 'lane-test-qa-2',
+      handlers,
+      lanes: [{ name: 'llm', concurrency: 1 }],
+      idlePollMs: 20,
+      heartbeatMs: 1000,
+    });
+    runner.start();
+    await until(() => order.length >= 4);
+    await runner.stop(5000);
+    expect(order).toEqual(['index:1:1', 'qa:9', 'index:1:2', 'index:1:3']);
+  });
+});
