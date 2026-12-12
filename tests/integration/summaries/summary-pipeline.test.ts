@@ -18,7 +18,7 @@ import { apiKeyLast4, encryptApiKey, parseEncryptionKey } from '@/core/llm-setti
 import { composeAlertHooks } from '@/core/notifications/outbox';
 import { documentFetchMaxAttempts } from '@/core/documents/fetch';
 import { MASK, clearRegisteredSecrets } from '@/core/shared/logger';
-import { runSummaryGenerate } from '@/core/summaries/generate';
+import { PERSIST_FAILED_MESSAGE, runSummaryGenerate } from '@/core/summaries/generate';
 import { createSummaryOutboxHook } from '@/core/summaries/hook';
 import { PROMPT_VERSION, SUMMARY_JSON_SCHEMA, SYSTEM_PROMPT } from '@/core/summaries/prompt';
 import { createAlertOutboxHook } from '@/core/notifications/outbox';
@@ -1306,5 +1306,105 @@ describe('작업 레코드', () => {
     expect(await getJob(db, (await jobsOf(db, 'summary.generate'))[0]!.id)).toMatchObject({
       status: 'succeeded',
     });
+  });
+});
+
+// --- 수정 사이클 1: 요약 파이프라인에도 같은 저장 위생을 적용한다 (DB 1, 코드 F2) -----------------
+
+describe('P2-M3 수정 1: 저장 전 문자열 정리와 저장 실패 위생 (요약)', () => {
+  const SENT = 'SENTINELSUMPERSIST91c4';
+  const rawText = async (rceptNo: string) =>
+    String(
+      (
+        await db.execute(
+          sql`SELECT output_raw->>'text' AS t FROM filing_summary WHERE rcept_no = ${rceptNo}`,
+        )
+      ).rows[0]!['t'],
+    );
+  const hasLoneSurrogate = (t: string) =>
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(t);
+
+  it('응답 원문의 NUL 이 제거되어 저장되고 stop_reason 의 NUL 도 제거된다 (저장 성공)', async () => {
+    const out = `${validOutput()}\u0000꼬리`;
+    const { rceptNo } = await runAll(generateSpy(genResult(out, { stopReason: 'st\u0000op' })).fn);
+    const s = (await summaryOf(db, rceptNo))!;
+    // JSON 뒤 쓰레기로 검증은 실패하지만 저장은 커밋된다
+    expect(s.status).toBe('validation_failed');
+    expect(s.stopReason).toBe('stop');
+    const t = await rawText(rceptNo);
+    expect(t).toBe(`${validOutput()}꼬리`);
+    expect(t).not.toContain('\u0000');
+    expect((await jobsOf(db, 'summary.generate'))[0]!.status).toBe('succeeded');
+  });
+
+  it('stop_reason 이 NUL 뿐이면 null 이고 정상 응답은 ready 로 저장된다', async () => {
+    const { rceptNo } = await runAll(
+      generateSpy(genResult(validOutput(), { stopReason: '\u0000' })).fn,
+    );
+    const s = (await summaryOf(db, rceptNo))!;
+    expect(s.status).toBe('ready');
+    expect(s.stopReason).toBeNull();
+  });
+
+  it('65,536자 경계에서 서로게이트 쌍이 잘려도 저장이 성공하고 U+FFFD 로 정리된다', async () => {
+    const body = validOutput();
+    const huge = `${body}${' '.repeat(65_535 - body.length)}😀뒤`;
+    const { rceptNo } = await runAll(generateSpy(genResult(huge)).fn);
+    const s = (await summaryOf(db, rceptNo))!;
+    expect(s.status).toBe('validation_failed');
+    const t = await rawText(rceptNo);
+    expect(t).toHaveLength(65_536);
+    expect(t.endsWith('\uFFFD')).toBe(true);
+    expect(hasLoneSurrogate(t)).toBe(false);
+  });
+
+  it('저장이 DB 오류로 실패하면 jobs.last_error 는 고정 문구뿐이고 로그는 {rceptNo, code} 뿐이며 본문이 없다', async () => {
+    const out = bulletsJson([{ text: `${SENT} 설명`, quotes: [QUOTE_OK_1] }]);
+    const p = createPipeline({ db, clock, generate: generateSpy(genResult(out)).fn });
+    const { rceptNo } = await seedSummaryAlert(db, clock);
+    await p.drain('dart');
+    await db.execute(
+      sql.raw(
+        `CREATE OR REPLACE FUNCTION zz_test_fn_summary_bullet() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'forced persist failure for %', NEW.text; END; $$ LANGUAGE plpgsql`,
+      ),
+    );
+    await db.execute(
+      sql.raw(
+        `CREATE TRIGGER zz_test_trg BEFORE INSERT ON summary_bullet FOR EACH ROW EXECUTE FUNCTION zz_test_fn_summary_bullet()`,
+      ),
+    );
+    try {
+      await p.drain('llm');
+    } finally {
+      await db.execute(sql.raw(`DROP TRIGGER IF EXISTS zz_test_trg ON summary_bullet`));
+      await db.execute(sql.raw(`DROP FUNCTION IF EXISTS zz_test_fn_summary_bullet()`));
+    }
+    const [job] = await jobsOf(db, 'summary.generate');
+    expect(job!.status).toBe('dead');
+    // 러너의 describeError 가 오류 이름을 앞에 붙인다: 고정 문구 외에는 아무것도 없다
+    expect(job!.lastError).toBe(`Error: ${PERSIST_FAILED_MESSAGE}`);
+    expect(JSON.stringify(await jobsOf(db, 'summary.generate'))).not.toContain(SENT);
+    // 저장은 롤백: 요약은 generating 으로 남고(스윕이 정리) 호출 원장은 succeeded 다
+    expect((await summaryOf(db, rceptNo))!.status).toBe('generating');
+    expect((await llmCallsOf(db, rceptNo)).map((c) => c.status)).toEqual(['succeeded']);
+    const rec = p.captured.records.find((r) => r.msg === 'summary.persist_failed')!;
+    expect(rec).toBeDefined();
+    const {
+      level: _l,
+      msg: _m,
+      ts: _t,
+      time: _ti,
+      queue: _q,
+      jobId: _j,
+      attempt: _a,
+      ...fields
+    } = rec as Record<string, unknown>;
+    expect(Object.keys(fields).sort()).toEqual(['code', 'errName', 'rceptNo']);
+    expect(fields['rceptNo']).toBe(rceptNo);
+    expect(fields['code']).toBe('P0001');
+    // errName 은 생성자 이름뿐이다 (문구·매개변수 아님): drizzle 이 감싼 오류
+    expect(fields['errName']).toBe('DrizzleQueryError');
+    expect(p.captured.text()).not.toContain(SENT);
+    expect(p.captured.text()).not.toContain('forced persist failure');
   });
 });

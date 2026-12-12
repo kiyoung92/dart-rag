@@ -37,7 +37,7 @@ export const DEFAULT_LLM_TIMEOUTS: Required<LlmWorkerTimeouts> = {
 };
 
 // ---------------------------------------------------------------------------
-// 구조화 출력 생성 (M5 요약). 도구·함수 정의는 어떤 요청에도 넣지 않는다 (M5-19)
+// 구조화 출력 생성 (M5 요약, P2-M3 Q&A). 도구·함수 정의는 어떤 요청에도 넣지 않는다 (M5-19)
 // ---------------------------------------------------------------------------
 
 /** 요약 생성에 쓰는 제공자 (mock 은 테스트·개발 전용) */
@@ -52,6 +52,8 @@ export interface StructuredGenerateInput {
   user: string;
   /** 구조화 출력 JSON 스키마 */
   schema: Record<string, unknown>;
+  /** 스키마 이름 (OpenAI text.format.name). 생략 시 'filing_summary' (P2-M3 Q&A 는 'report_qa') */
+  schemaName?: string;
   maxOutputTokens: number;
   timeoutMs: number;
   /** 작업 취소 신호 (리스 상실·종료) */

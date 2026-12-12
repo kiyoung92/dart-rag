@@ -8,6 +8,7 @@ import { generateMock } from '@/core/llm/generate-mock';
 import { generateOllama } from '@/core/llm/generate-ollama';
 import { generateOpenAI } from '@/core/llm/generate-openai';
 import type { StructuredGenerateInput } from '@/core/llm/types';
+import { QA_JSON_SCHEMA, QA_SCHEMA_NAME, QA_SYSTEM_PROMPT } from '@/core/qa/prompt';
 import { SUMMARY_JSON_SCHEMA, SYSTEM_PROMPT } from '@/core/summaries/prompt';
 import { createCapturedLogger } from '../../support/capture-logger';
 import { createFakeFetch, jsonResponse, type RecordedCall } from '../../support/fake-fetch';
@@ -454,6 +455,179 @@ describe('모의 생성 (generateMock) / 디스패처', () => {
     const fake = createFakeFetch([]);
     const r = await dispatchStructuredGenerate(input({ provider: 'mock', fetch: fake.fetch }));
     expect(r.modelUsed).toBe('mock');
+    expect(fake.calls).toHaveLength(0);
+  });
+});
+
+// P2-M3-4: Q&A 스키마(QA_JSON_SCHEMA)로 부를 때의 요청 형태 — 스키마 그대로 전달, 도구 없음, OpenAI 스키마 이름 report_qa
+describe('Q&A 스키마 요청 형태 (P2-M3)', () => {
+  const QA_USER =
+    '<question>\n반도체 매출은?\n</question>\n<document>\n# 발췌 1 — II. 사업의 내용\n[f1.p00001] 반도체 부문 매출은 증가했습니다.\n</document>';
+  const QA_BODY = JSON.stringify({
+    answerable: true,
+    statements: [{ text: '매출이 증가했다', quotes: ['반도체 부문 매출은 증가했습니다'] }],
+  });
+  const qaInput = (over: Partial<StructuredGenerateInput> = {}) =>
+    input({ system: QA_SYSTEM_PROMPT, user: QA_USER, schema: QA_JSON_SCHEMA, ...over });
+
+  it('Ollama: format=QA 스키마, 시스템·사용자 메시지, 도구 없음, 질문이 시스템 메시지에 섞이지 않는다', async () => {
+    const fake = createFakeFetch([
+      {
+        match: '/api/chat',
+        respond: () =>
+          jsonResponse({
+            model: 'qwen3:8b',
+            message: { role: 'assistant', content: QA_BODY },
+            done: true,
+            done_reason: 'stop',
+          }),
+      },
+    ]);
+    const r = await generateOllama(qaInput({ fetch: fake.fetch }));
+    const b = body(fake.calls[0]!);
+    expect(b).toMatchObject({
+      stream: false,
+      think: false,
+      format: QA_JSON_SCHEMA,
+      messages: [
+        { role: 'system', content: QA_SYSTEM_PROMPT },
+        { role: 'user', content: QA_USER },
+      ],
+    });
+    noTools(b);
+    const msgs = b.messages as Array<{ role: string; content: string }>;
+    expect(msgs[0]!.content).not.toContain('반도체 매출은?');
+    expect(r.text).toBe(QA_BODY);
+  });
+
+  it('Anthropic: output_config.format 에 QA 스키마, 도구 없음', async () => {
+    const fake = createFakeFetch([
+      {
+        match: ANTHROPIC_MESSAGES_URL,
+        respond: () =>
+          jsonStatus(200, {
+            id: 'msg_test',
+            type: 'message',
+            role: 'assistant',
+            model: 'claude-opus-5-5',
+            content: [{ type: 'text', text: QA_BODY }],
+            stop_reason: 'end_turn',
+            stop_sequence: null,
+            usage: { input_tokens: 800, output_tokens: 120 },
+          }),
+      },
+    ]);
+    await generateAnthropic(
+      qaInput({
+        provider: 'anthropic',
+        model: 'claude-opus-5-5',
+        apiKey: ANTHROPIC_TEST_KEY,
+        fetch: fake.fetch,
+      }),
+    );
+    expect(fake.calls).toHaveLength(1);
+    const b = body(fake.calls[0]!);
+    expect(b).toMatchObject({
+      system: QA_SYSTEM_PROMPT,
+      messages: [{ role: 'user', content: QA_USER }],
+      output_config: { format: { type: 'json_schema', schema: QA_JSON_SCHEMA } },
+    });
+    noTools(b);
+  });
+
+  const openaiOk = () =>
+    jsonStatus(200, {
+      id: 'resp_test',
+      object: 'response',
+      created_at: 1_780_000_000,
+      status: 'completed',
+      model: 'gpt-5.5',
+      output: [
+        {
+          type: 'message',
+          id: 'msg_1',
+          status: 'completed',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: QA_BODY, annotations: [] }],
+        },
+      ],
+      parallel_tool_calls: true,
+      tool_choice: 'auto',
+      tools: [],
+      usage: { input_tokens: 700, output_tokens: 90, total_tokens: 790 },
+    });
+
+  it("OpenAI: schemaName 'report_qa' 가 text.format.name 으로 가고 QA 스키마·strict·store:false, 도구 없음", async () => {
+    const fake = createFakeFetch([{ match: OPENAI_RESPONSES_URL, respond: () => openaiOk() }]);
+    await generateOpenAI(
+      qaInput({
+        provider: 'openai',
+        model: 'gpt-5.5',
+        apiKey: OPENAI_TEST_KEY,
+        schemaName: QA_SCHEMA_NAME,
+        fetch: fake.fetch,
+      }),
+    );
+    const b = body(fake.calls[0]!);
+    expect(QA_SCHEMA_NAME).toBe('report_qa');
+    expect(b).toMatchObject({
+      instructions: QA_SYSTEM_PROMPT,
+      input: QA_USER,
+      store: false,
+      text: {
+        format: { type: 'json_schema', name: 'report_qa', strict: true, schema: QA_JSON_SCHEMA },
+      },
+    });
+    noTools(b);
+  });
+
+  it("OpenAI: schemaName 을 주지 않으면 기본 이름은 여전히 'filing_summary' 다 (요약 호환)", async () => {
+    const fake = createFakeFetch([{ match: OPENAI_RESPONSES_URL, respond: () => openaiOk() }]);
+    await generateOpenAI(
+      qaInput({
+        provider: 'openai',
+        model: 'gpt-5.5',
+        apiKey: OPENAI_TEST_KEY,
+        fetch: fake.fetch,
+      }),
+    );
+    expect(body(fake.calls[0]!)).toMatchObject({ text: { format: { name: 'filing_summary' } } });
+  });
+
+  it('모의 생성: Q&A 스키마면 { answerable: true, statements } 모양으로 "[라벨] 텍스트" 줄을 최대 2개 인용한다', async () => {
+    const user =
+      '<question>\n질문\n</question>\n<document>\n# 발췌 1\n[f1.p00000] 짧음\n[f1.p00001] 보통주식 1,000,000주를 발행합니다.\n[f1.p00002] 발행가액 | 5,000원\n[f1.p00003] 세번째 줄 입니다\n</document>';
+    const r = await generateMock(qaInput({ provider: 'mock', model: 'mock', user }));
+    expect(JSON.parse(r.text)).toEqual({
+      answerable: true,
+      statements: [
+        { text: '모의 답변 1', quotes: ['보통주식 1,000,000주를 발행합니다.'] },
+        { text: '모의 답변 2', quotes: ['발행가액 | 5,000원'] },
+      ],
+    });
+    expect(r.modelUsed).toBe('mock');
+    // 머리 줄('# 발췌')은 인용 후보가 아니다
+    expect(r.text).not.toContain('발췌 1');
+  });
+
+  it('모의 생성: 고를 줄이 없으면 { answerable: false, statements: [] }', async () => {
+    const r = await generateMock(
+      qaInput({ provider: 'mock', model: 'mock', user: '<question>\n질문\n</question>' }),
+    );
+    expect(JSON.parse(r.text)).toEqual({ answerable: false, statements: [] });
+  });
+
+  it('모의 생성: 요약 스키마 출력은 그대로 { bullets } 다 (Q&A 변경이 요약을 바꾸지 않는다)', async () => {
+    const user = '<document>\n[p00001] 보통주식 1,000,000주를 발행합니다.\n</document>';
+    const r = await generateMock(input({ provider: 'mock', model: 'mock', user }));
+    expect(Object.keys(JSON.parse(r.text) as object)).toEqual(['bullets']);
+  });
+
+  it('모의 생성: 외부 호출이 없다 (Q&A 스키마에서도 fetch 를 부르지 않는다)', async () => {
+    const fake = createFakeFetch([]);
+    await dispatchStructuredGenerate(
+      qaInput({ provider: 'mock', model: 'mock', fetch: fake.fetch }),
+    );
     expect(fake.calls).toHaveLength(0);
   });
 });

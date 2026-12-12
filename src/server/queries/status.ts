@@ -7,9 +7,11 @@
 // 감추는 값은 UI 가 아니라 이 모듈에서 비운다 (RSC 페이로드에 실리지 않음). 배너도 BANNER_AUDIENCE 로 거른다.
 // 사업보고서 색인(P2-M2): 질의 가능 청크 수·색인 진행은 건수만 공개하고, 색인 실패 목록(회사·rcept_no·오류 코드)은
 // 관리자에게만 채운다 (방문자는 null).
+// LLM 호출 집계(P2-M3): llmCallsToday 는 요약(filing_summary) 호출만 센다 (LLM_DAILY_CAP 과 같은 기준).
+// 사업보고서 Q&A 호출은 qaCallsToday / qaDailyCap(QA_DAILY_CAP) 로 따로 보여 준다 (공개 집계).
 
 import 'server-only';
-import { count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { CommonEnv } from '@/core/config/env';
 import type { DbOrTx } from '@/db/client';
 import { companyPollState } from '@/db/schema/filings';
@@ -661,6 +663,7 @@ export async function getStatus(
     dartCallsToday,
     health,
     llmRow,
+    qaRow,
     llmEffective,
     slack,
     pipeline,
@@ -670,7 +673,15 @@ export async function getStatus(
     readMasterMarket(d),
     countDartCallsToday(d, today),
     readPollHealth(d),
-    d.select({ n: count() }).from(llmCall).where(eq(llmCall.kstDate, today)),
+    // 요약 호출만 (P2-M3: Q&A 호출은 아래에서 따로 센다)
+    d
+      .select({ n: count() })
+      .from(llmCall)
+      .where(and(eq(llmCall.kstDate, today), eq(llmCall.purpose, 'filing_summary'))),
+    d
+      .select({ n: count() })
+      .from(llmCall)
+      .where(and(eq(llmCall.kstDate, today), eq(llmCall.purpose, 'qa_answer'))),
     // 설정 화면에서 지정한 제공자가 있으면 그 값, 없으면 env LLM_PROVIDER (M3)
     readEffectiveProvider(d, env.LLM_PROVIDER),
     readSlackStatus(d, opts),
@@ -691,6 +702,8 @@ export async function getStatus(
     halt: halt ? toHaltDTO(halt, admin) : null,
     llmCallsToday: Number(llmRow[0]?.n ?? 0),
     llmDailyCap: env.LLM_DAILY_CAP,
+    qaCallsToday: Number(qaRow[0]?.n ?? 0),
+    qaDailyCap: env.QA_DAILY_CAP,
     llmProvider: llmEffective.provider,
     llmProviderSource: llmEffective.source,
     masterLastSyncAt: masterMarket.masterLastSyncAt,

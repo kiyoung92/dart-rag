@@ -10,6 +10,8 @@
 //   - 요약 상태 정리 (M5, DART halt 와 무관): 작업 없이 남은 generating → failed(lease_expired),
 //     원문이 끝내 없는 대기 요약 → no_source, 72시간 넘게 기다린 요약 → no_source(abandoned),
 //     원문은 있는데 작업이 없는 queued → summary.generate 재등록. 실패해도 경고만 남기고 계속한다
+//   - Q&A 질문 정리 (P2-M3, DART halt 와 무관, DB 만): 작업 없이 남은 generating → failed(lease_expired)
+//     (pending llm_call 도 함께), 작업 없이 남은 queued → failed(lease_expired). 실패해도 경고만 남기고 계속한다
 //   - 사업보고서 색인 스윕 (P2-M2, reportIndex 설정이 있을 때 = REPORT_INDEX_ENABLED, DART halt 와 무관):
 //     모델이 바뀐 ready → queued, 작업 없이 남은 indexing → failed(index_interrupted),
 //     작업 없는 현재 queued → report.index 등록. 실패해도 경고만 남기고 계속한다
@@ -44,6 +46,7 @@ import { countDartCalls } from '../core/opendart/ledger';
 import type { Clock } from '../core/shared/clock';
 import { toKstDate } from '../core/shared/kst';
 import type { Logger } from '../core/shared/logger';
+import { sweepQaQuestions } from '../core/qa/sweep';
 import { sweepSummaries } from '../core/summaries/sweep';
 import type { DbOrTx } from '../db/client';
 import { corpMasterSync } from '../db/schema/master';
@@ -157,6 +160,16 @@ export async function tick(deps: TickDeps): Promise<void> {
     }
   } catch (err) {
     deps.logger.warn('scheduler.summary_sweep_failed', { err });
+  }
+
+  // Q&A 질문 정리 (P2-M3). halt 중에도 실행한다 (외부 호출 없음, DB 정리만)
+  try {
+    const swept = await sweepQaQuestions(deps.db, deps.clock.now());
+    if (swept.leaseExpired > 0 || swept.queuedExpired > 0) {
+      deps.logger.warn('scheduler.qa_swept', { ...swept });
+    }
+  } catch (err) {
+    deps.logger.warn('scheduler.qa_sweep_failed', { err });
   }
 
   // 사업보고서 색인 스윕 (P2-M2). halt 중에도 실행한다 (OpenDART 호출 없음, DB 정리와 작업 등록만)

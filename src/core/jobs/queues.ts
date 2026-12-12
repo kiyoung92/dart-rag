@@ -4,9 +4,10 @@
 // 레인
 //   - dart (동시성 1): OpenDART 를 호출하는 모든 작업. 호출을 직렬화해 halt/한도 판단을 단순화한다.
 //   - side (동시성 WORKER_SIDE_CONCURRENCY): Slack 전송, LLM 설정 작업(모델 목록 새로고침·연결 테스트).
-//   - llm (동시성 1, M5·P2-M2): 요약 생성과 사업보고서 색인(임베딩). 워커 프로세스당 한 번에 1건만 실행해
-//     로컬 모델을 중복 로드하지 않고 Slack 전송 슬롯을 점유하지 않는다. 알림 커밋 이후 별도 레인에서 실행되므로
-//     요약이 알림을 막지 않는다 (AC19). 우선순위(D10): 질의 응답(P2-M3, 20) > 요약(10) > 색인(0).
+//   - llm (동시성 1, M5·P2-M2·P2-M3): 사업보고서 질의 응답(질문 임베딩 + 생성), 요약 생성, 사업보고서 색인(임베딩).
+//     워커 프로세스당 한 번에 1건만 실행해 로컬 모델을 중복 로드하지 않고 Slack 전송 슬롯을 점유하지 않는다.
+//     알림 커밋 이후 별도 레인에서 실행되므로 요약이 알림을 막지 않는다 (AC19).
+//     우선순위(D10): 질의 응답(qa.answer, 20) > 요약(summary.generate, 10) > 색인(report.index, 0).
 //     색인은 64청크 단위마다 양보(YIELD_JOB)하므로 요약·응답이 한 단위 이상 기다리지 않는다.
 //   - 'fin.' 으로 시작하는 큐는 Phase 3 Python 워커 전용으로 예약되어 있다. TS 워커는 클레임하지 않는다.
 
@@ -53,6 +54,10 @@ export const queuePayloadSchemas = {
   /** 사업보고서 청크·임베딩 색인 (P2-M2). 단위(64청크)마다 양보하며 같은 작업이 이어서 실행된다 */
   'report.index': z.object({
     reportId: z.number().int().positive(),
+  }),
+  /** 사업보고서 질문 답변 생성 (P2-M3, 질문당 LLM 호출 최대 1회, 자동 재시도 없음) */
+  'qa.answer': z.object({
+    questionId: z.number().int().positive(),
   }),
   /** LLM 요약 생성 (rcept_no 당 최대 1회 호출, AC22) */
   'summary.generate': z.object({
@@ -112,10 +117,15 @@ export function reportIndexDedupeKey(reportId: number): string {
   return `report-index:${reportId}`;
 }
 
+/** qa.answer 의 dedupe 키 (Q&A 스윕이 활성 작업을 찾을 때도 쓴다) */
+export function qaAnswerDedupeKey(questionId: number): string {
+  return `qa-answer:${questionId}`;
+}
+
 /** llm 레인 우선순위 (D10): 질의 응답 > 요약 > 색인 */
 export const SUMMARY_GENERATE_PRIORITY = 10;
 export const REPORT_INDEX_PRIORITY = 0;
-/** P2-M3 의 qa.answer 용 (큐는 P2-M3 에서 추가한다) */
+/** qa.answer (P2-M3). 대기 중인 요약·색인 단위보다 먼저 클레임된다 */
 export const QA_ANSWER_PRIORITY = 20;
 
 export const queueDefinitions: { [Q in QueueName]: QueueDefinition<Q> } = {
@@ -191,6 +201,17 @@ export const queueDefinitions: { [Q in QueueName]: QueueDefinition<Q> } = {
     backoffBaseMs: 30_000,
     backoffMaxMs: 10 * MIN,
     dedupeKey: (p) => `notify.slack:${p.alertId}`,
+  },
+  'qa.answer': {
+    lane: 'llm',
+    // P2-18: 숨은 재시도 없음 (질문당 LLM 호출 최대 1회). 실패한 질문은 관리자가 다시 질문한다
+    maxAttempts: 1,
+    // 임베딩 + 생성(LLM_TIMEOUT_MS). heartbeat 가 리스를 연장한다
+    leaseMs: 5 * MIN,
+    backoffBaseMs: MIN,
+    backoffMaxMs: 10 * MIN,
+    dedupeKey: (p) => qaAnswerDedupeKey(p.questionId),
+    priority: QA_ANSWER_PRIORITY,
   },
   'summary.generate': {
     lane: 'llm',

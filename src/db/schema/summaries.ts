@@ -83,7 +83,11 @@ export const summaryBullet = pgTable(
 export const CITATION_OWNER_TYPES = ['summary_bullet', 'qa_answer'] as const;
 export type CitationOwnerType = (typeof CITATION_OWNER_TYPES)[number];
 
-/** 제네릭 인용 (Phase 2 Q&A 답변에서도 재사용). char_start/end 는 문단 기준 상대 오프셋 */
+/**
+ * 제네릭 인용. char_start/end 는 문단 기준 상대 오프셋.
+ * summary_bullet(요약 글머리표)과 qa_answer(Q&A 답변 문장, P2-M3)가 쓴다. 소유자 FK 가 없으므로
+ * 소유자를 지우거나 다시 저장할 때 호출부가 인용을 먼저 지운다
+ */
 export const citation = pgTable(
   'citation',
   {
@@ -115,8 +119,10 @@ export type LlmCallStatus = (typeof LLM_CALL_STATUSES)[number];
 /**
  * LLM 호출 용도. Phase 2 가 용도를 추가하므로 DB CHECK 로 목록을 닫지 않는다.
  * filing_summary 는 rcept_no 가 반드시 있어야 한다 (llm_call_filing_summary_rcept_chk).
+ * qa_answer(P2-M3)는 질문 1건당 1행이며 qa_question.llm_call_id 가 이 행을 가리킨다. rcept_no 는 보고서의 rcept_no.
+ * 일일 상한은 용도별로 따로 센다 (filing_summary 는 LLM_DAILY_CAP, qa_answer 는 QA_DAILY_CAP)
  */
-export type LlmCallPurpose = 'filing_summary';
+export type LlmCallPurpose = 'filing_summary' | 'qa_answer';
 
 /** LLM 호출 원장. filing_summary 용도는 rcept_no 당 1건으로 DB 에서 강제 (AC22) */
 export const llmCall = pgTable(

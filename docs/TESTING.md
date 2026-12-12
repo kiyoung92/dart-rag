@@ -1,6 +1,6 @@
 # 테스트 전략
 
-최종 수정: 2026-12-10
+최종 수정: 2026-12-12
 
 상태: Phase 1(M0–M6) 테스트 구현 완료(2026-12-10, 단위 1233 / 통합 1656 / E2E 632). 최초 기록: M0 테스트 인프라 + M1 단위/통합/E2E 테스트 구현됨. 아래 검증 매트릭스의 M2 이후 테스트는 계획이며, 매트릭스의 파일명은 계획값으로 M1 실제 파일과 다를 수 있다(아래 M1 표 참고).
 
@@ -298,6 +298,37 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 | `tests/support/embed-fixtures.ts`, `report-doc.ts`, `report-index.ts`(신규) | 결정적 1024차원 임베딩 FakeFetch 경로, 보고서 문서 시드, `llm` 레인 `processNextJob` 루프 |
 | `tests/e2e/status.spec.ts`(수정), `tests/e2e/support/status-data.ts`(수정) | "P2-M2: 사업보고서 청크 색인" 13개 × 데스크톱·모바일: 청크·진행률 줄, 방문자 HTML·RSC에 `rcept_no`·오류 코드·라벨·실패 구역·버튼 없음, 관리자 목록·순서·KST 시각·버튼, 빈 상태, 관리자 RSC에 `rcept_no`·코드 없음, axe 심각·치명 0, 가로 스크롤 없음, 제목 단계, 버튼 이름 유일성. 시드는 진행률을 위해 `embed_model='bge-m3'`를 둔다 |
 
+## 현재 테스트 파일 (P2-M3, 2026-12-12, 이슈 #66)
+
+최종 합계(수정 사이클 3 이후): `pnpm test` 단위 1614(66개 파일), `pnpm test:integration` 2469(97개 파일), `pnpm test:e2e` 694(회귀만, 수정 사이클 2 이후 마지막 실행, 수정 사이클 3은 `src/core/qa/numbers.ts`만 바뀌어 생략). `numbers.test.ts`는 66개(수정 사이클 3에서 +9: 합성 수끼리 단위 혼용 금지와 정확 값 규칙). 어떤 테스트도 실제 Ollama, LLM 제공자, OpenDART를 호출하지 않는다(임베딩은 FakeFetch의 `/api/embed` 경로나 주입한 `embed`, 생성은 주입한 `generate` 또는 mock 제공자). 실제 qwen3:8b + bge-m3 확인은 메인 세션의 일회용 DB 점검이다([기능 기록](features/2026-12-10-phase2-report-qa.md)).
+
+| 위치 | 내용 |
+| ---- | ---- |
+| `tests/unit/qa/prompt.test.ts`(신규) | 프롬프트 구성(질문·문서 구분 블록, 파일 한정 라벨), `neutralizeQaDelimiters`(공백·NBSP·U+3000·탭·개행을 낀 변형, 길이 불변, 구분자가 아닌 `<`는 그대로, 질문 정규화 뒤 변형), 문단·제목·표 맥락의 변형 |
+| `tests/unit/qa/numbers.test.ts`(신규) | D7: 숫자 정규화, 한국어 조·억·만 합성 수(정확 값, 표 단위 일치, 합성 환산), 연도 규칙(질문·사업연도·`FY`), 실제 Q1 문장 4개는 경고 없음, "약 35,000억 원" vs "35,000,016,135원"은 경고, 일반 숫자는 인용 조각으로만 확인(500명 vs 5억원 경고), 합성 수끼리 단위를 섞지 않음(500억 vs 5억, 50억 vs 5,000만 경고) |
+| `tests/unit/qa/validate.test.ts`(신규) | `validateQaOutput`과 `matchQuotes`: 거부·JSON·스키마·문장 수·길이·인용 수 오류, `model_no_evidence`, 인용 없는 문장 제거, `no_valid_citations`, D7 맥락 전달 |
+| `tests/unit/qa/keywords-rrf.test.ts`(신규) | 키워드 추출(조사 제거, 최대 8개, 중복), `fuseRrf` 점수·동점 정렬 |
+| `tests/unit/lib/normalize-text.test.ts`(신규) | 이동한 `normalizeText`의 동작 고정 |
+| `tests/unit/summaries/error-name.test.ts`(신규, 7개) | `errorName`: 생성자 이름만, 메시지·`err.name` 비사용, 식별자 형식과 64자 상한, null 처리 |
+| `tests/unit/server/qa-boundary-lint.test.ts`(신규) | `src/server`, `src/app/api`, `src/components`에서 `core/qa` 임포트를 ESLint가 거부하는 픽스처 |
+| `tests/unit/server/no-outbound-static.test.ts`(수정) | 라우트 파일 수 20 → 22, `core/qa` 정적·동적·상대 임포트 금지, Q&A 파일 수집, `src/server/qa` 비임포트 |
+| `tests/unit/config/env.test.ts`, `tests/unit/llm/generate-adapters.test.ts`, `tests/unit/server/status-labels.test.ts`(수정) | `QA_DAILY_CAP`(기본 50, 0 허용, 음수·소수·비숫자 거부, 공통·웹·워커 스키마), Q&A 스키마 요청 형태(도구 없음, `schemaName`), 라벨 동기화(`context_budget_too_small` 포함) |
+| `tests/integration/db/migration-0009.test.ts`(신규, 13개) | 0008 데이터가 있는 일회용 DB에서의 적용, 열·CHECK·FK·인덱스, 멱등 재실행, 저널 `when`, 새 DB와 증분 적용 동일 |
+| `tests/integration/db/schema-constraints.test.ts`(수정, +24) | `qa_question`·`qa_answer` 제약, `qa_question_pending_uq`(동시 삽입 3개 → 1개), 대기로 되돌리는 UPDATE 거부, FK, `llm_call` 유니크, CASCADE, 질문을 지워도 `llm_call` 유지 |
+| `tests/integration/db/migration-rollback.test.ts`, `migration-0008.test.ts`(수정) | 롤백 순서 0009 → 0008 → … → 0004, `<!-- test:rollback-0009 -->` 블록 실행, `qa_answer` 인용과 `qa.answer` 작업만 삭제, `llm_call`·감사 행 보존, 깨끗한 재마이그레이션 |
+| `tests/integration/qa/question-routes.test.ts`(신규, 65개) | POST 202·400·404·409·401·403·429 순서, 정규화, 원자성, 6개 병렬 → 202 1건 + 409 5건, 사전 조회를 통과한 두 요청(0.4초 트리거로 강제) → 202 1건 + 409 1건(500 없음), DELETE 규칙, 감사 행에 질문 원문 없음 |
+| `tests/integration/qa/answer-pipeline.test.ts`(신규, 58개 이상) | 정상 경로(`llm_call`이 `generate` 안에서 `pending`, 이후 `succeeded`), 근거 없음·검증 실패·부분 답변, 인용 오프셋(`document_paragraph.text.slice`), 일일 상한(사전 확인, 0, 상한−1, KST 날짜, 잠금 경로 재집계, 요약 상한과 상호 독립), 제공자·임베딩·설정 실패 코드, 취소, 재실행·삭제·경합, `context_budget_too_small`(임베딩 전, 검색 뒤, mock 제공자), 영속화 실패 위생(`qa.persist_failed`의 정확한 필드), NUL·서로게이트 정화 |
+| `tests/integration/qa/retrieval.test.ts`(신규, 29개 이상) | 보고서 범위 검색(보고서 2개 픽스처), 대체·비 `ready` 제외, 임베딩 모델 불일치, 벡터·키워드·RRF 결합, 문단 해석(`unnest`), 예산 채우기와 `budgetSkipped` |
+| `tests/integration/qa/retrieval-plan.test.ts`(신규) | 합성 5만 청크(40개 보고서 × 1,250, 롤백되는 트랜잭션)에서 `EXPLAIN` 계획(보고서 PK 또는 트라이그램 GIN만 사용)과 p95(벡터 14.6 ms, 키워드 16.8 ms, 한도 200 ms). **실제 보고서에서는 키워드 레그가 0.72–0.89초였으므로 이 합성 테스트는 그 격차를 드러내지 못한다**([ADR-067](DECISIONS.md)) |
+| `tests/integration/queries/qa.test.ts`(신규, 33개) | `getQaQuestions`·`getQaQuestion`·`getQaAskState`: 가시성(방문자는 `admin` null, 진단 열 미선택), 정렬·페이지, 라벨·알 수 없는 코드 대체 문구 |
+| `tests/integration/queries/source.test.ts`, `status.test.ts`(수정) | 뷰어가 `qa_answer` 인용을 하이라이트(다른 파일 선택, 다른 `rcept_no` 무시, `summary_bullet` 회귀), `/status`의 `llmCallsToday`는 `filing_summary`만, `qaCallsToday`·`qaDailyCap` |
+| `tests/integration/worker/scheduler-qa-sweep.test.ts`(신규, 23개) | 스윕 A·B, 활성 작업 있는 질문은 그대로, DART 중단 중 tick에서도 동작, 두 UPDATE 사이 실패 주입 시 원자성, 100건 제한(롤백되는 DDL 트랜잭션), 동시 스윕 |
+| `tests/integration/worker/llm-handlers.test.ts`, `llm-lane-serialization.test.ts`, `tests/integration/jobs/priority-order.test.ts`(수정) | `qa.answer` 등록 조건(`llm` 없이 `qa`만 주면 정확한 오류), `llm` 레인에서 `qa.answer`·`summary.generate`·`report.index` 동시 실행 없음, 클레임 순서 20 > 10 > 0 |
+| `tests/integration/summaries/summary-pipeline.test.ts`(수정) | `summary.persist_failed`의 정확한 필드(`rceptNo`, `code`, `errName`), 정화 |
+| `tests/support/qa.ts`(신규), `tests/support/web.ts`(수정) | Q&A 시드와 하니스, `installWebDeps`에 선택 항목 `qaDailyCap`·`llmDailyCap` 추가(기본값 불변) |
+
+테스트 변경 중 의도된 단언 변경(약화 아님): 뷰어가 `qa_answer` 인용을 무시한다는 기존 테스트를 하이라이트 테스트로 교체(M3-16이 의도적으로 뒤집은 동작), 영속화 실패 로그의 정확한 필드 집합에 `errName`·`budgetSkipped` 추가, 구분자 무력화 기대값(`<` → `＜`, 공백 변형 포함). 기존 테스트를 건너뛰거나 삭제하거나 제한 시간을 늘리지 않았다.
+
 ### 실행 방법
 
 1. `docker compose up -d` (Postgres `127.0.0.1:54339`)
@@ -405,6 +436,7 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 
 ## 불안정 테스트
 
+- P2-M3: 불안정 테스트 없음. 신규·시간 민감 스위트(`tests/integration/qa`, `scheduler-qa-sweep`, `llm-lane-serialization`, `queries/qa`, `summaries/summary-pipeline`)를 각 보고 때마다 두 번 반복해 모두 통과했다. 작성 중 실패는 모두 test-engineer의 기대값 오류였다. 참고: `retrieval-plan` 테스트는 200 ms 한도에 대해 약 14–17 ms를 측정하므로(약 10초 실행) 훨씬 느린 환경에서는 한도를 먼저 재검토한다.
 - P2-M2: 불안정 테스트 없음. 첫 전체 E2E의 실패 4건(2 테스트 × 데스크톱·모바일)은 시드의 `embed_model` 누락이라는 결정적 테스트 결함으로, 시드를 고쳐 해결했다. 통합 파일은 첫 실행에 모두 통과했다. 참고: 통합 테스트는 공유 DB `dart_api_test`를 비우므로 같은 DB를 쓰는 QA·다른 실행과 동시에 돌리면 상태가 사라진다.
 
 - **`tests/e2e/alert-detail.spec.ts` 관리자 자동 읽음(M4-14), 데스크톱 (관찰 중, 기준선)**: P2-M1 첫 전체 E2E에서 1회 실패했다(`expect(await alertReadAt(db, seeded.formerAlert)).not.toBeNull()`, 화면의 "읽음" 텍스트가 나타난 직후 DB의 `read_at`이 아직 `null`). 단독 `--repeat-each=3`(21/21)과 두 번째 전체 실행(648/648)에서 재현되지 않았다. P2-M1이 이 스펙·알림 코드·시드를 건드리지 않았고 보고서 행도 없어 변경과 무관한 기준선으로 분류했다(확신도 중간, 기준 리비전에서의 확인은 안 함). 추정 원인: 읽음 POST의 DB 쓰기와 화면 갱신 사이의 타이밍 경쟁(`alert-detail.spec.ts:339-346`에서 DB 읽기를 폴링하지 않음). 재발하면 DB 단언을 폴링으로 바꾸는 테스트 수정을 검토한다(제품 결함이 아님을 먼저 확인).

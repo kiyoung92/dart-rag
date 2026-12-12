@@ -1,8 +1,8 @@
 # API 명세
 
-최종 수정: 2026-12-10
+최종 수정: 2026-12-11
 
-상태: 2026-12-10 P2-M2로 `POST /api/admin/reports/{reportId}/reindex`를 구현했다(라우트 파일 19 → 20개). 2026-12-10 M6로 `POST /api/admin/poll/run-now`와 `POST /api/admin/system/clear-halt`를 구현했다(라우트 파일 17 → 19개, [ADR-049](DECISIONS.md)). 2026-12-05 M4로 관리자 알림 라우트 3개(`GET /api/admin/alerts/unread-count`, `POST /api/admin/alerts/{id}/read`, `POST /api/admin/alerts/read-all`)를 구현했다(라우트 파일 14 → 17개, 공개 `GET /api/alerts/unread-count` 계획은 폐기, [ADR-041](DECISIONS.md)). 2026-12-03 하드닝 배치로 관리자 변경 요청에 요청 제한(429 `rate_limited`)을 추가했다([ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 워크스페이스 라우트 교체(라우트 파일 삭제 3 + 추가 2, 라우트 파일 15 → 14개, 연산은 삭제 3 + 추가 3, [ADR-033](DECISIONS.md)). M3까지 15개 라우트 구현(M3에서 `/api/admin/llm/*` 5개 라우트 파일, 7개 연산 추가). M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
+상태: 2026-12-11 P2-M3로 `POST /api/admin/qa/questions`와 `DELETE /api/admin/qa/questions/{questionId}`를 구현했다(라우트 파일 20 → 22개, Q&A 화면은 P2-M4). 2026-12-10 P2-M2로 `POST /api/admin/reports/{reportId}/reindex`를 구현했다(라우트 파일 19 → 20개). 2026-12-10 M6로 `POST /api/admin/poll/run-now`와 `POST /api/admin/system/clear-halt`를 구현했다(라우트 파일 17 → 19개, [ADR-049](DECISIONS.md)). 2026-12-05 M4로 관리자 알림 라우트 3개(`GET /api/admin/alerts/unread-count`, `POST /api/admin/alerts/{id}/read`, `POST /api/admin/alerts/read-all`)를 구현했다(라우트 파일 14 → 17개, 공개 `GET /api/alerts/unread-count` 계획은 폐기, [ADR-041](DECISIONS.md)). 2026-12-03 하드닝 배치로 관리자 변경 요청에 요청 제한(429 `rate_limited`)을 추가했다([ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 워크스페이스 라우트 교체(라우트 파일 삭제 3 + 추가 2, 라우트 파일 15 → 14개, 연산은 삭제 3 + 추가 3, [ADR-033](DECISIONS.md)). M3까지 15개 라우트 구현(M3에서 `/api/admin/llm/*` 5개 라우트 파일, 7개 연산 추가). M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
 
 ## 공통 규칙
 
@@ -225,6 +225,24 @@
 - 동작: 웹은 작업만 등록하고 임베딩 호출(Ollama)은 워커가 한다. `ready` 보고서는 이 API로 다시 색인하지 않는다(임베딩 모델이 바뀌면 워커 스윕이 다시 임베딩한다).
 - 예시: `curl -X POST -H 'X-Requested-With: fetch' $APP_BASE_URL/api/admin/reports/3/reindex`(관리자 세션 쿠키 필요) → 202 `{"jobId":42}`
 
+### POST /api/admin/qa/questions (구현됨, P2-M3)
+
+- 인증: 관리자 + `X-Requested-With: fetch`
+- 요청: `Content-Type: application/json`, 16 KB 이하. 본문 `CreateQaQuestionRequest = {reportId: number, question: string}`(zod `.strict()`, 추가 키 거부). `reportId`는 1 이상 정수(`Number.MAX_SAFE_INTEGER` 이하), `question`은 정규화 전 최대 5,000자 문자열. 서버가 `normalizeText`(공백 정리, `src/lib/normalize-text.ts`)로 정리한 뒤 1~500자(`QUESTION_MAX_CHARS`, UTF-16 길이)인지 검사하고 정리한 질문을 저장한다.
+- 응답: 202 `{questionId}`(`QaQuestionAcceptedResponse`). 한 트랜잭션에서 보고서 행을 `FOR SHARE`로 잠그고 확인한 뒤 `qa_question`(`queued`) 1행, `qa.answer` 작업 1건(`{questionId}`, dedupe 키 `qa-answer:{questionId}`, 우선순위 20, 자동 재시도 없음), 감사 행 `qa.ask`(target `rcept_no`, detail `{questionId, reportId, jobId}`, 질문 원문 없음) 1건을 쓴다. 로그 `qa.question_enqueued {questionId, reportId, jobId}`. 화면 성공 문구는 `QA_ASK_SUCCESS_MESSAGE`('질문을 등록했습니다. 답변을 생성하는 데 몇 분 걸릴 수 있습니다.').
+- 에러(판정 순서): 401 `unauthorized` → 403 `forbidden`(동일 출처 + `X-Requested-With`) → 429 `rate_limited`(`Retry-After`, `admin.mutation` 1회 소비) → 400 `invalid_input`(본문 형식 오류, 또는 "질문은 공백을 제외하고 1~500자여야 합니다.") → 404 `not_found`("사업보고서를 찾을 수 없습니다.") → 409 `report_not_ready`("질의 가능한(색인 완료) 현재 사업보고서가 아닙니다.", `is_current=false` 또는 `index_status<>'ready'`) → 409 `llm_disabled`("LLM 제공자가 꺼져 있어 질문할 수 없습니다. 설정에서 제공자를 선택하세요.", 실제 제공자(DB 설정 > env `LLM_PROVIDER`)가 `none`) → 409 `already_pending`("답변을 생성 중인 질문이 있습니다. 완료된 뒤 다시 질문하세요.", `queued`/`generating` 질문이 전체에서 1건이라도 있음). 동시 요청 경합은 부분 유니크 인덱스 `qa_question_pending_uq` 위반(`23505`)을 같은 409 `already_pending`으로 바꾸며 그 트랜잭션은 아무것도 남기지 않는다. 400·404·409에서는 아무것도 쓰지 않는다.
+- 동작: 웹은 질문과 작업을 등록만 하고 질문 임베딩(Ollama `OLLAMA_EMBED_MODEL`)과 생성 호출은 워커가 한다. 워커는 질문당 임베딩 1회, 제공자 호출 최대 1회이며 하루 호출 수는 `QA_DAILY_CAP`(KST, `llm_call.purpose='qa_answer'`)로 제한한다. 결과 상태는 `ready`, `no_evidence`, `validation_failed`, `cap_exceeded`, `failed`(고정 코드) 중 하나다.
+- 예시: `curl -X POST -H 'X-Requested-With: fetch' -H 'Content-Type: application/json' -d '{"reportId":3,"question":"주요 제품별 매출 비중은?"}' $APP_BASE_URL/api/admin/qa/questions`(관리자 세션 쿠키 필요) → 202 `{"questionId":7}`
+
+### DELETE /api/admin/qa/questions/{questionId} (구현됨, P2-M3)
+
+- 인증: 관리자 + `X-Requested-With: fetch`
+- 요청: 본문 없음. 경로 `questionId`는 `qa_question.id`(1 이상 정수, 최대 16자리, `Number.MAX_SAFE_INTEGER` 이하)
+- 응답: 204. 한 트랜잭션에서 질문 행을 `FOR UPDATE`로 잠그고 그 답변 문장의 인용(`citation.owner_type='qa_answer'`)을 지운 뒤 질문을 지운다(`qa_answer`는 CASCADE). `llm_call` 원장 행은 남긴다(일일 상한 집계). 감사 행 `qa.question_delete`(target `rcept_no`, detail `{questionId, reportId, status}`, 질문 원문 없음) 1건. 로그 `qa.question_deleted {questionId}`. 화면 성공 문구는 `QA_DELETE_SUCCESS_MESSAGE`('질문을 삭제했습니다.').
+- 에러(판정 순서): 401 → 403 → 429 `rate_limited` → 400 `invalid_input`("질문 ID 는 1 이상의 정수여야 합니다.") → 404 `not_found`("질문을 찾을 수 없습니다.") → 409 `question_pending`("답변을 생성 중인 질문은 삭제할 수 없습니다. 완료된 뒤 삭제하세요.", 상태 `generating`). 400·404·409에서는 아무것도 쓰지 않는다.
+- 동작: `queued` 질문도 지울 수 있다. 등록된 `qa.answer` 작업은 클레임할 행이 없어 외부 호출 없이 끝난다.
+- 예시: `curl -X DELETE -H 'X-Requested-With: fetch' $APP_BASE_URL/api/admin/qa/questions/7` → 204
+
 ## 페이지 라우트 (HTTP API가 아닌 서버 렌더링 페이지)
 
 ### GET /filings/{rceptNo}/source (구현됨, M5)
@@ -258,6 +276,14 @@ P2-M1(2026-12-10)도 새 JSON API 라우트와 페이지 라우트를 추가하�
 - `getWorkspace() → {companies: Member[], history: Member[], isConfigured, companyLimit}` (`isConfigured` = 활성 회사 ≥1, `companyLimit` = 11, 활성 회사는 `effective_from, id` 순). `Member` = `{memberId, corpCode, corpName, stockCode, corpCls, largeHoldingAlert, effectiveFrom, effectiveTo, backfillStatus, backfillCompletedAt}`. 계약 상수(`src/server/contracts.ts`): `WATCHLIST_LIMIT=11`, `FORMER_WATCH_LABEL='이전 관심 회사'`, `LARGE_HOLDING_ALERT_LABELS={on:'대량보유 알림 켜짐', off:'대량보유 알림 꺼짐'}`, 요청 타입 `LargeHoldingAlertRequest`. 삭제: `Role`, `FeedRole`, `ROLE_LABELS`, `FEED_ROLE_LABELS`, `PEER_LIMIT`.
 - `getStatus()` → 회사별 폴링 상태, 오늘 DART 호출 수, soft cap, halt, LLM 호출 수/상한/제공자, 마스터 마지막 동기화, 시장 구분 마지막 갱신(`marketLastSyncAt`)과 미확인 상장사 수(`marketUnknownListedCount`)와 오류 코드(`MARKET_SYNC_ERROR_CODES`), 회사별 `lastErrorClass`, Slack 활성 여부, 배너 목록. M4: `StatusDTO.slack = {enabled: boolean|null, reportedAt: string|null, counts: Record<DeliveryStatus, number>, recentIssues: [{alertId, rceptNo, corpName, reportNm, status: 'unknown'|'failed', lastError, lastErrorLabel, updatedAt}]}`(최대 10건, 최신순). `enabled`가 `null`이면 워커가 한 번도 보고하지 않은 것이다("워커 보고 없음"). `slackEnabled`는 `slack.enabled`와 같다. 상태 페이지는 공개라서 이 섹션도 방문자에게 보인다(수용, 프로젝트 현황의 이월 항목 참고)
 
+- P2-M3 사업보고서 Q&A 읽기 모델(`src/server/queries/qa.ts`, 화면은 P2-M4). 질문·답변은 모두에게 공개한다(D1). 진단 열(`error_class`, 토큰, `input_chars`, `context_chunks`, 버린 수, `started_at`)은 `includeAdminDetails`일 때만 별도 문장으로 읽고 방문자에게는 `admin = null`이다(ADR-047, 방문자 SQL에는 나타나지 않는다). `output_raw`는 어떤 웹 쿼리도 읽지 않는다.
+  - `getQaQuestions({page}, db?) → QaHistoryPage = {items: QaQuestionSummaryDTO[], page, pageSize: 20, total}`. 정렬 `id DESC`. `QaQuestionSummaryDTO = {id, reportId, corpCode, corpName, fiscalPeriod, rceptNo, question, status: QaQuestionStatus, label(QA_STATUS_LABELS), createdAt(ISO), completedAt(ISO|null)}`.
+  - `getQaQuestion(id, {includeAdminDetails}, db?) → QaQuestionDTO | null`. 요약 DTO에 `statements: QaStatementDTO[]`(`ready`일 때만, seq 순. `{text, numberWarning, citations: CitationDTO[]}`, 인용은 id 순. 원문 링크는 `/filings/{rceptNo}/source?cite={id}`), `partial`(`ready`이고 버린 문장·인용이 있음), `noEvidence`, `provider`, `modelUsed`, `promptVersion`, `generatedAt`(`ready`일 때 `completed_at`), `admin: QaAdminDetailsDTO|null = {errorCode, errorLabel, inputTokens, outputTokens, contextChunks, inputChars, droppedCitations, droppedStatements, startedAt}`을 더한다.
+  - `getQaAskState(db?) → QaAskStateDTO = {reports: QaReportOptionDTO[], providerEnabled, pendingQuestionId|null, callsToday, dailyCap}`(관리자 페이지 전용). `QaReportOptionDTO = {reportId, corpCode, corpName, fiscalPeriod, rceptNo, indexStatus, askable(현재 버전 && ready), isFormer}`, 현재 버전만 회사명 → 사업연도 최신 순.
+  - 상수: `QA_STATUS_LABELS`(queued·generating '답변 생성 중', ready '답변 완료', no_evidence '근거를 찾지 못함', validation_failed '답변 검증 실패', cap_exceeded 'Q&A 일일 한도 초과', failed '답변 실패'), `QA_ERROR_LABELS`/`qaErrorLabel(code)`(Q&A 코드 → LLM 오류 코드 → '기타 오류 (<code>)'), `QA_NO_EVIDENCE_MESSAGE`, `QA_PARTIAL_NOTICE`, `QA_NUMBER_WARNING_LABEL`, `AI_ANSWER_LABEL`, `QA_ASK_SUCCESS_MESSAGE`, `QA_DELETE_SUCCESS_MESSAGE`, `QA_PAGE_SIZE`(20), `QUESTION_MAX_CHARS`(500). `ApiErrorCode`에 `report_not_ready`, `llm_disabled`, `already_pending`, `question_pending` 추가.
+  - `StatusDTO`(비파괴 추가와 의미 변경): `qaCallsToday`(오늘(KST) `purpose='qa_answer'` 호출 수)와 `qaDailyCap`(`QA_DAILY_CAP`) 추가, 공개 집계. **`llmCallsToday`는 P2-M3부터 `purpose='filing_summary'`만 센다**(`LLM_DAILY_CAP`과 같은 기준). Q&A 호출이 생기기 전에는 값이 같다. 화면 문구 변경과 Q&A 줄은 P2-M4.
+  - 원문 뷰어(`getSource`): `cite`는 이 공시(`rcept_no`)의 `summary_bullet` 또는 `qa_answer` 인용이면 하이라이트한다(P2-M3). 다른 공시의 인용은 여전히 오류 없이 무시한다.
+
 ## 변경 이력
 
 | 날짜       | 변경                                |
@@ -273,3 +299,4 @@ P2-M1(2026-12-10)도 새 JSON API 라우트와 페이지 라우트를 추가하�
 | 2026-12-10 | M6: `POST /api/admin/poll/run-now`(202/409/423)와 `POST /api/admin/system/clear-halt`(204/409) 구현(라우트 파일 17 → 19개, ADR-049). 읽기 모델: `getStatus`/`getBanners`가 `{includeAdminDetails}`를 받고 기본값은 방문자 형태(항목별 진단은 관리자 전용으로 **축소**, ADR-047), `StatusDTO.adminDetails`/`pipeline`와 `CompanyStatusDTO.lastErrorLabel` 추가, `poll_stale` 배너와 배너 공개 범위, `SourceDTO.paragraphWindow`와 `getSourceTitle`(ADR-050). 마이그레이션 `0006`은 인덱스만 바꾸므로 API에 영향이 없다 |
 | 2026-12-10 | P2-M1: 새 JSON 라우트·페이지 없음. 읽기 모델: `PipelineStatusDTO`에 `reports`와 `reportsSuperseded` 추가(비파괴), `ReportIndexStatus` 관련 상수 3개 추가. 기존 `pipeline.documents`, ZIP 합계는 보고서 문서를 포함하도록 의미가 넓어졌다. 새 내부 큐 `report.discover`(HTTP 아님) |
 | 2026-12-10 | P2-M2: `POST /api/admin/reports/{reportId}/reindex`(202/400/404/409) 구현(라우트 파일 19 → 20개). `ApiErrorCode`에 `already_indexing`, `not_retryable` 추가. 읽기 모델: `PipelineStatusDTO.reportChunks`/`reportIndexProgress`(공개), `StatusDTO.reportIndexFailures`(관리자 전용, 방문자 `null`) 추가(비파괴). 새 내부 큐 `report.index`(HTTP 아님) |
+| 2026-12-11 | P2-M3: `POST /api/admin/qa/questions`(202/400/404/409)와 `DELETE /api/admin/qa/questions/{questionId}`(204/400/404/409) 구현(라우트 파일 20 → 22개). `ApiErrorCode`에 `report_not_ready`, `llm_disabled`, `already_pending`, `question_pending` 추가. 읽기 모델 `getQaQuestions`/`getQaQuestion`/`getQaAskState`와 Q&A DTO 추가(방문자는 `admin=null`). `StatusDTO.qaCallsToday`/`qaDailyCap` 추가, `llmCallsToday`는 요약 호출만 센다(의미 변경). 원문 뷰어 `cite`가 `qa_answer` 인용도 받는다. 새 내부 큐 `qa.answer`(HTTP 아님), 새 env `QA_DAILY_CAP` |

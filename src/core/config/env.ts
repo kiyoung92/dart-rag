@@ -199,6 +199,9 @@ export const commonEnvSchema = z.object({
   MARKET_SYNC_INTERVAL_DAYS: int(7, 1, 365),
   LLM_PROVIDER: z.preprocess(emptyToUndefined, z.enum(LLM_PROVIDERS).default('none')),
   LLM_DAILY_CAP: int(50, 0),
+  // 사업보고서 Q&A 일일 LLM 호출 상한 (P2-M3, KST 날짜·llm_call purpose 'qa_answer' 기준, 요약 상한과 별도).
+  // 웹은 상태 화면 표시에, 워커는 상한 판정에 쓴다. 0 이면 모든 질문이 cap_exceeded 로 끝난다
+  QA_DAILY_CAP: int(50, 0),
   ALLOW_MOCK_LLM: bool(false),
 });
 

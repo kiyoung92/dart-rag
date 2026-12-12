@@ -185,6 +185,22 @@ of `LLM_PROVIDER` (embeddings always use local Ollama `OLLAMA_EMBED_MODEL` at `O
   Admins see failed reports on `/status` and can retry them with "재색인".
 - `/status` shows the number of queryable chunks and, while indexing, the progress in chunks to everyone.
 
+Annual-report Q&A (Phase 2 P2-M3, backend only; the pages come in P2-M4):
+
+- An admin asks a question about one current, indexed (`ready`) report with `POST /api/admin/qa/questions`. Only one
+  question can be pending (queued or generating) at a time across the whole app. The question, a `qa.answer` job and
+  an audit row are written in one transaction; the web app never calls a model.
+- The worker runs `qa.answer` on the `llm` lane at priority 20 (before summaries and index units). It embeds the
+  question once with `OLLAMA_EMBED_MODEL`, retrieves up to 12 excerpts (about 12,000 characters) from that report only
+  (vector top 50 + trigram keyword top 50, fused with RRF), and makes at most one call to the active text provider
+  (same provider, model, `LLM_*` and `OLLAMA_NUM_CTX` settings as summaries). There is no automatic retry. Answers
+  are 1–5 statements, each backed by verbatim quotes that are checked against the report paragraphs; a statement
+  whose numbers do not all appear in its quotes is flagged. No supporting quote gives "근거를 찾지 못함".
+- Q&A calls are capped by `QA_DAILY_CAP` per KST day (default 50), counted separately from `LLM_DAILY_CAP`. From
+  P2-M3 on, "오늘 LLM 호출" on `/status` counts summary calls only.
+- Every tick a Q&A sweep marks questions left `generating` or `queued` without a job as failed (`lease_expired`),
+  together with their pending LLM call. It runs regardless of DART halts.
+
 Expired `rate_limited` / `maintenance` halts are cleared by the tick; a `config_error` halt stays until the key is
 fixed.
 
@@ -245,31 +261,33 @@ budget (`ADMIN_MUTATION_RATE_LIMIT_PER_MIN`, default 60 per 60 s window) and ret
 `Retry-After` header (seconds) when it is used up. Order of checks: 401 → 403 → 429 (then route-specific errors such
 as 423 / 409). GET routes are not limited.
 
-| Method & path                                                           | Success                                 | Errors                                                                               |
-| ----------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------ |
-| `POST /api/auth/login`                                                  | 204 + cookie                            | 400 `invalid_input`, 401 `invalid_credentials`, 429 `too_many_attempts`, 503         |
-| `POST /api/auth/logout`                                                 | 204                                     | –                                                                                    |
-| `GET /api/auth/session`                                                 | 200 `{authenticated}`                   | –                                                                                    |
-| `GET /api/admin/companies/search?q=&limit=`                             | 200 `{items}`                           | 400, 401, 403                                                                        |
-| `POST /api/admin/workspace/companies`                                   | 201 workspace                           | 404 `corp_not_found`, 409 `already_watched` / `watchlist_limit_reached` / `conflict` |
-| `DELETE /api/admin/workspace/companies/{corpCode}`                      | 200 workspace                           | 400, 404 `not_watched`                                                               |
-| `PATCH /api/admin/workspace/companies/{corpCode}` `{largeHoldingAlert}` | 200 workspace (idempotent)              | 400, 404 `not_watched`                                                               |
-| `POST /api/admin/workspace/seed-demo`                                   | 200 `{workspace, resolved, unresolved}` | 409 `workspace_not_empty`, 412 `master_empty`                                        |
-| `POST /api/admin/master/sync`                                           | 202 `{jobId}`                           | 409 `already_running`                                                                |
-| `POST /api/admin/master/market-sync`                                    | 202 `{jobId}`                           | 409 `already_running`                                                                |
-| `GET /api/admin/llm/settings`                                           | 200 LLM settings                        | 401, 403                                                                             |
-| `PUT /api/admin/llm/settings`                                           | 200 LLM settings                        | 400 `invalid_input` (incl. `mock`)                                                   |
-| `PUT /api/admin/llm/providers/{provider}`                               | 200 LLM settings                        | 400, 404 `not_found`, 409 `model_not_available`                                      |
-| `PUT /api/admin/llm/providers/{p}/api-key`                              | 200 LLM settings (last 4 chars only)    | 400 (incl. `ollama`), 404, 412 `encryption_not_configured`                           |
-| `DELETE /api/admin/llm/providers/{p}/api-key`                           | 200 LLM settings                        | 400 (`ollama`), 404                                                                  |
-| `POST /api/admin/llm/providers/{p}/test`                                | 202 `{jobId}`                           | 404, 409 `already_running`, 429 `rate_limited` (per provider)                        |
-| `POST /api/admin/llm/models/refresh`                                    | 202 `{jobId}`                           | 409 `already_running`                                                                |
-| `GET /api/admin/alerts/unread-count`                                    | 200 `{count}`                           | 401, 403                                                                             |
-| `POST /api/admin/alerts/read-all` (optional `{upToId}`)                 | 200 `{updated}`                         | 400 `invalid_input`, 401, 403, 429                                                   |
-| `POST /api/admin/alerts/{id}/read`                                      | 204 (idempotent)                        | 400 `invalid_input`, 404 `not_found`, 429                                            |
-| `POST /api/admin/poll/run-now`                                          | 202 `{jobId}`                           | 423 `dart_halted`, 409 `already_running`, 429                                        |
-| `POST /api/admin/system/clear-halt`                                     | 204 (idempotent)                        | 409 `not_config_error`, 429                                                          |
-| `POST /api/admin/reports/{reportId}/reindex`                            | 202 `{jobId}`                           | 400 `invalid_input`, 404 `not_found`, 409 `already_indexing` / `not_retryable`, 429  |
+| Method & path                                                           | Success                                 | Errors                                                                                                 |
+| ----------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `POST /api/auth/login`                                                  | 204 + cookie                            | 400 `invalid_input`, 401 `invalid_credentials`, 429 `too_many_attempts`, 503                           |
+| `POST /api/auth/logout`                                                 | 204                                     | –                                                                                                      |
+| `GET /api/auth/session`                                                 | 200 `{authenticated}`                   | –                                                                                                      |
+| `GET /api/admin/companies/search?q=&limit=`                             | 200 `{items}`                           | 400, 401, 403                                                                                          |
+| `POST /api/admin/workspace/companies`                                   | 201 workspace                           | 404 `corp_not_found`, 409 `already_watched` / `watchlist_limit_reached` / `conflict`                   |
+| `DELETE /api/admin/workspace/companies/{corpCode}`                      | 200 workspace                           | 400, 404 `not_watched`                                                                                 |
+| `PATCH /api/admin/workspace/companies/{corpCode}` `{largeHoldingAlert}` | 200 workspace (idempotent)              | 400, 404 `not_watched`                                                                                 |
+| `POST /api/admin/workspace/seed-demo`                                   | 200 `{workspace, resolved, unresolved}` | 409 `workspace_not_empty`, 412 `master_empty`                                                          |
+| `POST /api/admin/master/sync`                                           | 202 `{jobId}`                           | 409 `already_running`                                                                                  |
+| `POST /api/admin/master/market-sync`                                    | 202 `{jobId}`                           | 409 `already_running`                                                                                  |
+| `GET /api/admin/llm/settings`                                           | 200 LLM settings                        | 401, 403                                                                                               |
+| `PUT /api/admin/llm/settings`                                           | 200 LLM settings                        | 400 `invalid_input` (incl. `mock`)                                                                     |
+| `PUT /api/admin/llm/providers/{provider}`                               | 200 LLM settings                        | 400, 404 `not_found`, 409 `model_not_available`                                                        |
+| `PUT /api/admin/llm/providers/{p}/api-key`                              | 200 LLM settings (last 4 chars only)    | 400 (incl. `ollama`), 404, 412 `encryption_not_configured`                                             |
+| `DELETE /api/admin/llm/providers/{p}/api-key`                           | 200 LLM settings                        | 400 (`ollama`), 404                                                                                    |
+| `POST /api/admin/llm/providers/{p}/test`                                | 202 `{jobId}`                           | 404, 409 `already_running`, 429 `rate_limited` (per provider)                                          |
+| `POST /api/admin/llm/models/refresh`                                    | 202 `{jobId}`                           | 409 `already_running`                                                                                  |
+| `GET /api/admin/alerts/unread-count`                                    | 200 `{count}`                           | 401, 403                                                                                               |
+| `POST /api/admin/alerts/read-all` (optional `{upToId}`)                 | 200 `{updated}`                         | 400 `invalid_input`, 401, 403, 429                                                                     |
+| `POST /api/admin/alerts/{id}/read`                                      | 204 (idempotent)                        | 400 `invalid_input`, 404 `not_found`, 429                                                              |
+| `POST /api/admin/poll/run-now`                                          | 202 `{jobId}`                           | 423 `dart_halted`, 409 `already_running`, 429                                                          |
+| `POST /api/admin/system/clear-halt`                                     | 204 (idempotent)                        | 409 `not_config_error`, 429                                                                            |
+| `POST /api/admin/reports/{reportId}/reindex`                            | 202 `{jobId}`                           | 400 `invalid_input`, 404 `not_found`, 409 `already_indexing` / `not_retryable`, 429                    |
+| `POST /api/admin/qa/questions` `{reportId, question}`                   | 202 `{questionId}`                      | 400 `invalid_input`, 404 `not_found`, 409 `report_not_ready` / `llm_disabled` / `already_pending`, 429 |
+| `DELETE /api/admin/qa/questions/{questionId}`                           | 204                                     | 400 `invalid_input`, 404 `not_found`, 409 `question_pending`, 429                                      |
 
 DTO types live in `src/server/contracts.ts`.
 
@@ -384,8 +402,8 @@ After the first start every active watched company is due for discovery at once:
 
 To roll back, restore the backup and check out the previous commit. A tested manual SQL is in `docs/DATA_MODEL.md`;
 it is lossy (discovered hidden filings, report documents and discovery state are deleted, and can be rebuilt by
-rediscovery after migrating forward again). If `0008` is applied, run its rollback first (order 0008 → 0007 → 0006 →
-0005 → 0004).
+rediscovery after migrating forward again). If `0009` or `0008` is applied, run those rollbacks first (order 0009 → 0008
+→ 0007 → 0006 → 0005 → 0004).
 
 ### Upgrading to migration `0008_p2_chunks`
 
@@ -411,8 +429,28 @@ before the upgrade keep priority 0 until they run; new ones use 10.
 
 To roll back, restore the backup and check out the previous commit. A tested manual SQL is in `docs/DATA_MODEL.md`;
 it is lossy (chunks and embeddings are deleted and indexed or index-failed reports return to "색인 대기"; everything
-is rebuilt by indexing again after migrating forward). Run it before any older rollback (order 0008 → 0007 → 0006 →
-0005 → 0004).
+is rebuilt by indexing again after migrating forward). Run it right after the `0009` rollback (if applied) and before
+any older rollback (order 0009 → 0008 → 0007 → 0006 → 0005 → 0004).
+
+### Upgrading to migration `0009_p2_qa`
+
+Migration `0009` (Phase 2 P2-M3) adds the tables `qa_question` (one row per question, with a partial unique index that
+allows only one pending question) and `qa_answer` (one row per answer statement). It is purely additive: no existing
+table changes and nothing is backfilled. Old code works on the new schema, but the new code **requires** it, so
+migrate first:
+
+1. Stop the web app and the worker.
+2. Back up the database outside the repository (e.g. `"$HOME/dart-api-backup-before-0009.sql"`, `chmod 600`).
+3. `pnpm db:migrate` (applies `0009`)
+4. Optionally set `QA_DAILY_CAP` in `.env` (default 50).
+5. Start the new build (web and worker).
+
+No new model is needed: Q&A uses the text model you already use for summaries and the `bge-m3` embedding model from
+P2-M2. Only current reports that finished indexing can be asked about.
+
+To roll back, restore the backup and check out the previous commit. A tested manual SQL is in `docs/DATA_MODEL.md`;
+it is lossy (questions and answers are deleted; Q&A `llm_call` ledger rows and audit rows are kept). Run it before
+every other rollback (order 0009 → 0008 → 0007 → 0006 → 0005 → 0004).
 
 ## Scripts
 

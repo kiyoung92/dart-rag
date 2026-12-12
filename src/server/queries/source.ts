@@ -1,12 +1,12 @@
 // 읽기 모델: 원문 뷰어 /filings/{rceptNo}/source?cite={citationId}&file={fileName} (M5, 공개 — P9, ADR-012).
 // - rceptNo 가 14자리 숫자가 아니거나 공시가 없으면 null (페이지는 404)
 // - 원문이 수집되었으면(fetched) 파일 목록(seq 순)과, 선택한 파일 1개의 문단을 돌려준다 (P7)
-//   선택 순서: cite(이 공시의 요약 인용일 때만) → file(허용 형식 + 실제 존재) → 첫 파일
+//   선택 순서: cite(이 공시의 요약·Q&A 답변 인용일 때만) → file(허용 형식 + 실제 존재) → 첫 파일
 // - M6 (ADR-050, 보안 F2·DB 3): 파일이 길면 SOURCE_VIEWER_MAX_PARAGRAPHS / SOURCE_VIEWER_MAX_CHARS 안에서
 //   인용 문단(없으면 첫 문단)을 포함하는 연속 구간만 읽는다. 먼저 문단 길이만 읽고(텍스트 컬럼을 읽지 않음)
 //   구간을 계산한 뒤, 그 구간의 텍스트만 읽는다. 길이는 char_end - char_start 로 구한다
 //   (EXTRACTOR_VERSION 1 에서는 항상 length(text) 와 같다)
-// - highlight: cite 가 이 공시의 요약 인용이고, 그 문단이 있고, 0 ≤ char_start < char_end ≤ 문단 길이일 때만.
+// - highlight: cite 가 이 공시의 요약(summary_bullet) 또는 사업보고서 Q&A 답변(qa_answer, P2-M3) 인용이고, 그 문단이 있고, 0 ≤ char_start < char_end ≤ 문단 길이일 때만.
 //   다른 공시의 인용·없는 인용이면 하이라이트 없이 보여 준다 (오류 아님, M5-25)
 // - 원문이 수집되지 않았으면 상태만 (files·paragraphs 는 빈 배열)
 // - 웹 프로세스는 DB 만 읽는다 (외부 호출 없음). 문단 텍스트는 화면에서 텍스트 노드로만 그린다
@@ -115,7 +115,7 @@ export async function getSource(
   if (files.length === 0) return base;
   const fileNames = new Set(files.map((f) => f.fileName));
 
-  // 인용: 이 공시의 요약 인용일 때만 사용한다
+  // 인용: 이 공시(rcept_no)의 요약 인용 또는 Q&A 답변 인용일 때만 사용한다 (P2-M3)
   let cited: {
     id: number;
     fileName: string;
@@ -128,7 +128,7 @@ export async function getSource(
     const citeRes = await d.execute(sql`
       SELECT id, file_name, para_id, char_start, char_end
       FROM citation
-      WHERE id = ${cite} AND owner_type = 'summary_bullet' AND rcept_no = ${rceptNo}
+      WHERE id = ${cite} AND owner_type IN ('summary_bullet', 'qa_answer') AND rcept_no = ${rceptNo}
     `);
     const c = citeRes.rows[0] as
       | {
