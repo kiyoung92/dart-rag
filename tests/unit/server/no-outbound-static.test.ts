@@ -164,6 +164,111 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
     }
   });
 
+  // ── P2-M4 사업보고서 Q&A 화면 (M4-3, M4-11, M4-14) ──────────────────────────────────────────
+  const qaUiFiles = [
+    ...listTs(path.join(ROOT, 'src/app/qa')),
+    ...listTs(path.join(ROOT, 'src/components/qa')),
+    path.join(ROOT, 'src/lib/qa-query.ts'),
+  ];
+  const qaComponentFiles = listTs(path.join(ROOT, 'src/components/qa'));
+  const qaClientFiles = qaComponentFiles.filter((f) =>
+    /^\s*['"]use client['"]/.test(
+      read(f)
+        .trimStart()
+        .replace(/^(\/\/.*\n)+/, ''),
+    ),
+  );
+
+  it('P2-M4 Q&A 화면(페이지·컴포넌트·쿼리 lib)이 수집 대상에 있다 (정적 검사가 새 파일을 건너뛰지 않는다)', () => {
+    expect(allWeb.map(rel)).toEqual(
+      expect.arrayContaining([
+        'src/app/qa/page.tsx',
+        'src/app/qa/[questionId]/page.tsx',
+        'src/components/qa/QaAskForm.tsx',
+        'src/components/qa/QaStatusPoller.tsx',
+        'src/components/qa/QaAnswer.tsx',
+        'src/components/qa/QaAdminDetails.tsx',
+        'src/components/qa/QaHistoryList.tsx',
+        'src/components/qa/QaDeleteButton.tsx',
+        'src/components/qa/qa-text.ts',
+        'src/lib/qa-query.ts',
+      ]),
+    );
+    expect(qaUiFiles.length).toBeGreaterThanOrEqual(10);
+    // 클라이언트 컴포넌트 판별이 동작한다 (아래 검사가 빈 목록으로 통과하지 않도록)
+    expect(qaClientFiles.map(rel).sort()).toEqual(
+      [
+        'src/components/qa/QaAskForm.tsx',
+        'src/components/qa/QaDeleteButton.tsx',
+        'src/components/qa/QaStatusPoller.tsx',
+      ].sort(),
+    );
+  });
+
+  it('P2-M4 Q&A 화면은 dangerouslySetInnerHTML 과 style= 속성을 쓰지 않는다 (M4-11, P2-20, CSP style-src nonce)', () => {
+    for (const f of qaUiFiles) {
+      const code = stripComments(read(f));
+      expect(code, rel(f)).not.toMatch(/dangerouslySetInnerHTML/);
+      expect(code, rel(f)).not.toMatch(/\bstyle\s*=/);
+      expect(code, rel(f)).not.toMatch(/\.innerHTML\b|\binsertAdjacentHTML\b|\bdocument\.write\b/);
+    }
+  });
+
+  it('P2-M4 getQaAskState 는 /qa 페이지만 import 하고 관리자 분기 안에서만 호출한다 (M4-3, P2-21)', () => {
+    const uiFiles = [
+      ...listTs(path.join(ROOT, 'src/components')),
+      ...listTs(path.join(ROOT, 'src/app')).filter((f) => !f.includes(`${path.sep}api${path.sep}`)),
+      ...listTs(path.join(ROOT, 'src/lib')),
+    ];
+    const users = uiFiles.filter((f) => /\bgetQaAskState\b/.test(stripComments(read(f)))).map(rel);
+    expect(users).toEqual(['src/app/qa/page.tsx']);
+
+    const code = stripComments(read(path.join(ROOT, 'src/app/qa/page.tsx')));
+    expect(code.match(/getQaAskState\s*\(/g)?.length, '호출은 한 번뿐').toBe(1);
+    const guard = code.indexOf('if (isAdmin) {');
+    const call = code.indexOf('getQaAskState(');
+    expect(guard, 'isAdmin 분기가 있다').toBeGreaterThan(-1);
+    expect(call, '호출이 isAdmin 분기보다 뒤에 있다').toBeGreaterThan(guard);
+    // 분기 앞(방문자도 지나는 경로)에는 호출식이 없다 (import 줄은 제외)
+    expect(code.slice(0, guard)).not.toMatch(/getQaAskState\s*\(/);
+  });
+
+  it('P2-M4 질문 상세 페이지는 includeAdminDetails 를 세션의 관리자 여부로만 켠다 (M4-3, ADR-047)', () => {
+    const code = stripComments(read(path.join(ROOT, 'src/app/qa/[questionId]/page.tsx')));
+    expect(code).toMatch(
+      /getQaQuestion\(\s*id\s*,\s*\{\s*includeAdminDetails:\s*session\.isAdmin\s*\}\s*\)/,
+    );
+    expect(code).not.toMatch(/includeAdminDetails:\s*true/);
+    // 관리자 진단 정보는 서버 컴포넌트 QaAdminDetails 로만 그린다 (dto.admin 이 있을 때만)
+    expect(code).toMatch(/dto\.admin\s*\?\s*<QaAdminDetails/);
+    for (const f of qaClientFiles) {
+      expect(stripComments(read(f)), rel(f)).not.toMatch(/\.admin\b/);
+    }
+  });
+
+  it('P2-M4 Q&A 컴포넌트는 서버 읽기 모델·세션을 import 하지 않고 데이터는 props 로만 받는다 (M4-3)', () => {
+    const serverImport = /from\s+['"]@\/server\/(?!contracts['"])[^'"]*['"]/;
+    for (const f of qaComponentFiles) {
+      expect(stripComments(read(f)), rel(f)).not.toMatch(serverImport);
+    }
+  });
+
+  it('P2-M4 클라이언트 컴포넌트는 DTO 전체(관리자 필드 포함)를 받지 않는다 (RSC 페이로드, M4-3)', () => {
+    const dtoTypes =
+      /\b(QaQuestionDTO|QaAdminDetailsDTO|QaAskStateDTO|QaReportOptionDTO|QaHistoryPage|StatusDTO)\b/;
+    for (const f of qaClientFiles) {
+      expect(stripComments(read(f)), rel(f)).not.toMatch(dtoTypes);
+    }
+  });
+
+  it('P2-M4 Q&A 화면은 같은 출처 내부 링크만 만든다 (외부 URL 없음, M4-14)', () => {
+    for (const f of qaUiFiles) {
+      const code = stripComments(read(f));
+      expect(code, rel(f)).not.toMatch(/https?:\/\//);
+      expect(code, rel(f)).not.toMatch(/\bfetch\s*\(/); // 호출은 apiRequest 로만
+    }
+  });
+
   it('M4 알림 라우트 3개가 수집 대상에 있다 (정적 검사가 새 라우트를 건너뛰지 않는다)', () => {
     const routes = serverSide.filter((f) => f.endsWith('route.ts')).map(rel);
     expect(routes).toEqual(

@@ -553,7 +553,7 @@ test.describe('관리자: 모델 입력과 연결 테스트 (LS7)', () => {
     await expectDialog(page, '오류', '결과를 받지 못했습니다');
   });
 
-  test('llm_call 원장은 건드리지 않는다 (상태 화면의 오늘 LLM 호출 0)', async ({ page }) => {
+  test('llm_call 원장은 건드리지 않는다 (상태 화면의 오늘 요약 LLM 호출 0)', async ({ page }) => {
     await card(page, CLAUDE).getByRole('button', { name: '연결 테스트' }).click();
     const jobId = await waitForJob(db, 'llm.connection_test', 'llm.connection_test:anthropic');
     await finishConnectionTest(db, jobId, 'anthropic', {
@@ -567,7 +567,9 @@ test.describe('관리자: 모델 입력과 연결 테스트 (LS7)', () => {
     expect((await scalar(sql`SELECT count(*)::int AS n FROM llm_call`)).n).toBe(0);
     await page.goto('/status');
     await expect(
-      page.locator('div', { has: page.locator('dt', { hasText: '오늘 LLM 호출' }) }).locator('dd'),
+      page
+        .locator('div', { has: page.locator('dt', { hasText: '오늘 요약 LLM 호출' }) })
+        .locator('dd'),
     ).toContainText(/^0 \/ \d+/);
   });
 });

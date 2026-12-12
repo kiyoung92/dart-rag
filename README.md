@@ -175,7 +175,7 @@ of `LLM_PROVIDER` (embeddings always use local Ollama `OLLAMA_EMBED_MODEL` at `O
   through `POST /api/embed` (`keep_alive` 5 minutes, so the model unloads after the work). Each run embeds at most 64
   chunks and then yields the `llm` lane, so summaries (priority 10) run before the next unit (indexing is priority
   0). A large report takes about 2–2.3 minutes of GPU time in total. Embedding calls are not counted in
-  `LLM_DAILY_CAP` or "오늘 LLM 호출".
+  `LLM_DAILY_CAP` or "오늘 요약 LLM 호출".
 - Every tick a sweep re-queues current reports that are waiting without a job (for example right after the upgrade),
   marks reports left `indexing` without a job, or left waiting after their last index job died, as failed
   (`index_interrupted`), and re-queues ready reports whose embedding model differs from `OLLAMA_EMBED_MODEL` (they are
@@ -185,7 +185,15 @@ of `LLM_PROVIDER` (embeddings always use local Ollama `OLLAMA_EMBED_MODEL` at `O
   Admins see failed reports on `/status` and can retry them with "재색인".
 - `/status` shows the number of queryable chunks and, while indexing, the progress in chunks to everyone.
 
-Annual-report Q&A (Phase 2 P2-M3, backend only; the pages come in P2-M4):
+Annual-report Q&A (Phase 2 P2-M3 backend, P2-M4 pages):
+
+- Pages: `/qa` lists all questions, newest first, 20 per page (`?page=N`), and `/qa/{questionId}` shows one question
+  with its answer, the "AI 생성 답변" label, provider, model, generation time (KST) and "인용 n 원문 보기" links that
+  open the source viewer at the quoted paragraph. Everyone can read them (the nav item is "사업보고서 Q&A"). Only
+  admins see the ask form above the list (report selector, question box with a 500-character counter, and the reason
+  whenever asking is not possible), a delete button on each row (except while generating), and the diagnostic
+  details on the question page. While a question is pending, both pages refresh themselves every 5 seconds until it
+  finishes.
 
 - An admin asks a question about one current, indexed (`ready`) report with `POST /api/admin/qa/questions`. Only one
   question can be pending (queued or generating) at a time across the whole app. The question, a `qa.answer` job and
@@ -197,7 +205,7 @@ Annual-report Q&A (Phase 2 P2-M3, backend only; the pages come in P2-M4):
   are 1–5 statements, each backed by verbatim quotes that are checked against the report paragraphs; a statement
   whose numbers do not all appear in its quotes is flagged. No supporting quote gives "근거를 찾지 못함".
 - Q&A calls are capped by `QA_DAILY_CAP` per KST day (default 50), counted separately from `LLM_DAILY_CAP`. From
-  P2-M3 on, "오늘 LLM 호출" on `/status` counts summary calls only.
+  P2-M3 on, `/status` shows them as separate cards: "오늘 요약 LLM 호출" (summary calls only) and "오늘 Q&A 호출".
 - Every tick a Q&A sweep marks questions left `generating` or `queued` without a job as failed (`lease_expired`),
   together with their pending LLM call. It runs regardless of DART halts.
 
@@ -240,7 +248,7 @@ The settings page has an **LLM 설정** section (admin only; visitors see only t
   as ciphertext plus the last 4 characters; only the worker decrypts. A saved key wins over the env key.
 - **연결 테스트**: the worker makes one minimal generation call (Ollama 60 s timeout, cloud 30 s) and stores the
   result (ok / fixed error code, latency, model, key source). Tests and refreshes are not counted in
-  `LLM_DAILY_CAP` or "오늘 LLM 호출". Changing a model or key clears the previous test result.
+  `LLM_DAILY_CAP` or "오늘 요약 LLM 호출". Changing a model or key clears the previous test result.
 
 Refresh and test run as `llm.models_refresh` / `llm.connection_test` jobs on the worker's side lane, so the
 worker must be running.

@@ -4,7 +4,7 @@
 
 ## 개요
 
-상태: 진행 중 (Phase 2 시작 2026-12-10, 이슈 #51. P2-M0 스파이크 완료 2026-12-10, 이슈 #52. P2-M1 보고서 탐색·수집 완료 2026-12-10, 이슈 #57, PR #58. P2-M2 청크·임베딩 완료 2026-12-10, 이슈 #60, PR #61. P2-M3 Q&A 백엔드 완료 2026-12-12, 이슈 #66, 브랜치 `feature/66-p2m3-qa-backend`, 1~4라운드 리뷰 통과. 다음은 P2-M4 Q&A UI)
+상태: 진행 중 (Phase 2 시작 2026-12-10, 이슈 #51. P2-M0 스파이크 완료 2026-12-10, 이슈 #52. P2-M1 보고서 탐색·수집 완료 2026-12-10, 이슈 #57, PR #58. P2-M2 청크·임베딩 완료 2026-12-10, 이슈 #60, PR #61. P2-M3 Q&A 백엔드 완료 2026-12-12, 이슈 #66, 브랜치 `feature/66-p2m3-qa-backend`, 1~4라운드 리뷰 통과, PR #67. P2-M4 Q&A 화면 완료 2026-12-12, 이슈 #69, 브랜치 `feature/69-p2m4-qa-ui`, 수정 사이클 1회, code `No blocking findings`, security `No security blockers`, 브라우저 QA `PASS`, GitHub flow로 반영. 다음은 P2-M5 평가와 하드닝)
 
 관심 회사의 사업보고서(A001)를 수집·색인하고, 사용자가 선택한 보고서 한 건에 대해 한국어로 질문하면 출처 인용이 검증된 답변을 비동기로 제공한다. 모든 답변 문장은 검증된 원문 인용(verbatim)을 1개 이상 가지며, 인용은 기존 원문 뷰어에서 해당 문단이 하이라이트된다. 근거가 없으면 답변하지 않고 "근거를 찾지 못했습니다"를 표시한다. 사용자 결정 D1–D11 승인일: 2026-12-10(모두 분석가 권장안).
 
@@ -133,7 +133,7 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
 | P2-M1    | 보고서 탐색과 수집: 마이그레이션(확장 + 색인/보고서 테이블), `report.discover` 작업, 원장 purpose(소프트 상한), 정정본 선택, 요약을 만들지 않는 `document.fetch` 재사용, 색인 상태 데이터 | 완료 (2026-12-10, 이슈 #57, PR #58) |
 | P2-M2    | 청크와 임베딩: 청커, 임베딩 클라이언트(`/api/embed`), 임베딩 작업, 멱등성과 재색인 규칙, `/status` 집계                       | 완료 (2026-12-10, 이슈 #60, PR #61) |
 | P2-M3    | Q&A 백엔드: 질문 라우트(큐 등록만), `qa.answer` 작업(질문 임베딩 → 검색 → 프롬프트 → 생성 → 검증 → 저장), 상한, 스윕, `llm_call` purpose | 완료 (2026-12-12, 이슈 #66) |
-| P2-M4    | Q&A UI: 질문 페이지, 대기 폴링, 답변 보기, 이력, 뷰어 `qa_answer` 인용, AI 라벨, 1280/375 axe                                 | 계획                 |
+| P2-M4    | Q&A UI: 질문 페이지, 대기 폴링, 답변 보기, 이력, 뷰어 `qa_answer` 인용, AI 라벨, 1280/375 axe                                 | 완료 (2026-12-12, 이슈 #69) |
 | P2-M5    | 평가와 하드닝: 로컬 모델로 골든 검색·답변 평가(원문을 보지 않고 쓴 질문 포함), 새 입력 표면 보안 리뷰, README, 문서            | 계획                 |
 
 ### P2-M0 스파이크 결론 중 설계를 바꾸는 항목
@@ -229,6 +229,26 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
 
 인수 기준 M3-1 ~ M3-21 요약: 마이그레이션·제약·롤백(M3-1), 질문 라우트의 검사 순서·정규화·원자성(M3-2), 동시 요청에서 대기 질문 1건(M3-3), 질문 임베딩 1회·보고서 범위 검색·구분 블록·도구 없음(M3-4), `llm_call` 원장과 별도 상한(M3-5), 인용 검증(M3-6), D7 숫자 경고(M3-7), 스윕과 실패 처리(M3-8), 임베딩·제공자·설정 실패 코드(M3-9), 로그·`jobs.last_error` 위생(M3-10), 재실행·삭제·경합(M3-11 ~ M3-15), 뷰어 `qa_answer` 인용(M3-16), 실행 시점 `report_not_ready`와 `context_budget_too_small`(M3-17), env와 핸들러 등록(M3-18), 실제 qwen3:8b + bge-m3 확인(M3-19), 전체 검사(M3-20), 검색 성능 목표(M3-21).
 
+### P2-M4 구현 계획 (2026-12-12, 이슈 #69)
+
+플래그: `Security review: required`, `DB review: not required`(데이터 계층 변경 없음), `QA: required`. 사용자 결정이 필요한 열린 항목은 없었고 스키마 변경도 없다. 브랜치 `feature/69-p2m4-qa-ui`. 범위는 UI만이다. 백엔드, API 라우트, 스키마, 마이그레이션, `src/server/**`는 바꾸지 않는다. 구속 입력은 D1–D11, PD-22~PD-35, ADR-029/047/064~071이다.
+
+설계 결정(PD-36 ~ PD-44):
+
+| ID    | 결정 | 기록 |
+| ----- | ---- | ---- |
+| PD-36 | 서버 렌더링 페이지 2개, 새 API 라우트 없음. `/qa`는 이력(공개)과 관리자용 질문 폼, 쿼리 `?page=N`(1..10,000, 잘못되거나 비정규 값은 정규 URL로 리다이렉트). `/qa/[questionId]`는 질문과 답변(공개), 파라미터는 `^\d{1,16}$` + 안전한 정수가 아니면 `notFound()` | [ADR-072](../DECISIONS.md) |
+| PD-37 | 대기 중 갱신은 새 공개 GET 라우트가 아니라 클라이언트 `QaStatusPoller`의 `router.refresh()`(5초)로 한다. 대기(`queued`·`generating`) 중일 때만 돌고, 숨겨진 탭은 건너뛰며 보이게 되면 한 번 갱신하고 겹치는 전이는 시작하지 않는다. `role="status" aria-live="polite" aria-atomic="true"` 영역은 트리의 안정된 위치에 항상 있다. 최악 지연은 5초 + RSC 렌더로 10초 이내. 수용한 한계: 워커가 꺼져 있으면 질문이 `queued`로 남아 열린 탭이 5초마다 계속 읽는다(로컬 DB 읽기 1회, 추가 상한 없음) | [ADR-072](../DECISIONS.md) |
+| PD-38 | 내비게이션 항목 `사업보고서 Q&A`(`/qa`)를 '공시 피드' 뒤에 모두에게 보인다. `isActive`가 `/qa/123`도 포함한다 | [ADR-073](../DECISIONS.md) |
+| PD-39 | 질문 폼 `QaAskForm`(클라이언트, 관리자 전용). `getQaAskState()`는 `if (isAdmin)` 안에서만 호출하고 `rceptNo`·`corpCode` 없는 스칼라만 넘긴다. 네이티브 `select`(비질문 가능 보고서는 `disabled` + 사유), `textarea`(`maxLength` 5000, 카운터는 `normalizeText` 후 길이 / 500자, 초과 시 인라인 오류), 제출 비활성 사유(대기 질문, 제공자 `none`, 질문 가능 보고서 없음, 길이, 전송 중)를 항상 표시한다. Q&A 일일 상한 도달은 경고만 하고 제출은 막지 않는다(워커가 권위, S7은 유효한 종료 상태). 결과는 `ResultDialog`(ADR-029) | [ADR-073](../DECISIONS.md) |
+| PD-40 | 삭제 `QaDeleteButton`(클라이언트, 관리자 전용)은 이력 목록 행에서만 제공한다(`generating` 제외). 2단계 인라인(`삭제` → `삭제 확인` / `취소`), 성공은 결과 대화상자 + `router.refresh()`, 포커스는 `#qa-history-heading`으로 복귀. 상세 페이지에는 두지 않는다(삭제 후 404가 되어 대화상자가 함께 사라지므로) | [ADR-074](../DECISIONS.md) |
+| PD-41 | 상세 페이지는 `getQaQuestion(id, {includeAdminDetails: session.isAdmin})`. 상태별 본문(`QaAnswer`): 대기 안내, `ready`(AI 라벨 `AI_ANSWER_LABEL`, 부분 답변 안내, 문장별 `number_warning` 텍스트 배지, 이어지는 번호의 "인용 n 원문 보기", 제공자·모델·KST 시각, "출처: 금융감독원 DART"), `no_evidence`(고정 문구만), 나머지 실패 상태(고정 공개 문장 `QA_FAILURE_DETAIL`). 관리자 전용 `QaAdminDetails`는 서버 컴포넌트이고 클라이언트 컴포넌트에 넘기지 않는다. 모든 텍스트는 텍스트 노드 | [ADR-073](../DECISIONS.md) |
+| PD-42 | `/status`: 카드 `오늘 LLM 호출` → `오늘 요약 LLM 호출`, 새 카드 `오늘 Q&A 호출`(`qaCallsToday / qaDailyCap`, 부제 `사업보고서 Q&A (KST)`). 6개 카드는 `xl:grid-cols-5`를 없애 3×2로 둔다 | [ADR-075](../DECISIONS.md) |
+| PD-43 | 테스트와 시드: `tests/e2e/support/qa-data.ts`(SQL·Drizzle 삽입만), 매트릭스 8 → 13개 페이지, `tests/e2e/qa.spec.ts`, `xss`·`status`·`llm-settings` 스펙과 정적 테스트 확장, 단위 `qa-query` | [테스트 전략](../TESTING.md) |
+| PD-44 | 서버 변경 없음. UI 전용 문구·상수는 `src/components/qa/qa-text.ts`에 두고 `contracts.ts`는 건드리지 않는다. `SummarySection.tsx`는 `providerLabel`에 `export`만 더한다 | |
+
+인수 기준 M4-1 ~ M4-14 요약: 내비게이션·라우트·404·리다이렉트(M4-1), 이력 최신순 20건·상태 라벨·페이지 이동(M4-2), 방문자 가시성이 D1과 정확히 일치하고 방문자 HTML·RSC에 관리자 필드가 없음(M4-3), 질문 폼 상태와 비활성 사유(M4-4), 질문 흐름과 키보드 제출·중복 방지(M4-5), 대기 폴링 10초 이내와 `aria-live`(M4-6), 답변 보기와 부분 답변·숫자 경고(M4-7), 실패 상태의 고정 문구와 관리자 전용 상세(M4-8), 인용 → 뷰어 `<mark id="quote">` 하나 + 포커스와 요약 인용 회귀(M4-9), 관리자 삭제(M4-10), 리터럴 렌더링(M4-11), axe serious/critical 0과 1280/375 가로 스크롤 없음(M4-12), `/status` 라벨(M4-13), 새 API 라우트·외부 호출 없음(M4-14).
+
 ## 구현 내역
 
 ### P2-M0 스파이크 (2026-12-10, 이슈 #52)
@@ -283,6 +303,20 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
   - D7 숫자 검사(`numbers.ts`): 문장의 숫자가 그 문장의 검증된 인용에 없으면 `number_warning`. 한국어 큰 단위 합성 수(조·억·만)는 정확한 BigInt 값으로 계산하고, 문장 합성 수는 (a) 단위가 붙지 않은 인용 숫자(표 단위 일치, 예: 5억 ↔ `500`, 130조 1,282억 ↔ `1,301,282`)를 단위 후보(1, 천, 만, 백만, 억, 조)로 맞추거나 (b) 인용의 합성 수와 정확한 값이 같아야 통과한다. 일반 숫자는 인용의 숫자 조각만으로 확인한다(5억원 인용으로 500명이 통과하지 않는다). 연도(`년`·`년도`·`회계연도`·`사업연도` 앞 또는 `FY` 뒤의 19xx/20xx)는 인용, 질문, 보고서 사업연도에 있으면 통과한다. 천·백 같은 작은 단위 합성(예: 500백만원)은 해석하지 않는다(보수적, 경고 유지).
   - 영속화 실패 위생: 저장 트랜잭션의 예상하지 못한 DB 오류는 고정 메시지 `PERSIST_FAILED_MESSAGE`를 던지고 로그에는 고정 코드, SQLSTATE 5자, 생성자 이름(`errName`, 식별자 64자 이하)만 남긴다(`qa.persist_failed`, `summary.persist_failed`). 질문·답변·DB 메시지·파라미터는 남기지 않는다. 모델 출력 텍스트와 `stop_reason`은 NUL과 짝 없는 서로게이트를 정리한 뒤 jsonb에 넣는다.
 - 계획과의 차이(기록): (1) `context_budget_too_small` 코드는 계획에 없던 것으로 리뷰 F1·R2-2에서 추가했다. (2) D7은 계획의 단순 숫자 집합 비교에서 한국어 단위·연도 규칙으로 확장되었다(실제 확인에서 정상 문장이 모두 경고를 받아 사용성이 없었기 때문). (3) 요약 파이프라인(`generate.ts`)에도 같은 영속화 위생을 적용했다(요약 동작은 그대로).
+
+### P2-M4 사업보고서 Q&A 화면 (이슈 #69, 브랜치 `feature/69-p2m4-qa-ui`)
+
+UI만 구현했다. 백엔드, API 라우트(22개 그대로), 스키마, 마이그레이션, `src/server/**`, 새 환경 변수, 새 의존성은 없다.
+
+- 페이지: `src/app/qa/page.tsx`(이력, 정규 URL 리다이렉트, 관리자일 때만 `getQaAskState()` 호출과 질문 폼, 이력 섹션 `#qa-history-heading`, 쪽 이동, 폴러), `src/app/qa/[questionId]/page.tsx`(id 검증 후 `notFound()`, `getQaQuestion(id, {includeAdminDetails: session.isAdmin})`, `generateMetadata`는 `질문 {id}`이고 질문 텍스트는 `<title>`에 넣지 않는다).
+- 컴포넌트 `src/components/qa/`: `QaAskForm`(클라이언트, `reports`는 스칼라 객체 배열), `QaStatusPoller`(클라이언트, props `pending`·`pendingText`·`doneText`), `QaDeleteButton`과 `QaDeleteProvider`(클라이언트, 목록 단위 결과 대화상자), `QaHistoryList`, `QaAnswer`, `QaAdminDetails`(서버), `qa-text.ts`(UI 문구·상수, `QA_POLL_INTERVAL_MS = 5000`). `src/components/qa/*`는 `@/server/contracts` 외의 `@/server/*` 런타임 모듈을 가져오지 않는다.
+- 공용: `src/lib/qa-query.ts`(`parseQaQuery`, `serializeQaQuery`, `qaHref`, 같은 형태의 `alerts-query.ts`를 따름), `src/components/NavLinks.tsx`('사업보고서 Q&A' 항목), `src/components/SummarySection.tsx`(`providerLabel`에 `export`만 추가), `src/app/status/page.tsx`(`오늘 요약 LLM 호출` + `오늘 Q&A 호출` 카드, 3×2 그리드).
+- 문서: `README.md`(Q&A 페이지 설명, 라벨 변경 3곳), `docs/API.md`(`GET /qa`, `GET /qa/{questionId}`, 변경 이력).
+- 테스트: `tests/e2e/qa.spec.ts`, `tests/e2e/support/qa-data.ts`, `tests/e2e/support/matrix.ts`(8 → 13개 페이지), `xss`·`status`·`llm-settings` 스펙 확장, `tests/unit/lib/qa-query.test.ts`, `tests/unit/server/qa-ui-text.test.ts`, `tests/unit/server/no-outbound-static.test.ts`(정적 검사 확장).
+- 보안 제약(모두 충족): 텍스트 노드만 사용하고 새 파일에 `dangerouslySetInnerHTML`·`style=`이 없다. `getQaAskState`는 `src/app/qa/page.tsx`의 `if (isAdmin)` 안에서만 호출된다. 클라이언트 컴포넌트에는 스칼라 props만 전달하고 `dto.admin`은 서버 컴포넌트 `QaAdminDetails`만 렌더링한다.
+- 계획과의 차이(기록): (1) 삭제 결과 대화상자를 행마다가 아니라 목록 단위 공급자(`QaDeleteProvider`)가 가진다(수정 사이클 1에서 공급자를 이력 섹션 전체로 옮김). (2) 제공자 `none`과 질문 가능 보고서 없음이 동시에 참이면 두 안내를 모두 보여 준다. (3) 상세 제목은 `corpName || corpCode`를 쓴다. (4) 쿼리 정규화 리다이렉트는 세션 조회보다 먼저 실행한다. (5) 계획에 없던 테스트 id를 몇 개 더 추가했다.
+- 수정 사이클 1: 마지막 행을 삭제하면 이력 목록 대신 빈 상태 안내가 렌더링되어 목록 안에 있던 `QaDeleteProvider`가 언마운트되고 결과 대화상자와 포커스 복원이 사라졌다. 공급자를 `src/app/qa/page.tsx`의 이력 섹션 전체(제목, 요약, 목록 또는 빈 상태 안내, 쪽 이동)를 감싸는 안정된 조상으로 옮겼다. 쿼리 정규화는 쿼리 문자열에만 의존하므로 N쪽(N>1)의 마지막 행을 삭제해도 리다이렉트 없이 같은 경로를 다시 렌더링하여 "이 페이지에 질문이 없습니다"와 "첫 페이지로 이동" 링크가 보이고 대화상자는 유지된다.
+- 리뷰 LOW 반영(메인 세션): (1) 목록 live region의 완료 문구 `QA_LIST_DONE_TEXT`가 대기 질문을 삭제한 경우에도 '답변 생성이 끝났습니다'로 읽혀 오해를 줄 수 있어 중립 문구 '대기 중인 질문이 없습니다'로 바꾸고 E2E 기대값을 갱신했다(`qa.spec.ts` 다시 실행 110개 통과). (2) `docs/API.md` 최종 수정일을 2026-12-12로 올렸다.
 
 ## 검증 이력
 
@@ -413,9 +447,39 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
 | 실제 확인(로컬 qwen3:8b + bge-m3) | Q1 `ready` 78초, Q2 `no_evidence` 51초, OpenDART 2회 |
 | 리뷰 | 1~3라운드 code `No blocking findings`, security `No security blockers`, db `No DB blockers`. 4라운드 code `No blocking findings`, security `No security blockers` |
 
+### P2-M4 1회차 (2026-12-12, 이슈 #69)
+
+- 테스트(test-engineer): `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, 단위 1642(68개 파일, 이전 1614 + 28), 통합 2469(97개 파일, 회귀만) 통과. E2E에서 `M4-10` 마지막 행 삭제 테스트 3건이 실패했다(진단: `QaDeleteProvider`가 목록 안에 있어 목록이 비면 언마운트됨). 나머지 통과.
+
+### P2-M4 수정 사이클 1 (2026-12-12) — 삭제 대화상자 공급자 위치
+
+- 수정: frontend-developer가 공급자를 이력 섹션 전체로 옮겼다(위 구현 내역 참고). 수정 후 `qa.spec.ts` desktop 54 + mobile 54 통과, `lint`·`format:check`·`typecheck`·`build`·단위 1642 통과.
+- 재검증(test-engineer): N쪽(N>1) 마지막 행 삭제 E2E를 추가했다(`M4-10 … 2쪽의 마지막 행을 지워도 결과 대화상자가 남고 포커스는 이력 제목, 빈 쪽 안내와 첫 페이지 링크가 보인다`, 기존 테스트는 수정하지 않음). `qa.spec.ts` desktop + mobile 110개(프로젝트당 55개) 두 번 연속 통과(불안정 없음). 통합 2469는 서버 코드 변경이 없어 다시 실행하지 않았다. 전체 E2E 898개(110 + 350 + 432 + `no-encryption-key` 6) 통과, 실패·건너뜀 0. 판정 `Sufficient automated evidence`.
+
+### P2-M4 브라우저 QA (2026-12-12)
+
+- 판정 `PASS`, 결함 없음(Q1~Q20). 테스트 DB `dart_api_test`, `pnpm build` + `next start`, 워커 없음, 합성 시드와 합성 관리자 계정. 확인: 내비게이션·404·리다이렉트, 이력 20건·쪽 이동, 방문자 가시성(쿠키 없는 `curl`로 관리자 필드 0건)과 관리자 대조군, 질문 폼 상태와 비활성 사유, 키보드만으로 질문 제출과 포커스 이동, SQL로 상태를 바꿨을 때 3.5초 후 폴링으로 갱신되고 live region 문구 변경, 답변 보기(AI 라벨, 부분 안내, 숫자 경고, 이어지는 인용 번호, 메타), 실패 상태 고정 문구, 인용 → 뷰어 `<mark id="quote">` 하나 + 포커스, 삭제 2단계(키보드)와 마지막 행 삭제, 생성 중 행 삭제 409, `/status` 라벨과 3×2 그리드, XSS 리터럴, 콘솔 오류 0.
+- 한계: Chrome 창의 viewport가 500px로 고정되어 1280/375px 레이아웃은 서버 렌더링 HTML을 스크립트 없는 샌드박스 iframe(정확히 1280/375px)에 넣어 측정했다(CSS와 미디어 쿼리는 실제 적용, 하이드레이션 없음). 상호작용은 500px에서 확인했고 1280/375 상호작용은 E2E(desktop, mobile)가 덮는다. 방문자 키보드 전체 순회, 400/409 질문 오류 대화상자의 브라우저 확인은 하지 않았다(E2E가 덮음).
+
+### P2-M4 리뷰 (2026-12-12)
+
+- code-reviewer: `No blocking findings`. LOW 2건: (1) 목록 live region 완료 문구 오해 소지 → 중립 문구로 변경(위 구현 내역). (2) `docs/API.md` 최종 수정일 → 갱신.
+- security-reviewer: `No security blockers`, 발견 사항 없음.
+- DB 리뷰: 해당 없음(데이터 계층 변경 없음).
+
+### P2-M4 최종 상태 요약
+
+| 항목 | 결과 |
+| ---- | ---- |
+| 단위 / 통합 / E2E (마지막 확인) | 1642 / 2469(수정 사이클 1에서는 다시 실행하지 않음) / 898 통과(`qa.spec.ts`는 프로젝트당 55개, 리뷰 LOW 반영 후 110개 다시 통과) |
+| `lint`, `format:check`, `typecheck`, `build` | 통과 |
+| 브라우저 QA | `PASS`(viewport 한계는 위 참고) |
+| 리뷰 | code `No blocking findings`, security `No security blockers`, DB 해당 없음 |
+
 ## 커밋
 
-- P2-M3: 전달은 GitHub flow(이슈 #66, feature `feature/66-p2m3-qa-backend` → develop 스쿼시, `Refs #66`). 병합 후 PR 번호와 해시를 기록한다.
+- P2-M4: 전달은 GitHub flow로 반영(이슈 #69, feature `feature/69-p2m4-qa-ui` → develop 스쿼시, `Refs #69`). 병합 후 PR 번호와 해시를 기록한다.
+- P2-M3: 반영 완료(커밋 `3e74c99`, PR #67, 이슈 #66).
 - P2-M0: 반영 완료(커밋 `2cc35de`, PR #55, 이슈 #52).
 - P2-M2: 반영 완료(커밋 `c96ced9`, PR #61, 이슈 #60).
 - P2-M1: 반영 완료(커밋 `a7ba423`, PR #58, 이슈 #57).
@@ -446,6 +510,11 @@ P2-M3 착수 시 반영할 항목과 P2-M2 이월(P2-M3에서 처리됨):
 - P2-M3(Q&A 백엔드): 질문 라우트(큐 등록만), `qa.answer`(우선순위 `QA_ANSWER_PRIORITY = 20`). 검색은 보고서 범위 정확 벡터 + `pg_trgm` RRF이며 **`is_current`이고 `index_status='ready'`인 보고서의 청크만** 조회한다(대체된 `ready` 보고서는 청크를 이력으로 가진다). 질문 임베딩은 `OLLAMA_EMBED_MODEL`로 만들어야 `report.embed_model`과 같은 공간에서 비교된다.
 - 이월 LOW(P2-M2): code R2-1(스윕 순서: 죽은 `queued` 단계를 모델·청커 변경 단계보다 먼저), DB3 수용 잔여(대체된 비-ready 보고서의 고아 청크), test-engineer 관찰(한 tick 50건 초과 죽은 `queued`는 작업이 한 번 더 등록됨). P2-M1 이월(code F2, F4, DB LOW 1, `alert-detail` 간헐 E2E)도 그대로다.
 - 개발 DB `dart_api`의 `0008` 적용은 병합 후 메인 세션이 한다(백업 `dart_api-pre0008.dump` 생성됨).
+
+P2-M4 완료 시 반영(2026-12-12, 이슈 #69): 아래 P2-M4 항목은 구현되었다(제약 모두 충족). 다음 P2-M5는 아래 P2-M5 항목과 함께 아래 이월을 처리한다.
+
+- 이월(P2-M4): (1) 브라우저 QA의 viewport 한계: 1280/375px 레이아웃은 서버 렌더링 HTML을 샌드박스 iframe에서 측정했고 상호작용은 E2E가 덮는다. 실제 넓은 창에서의 수동 확인은 하지 않았다. (2) 워커가 꺼져 있으면 질문이 `queued`로 남고 열린 탭이 5초마다 계속 읽는다(수용, [ADR-072](../DECISIONS.md)). (3) 컴포넌트 단위 테스트는 없다(E2E와 정적 검사로 덮음). 숨겨진 탭은 시뮬레이션이고 UI에서의 429 `rate_limited`는 E2E가 덮지 않는다(서버 쪽은 통합 테스트가 덮음).
+- 이월(P2-M3 → P2-M5, 그대로): 키워드 레그 지연과 하이브리드 재평가([ADR-067](../DECISIONS.md)), 보안 잔여(호모글리프 구분자, `describeError` 강화 후보), D7 한계.
 
 P2-M3 완료 시 반영할 이월과 P2-M4·M5 항목(2026-12-12):
 

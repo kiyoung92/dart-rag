@@ -41,8 +41,8 @@
 | AC25             | 통합 + E2E        | `tests/integration/queries/feed.test.ts`, `feed.spec.ts`                                                                        |
 | AC26             | 통합 + E2E        | `tests/integration/alerts/unread.test.ts`, `alert-detail.spec.ts`                                                               |
 | AC27             | E2E + 단위 + 통합 | `tests/e2e/auth-mutations.spec.ts`(M6 구현: `src/app/api/**/route.ts`에서 파생한 모든 변경 라우트의 비인증 401, 교차 출처/`X-Requested-With` 누락 403, 상태 불변, 방문자 탐색 시 교차 출처 브라우저 요청 0), `tests/unit/server/no-outbound-static.test.ts`(웹의 외부 호출 정적 금지, 라우트 19개), `tests/integration/system/admin-actions.test.ts`(`fetch` 스파이 0회). 대체됨 (2026-12-10): ~~방문자 탐색 시 가짜 서버 호출 카운터 0~~ 웹에는 OpenDART/LLM/Slack 클라이언트가 없어 E2E에서 서버 쪽 호출을 관찰할 수 없으므로 정적 검사와 `fetch` 스파이로 대체했다 |
-| AC28             | E2E + 브라우저 QA | `tests/e2e/responsive.spec.ts`(M6: 8개 화면 × 방문자/관리자 × 1280/375 가로 스크롤 없음, 스트레스 시드. 화면별 스펙의 국소 오버플로 검사도 유지) |
-| AC29             | E2E + 브라우저 QA | `tests/e2e/a11y.spec.ts`(M6: 8개 화면 × 방문자/관리자 axe 심각·치명 0, 배너와 결과 대화상자 상태, 탭 순서 = DOM 순서, 보이는 포커스, 함정 없음, 대화상자 포커스 복귀. 화면별 스펙의 국소 axe도 유지) |
+| AC28             | E2E + 브라우저 QA | `tests/e2e/responsive.spec.ts`(M6: 8개 화면, P2-M4에서 13개 페이지로 확대 × 방문자/관리자 × 1280/375 가로 스크롤 없음, 스트레스 시드. 화면별 스펙의 국소 오버플로 검사도 유지) |
+| AC29             | E2E + 브라우저 QA | `tests/e2e/a11y.spec.ts`(M6: 8개 화면, P2-M4에서 13개 페이지로 확대 × 방문자/관리자 axe 심각·치명 0, 배너와 결과 대화상자 상태, 탭 순서 = DOM 순서, 보이는 포커스, 함정 없음, 대화상자 포커스 복귀. 화면별 스펙의 국소 axe도 유지) |
 | AC30             | 단위 + 통합 + E2E | `tests/unit/opendart/mask.test.ts`, `tests/integration/opendart/key-masking.test.ts`(로그 마스킹), `tests/e2e/key-leak.spec.ts`(M6: 합성 센티널을 `.next/static`, `.next/server`, 모든 응답 본문/헤더, 관리자 RSC 페이로드에서 검색, 0건) |
 | AC31             | 단위 + E2E        | `tests/unit/notifications/slack-format.test.ts`, `tests/e2e/xss.spec.ts`(M6: `<script>`/`<img onerror>`가 모든 화면에서 리터럴 텍스트로 렌더링, 대화상자 없음) |
 | AC32             | 통합 + E2E        | `workspace-rules.test.ts`, `dedupe.test.ts`/`alert-latency.test.ts`(설정 변경 후 처리되는 공시부터 적용), `settings.spec.ts`      |
@@ -339,6 +339,23 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 
 `TEST_DATABASE_URL`의 DB 이름은 반드시 `_test`로 끝나야 하며(예: `dart_api_test`), 그렇지 않으면 테스트 지원 코드가 truncate를 거부한다.
 
+## 현재 테스트 파일 (P2-M4, 2026-12-12, 이슈 #69)
+
+최종 합계: `pnpm test` 단위 1642(68개 파일, P2-M3 대비 +28: `qa-query` 13, `qa-ui-text` 9, 정적 검사 6), `pnpm test:integration` 2469(97개 파일, 회귀만, 서버 코드 변경이 없어 수정 사이클 1에서는 다시 실행하지 않음), `pnpm test:e2e` 898(데스크톱·모바일 `qa.spec.ts` 110 + 교차·화면 스펙 350 + 나머지 화면 스펙 432 + `no-encryption-key` 6). 어떤 테스트도 외부 서비스를 호출하지 않는다. 서버 변경이 없어 통합 테스트는 추가하지 않았다.
+
+| 위치 | 내용 |
+| ---- | ---- |
+| `tests/e2e/qa.spec.ts`(신규, 프로젝트당 55개) | `M4-1` 내비게이션 `aria-current`·잘못된 id 404·비정규 `?page` 리다이렉트·범위를 넘은 쪽, `M4-2` 이력 20건·최신순·상태 라벨·KST 시각·쪽 이동, `M4-3` 방문자 가시성(폼·삭제·선택지 없음, 방문자 HTML과 RSC 페이로드에 관리자 필드 없음, 관리자 대조군), `M4-4` 질문 폼 상태(비활성 보고서, 보고서 없음, 제공자 `none`, 대기 질문, 카운터, 501자, 일일 상한 경고), `M4-5` 질문 흐름(키보드 제출, 202 대화상자, 질문 1행 + 작업 1건 + 감사 1행, 중복 제출), `M4-6` 폴링(대기 → 최종 상태 10초 이내, live region 문구와 같은 DOM 노드), `M4-7` 답변 보기(AI 라벨, 부분 안내, 문장별 숫자 경고, 인용 링크), `M4-8` 근거 없음·실패 상태의 고정 문구와 관리자 전용 상세, `M4-9` 인용 → 뷰어 `<mark id="quote">` 하나 + 포커스·다른 `rcept_no` 인용 무시, `M4-10` 삭제(2단계, 성공 대화상자, 인용 삭제와 `llm_call` 유지, 생성 중 행 409, 404, 마지막 행 삭제, 2쪽 마지막 행 삭제), `M4-12` axe 폼 상태 |
+| `tests/e2e/support/qa-data.ts`(신규) | `resetQaData`, `seedQaReport`, `seedQaQuestion`(모든 상태), `completeQaQuestion`(폴링 테스트용 SQL 전이), `setQaStatus`, `addQaLlmCalls`, 상수 `QA_XSS`·`LONG_TOKEN`. SQL·Drizzle 삽입만 사용하고 워커 코드는 가져오지 않는다 |
+| `tests/e2e/support/matrix.ts`(수정) | 화면 매트릭스 8 → 13개 페이지(`Q&A 이력`, `Q&A 답변`, `Q&A 근거 없음`, `Q&A 실패`, `Q&A 생성 중`, 방문자·관리자). `a11y`·`responsive`(1280/375)·`key-leak`가 자동으로 덮는다. `MatrixData.qa`로 id 노출 |
+| `tests/e2e/xss.spec.ts`(수정) | `/qa`, `/qa/{id}`(관리자 반복) + 방문자에게 질문·문장·인용문이 리터럴로 렌더링되고 실행·주입 요소가 없으며 `<title>`에 질문이 없음 |
+| `tests/e2e/status.spec.ts`, `tests/e2e/llm-settings.spec.ts`(수정) | `/status`의 `오늘 요약 LLM 호출`·`오늘 Q&A 호출`(방문자·관리자, 옛 라벨 없음, 3×2 그리드와 375px 한 열), `llm-settings.spec.ts`의 로케이터를 새 라벨로 변경 |
+| `tests/unit/lib/qa-query.test.ts`(신규, 13개) | `parseQaQuery`·`serializeQaQuery`·`qaHref`: 기본값, 잘못된 값, 범위 맞춤, 왕복 |
+| `tests/unit/server/qa-ui-text.test.ts`(신규, 9개) | `QA_FAILURE_DETAIL`·`QA_PENDING_DETAIL`이 비어 있지 않고 모든 `QA_ERROR_LABELS` 값과 다름(방문자 페이로드 테스트가 우연히 통과하지 않도록), `QA_STATUS_TONES`가 `QA_QUESTION_STATUS_KEYS`마다 키를 가짐 |
+| `tests/unit/server/no-outbound-static.test.ts`(수정) | 새 Q&A 화면 파일이 수집 대상에 있음, `dangerouslySetInnerHTML`·`style=` 금지 범위 확장, `getQaAskState`는 `src/app/qa/page.tsx`만 가져옴, 상세 페이지가 `includeAdminDetails: session.isAdmin`을 넘김, `src/components/qa/*`가 `@/server/queries`를 가져오지 않음, 라우트 파일 수 22 |
+
+실행 메모: `qa.spec.ts`는 시드를 직접 만들기 때문에 같은 DB를 쓰는 다른 실행(브라우저 QA 포함)과 동시에 돌리면 상태가 사라진다. 이 화면의 컴포넌트 단위 테스트는 없다(E2E와 정적 검사가 덮음).
+
 ## QA 시나리오
 
 브라우저 QA(Claude in Chrome)는 UI 변경 시 필수. 재사용 시나리오(요구사항 S1–S20 기반):
@@ -436,6 +453,7 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 
 ## 불안정 테스트
 
+- P2-M4: 불안정 테스트 없음. 첫 전체 실행의 `M4-10` 마지막 행 삭제 테스트 3건 실패는 제품 결함(삭제 대화상자 공급자 위치, ADR-074)이었고 수정 후 `qa.spec.ts`를 두 번 연속 통과(110개)했다. 시계 의존 테스트: 숨겨진 탭은 시뮬레이션이고 폴링은 실제 5초 간격 + 10초 한도로 확인한다.
 - P2-M3: 불안정 테스트 없음. 신규·시간 민감 스위트(`tests/integration/qa`, `scheduler-qa-sweep`, `llm-lane-serialization`, `queries/qa`, `summaries/summary-pipeline`)를 각 보고 때마다 두 번 반복해 모두 통과했다. 작성 중 실패는 모두 test-engineer의 기대값 오류였다. 참고: `retrieval-plan` 테스트는 200 ms 한도에 대해 약 14–17 ms를 측정하므로(약 10초 실행) 훨씬 느린 환경에서는 한도를 먼저 재검토한다.
 - P2-M2: 불안정 테스트 없음. 첫 전체 E2E의 실패 4건(2 테스트 × 데스크톱·모바일)은 시드의 `embed_model` 누락이라는 결정적 테스트 결함으로, 시드를 고쳐 해결했다. 통합 파일은 첫 실행에 모두 통과했다. 참고: 통합 테스트는 공유 DB `dart_api_test`를 비우므로 같은 DB를 쓰는 QA·다른 실행과 동시에 돌리면 상태가 사라진다.
 
@@ -448,6 +466,7 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 
 ## 브라우저 QA 이력과 한계
 
+- P2-M4(2026-12-12): QA `PASS`, 결함 없음(Q1~Q20). 테스트 DB `dart_api_test`, 빌드한 `next start`, 워커 없음, 합성 시드. 한계: Chrome 창 viewport가 500px로 고정되어(`resize_window`가 반영되지 않고 앱이 `X-Frame-Options: DENY`를 보내 `window.open`·iframe 모두 막힘) 상호작용은 500px에서만 확인했고 1280/375px 레이아웃은 서버 렌더링 HTML을 스크립트 없는 샌드박스 `srcdoc` iframe에 넣어 측정했다(하이드레이션 없음). 1280/375 상호작용은 E2E가 덮는다. 방문자 키보드 전체 순회와 400/409 질문 오류 대화상자의 브라우저 확인은 하지 않았다.
 - M6(2026-12-10): QA `PASS`, 결함 없음, 권고 `Ready for acceptance`. 시나리오 Q1–Q16(위 "M6 QA 시나리오"). 로컬 테스트 DB와 빌드한 `next start`, 워커 없음(외부 호출 없음). 375px은 실제 세션 쿠키로 가져온 HTML을 375px srcdoc iframe에 스크립트 없이 렌더링해 CSS 레이아웃만 확인했다. 한계: Chrome 확장 창 크기 조정 불가, axe 주입 불가(CSP), "요청 중 비활성"은 직접 관찰 못 함, `/settings` 토글의 접근 가능한 이름은 DOM 검사만.
 - M5(2026-12-10): QA `PASS`, 결함 없음, 권고 `Ready for acceptance`. 시나리오 A1–A14와 실제 실행 B1–B2(위 "M5 QA 시나리오"). 실제 실행: 접수번호 `20260313000741`, OpenDART 호출 1회, 문서 91문단, 요약 114.7초, 글머리표 5개/인용 13개(1개 제외로 부분 안내), 13개 인용 모두 두 너비에서 하이라이트 일치. 한계: Chrome 확장 창 크기 조정이 `innerWidth`를 바꾸지 못하고 CSP `frame-ancestors 'none'`으로 iframe 에뮬레이션도 불가해 **375px 검사는 Playwright 번들 Chromium(뷰포트 375×800, 모바일 에뮬레이션)으로 수행**했다(1280px은 Chrome과 Playwright). Chrome JS 도구가 쿼리 문자열 관련 반환을 거부해 일부 확인은 curl/Playwright로 다시 했다. axe는 QA에서 다시 돌리지 않았고 E2E(`summary.spec.ts` 66/66)가 담당한다. 정리 중 `pkill -f next-server`가 다른 로컬 Next.js 서버를 종료했을 수 있다(관찰되지 않음).
 - M4(2026-12-05): QA 1회전 `FAIL`(LOW 결함 D1 1건: "안 읽음만" 보기에서 개별 읽음 후 포커스가 `BODY`로 빠짐, 나머지 시나리오 통과) → 프런트엔드 수정(포커스 후보 목록) 후 재QA. 재QA의 첫 시도는 `BLOCKED`(관리자 로그인 자격증명을 읽는 것이 샌드박스에서 거부됨, 우회하지 않음), 재실행 `PASS`(R1–R11, 권고 `Ready for acceptance`). 한계: 재QA는 약 500px에서만 수행했고(데스크톱 1280은 1회전에서 확인) 배지 폴링, 401 오류 경로, 99+ 배지, `visibilitychange`, 50건 페이지네이션, XSS 픽스처는 1회전 결과이며 재실행하지 않았다(수정과 무관). 네트워크 추적은 첫 `read_network_requests` 호출부터 시작되어 개별/모두 읽음 POST는 DOM/포커스 상태로 확인했다. 실제 워커로 가짜 Slack 엔드포인트에 전송하는 시나리오는 수행하지 않았다.
