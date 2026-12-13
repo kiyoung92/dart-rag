@@ -1,6 +1,6 @@
 # 아키텍처
 
-최종 수정: 2026-12-12
+최종 수정: 2026-12-14
 
 상태: Phase 1 완료(M0–M6, 2026-12-10). Phase 1 승인된 설계(2026-12-01). 아래 "M6 구조 변경"과 "읽기 모델" 끝부분이 M6 변경이며 본문 중 "아직 계획" 같은 표현은 이력이다. 2026-12-03 "우리 회사/경쟁사" 모델을 단일 "관심 회사" 목록으로 전환([ADR-033](DECISIONS.md)). M0–M3 구현 완료(2026-12-02; M3은 LLM 설정/연결 테스트와 워커 side 레인 LLM 작업): 작업 큐, OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, 보안 헤더, 설정 UI. 폴링/분류/알림/문서/요약(M2 이후)은 아직 "계획"이다.
 
@@ -132,7 +132,7 @@ flowchart LR
 2. 실행: 핸들러는 `deps.reportIndex`(`fetch`, `OLLAMA_BASE_URL`, `OLLAMA_EMBED_MODEL`)만 쓰며 텍스트 제공자(`LLM_PROVIDER`)와 독립이다(ADR-062). 준비 단계가 `report`를 잠가 청크를 한 번 만들고(`chunkReport`, 청크 ≤ 2,000자, ADR-059) `indexing`으로 바꾼다. 단위마다 임베딩이 없는(또는 다른 모델인) 청크를 최대 64개 골라 16개씩 `/api/embed`로 보내고, 쓰기 트랜잭션이 보고서를 다시 잠가 현재 버전·`indexing`인지 확인한 뒤 한 번의 `UPDATE`로 벡터를 쓴다.
 3. 양보: 단위 뒤에 남은 청크가 있으면 `YIELD_JOB`을 반환하고 러너가 작업을 `queued`로 되돌린다(ADR-060). 더 높은 우선순위(`summary.generate` 10)가 먼저 나가고, 같은 우선순위에서는 이 작업이 이어져 한 보고서가 끝난 뒤 다음 보고서가 시작된다. 모든 청크에 현재 모델 임베딩이 있으면 마무리 단계가 개수와 임베딩 여부를 검증하고 `ready`(`embed_model`, `indexed_at`)로 바꾼다. 부분 색인은 `ready`가 될 수 없다(`report_ready_chk`).
 4. 실패: 고정 코드만 저장한다. 모델 없음(404)과 4xx, 응답 형식 오류는 즉시 `failed`, 연결·타임아웃·5xx는 최대 3회 시도(1분, 2분 뒤 재시도, `failureOrdinal`) 뒤 `failed`. 임대를 잃으면 보고서는 `indexing`으로 두고 작업이 재시도된다. 쓰기는 항상 보고서 잠금 뒤에 하므로 대체·재추출 중인 보고서에는 벡터가 쓰이지 않는다.
-5. 스윕(`TickDeps.reportIndex`가 있을 때, DART 중단 중에도 동작): (a) 활성 작업이 없고 최신 종료 작업이 `dead`인 `queued` 현재 보고서와 작업 없는 `indexing` 보고서를 `failed/index_interrupted`로, (b) 모델이 다르거나 `chunker_version`이 다른 현재 `ready` 보고서를 `queued`로, (c) 활성 작업이 없는 `queued` 현재 보고서(최대 50건)를 다시 등록한다. 실제 코드는 (b)를 (a)의 죽은 `queued` 단계보다 먼저 실행하며 이 순서는 이월 항목(code R2-1)이다.
+5. 스윕(`TickDeps.reportIndex`가 있을 때, DART 중단 중에도 동작): (a) 활성 작업이 없고 최신 종료 작업이 `dead`인 `queued` 현재 보고서와 작업 없는 `indexing` 보고서를 `failed/index_interrupted`로, (b) 모델이 다르거나 `chunker_version`이 다른 현재 `ready` 보고서를 `queued`로, (c) 활성 작업이 없는 `queued` 현재 보고서(최대 50건)를 다시 등록한다. 실제 실행 순서(P2-M5에서 바로잡음, [ADR-081](DECISIONS.md))는 `interrupted`(작업 없는 `indexing`) → `deadQueued`(a) → `changed`(b) → `due`(c)이다. 모델·청커가 바뀐 `ready` 보고서는 `queued`가 된 같은 tick에서 등록되어 죽은 `queued` 단계에서 `failed`가 되지 않는다. `deadQueued`는 최신 종료 작업이 `dead`이고 `finished_at >= report.updated_at`인 경우만 중단으로 센다(`due` 상한 50건을 넘는 초과분이 이전 `dead` 작업 때문에 거짓 `failed`가 되는 것을 막는다). 이전 판의 순서(b가 a보다 먼저, code R2-1)는 대체됨 (2026-12-14, ADR-081).
 6. 가시성: `/status`는 모두에게 `reportChunks`(질의 가능 청크 수)와 `reportIndexProgress`(목표 모델 임베딩 완료 / 전체)를 보여주고, 보고서별 실패 목록과 "재색인"은 관리자에게만 보인다(ADR-047, ADR-063).
 7. 운영: `REPORT_INDEX_ENABLED=false`이면 핸들러와 스윕이 없고 보고서는 `queued`로 남는다. 임베딩 모델은 `keep_alive 5m`이라 작업이 끝나면 5분 뒤 내려간다. 한 대형 보고서는 GPU 약 2.3분이다(실측 143초, 청크 1,153개).
 
@@ -143,7 +143,7 @@ flowchart LR
   A["관리자: POST /api/admin/qa/questions"] -->|"한 트랜잭션: qa_question(queued) + qa.answer + 감사 행"| Q[(jobs, llm 레인, 우선순위 20)]
   Q --> H["runQaAnswer (워커)"]
   H -->|"질문 임베딩 1회: POST /api/embed"| O[Ollama bge-m3]
-  H -->|"벡터 + 트라이그램, RRF, 보고서 범위"| DB[(report_chunk, document_paragraph)]
+  H -->|"벡터 + 키워드(부분 문자열 IDF), RRF, 보고서 범위"| DB[(report_chunk, document_paragraph)]
   H -->|"예약: llm_call pending, 제공자 호출 최대 1회"| L[텍스트 제공자]
   H -->|"검증 + D7: qa_answer, citation, qa_question"| DB
   SW[틱: sweepQaQuestions] -->|"작업 없는 generating/queued → failed/lease_expired"| DB
@@ -152,7 +152,7 @@ flowchart LR
 
 1. 등록(웹): 라우트는 401 → 403 → 429 → 400 → 404 → 409(`report_not_ready` → `llm_disabled` → `already_pending`) 순서로 검사하고, 통과하면 한 트랜잭션에서 보고서를 `FOR SHARE`로 잠근 뒤 질문 행, `qa.answer` 작업(`{questionId}`, dedupe `qa-answer:{id}`), 감사 행 `qa.ask`를 쓰고 202 `{questionId}`를 돌려준다. 웹은 Ollama와 제공자를 호출하지 않는다(`src/core/qa/**`는 ESLint와 정적 테스트가 막는 워커 전용 경계, [ADR-070](DECISIONS.md)).
 2. 실행(워커, `runQaAnswer`): 질문을 `queued → generating`으로 클레임(0행이면 `qa.skip`으로 종료, 재실행과 삭제된 질문은 외부 호출 0회) → 활성 제공자 확인(`none`이면 `llm_disabled`) → 발췌 예산 사전 확인(1,000자 미만이면 `context_budget_too_small`) → 보고서가 현재·`ready`이고 `embed_model`이 설정과 같은지 확인 → 일일 상한 사전 확인(`cap_exceeded`) → 질문 임베딩 1회 → 검색과 프롬프트 → 예약 트랜잭션(advisory lock `qa_daily_cap` 아래에서 재집계, `llm_call` `pending`, `qa_question.llm_call_id` 연결, 커밋 후에만 제공자 호출) → 제공자 호출 1회 → `llm_call`을 `succeeded`(검증 실패여도) 또는 `failed` → 검증과 D7 → 저장 트랜잭션(질문 `FOR UPDATE`, 문장·인용 삽입, 질문 종료 상태). 자동 재시도는 없다(`maxAttempts 1`, [ADR-065](DECISIONS.md)).
-3. 검색(`src/core/qa/retrieve.ts`): 벡터 레그(정확 정렬 상위 50)와 키워드 레그(`<%`와 `word_similarity` 합 상위 50, 키워드 최대 8개)를 RRF(k=60)로 결합하고, 상위 24개 청크의 문단을 PK 조회(`unnest`)로 해석해 12청크·12,000자 예산까지 채운다. 모든 레그는 `report_id`와 현재·`ready` 조건으로 한정된다([ADR-067](DECISIONS.md)). **알려진 격차**: 실제 보고서의 키워드 레그가 중앙값 약 0.72–0.76초로 200 ms 목표를 넘는다(P2-M5로 이월).
+3. 검색(`src/core/qa/retrieve.ts`): 벡터 레그(정확 정렬 상위 50)와 키워드 레그(P2-M5부터 정확 부분 문자열 IDF 합 상위 50, 대소문자 접기, 키워드 최대 8개, [ADR-076](DECISIONS.md). 종전 `<%`·`word_similarity` 방식은 대체됨 (2026-12-14, ADR-076))를 RRF(k=60)로 결합하고, 상위 24개 청크의 문단을 PK 조회(`unnest`)로 해석해 12청크·12,000자 예산까지 채운다. 모든 레그는 `report_id`와 현재·`ready` 조건으로 한정된다([ADR-067](DECISIONS.md)). 실제 보고서(청크 1,187개)에서 키워드 레그 풀링 p95는 34.5 ms, 벡터 레그는 5.6 ms다([평가 결과](research/2026-12-14-p2-m5-qa-eval.md)). 이전 "알려진 격차"(중앙값 약 0.72–0.76초)는 해소되었다(대체됨 2026-12-14, ADR-076). 프롬프트 구분자 닮은꼴은 [ADR-078](DECISIONS.md), 검증기의 문단 표지 제거는 [ADR-080](DECISIONS.md), DB 오류 로그 위생은 [ADR-079](DECISIONS.md)를 본다.
 4. 프롬프트·검증: `<question>`과 `<document>` 구분 블록, 구분자 무력화, 도구 없음, JSON 스키마 출력, M5 인용 규칙 재사용(`matchQuotes`)([ADR-068](DECISIONS.md)). 문장마다 D7 숫자 검사 결과를 `number_warning`으로 저장한다([ADR-069](DECISIONS.md)).
 5. 스윕(`sweepQaQuestions`, tick에서 요약 스윕 옆, DART 중단 중에도 동작, DB만 사용): 활성 작업이 없는 `generating` 질문을 `failed/lease_expired`로 바꾸면서 해당 `pending` `llm_call`을 같은 트랜잭션에서 `failed`로 바꾸고, 작업이 사라진 `queued` 질문도 같은 코드로 끝낸다. 제공자는 다시 호출하지 않는다. 한 번에 최대 100건.
 6. 상한과 상태 집계: `QA_DAILY_CAP`(기본 50)은 오늘(KST) `purpose='qa_answer'` 호출만 세고 `LLM_DAILY_CAP`과 독립이다([ADR-066](DECISIONS.md)). `/status`에 `qaCallsToday`·`qaDailyCap`이 추가되었고 `llmCallsToday`는 `filing_summary`만 센다.

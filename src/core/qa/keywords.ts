@@ -1,7 +1,8 @@
 // 질문 키워드 추출 (워커 전용, 순수 함수 — P2-M0 스파이크 keywords() 이식).
 // 문장부호 제거 → 공백 분리 → 흔한 조사·의문 어미 떼기 → 2자 이상 → 불용어 제외 → 중복 제거 →
 // 앞에서부터 최대 QA_MAX_KEYWORDS 개, 각 최대 KEYWORD_MAX_CHARS 자.
-// 키워드는 pg_trgm 키워드 검색 다리(retrieve.ts)의 입력이다. 검색 품질은 P2-M5 에서 다시 평가한다.
+// 키워드는 키워드 검색 다리(retrieve.ts, 부분 문자열 IDF 점수)의 입력이다.
+// P2-M5 평가 결과 반영 (ADR-076): QA_MAX_KEYWORDS 는 그대로 두고 키워드 다리 SQL 만 K5 로 바꿨다.
 
 /** 키워드 최대 수 */
 export const QA_MAX_KEYWORDS = 8;

@@ -2,8 +2,12 @@
 // - 두 다리 모두 보고서 1건 범위다: c.report_id = $reportId 와 현재·ready 보고서 조인 (P2-12).
 //   대체된 ready 보고서도 청크가 남아 있으므로 조인 조건이 반드시 필요하다.
 //   · 벡터 다리: 정확 검색 ORDER BY embedding <=> $vec LIMIT 50 (PK 접두 스캔, ANN 인덱스 없음 — ADR-054)
-//   · 키워드 다리: 키워드마다 k <% body (pg_trgm GIN, 기본 word_similarity_threshold) 로 걸러 word_similarity 합 상위 50.
-//     임계값 미만 키워드는 점수에 들어가지 않는다 (스파이크의 전수 합과 조금 다름, P2-M5 에서 재평가)
+//   · 키워드 다리 (P2-M5, ADR-076 — 변형 K5): 부분 문자열 IDF 점수 상위 50.
+//     점수 = Σ_k ln((N+1)/(df_k+0.5)) · (1 + ln tf_k). N 은 보고서 청크 수, df_k 는 키워드를 부분 문자열로
+//     포함하는 청크 수, tf_k 는 청크 본문 안 출현 횟수다. 키워드를 하나도 포함하지 않는 청크·df=0 키워드는 점수에 없다.
+//     키워드·본문 모두 lower() 로 대소문자를 접어 비교한다 (영문 약어 HBM·DRAM 등).
+//     트라이그램 계산이 없어 P2-M3 의 pg_trgm(<% · word_similarity) 다리보다 빠르다 (pooled p95 265 → 25 ms).
+//     pg_trgm GIN 인덱스는 Q&A 키워드 다리에서 더 이상 쓰지 않지만 그대로 둔다 (마이그레이션 없음)
 // - RRF(k=60) 결합 후 상위 QA_RESOLVE_CANDIDATES 개 청크의 문단을 PK((rcept_no, file_name, para_id))로 다시 읽는다.
 //   para_id = paraIdOf(seq) 이므로 seq 범위를 TS 에서 para_id 목록으로 바꾼다 (seq 인덱스·문자열 범위 불필요).
 //   키는 file_name[]·para_id[] 두 배열로 묶어 unnest 로 조인한다 (문단 수와 무관하게 바인드 매개변수 수가 일정).
@@ -65,6 +69,20 @@ export interface RetrievalResult {
 
 const vecLiteral = (v: readonly number[]) => `[${v.join(',')}]`;
 
+/**
+ * 벡터 다리 SQL (실행하지 않고 sql 객체만 만든다). vectorLeg 가 이것을 실행하고,
+ * 계획 테스트(retrieval-plan.test.ts)가 같은 객체를 EXPLAIN 해서 SQL 사본이 어긋나지 않게 한다 (P2-M5, PD-51)
+ */
+export function vectorLegQuery(reportId: number, embedModel: string, vector: readonly number[]) {
+  return sql`
+    SELECT c.chunk_no FROM report_chunk c
+    JOIN report r ON r.id = c.report_id AND r.is_current AND r.index_status = 'ready'
+    WHERE c.report_id = ${reportId} AND c.embedding IS NOT NULL AND c.embedding_model = ${embedModel}
+    ORDER BY c.embedding <=> ${vecLiteral(vector)}::vector, c.chunk_no
+    LIMIT ${QA_CANDIDATES_PER_LEG}
+  `;
+}
+
 /** 벡터 다리: 코사인 거리 정확 검색 상위 50 (chunk_no 순위 목록) */
 export async function vectorLeg(
   db: DbOrTx,
@@ -72,37 +90,52 @@ export async function vectorLeg(
   embedModel: string,
   vector: readonly number[],
 ): Promise<number[]> {
-  const res = await db.execute(sql`
-    SELECT c.chunk_no FROM report_chunk c
-    JOIN report r ON r.id = c.report_id AND r.is_current AND r.index_status = 'ready'
-    WHERE c.report_id = ${reportId} AND c.embedding IS NOT NULL AND c.embedding_model = ${embedModel}
-    ORDER BY c.embedding <=> ${vecLiteral(vector)}::vector, c.chunk_no
-    LIMIT ${QA_CANDIDATES_PER_LEG}
-  `);
+  const res = await db.execute(vectorLegQuery(reportId, embedModel, vector));
   return (res.rows as Array<{ chunk_no: number | string }>).map((r) => Number(r.chunk_no));
 }
 
-/** 키워드 다리: pg_trgm <% (GIN) 로 거른 word_similarity 합 상위 50. 키워드가 없으면 빈 목록 */
+/**
+ * 키워드 다리 SQL (실행하지 않고 sql 객체만 만든다, PD-51). 빈 키워드 처리는 keywordLeg 가 한다
+ * (빈 목록이면 쿼리를 보내지 않는다). 키워드 값은 text[] 매개변수 하나로 바인드한다.
+ * strpos·replace 는 패턴 문법이 없어 LIKE 이스케이프가 필요 없다.
+ * 대소문자는 양쪽 모두 lower() 로 접는다 (키워드는 kw 에서, 본문은 base 에서 한 번만): 'hbm' 이 'HBM' 에 맞는다.
+ * 예전 pg_trgm 다리도 대소문자를 구분하지 않았다 (P2-M5 리뷰 F1). 한글은 lower() 의 영향이 없다.
+ * 평가 스크립트(scripts/eval/keyword-variants.ts)의 K5 는 이 함수를 그대로 쓴다 (사본이 어긋나지 않게, ADR-076)
+ */
+export function keywordLegQuery(reportId: number, keywords: readonly string[]) {
+  return sql`
+    WITH kw AS (
+      SELECT DISTINCT lower(u.k) AS k FROM unnest(${sql.param([...keywords])}::text[]) AS u(k)
+      WHERE length(u.k) > 0
+    ),
+    base AS (
+      SELECT c.chunk_no, lower(c.body) AS body FROM report_chunk c
+      JOIN report r ON r.id = c.report_id AND r.is_current AND r.index_status = 'ready'
+      WHERE c.report_id = ${reportId}
+    ),
+    n AS (SELECT count(*)::float8 AS n FROM base),
+    m AS (
+      SELECT b.chunk_no, kw.k,
+        (length(b.body) - length(replace(b.body, kw.k, '')))::float8 / length(kw.k) AS tf
+      FROM base b JOIN kw ON strpos(b.body, kw.k) > 0
+    ),
+    df AS (SELECT m.k, count(*)::float8 AS df FROM m GROUP BY m.k)
+    SELECT m.chunk_no, sum(ln((n.n + 1) / (df.df + 0.5)) * (1 + ln(m.tf))) AS s
+    FROM m JOIN df ON df.k = m.k CROSS JOIN n
+    GROUP BY m.chunk_no
+    ORDER BY s DESC, m.chunk_no
+    LIMIT ${QA_CANDIDATES_PER_LEG}
+  `;
+}
+
+/** 키워드 다리: 부분 문자열 IDF 점수 상위 50 (chunk_no 순위 목록, ADR-076). 키워드가 없으면 빈 목록 */
 export async function keywordLeg(
   db: DbOrTx,
   reportId: number,
   keywords: readonly string[],
 ): Promise<number[]> {
   if (keywords.length === 0) return [];
-  const kws = sql`ARRAY[${sql.join(
-    keywords.map((k) => sql`${k}`),
-    sql`, `,
-  )}]::text[]`;
-  const res = await db.execute(sql`
-    SELECT c.chunk_no, sum(word_similarity(k.k, c.body)) AS s
-    FROM report_chunk c
-    JOIN report r ON r.id = c.report_id AND r.is_current AND r.index_status = 'ready'
-    JOIN unnest(${kws}) AS k(k) ON k.k <% c.body
-    WHERE c.report_id = ${reportId}
-    GROUP BY c.chunk_no
-    ORDER BY s DESC, c.chunk_no
-    LIMIT ${QA_CANDIDATES_PER_LEG}
-  `);
+  const res = await db.execute(keywordLegQuery(reportId, keywords));
   return (res.rows as Array<{ chunk_no: number | string }>).map((r) => Number(r.chunk_no));
 }
 
