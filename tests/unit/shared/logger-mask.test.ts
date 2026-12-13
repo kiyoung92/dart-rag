@@ -1,15 +1,20 @@
 // 로거 비밀값 마스킹 (AC30 기반 작업)
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  DB_ERROR_REDACTED_MESSAGE,
   MASK,
   clearRegisteredSecrets,
   createLogger,
+  isDbError,
   isSensitiveKey,
   maskString,
   maskValue,
+  redactDbError,
   registerSecret,
   type LogLevel,
 } from '@/core/shared/logger';
+import { DrizzleQueryError } from 'drizzle-orm/errors';
+import { DatabaseError, SECRET_TEXT, drizzleUniqueViolation } from '../../support/db-errors';
 
 const KEY = 'exampleDartApiKey33333333333333333333333'; // 40자 가짜 인증키
 
@@ -327,5 +332,221 @@ describe('암호화 키 필드 마스킹 (M3, LS8)', () => {
     );
     expect(out).not.toContain(plain);
     expect(out).not.toContain('example-key-0000');
+  });
+});
+
+// P2-M5 (PD-54, ADR-079, M5-9): DB 오류는 쿼리·매개변수·pg 메시지를 버리고 이름·SQLSTATE·제약/테이블 이름만 남긴다
+describe('DB 오류 가리기 (isDbError·redactDbError·maskValue)', () => {
+  it('DrizzleQueryError(23505): 질문 텍스트·쿼리·스택이 JSON 에 없고 SQLSTATE·제약·테이블은 남는다', () => {
+    const err = drizzleUniqueViolation();
+    // 전제: 원본 오류에는 값이 실제로 들어 있다 (가리기가 의미가 있다)
+    expect(err.message).toContain(SECRET_TEXT);
+    expect(err.message).toContain('INSERT');
+    const out = maskValue(err);
+    expect(out).toEqual({
+      name: 'DrizzleQueryError',
+      message: DB_ERROR_REDACTED_MESSAGE,
+      code: '23505',
+      constraint: 'qa_question_pending_uq',
+      table: 'qa_question',
+    });
+    const json = JSON.stringify(out);
+    expect(json).not.toContain('비밀');
+    expect(json).not.toContain('INSERT');
+    expect(json).not.toContain('Failed query');
+    expect(json).not.toContain('params');
+    expect(json).not.toContain('stack');
+    expect(json).not.toContain('Key (');
+  });
+
+  it('pg DatabaseError 모양(22P02, message 에 입력값)은 이름·코드만 남기고 값은 가린다', () => {
+    const err = new DatabaseError(`invalid input syntax for type integer: "${SECRET_TEXT}"`, {
+      code: '22P02',
+      where: `unnamed portal parameter $1 = '${SECRET_TEXT}'`,
+    });
+    expect(isDbError(err)).toBe(true);
+    const out = maskValue(err);
+    expect(out).toEqual({
+      name: 'DatabaseError',
+      message: DB_ERROR_REDACTED_MESSAGE,
+      code: '22P02',
+    });
+    expect(JSON.stringify(out)).not.toContain('비밀');
+  });
+
+  it('SQLSTATE 는 cause 에서도 찾고, 없으면 null 이다', () => {
+    const withCause = new DrizzleQueryError(
+      'SELECT $1',
+      ['x'],
+      new DatabaseError('m', { code: '40001' }),
+    );
+    expect(redactDbError(withCause).code).toBe('40001');
+    const noCause = new DrizzleQueryError('SELECT $1', ['비밀값']);
+    const r = redactDbError(noCause);
+    expect(r).toEqual({
+      name: 'DrizzleQueryError',
+      message: DB_ERROR_REDACTED_MESSAGE,
+      code: null,
+    });
+    expect(JSON.stringify(r)).not.toContain('비밀값');
+  });
+
+  // P2-M5 리뷰 F2: SQLSTATE 가 없을 때만 cause 의 이름·Node 오류 코드를 남긴다 (메시지는 어떤 경우에도 버린다)
+  it('SQLSTATE 없이 cause.code 가 ECONNREFUSED 면 causeName·causeCode 가 남고 cause 메시지는 JSON 에 없다', () => {
+    const cause = Object.assign(new Error(`connect ECONNREFUSED 10.0.0.5:5432 ${SECRET_TEXT}`), {
+      code: 'ECONNREFUSED',
+    });
+    const err = new DrizzleQueryError('SELECT $1', [SECRET_TEXT], cause);
+    const expected = {
+      name: 'DrizzleQueryError',
+      message: DB_ERROR_REDACTED_MESSAGE,
+      code: null,
+      causeName: 'Error',
+      causeCode: 'ECONNREFUSED',
+    };
+    expect(redactDbError(err)).toEqual(expected);
+    const out = maskValue(err);
+    expect(out).toEqual(expected);
+    const json = JSON.stringify(out);
+    expect(json).not.toContain('10.0.0.5');
+    expect(json).not.toContain('connect ');
+    expect(json).not.toContain('비밀');
+  });
+
+  it('cause 에 code 가 없으면 causeName 만 남고 causeCode 키는 없다', () => {
+    const err = new DrizzleQueryError('SELECT $1', ['x'], new Error('timeout 비밀'));
+    const r = redactDbError(err);
+    expect(r).toEqual({
+      name: 'DrizzleQueryError',
+      message: DB_ERROR_REDACTED_MESSAGE,
+      code: null,
+      causeName: 'Error',
+    });
+    expect('causeCode' in r).toBe(false);
+    expect(JSON.stringify(maskValue(err))).not.toContain('비밀');
+  });
+
+  it('SQLSTATE 가 있으면 causeName·causeCode 키가 아예 없다 (예전 출력과 같다)', () => {
+    const r = redactDbError(drizzleUniqueViolation());
+    expect(Object.keys(r).sort()).toEqual(['code', 'constraint', 'message', 'name', 'table']);
+    const withNodeCode = new DrizzleQueryError(
+      'SELECT 1',
+      [],
+      Object.assign(new DatabaseError('m', { code: '40001' }), { cause: { code: 'ECONNRESET' } }),
+    );
+    expect(redactDbError(withNodeCode)).toEqual({
+      name: 'DrizzleQueryError',
+      message: DB_ERROR_REDACTED_MESSAGE,
+      code: '40001',
+    });
+  });
+
+  it('cause 가 없거나 객체가 아니면 causeName·causeCode 키가 없다', () => {
+    expect(Object.keys(redactDbError(new DrizzleQueryError('SELECT 1', []))).sort()).toEqual([
+      'code',
+      'message',
+      'name',
+    ]);
+    const stringCause = new DrizzleQueryError('SELECT 1', [], 'ECONNREFUSED' as unknown as Error);
+    expect('causeName' in redactDbError(stringCause)).toBe(false);
+    expect('causeCode' in redactDbError(stringCause)).toBe(false);
+  });
+
+  it('Node 오류 코드 모양이 아닌 cause.code 는 버린다 (E 로 시작하지 않음·소문자·너무 짧거나 김·공백·한글)', () => {
+    for (const code of [
+      '비밀 질문 텍스트',
+      'econnrefused',
+      'XYZ12',
+      'XYZ',
+      'E',
+      'E1',
+      `E${'A'.repeat(40)}`,
+      'ERR X',
+      'E-X-Y',
+    ]) {
+      const err = new DrizzleQueryError('SELECT 1', [], Object.assign(new Error('m'), { code }));
+      // 5자 SQLSTATE 모양(XYZ12)은 SQLSTATE 로 해석된다. 그 밖은 causeCode 가 없다
+      const r = redactDbError(err);
+      expect(r.causeCode, `code=${code}`).toBeUndefined();
+    }
+    expect(
+      redactDbError(
+        new DrizzleQueryError('SELECT 1', [], Object.assign(new Error('m'), { code: 5 })),
+      ).causeCode,
+    ).toBeUndefined();
+  });
+
+  it('cause 의 이름이 식별자 모양이 아니면 causeName 은 버린다', () => {
+    const cause = Object.assign(new Error('m'), { name: '비밀 이름' });
+    Object.defineProperty(cause, 'constructor', { value: { name: '비밀 이름 값' } });
+    const r = redactDbError(new DrizzleQueryError('SELECT 1', [], cause));
+    expect(r.causeName).toBeUndefined();
+    expect(JSON.stringify(r)).not.toContain('비밀');
+  });
+
+  it('식별자 모양이 아닌 constraint·table 은 버린다 (값이 섞여 들어오는 경우 방어)', () => {
+    const err = new DatabaseError('m', {
+      code: '23505',
+      constraint: 'Key (x)=(비밀)',
+      table: 'a b; DROP TABLE x',
+    });
+    expect(redactDbError(err)).toEqual({
+      name: 'DatabaseError',
+      message: DB_ERROR_REDACTED_MESSAGE,
+      code: '23505',
+    });
+  });
+
+  it('덕 타이핑: query 문자열 + params 를 가진 오류와 DatabaseError(5자 SQLSTATE)는 DB 오류, 그 밖은 아니다', () => {
+    const duck = Object.assign(new Error('Failed query: SELECT ... params: 비밀'), {
+      query: 'SELECT 1',
+      params: ['비밀'],
+    });
+    expect(isDbError(duck)).toBe(true);
+    expect(isDbError(new DatabaseError('m', { code: '23505' }))).toBe(true);
+    // SQLSTATE 모양이 아닌 코드(네트워크 오류 등)와 평범한 오류, 값이 아닌 입력
+    expect(isDbError(new DatabaseError('m', { code: 'ECONNRESET' }))).toBe(false);
+    expect(isDbError(new DatabaseError('m'))).toBe(false);
+    expect(isDbError(new Error('x'))).toBe(false);
+    expect(isDbError(Object.assign(new Error('x'), { query: 5, params: [] }))).toBe(false);
+    expect(isDbError(null)).toBe(false);
+    expect(isDbError('Failed query')).toBe(false);
+    expect(isDbError(undefined)).toBe(false);
+  });
+
+  it('중첩된 DB 오류(객체 필드·cause)도 가린다', () => {
+    const wrapped = new Error('작업 실패', { cause: drizzleUniqueViolation() });
+    const out = maskValue({ err: wrapped, nested: [drizzleUniqueViolation()] });
+    const json = JSON.stringify(out);
+    expect(json).not.toContain('비밀');
+    expect(json).not.toContain('INSERT');
+    expect(json).toContain('23505');
+    expect(json).toContain('작업 실패'); // 감싼 일반 오류의 메시지는 그대로
+  });
+
+  it('createLogger 로 남겨도 줄 전체에 매개변수·쿼리가 없다', () => {
+    const lines: string[] = [];
+    const logger = createLogger({
+      level: 'debug',
+      now: () => new Date('2026-03-02T00:00:00.000Z'),
+      sink: (_l, raw) => lines.push(raw),
+    });
+    logger.error('http.unhandled_error', { err: drizzleUniqueViolation() });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toContain('비밀');
+    expect(lines[0]).not.toContain('INSERT');
+    expect(lines[0]).toContain('"code":"23505"');
+    expect(lines[0]).toContain('qa_question_pending_uq');
+  });
+
+  it('회귀: DB 오류가 아닌 Error 는 예전 그대로 name/message/stack/code/cause 를 푼다', () => {
+    const cause = new Error('inner');
+    const err = Object.assign(new TypeError('나쁜 값 abc', { cause }), { code: 'ERR_X' });
+    const out = maskValue(err) as Record<string, unknown>;
+    expect(out.name).toBe('TypeError');
+    expect(out.message).toBe('나쁜 값 abc');
+    expect(out.code).toBe('ERR_X');
+    expect(typeof out.stack).toBe('string');
+    expect((out.cause as Record<string, unknown>).message).toBe('inner');
   });
 });

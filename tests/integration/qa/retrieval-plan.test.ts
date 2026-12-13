@@ -1,12 +1,17 @@
 // P2-M3 M3-4 (P2-12, ADR-054): 보고서 40건 × 1,250청크 = 50,000청크 규모에서 검색 쿼리의 실행 계획과 지연 시간.
+// - 계획 검사는 제품이 실행하는 SQL 빌더(vectorLegQuery·keywordLegQuery)를 그대로 EXPLAIN 한다 (SQL 사본이 어긋나지 않는다, P2-M5 PD-51)
 // - 벡터 다리: report_chunk 전체 순차 스캔이 아니라 PK(report_id, chunk_no) 접두 스캔이어야 한다
-// - 키워드 다리: GIN(report_chunk_body_trgm_idx) 또는 PK 접두로 거른다 (전체 순차 스캔 금지)
+// - 키워드 다리 (P2-M5 K5, ADR-076): 보고서 범위를 PK(report_id, chunk_no) 접두로만 읽는다. report_chunk 순차 스캔 금지,
+//   pg_trgm GIN(report_chunk_body_trgm_idx) 은 쓰지 않는다 (부분 문자열 strpos 점수 — 트라이그램 계산 없음)
 // - 두 다리 모두 30회 측정에서 p95 < 200 ms
+// - 현실형 블록 (P2-M5 PD-51): 보고서 1건 × 1,250청크 × 약 1,500자, 결정적 해시로 뽑은 한글 단어, 키워드별 df 를 실제 보고서처럼 맞춘다
+//   (회사 80% / 주요 40% / 매출액 10% / 그 밖 1~3%). P8 키워드 8개 탐침, 워밍업 3회 + 측정 20회, 키워드 다리 p95 < 200 ms
 // 청크는 한 트랜잭션 안에서 만들고 마지막에 ROLLBACK 한다 (테스트 DB 에 남지 않는다). 보고서 행 40건은 afterAll 에서 비운다.
 // 데이터는 결정적이다 (난수 없음): 실제 키워드 3개가 각각 정확히 3% 의 청크에 들어 있어 실제 질문 수준의 선택도를 재현한다.
+import { loadavg } from 'node:os';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { keywordLeg, vectorLeg } from '@/core/qa/retrieve';
+import { keywordLeg, keywordLegQuery, vectorLeg, vectorLegQuery } from '@/core/qa/retrieve';
 import type { Db } from '@/db/client';
 import { createFakeClock } from '../../support/clock';
 import { createTestDb, truncateAll } from '../../support/db';
@@ -107,10 +112,15 @@ async function explain(tx: Db, query: ReturnType<typeof sql>): Promise<PlanNode[
     typeof row['QUERY PLAN'] === 'string' ? JSON.parse(row['QUERY PLAN']) : row['QUERY PLAN'];
   return flatten((parsed as Array<{ Plan: PlanNode }>)[0]!.Plan);
 }
+/** 지연 단언 실패 메시지용: 호스트 부하(1·5·15분 평균)를 같이 보여 부하 탓 실패인지 가려낸다 (한도는 그대로) */
+const loadNote = () =>
+  `(호스트 loadavg 1/5/15분: ${loadavg()
+    .map((x) => x.toFixed(2))
+    .join(' / ')})`;
 const p95 = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.ceil(0.95 * xs.length) - 1]!;
 
 describe('50,000 청크 규모의 검색 계획·지연 (P2-12)', () => {
-  it('실제 키워드 선택도는 키워드당 약 3%, 벡터 다리는 PK 접두 스캔(순차 스캔 없음), 키워드 다리는 GIN/PK 로 거르고, 두 다리 p95 가 200ms 미만이다', async () => {
+  it('실제 키워드 선택도는 키워드당 약 3%, 벡터·키워드 다리 모두 PK 접두 스캔(순차 스캔 없음, 키워드 다리는 GIN 미사용), 두 다리 p95 가 200ms 미만이다', async () => {
     await withBulkChunks(async (tx) => {
       // --- 데이터 규모·선택도 ---
       const total = await tx.execute(sql`SELECT count(*)::int AS n FROM report_chunk`);
@@ -133,20 +143,10 @@ describe('50,000 청크 규모의 검색 계획·지연 (P2-12)', () => {
       }
 
       const probe = fakeVector('반도체 부문 매출액은 얼마인가요');
-      const vecLiteral = `[${probe.join(',')}]`;
       const target = reportIds[17]!;
 
-      // --- 실행 계획: 벡터 다리 (retrieve.ts vectorLeg 와 같은 SQL) ---
-      const vecPlan = await explain(
-        tx,
-        sql`
-            SELECT c.chunk_no FROM report_chunk c
-            JOIN report r ON r.id = c.report_id AND r.is_current AND r.index_status = 'ready'
-            WHERE c.report_id = ${target} AND c.embedding IS NOT NULL AND c.embedding_model = ${MODEL}
-            ORDER BY c.embedding <=> ${vecLiteral}::vector, c.chunk_no
-            LIMIT 50
-          `,
-      );
+      // --- 실행 계획: 벡터 다리 (제품이 실행하는 vectorLegQuery 를 그대로 EXPLAIN — SQL 사본 없음, PD-51) ---
+      const vecPlan = await explain(tx, vectorLegQuery(target, MODEL, probe));
       // report_chunk 를 순차 스캔하지 않고, PK(report_id, chunk_no) 접두 인덱스로 보고서 범위만 읽는다
       // (report 40행은 순차 스캔해도 무방하다)
       expect(vecPlan.some((n) => n['Relation Name'] === 'report_chunk')).toBe(true);
@@ -158,32 +158,19 @@ describe('50,000 청크 규모의 검색 계획·지연 (P2-12)', () => {
       const vecIndexes = vecPlan.map((n) => n['Index Name']).filter((x): x is string => !!x);
       expect(vecIndexes).toEqual([PK_INDEX]);
 
-      // --- 실행 계획: 키워드 다리 ---
-      const kwPlan = await explain(
-        tx,
-        sql`
-            SELECT c.chunk_no, sum(word_similarity(k.k, c.body)) AS s
-            FROM report_chunk c
-            JOIN report r ON r.id = c.report_id AND r.is_current AND r.index_status = 'ready'
-            JOIN unnest(ARRAY[${sql.join(
-              KEYWORDS.map((k) => sql`${k}`),
-              sql`, `,
-            )}]::text[]) AS k(k) ON k.k <% c.body
-            WHERE c.report_id = ${target}
-            GROUP BY c.chunk_no
-            ORDER BY s DESC, c.chunk_no
-            LIMIT 50
-          `,
-      );
+      // --- 실행 계획: 키워드 다리 (제품이 실행하는 keywordLegQuery 를 그대로 EXPLAIN) ---
+      const kwPlan = await explain(tx, keywordLegQuery(target, [...KEYWORDS]));
       expect(kwPlan.some((n) => n['Relation Name'] === 'report_chunk')).toBe(true);
       expect(
         kwPlan.some(
           (n) => n['Node Type'].includes('Seq Scan') && n['Relation Name'] === 'report_chunk',
         ),
       ).toBe(false);
+      // K5 는 base CTE 가 PK 접두로 보고서 범위만 읽고 strpos 로 거른다 — 트라이그램 GIN 은 계획에 나오지 않는다 (ADR-076)
       const kwIndexes = kwPlan.map((n) => n['Index Name']).filter((x): x is string => !!x);
-      expect(kwIndexes.length).toBeGreaterThan(0);
-      for (const name of kwIndexes) expect([PK_INDEX, TRGM_INDEX]).toContain(name);
+      expect(kwIndexes).toContain(PK_INDEX);
+      expect(kwIndexes).not.toContain(TRGM_INDEX);
+      for (const name of kwIndexes) expect(name).toBe(PK_INDEX);
 
       // --- 지연: 실제 함수 그대로 보고서를 바꿔가며 30회 ---
       const vecTimes: number[] = [];
@@ -212,10 +199,163 @@ describe('50,000 청크 규모의 검색 계획·지연 (P2-12)', () => {
       console.info(
         `[retrieval-plan] vector p95=${vp.toFixed(1)}ms keyword p95=${kp.toFixed(1)}ms (n=${SAMPLES})`,
       );
-      expect(vp, `벡터 다리 p95 ${vp.toFixed(1)}ms`).toBeLessThan(P95_LIMIT_MS);
-      expect(kp, `키워드 다리 p95 ${kp.toFixed(1)}ms`).toBeLessThan(P95_LIMIT_MS);
+      expect(vp, `벡터 다리 p95 ${vp.toFixed(1)}ms ${loadNote()}`).toBeLessThan(P95_LIMIT_MS);
+      expect(kp, `키워드 다리 p95 ${kp.toFixed(1)}ms ${loadNote()}`).toBeLessThan(P95_LIMIT_MS);
     });
 
+    // 되돌렸으므로 청크가 남지 않는다
+    const left = await db.execute(sql`SELECT count(*)::int AS n FROM report_chunk`);
+    expect((left.rows[0] as { n: number }).n).toBe(0);
+  }, 300_000);
+});
+
+// ---------------------------------------------------------------------------------------------
+// 현실형 블록 (P2-M5, PD-51): 실제 보고서 1건 규모 — 1,250청크 × 약 1,500자
+// 50k 블록의 본문은 12개 단어의 반복이라 트라이그램 다양성이 낮다. 실제 본문은 다양하므로(그래서 pg_trgm 다리가 느렸다, ADR-076)
+// 2~4음절 한글 단어를 해시로 결정적으로 뽑아 본문을 만든다. 난수·시계는 쓰지 않는다.
+// ---------------------------------------------------------------------------------------------
+
+/** P8 탐침: 실제 질문에서 뽑은 키워드 8개 (QA_MAX_KEYWORDS) */
+const P8_PROBE = ['메모리', '반도체', '사업', '회사', '주요', '위험', '요인', '매출액'] as const;
+const REAL_CHUNKS = 1250;
+const REAL_WARMUPS = 3;
+const REAL_RUNS = 20;
+/** 키워드별 목표 df (전체 청크 대비 %) — 회사 80, 주요 40, 매출액 10, 그 밖 1~3 */
+const REAL_DF_PERCENT: Record<(typeof P8_PROBE)[number], number> = {
+  회사: 80,
+  주요: 40,
+  매출액: 10,
+  반도체: 3,
+  메모리: 2,
+  위험: 2,
+  사업: 1,
+  요인: 1,
+};
+
+/** FNV-1a 32비트 해시 (결정적, 난수 아님) */
+function fnv1a(text: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h >>> 0;
+}
+
+/** 키워드에 쓰인 글자는 필러 단어에서 뺀다 — 필러가 우연히 키워드를 만들어 df 를 흐리지 않게 */
+const KEYWORD_CHARS = new Set([...P8_PROBE].join('').split(''));
+/** 약 2,000개 한글 음절 (가~힣 에서 일정 간격으로 고른 뒤 키워드 글자를 뺀다) */
+const SYLLABLES: string[] = [];
+for (let i = 0; SYLLABLES.length < 2000; i++) {
+  const ch = String.fromCharCode(0xac00 + ((i * 5 + 3) % 11172));
+  if (!KEYWORD_CHARS.has(ch) && !SYLLABLES.includes(ch)) SYLLABLES.push(ch);
+}
+
+/** 청크 n 의 필러 단어 하나 (2~4음절) */
+function fillerWord(n: number, k: number): string {
+  const len = 2 + (fnv1a(`len:${n}:${k}`) % 3);
+  let w = '';
+  for (let j = 0; j < len; j++) w += SYLLABLES[fnv1a(`syl:${n}:${k}:${j}`) % SYLLABLES.length]!;
+  return w;
+}
+
+/** 청크 n 이 키워드 kw 를 포함하는가: n 을 키워드별 해시로 0~99 구간에 흩뿌려 목표 비율에 맞춘다 */
+function hasKeyword(n: number, kw: string): boolean {
+  return fnv1a(`kw:${kw}:${n}`) % 100 < REAL_DF_PERCENT[kw as keyof typeof REAL_DF_PERCENT]!;
+}
+
+/** 청크 n 의 본문 (약 1,500자). 키워드는 독립된 단어로 1~3번 들어간다 */
+function realisticBody(n: number): string {
+  const words: string[] = [];
+  let len = 0;
+  for (let k = 0; len < 1450; k++) {
+    const w = fillerWord(n, k);
+    words.push(w);
+    len += w.length + 1;
+  }
+  for (const kw of P8_PROBE) {
+    if (!hasKeyword(n, kw)) continue;
+    const times = 1 + (fnv1a(`tf:${kw}:${n}`) % 3);
+    for (let t = 0; t < times; t++)
+      words.splice(fnv1a(`pos:${kw}:${n}:${t}`) % words.length, 0, kw);
+  }
+  return words.join(' ');
+}
+
+describe('현실형 보고서 1건 규모 키워드 다리 지연 (PD-51, ADR-076)', () => {
+  it('1,250청크 × 약 1,500자, df(회사 80% · 주요 40% · 매출액 10% · 그 밖 1~3%) 에서 P8 탐침 키워드 다리 p95 가 200ms 미만이다', async () => {
+    const target = reportIds[5]!;
+    try {
+      await db.transaction(async (txRaw) => {
+        const tx = txRaw as unknown as Db;
+        const nos = Array.from({ length: REAL_CHUNKS }, (_, i) => i);
+        const bodies = nos.map(realisticBody);
+        await tx.execute(sql`
+          INSERT INTO report_chunk (report_id, chunk_no, file_name, start_seq, end_seq, heading_path, body)
+          SELECT ${target}, u.n, 'a.xml', 0, 0, '{}'::text[], u.b
+          FROM unnest(${sql.param(nos)}::int[], ${sql.param(bodies)}::text[]) AS u(n, b)
+        `);
+        // 커밋하지 않은 행은 통계가 없으므로 운영과 같은 상태(자동 ANALYZE 후)를 재현한다
+        await tx.execute(sql`ANALYZE report_chunk`);
+
+        // --- 데이터 규모·본문 길이·df 가 목표대로인지 (측정 전제) ---
+        const sizes = await tx.execute(sql`
+          SELECT count(*)::int AS n, avg(length(body))::float8 AS avg_len, min(length(body))::int AS min_len, max(length(body))::int AS max_len
+          FROM report_chunk WHERE report_id = ${target}
+        `);
+        const sz = sizes.rows[0] as {
+          n: number;
+          avg_len: number;
+          min_len: number;
+          max_len: number;
+        };
+        expect(sz.n).toBe(REAL_CHUNKS);
+        expect(sz.avg_len).toBeGreaterThan(1400);
+        expect(sz.avg_len).toBeLessThan(1700);
+        expect(sz.min_len).toBeGreaterThan(1300);
+        for (const kw of P8_PROBE) {
+          const r = await tx.execute(
+            sql`SELECT count(*)::int AS n FROM report_chunk WHERE report_id = ${target} AND strpos(body, ${kw}) > 0`,
+          );
+          const pct = ((r.rows[0] as { n: number }).n / REAL_CHUNKS) * 100;
+          const want = REAL_DF_PERCENT[kw];
+          // 해시 분포이므로 목표 ±(1.5%p 또는 목표의 20%) 이내
+          const tol = Math.max(1.5, want * 0.2);
+          expect(
+            Math.abs(pct - want),
+            `${kw} df ${pct.toFixed(2)}% (목표 ${want}%)`,
+          ).toBeLessThanOrEqual(tol);
+        }
+
+        // 실행 계획은 단언하지 않는다: 이 블록은 report_chunk 에 보고서 1건뿐이라 report_id 조건이 선택적이지 않아
+        // 순차 스캔이 정상 계획이다 (PK 접두 스캔·순차 스캔 금지 검증은 40건 규모의 50k 블록이 맡는다)
+
+        // --- 지연: 제품 keywordLeg 그대로 워밍업 3 + 측정 20 ---
+        let last: number[] = [];
+        for (let i = 0; i < REAL_WARMUPS; i++) last = await keywordLeg(tx, target, [...P8_PROBE]);
+        const times: number[] = [];
+        for (let i = 0; i < REAL_RUNS; i++) {
+          const t = performance.now();
+          const out = await keywordLeg(tx, target, [...P8_PROBE]);
+          times.push(performance.now() - t);
+          // 같은 입력은 같은 결과 (결정적), 후보 상한과 범위
+          expect(out).toEqual(last);
+        }
+        expect(last).toHaveLength(50);
+        expect(new Set(last).size).toBe(50);
+        expect(last.every((n) => n >= 0 && n < REAL_CHUNKS)).toBe(true);
+        const kp = p95(times);
+        console.info(
+          `[retrieval-plan] realistic keyword p95=${kp.toFixed(1)}ms max=${Math.max(...times).toFixed(1)}ms (warmup=${REAL_WARMUPS}, n=${REAL_RUNS})`,
+        );
+        expect(kp, `현실형 키워드 다리 p95 ${kp.toFixed(1)}ms ${loadNote()}`).toBeLessThan(
+          P95_LIMIT_MS,
+        );
+        throw new Rollback();
+      });
+    } catch (e) {
+      if (!(e instanceof Rollback)) throw e;
+    }
     // 되돌렸으므로 청크가 남지 않는다
     const left = await db.execute(sql`SELECT count(*)::int AS n FROM report_chunk`);
     expect((left.rows[0] as { n: number }).n).toBe(0);

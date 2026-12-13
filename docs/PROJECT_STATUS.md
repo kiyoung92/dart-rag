@@ -1,11 +1,12 @@
 # 프로젝트 현황
 
-최종 수정: 2026-12-12
+최종 수정: 2026-12-14
 
 ## 현재 목표
 
 - 커밋 해시 안내: M0–M4와 하드닝 배치 등 2026-12-09 이전 항목의 커밋 해시(`9d828f0` ~ `42d53d4`)는 공개 전 로컬 이력 기준이다. 공개 저장소 `kiyoung92/dart-rag`에서는 같은 변경이 PR #1–#38(커밋마다 feature → develop squash, develop → main 병합 커밋)로 다시 올라가 해시가 다르다. 이후 작업은 이슈와 PR 번호로 기록한다(작업 전 이슈 등록, feature PR은 `Refs #N`, release PR은 `Closes #N`).
-- **2026-12-12: 현재 목표 — Phase 2(사업보고서 Q&A), 이슈 #51. P2-M4(Q&A 화면, 이슈 #69, 브랜치 `feature/69-p2m4-qa-ui`) 구현·검증·리뷰 완료, GitHub flow로 반영.** UI만 구현했다(마이그레이션·API 라우트·스키마·새 의존성 없음). 페이지 `/qa`(이력, 관리자 질문 폼, 2단계 삭제)와 `/qa/{questionId}`(답변 보기, 관리자 전용 진단), 대기 중 `router.refresh()` 5초 폴링과 `aria-live="polite"`, 내비게이션 '사업보고서 Q&A', `/status`의 "오늘 요약 LLM 호출" 라벨 변경과 "오늘 Q&A 호출" 카드([ADR-072](DECISIONS.md) ~ [ADR-075](DECISIONS.md)). 수정 사이클 1회(삭제 대화상자 공급자를 이력 섹션 전체로 이동). 검증: 단위 1642, 통합 2469(회귀만), E2E 898 통과, 브라우저 QA `PASS`, code `No blocking findings`, security `No security blockers`(DB 리뷰는 데이터 계층 변경이 없어 해당 없음). 상세는 [기능 기록](features/2026-12-10-phase2-report-qa.md)의 "P2-M4" 절. **다음은 P2-M5(평가와 하드닝: 키워드 레그 지연과 골든 질문 하이브리드 재평가, [ADR-067](DECISIONS.md))**.
+- **2026-12-14: 현재 목표 — Phase 2(사업보고서 Q&A), 이슈 #51. P2-M5(평가와 하드닝, 이슈 #72, 브랜치 `feature/72-p2m5-qa-eval`) 구현·검증·리뷰 완료, 병합 대기(커밋 TBD, PR TBD). Phase 2(P2-M0~M5) 완료, #51은 릴리스 PR 병합 후 닫는다.** P2-25 평가 통과: 골든 질문 14개(원문 비열람, 라벨 sha256 고정)에서 하이브리드 `hit@prompt` 14/14(필요 12), 로컬 `qwen3:8b` 답변 14/14(필요 10, 1회차 7/14는 검증기 결함과 부하 혼입, [ADR-080](DECISIONS.md)). 키워드 레그 지연: 풀링 p95 265.4 → 34.5 ms(정확 부분 문자열 IDF + 대소문자 접기, [ADR-076](DECISIONS.md), 마이그레이션 없음), 벡터 레그 5.6 ms. 하이브리드 유지([ADR-077](DECISIONS.md)). 하드닝: 호모글리프 구분자([ADR-078](DECISIONS.md)), DB 오류 로그 위생([ADR-079](DECISIONS.md)), 스윕 순서 R2-1([ADR-081](DECISIONS.md)). 검증: 단위 1859, 통합 2502, E2E 818, `lint`/`format:check`/`typecheck`/`build`/`build:worker` 통과, 리뷰 2라운드 모두 code `No blocking findings`, security `No security blockers`, db `No DB blockers`(QA 해당 없음, 수정 사이클 1회). 상세: [평가 결과](research/2026-12-14-p2-m5-qa-eval.md), [기능 기록](features/2026-12-10-phase2-report-qa.md)의 "P2-M5" 절과 종료 점검표.
+- 2026-12-12: (이전 목표, P2-M4 반영 완료) Phase 2(사업보고서 Q&A), 이슈 #51. P2-M4(Q&A 화면, 이슈 #69, 브랜치 `feature/69-p2m4-qa-ui`) 구현·검증·리뷰 완료, GitHub flow로 반영.** UI만 구현했다(마이그레이션·API 라우트·스키마·새 의존성 없음). 페이지 `/qa`(이력, 관리자 질문 폼, 2단계 삭제)와 `/qa/{questionId}`(답변 보기, 관리자 전용 진단), 대기 중 `router.refresh()` 5초 폴링과 `aria-live="polite"`, 내비게이션 '사업보고서 Q&A', `/status`의 "오늘 요약 LLM 호출" 라벨 변경과 "오늘 Q&A 호출" 카드([ADR-072](DECISIONS.md) ~ [ADR-075](DECISIONS.md)). 수정 사이클 1회(삭제 대화상자 공급자를 이력 섹션 전체로 이동). 검증: 단위 1642, 통합 2469(회귀만), E2E 898 통과, 브라우저 QA `PASS`, code `No blocking findings`, security `No security blockers`(DB 리뷰는 데이터 계층 변경이 없어 해당 없음). 상세는 [기능 기록](features/2026-12-10-phase2-report-qa.md)의 "P2-M4" 절. **다음은 P2-M5(평가와 하드닝: 키워드 레그 지연과 골든 질문 하이브리드 재평가, [ADR-067](DECISIONS.md))**.
 - 2026-12-12: (이전 목표, P2-M3 반영 완료, 커밋 `3e74c99`, PR #67) — Phase 2(사업보고서 Q&A), 이슈 #51. P2-M3(Q&A 백엔드, 이슈 #66, 브랜치 `feature/66-p2m3-qa-backend`) 구현 완료, 수정 사이클 3(D7 합성 수 정확 값 규칙)까지 테스트 통과, 1~4라운드 리뷰 통과(4라운드: code `No blocking findings`, security `No security blockers`), GitHub flow로 develop·main 반영.** 마이그레이션 `0009_p2_qa`(`qa_question`, `qa_answer`, 대기 질문 1건 부분 유니크 인덱스), 관리자 전용 `POST /api/admin/qa/questions`(202, 큐 등록만)와 `DELETE /api/admin/qa/questions/{questionId}`, 워커 `qa.answer`(`llm` 레인 우선순위 20, `maxAttempts 1`, 질문 임베딩 1회, 보고서 범위 벡터 + 트라이그램 RRF(K=12, 12,000자), 제공자 호출 최대 1회), 별도 `QA_DAILY_CAP`(기본 50), 스윕 `lease_expired`, D7 숫자 경고(한국어 조·억·만 합성 수와 연도 규칙), `/status`의 `qaCallsToday`·`qaDailyCap`(`llmCallsToday`는 이제 요약만 센다), 뷰어 `qa_answer` 인용 해석([ADR-064](DECISIONS.md) ~ [ADR-071](DECISIONS.md)). 실제 확인(로컬 qwen3:8b + bge-m3, OpenDART 2회): 삼성전자 보고서 청크 1,187개 143초에 `ready`, Q1 `ready`(문장 4, 검증된 인용 4, 78초), Q2 `no_evidence`(51초). 키워드 레그 지연(0.72–0.89초)은 목표 200 ms 미충족으로 P2-M5로 이월. 개발 DB `dart_api`의 `0009` 적용은 병합 후 메인 세션이 한다(`pg_dump` 백업 먼저, 웹/워커 중지 → `pnpm db:migrate` → 시작, README "Upgrading to migration `0009_p2_qa`"). 상세는 [기능 기록](features/2026-12-10-phase2-report-qa.md)의 "P2-M3" 절. 다음은 P2-M4(Q&A 화면)였고 아래에서 완료되었다.
 - **2026-12-10: 현재 목표 — Phase 2(사업보고서 Q&A), 이슈 #51. P2-M2(청크와 임베딩, 이슈 #60, 브랜치 `feature/60-p2m2-chunk-embed`) 구현·검증·리뷰 완료, 반영(커밋 `c96ced9`, PR #61).** 마이그레이션 `0008_p2_chunks`(`report_chunk` + `vector(1024)`, `report` 색인 메타데이터), 청커(청크 ≤ 2,000자, 제목 병합), bge-m3 임베딩 클라이언트, `report.index` 작업(`llm` 레인, 64청크 단위 양보, 우선순위 0)과 스윕, D10 우선순위(`summary.generate` 10, [ADR-061](DECISIONS.md)이 [ADR-057](DECISIONS.md)을 대체), 관리자 재색인 `POST /api/admin/reports/{reportId}/reindex`와 `/status` 색인 실패 목록·진행률([ADR-058](DECISIONS.md) ~ [ADR-063](DECISIONS.md)). 실제 bge-m3 색인 확인: 삼성전자 `2025.12` 청크 1,153개 `ready`, 143초. 실측으로 입력 1개당 실제 한도가 2,048 토큰임을 발견해 2,000자 분할로 수정(수정 사이클 1). 브라우저 QA `PASS`, 리뷰 모두 통과(수정 사이클 2회). **개발 DB `dart_api`의 `0008` 적용은 병합 후 메인 세션이 한다**(백업 `dart_api-pre0008.dump` 생성됨, 웹/워커 중지 → `ollama pull bge-m3` → `pnpm db:migrate` → 시작, README "Upgrading to migration `0008_p2_chunks`"). 상세는 [기능 기록](features/2026-12-10-phase2-report-qa.md)의 "P2-M2" 절. 대체됨 (2026-12-12, P2-M3 완료): ~~다음은 P2-M3(Q&A 백엔드)~~: 질문 라우트(큐 등록만), `qa.answer`(우선순위 20), 검색은 보고서 범위 정확 벡터 + `pg_trgm` RRF이며 `is_current`이고 `ready`인 보고서의 청크만 조회하고 질문은 `OLLAMA_EMBED_MODEL`로 임베딩한다.
 - 2026-12-10: P2-M1(보고서 탐색과 수집, 이슈 #57) 구현·검증·리뷰 완료, 반영(커밋 `a7ba423`, PR #58). 마이그레이션 `0007_p2_reports`, `report.discover` 작업과 스케줄러 스윕, 보고서 모드 `document.fetch`, `/status`의 "사업보고서 색인"([ADR-055](DECISIONS.md) ~ [ADR-056](DECISIONS.md)). 개발 DB `dart_api`에는 `0007`을 아직 적용하지 않았다(병합 후 메인 세션이 `0007`, `0008`을 순서대로 적용). 상세는 [기능 기록](features/2026-12-10-phase2-report-qa.md)의 "P2-M1" 절.
@@ -38,12 +39,13 @@ Phase 1(M0–M6)은 모두 완료되었다(2026-12-10).
 
 | Phase   | 내용                                                                                                      | 상태 |
 | ------- | --------------------------------------------------------------------------------------------------------- | ---- |
-| Phase 2 | 사업보고서 Q&A (인용 포함, pgvector 활성화)                                                               | 진행 중 (P2-M0~M4 완료, 다음 P2-M5 평가와 하드닝) |
+| Phase 2 | 사업보고서 Q&A (인용 포함, pgvector 활성화)                                                               | 완료 (P2-M0~M5, 2026-12-14, #51은 릴리스 PR 병합 후 닫음) |
 | Phase 3 | 회사 간 재무 비교: 전체 상장사 주요계정 `fnlttMultiAcnt` 일괄 적재 + 전체 재무제표 필요 시 조회, 2사 클릭 비교 UI ([ADR-028](DECISIONS.md)) | 계획 |
 | Phase 4 | 지분/주주 변동 추적                                                                                       | 계획 |
 
 ## 최근 완료
 
+- 2026-12-14: Phase 2 P2-M5 평가와 하드닝 완료(이슈 #72, 커밋 TBD, PR TBD). code·security·db 1라운드 후 수정 사이클 1회, 2라운드 모두 발견 사항 없음. 검증: 단위 1859(73개 파일), 통합 2502(98개 파일), E2E 818, `lint`/`format:check`/`typecheck`/`build`/`build:worker` 통과. 평가(로컬, OpenDART 2회): 검색 14/14, 답변 14/14(2회차), 키워드 레그 p95 265.4 → 34.5 ms. 실제 결함 1건(검증기가 프롬프트의 문단 표지 복사본을 거부)을 평가가 발견해 수정했다.
 - 2026-12-12: Phase 2 P2-M4 Q&A 화면 완료(이슈 #69, GitHub flow로 반영). code `No blocking findings`(LOW 2건 반영: 목록 live region 완료 문구를 '대기 중인 질문이 없습니다'로 중립화, `docs/API.md` 날짜), security `No security blockers`, 브라우저 QA `PASS`(Q1~Q20, 결함 없음). 검증: 단위 1642(68개 파일), 통합 2469(97개 파일, 회귀만), E2E 898 통과(`qa.spec.ts`는 프로젝트당 55개, 화면 매트릭스 8 → 13개 페이지), `lint`/`format:check`/`typecheck`/`build` 통과. 수정 사이클 1회: 마지막 행 삭제 시 대화상자 공급자가 언마운트되는 결함을 공급자 위치 변경으로 해결([ADR-074](DECISIONS.md)). 상세는 [기능 기록](features/2026-12-10-phase2-report-qa.md)의 "P2-M4" 절.
 - 2026-12-12: Phase 2 P2-M3 Q&A 백엔드 완료(이슈 #66, 4라운드 code `No blocking findings`(LOW 1건: 문서 자리표시 → 반영), security `No security blockers`). 검증: 단위 1614(66개 파일), 통합 2469(97개 파일), E2E 694 통과(회귀만, 수정 사이클 2 이후 마지막 실행), `typecheck`/`lint`/`format:check`/`build:worker` 통과(`pnpm build`는 수정 사이클 2 기준). 실제 확인(OpenDART 2회, 로컬 qwen3:8b + bge-m3, 일회용 DB 삭제와 모델 언로드): 삼성전자 `20260310002820` 청크 1,187개 143초 `ready`, Q1 `ready`(78초, 인용 4개 모두 검증, 처음엔 문장 4개가 모두 숫자 경고 → D7 한국어 단위·연도 규칙으로 해소), Q2 `no_evidence`/`model_no_evidence`(51초). 브라우저 QA 불필요(화면 없음). 리뷰: 1~3라운드 code `No blocking findings`, security `No security blockers`, db `No DB blockers`(LOW와 MEDIUM R2-1, R3-1은 수정 사이클 2·3에서 해소). 수정 사이클 3회. 상세는 [기능 기록](features/2026-12-10-phase2-report-qa.md).
 - 2026-12-10: Phase 2 P2-M2 청크와 임베딩 완료(이슈 #60, PR #61). 검증: 단위 1411(59개 파일), 통합 2170(90개 파일), E2E 682 통과, `typecheck`/`lint`/`format:check`/`build`/`build:worker` 통과. 실제 bge-m3 색인(OpenDART 2회): 삼성전자 `2025.12` 문단 14,402개 → 청크 1,153개, 19개 단위·18회 양보, 143초, `ready`, 재실행 임베딩 호출 0회. 실측 발견: 입력 1개당 실제 한도 2,048 토큰(청크 3개가 잘렸음) → 2,000자 분할 수정. 브라우저 QA `PASS`(2회, 결함 없음). 리뷰: code `No blocking findings`(1라운드 LOW F1–F5 해소, 2라운드 R2-1 이월), security `No security blockers`, db `No DB blockers`(LOW 1·2·4 해소, 3 수용). 상세는 [기능 기록](features/2026-12-10-phase2-report-qa.md).
@@ -67,6 +69,11 @@ Phase 1(M0–M6)은 모두 완료되었다(2026-12-10).
 
 ## 다음 할 일
 
+(2026-12-14 갱신, P2-M5 완료 이후)
+
+0. **P2-M5(이슈 #72) 전달**: feature → develop 스쿼시(`Refs #72`), 릴리스 시 develop → main 병합 커밋(`Closes #72`, `Closes #51`). 마이그레이션이 없어 개발 DB 작업은 없다. GitHub에 올리기 전 보안 검사(security-reviewer + 비밀 검사)는 필수다. 병합 후 커밋 해시와 PR 번호로 문서의 "TBD"를 바꾼다.
+0a. 이월 항목 처리 후보(아래 "P2-M5에서 이월"): 미사용 `pg_trgm` GIN 인덱스 삭제 검토(마이그레이션과 사용자 승인 필요), 답변 지연과 시간 초과 한도 확인, D7 날짜 표기 거짓 경고, 의역 질문 추가 시 하이브리드 재평가. Phase 3(회사 간 재무 비교) 계획은 별도 이슈로 product-analyst부터 시작한다.
+
 (2026-12-10 갱신, 이슈 #50 완료 이후)
 
 1. M6 변경과 이슈 #50 변경을 GitHub flow로 전달한다(feature → develop 스쿼시, 릴리스 시 develop → main 병합 커밋). PR 번호는 GitHub에서 확인한다.
@@ -76,7 +83,7 @@ Phase 1(M0–M6)은 모두 완료되었다(2026-12-10).
 3e. **P2-M3(이슈 #66) 전달과 `0009` 적용**: 수정 사이클 3의 4라운드 code·security 리뷰가 통과하면 feature → develop 스쿼시(`Refs #66`)로 전달한다(GitHub에 올리기 전 보안 검사 필수). 병합 후 메인 세션이 개발 DB(`dart_api`)에 `0009`를 적용한다(`pg_dump` 백업 먼저, 웹/워커 중지 → `pnpm db:migrate` → 시작). 아직 적용하지 않았다.
 3h. **P2-M4(이슈 #69) 전달**: GitHub flow로 반영한다(feature → develop 스쿼시 `Refs #69`, 릴리스 시 develop → main 병합 커밋). 마이그레이션이 없어 개발 DB 작업은 없다. GitHub에 올리기 전 보안 검사(security-reviewer + 비밀 검사)는 필수다.
 3f. (대체됨 2026-12-12, P2-M4 완료) **P2-M4(Q&A UI)** 계획 항목: 질문 페이지, 대기 폴링, 답변 보기, 이력, 뷰어 `<mark>`·포커스 E2E, 1280/375 axe는 모두 구현되었다. 기록: [기능 기록](features/2026-12-10-phase2-report-qa.md).
-3g. **P2-M5(평가와 하드닝)**: 키워드 레그 성능과 하이브리드 재평가. 지연이 0.72–0.89초(청크 약 1,200개, 키워드 4개, `word_similarity` CPU)라 PD-26의 200 ms 목표를 못 맞춘다. 선택지는 키워드×청크마다 `LATERAL`로 한 번만 계산, `QA_MAX_KEYWORDS` 축소, 문서 빈도가 높은 키워드 제외, 또는 목표를 벡터 레그 기준으로 다시 쓰기([ADR-067](DECISIONS.md)). 원문을 보지 않고 쓴 골든 질문으로 키워드 단독과 비교한다.
+3g. (대체됨 2026-12-14, P2-M5 완료) **P2-M5(평가와 하드닝)**: 키워드 레그 성능과 하이브리드 재평가. 지연이 0.72–0.89초(청크 약 1,200개, 키워드 4개, `word_similarity` CPU)라 PD-26의 200 ms 목표를 못 맞춘다. 선택지는 키워드×청크마다 `LATERAL`로 한 번만 계산, `QA_MAX_KEYWORDS` 축소, 문서 빈도가 높은 키워드 제외, 또는 목표를 벡터 레그 기준으로 다시 쓰기([ADR-067](DECISIONS.md)). 원문을 보지 않고 쓴 골든 질문으로 키워드 단독과 비교한다.
 3d. (대체됨 2026-12-12, P2-M3 완료) **P2-M3(Q&A 백엔드)** 계획과 구현: 질문 라우트(큐 등록만, 관리자 전용 D1), `qa.answer`(우선순위 20), 검색(보고서 범위 정확 벡터 + `pg_trgm` RRF, `is_current`와 `ready` 필터, 질문은 `OLLAMA_EMBED_MODEL`로 임베딩), 일일 상한, `llm_call` purpose.
 3a. (대체됨 2026-12-10, P2-M2 완료) **P2-M2(청크와 임베딩)**: `solution-planner`가 청커(문단 경계, 목표 1,000자), 임베딩 클라이언트(`/api/embed`, 배치 16, 64–128청크 단위 양보), 청크·임베딩 테이블(`report_id` 참조), 색인 작업과 `markReportSourceReady` 트랜잭션에서의 enqueue, D10 `llm` 레인 우선순위 기반, 색인기 불변식(`is_current AND index_status='queued'`), 재색인·재시도(P2-19)를 계획한다.
 3b. (이전 항목, 대체됨 2026-12-10, P2-M1 완료) **Phase 2(사업보고서 Q&A, pgvector 활성화)**: 이슈 #51. P2-M0 스파이크(이슈 #52)는 완료되었다(2026-12-10). 다음은 **P2-M1(보고서 탐색과 수집) 계획**: `solution-planner`가 마이그레이션(`vector` 확장 + 색인/보고서 테이블), `report.discover` 작업, 요약을 만들지 않는 수집 모드, 보고서 전용 문단 한도를 계획한다. 스파이크 변경은 GitHub flow로 전달한다(feature → develop 스쿼시, `Refs #N`).
@@ -102,16 +109,29 @@ M5 이전 항목(대체됨, 단 항목 0의 업그레이드 절차 자체는 여
 
 ## 이월 항목
 
+### P2-M5에서 이월 (수용/관찰)
+
+- **해소됨(2026-12-14)**: 키워드 레그 지연([ADR-076](DECISIONS.md), p95 34.5 ms), 하이브리드 재평가([ADR-077](DECISIONS.md), 유지), 호모글리프 구분자([ADR-078](DECISIONS.md)), `describeError`·웹 DB 오류 로그([ADR-079](DECISIONS.md)), P2-M2 code R2-1과 `due` 상한 초과분([ADR-081](DECISIONS.md)).
+- **미사용 `pg_trgm` GIN 인덱스(db F3, LOW)**: `report_chunk_body_trgm_idx`를 Q&A가 쓰지 않는다. 실제 보고서 한 건에서 인덱스 약 6.7 MB(힙 약 2.3 MB), 청크 쓰기마다 유지 비용. 삭제는 마이그레이션(`DROP INDEX`, 한 테이블 짧은 잠금 허용 또는 비트랜잭션 단계)과 사용자 승인이 필요하며, 삭제하면 K0 기준선 재측정이 불가능하다. 삭제할 때 [데이터 모델](DATA_MODEL.md)의 해당 설명을 함께 바꾼다.
+- **D7 작은 단위(천·백) 합성(범위 밖 유지)**: 평가의 `number_warning`이 4개 답변(`b02` 1, `b04` 2, `b06` 3, `b10` 3, 합 9)에 있었다. 분류 결과 참 경고 2묶음(`b02` 자릿수 오류, `b06` 인용에 없는 값), 날짜 표기로 인한 거짓 경고 2묶음(`b04`, `b10`), 작은 단위 합성이 원인인 경고 0건([평가 결과](research/2026-12-14-p2-m5-qa-eval.md)). PD-56의 추가 조치 조건은 충족되지 않았다.
+- **D7 날짜 표기 거짓 경고(새 이월)**: 문장의 월·일(`12월 31일`)이나 기간(`1월부터 12월까지`)이 인용의 표기(`2025.01~2025.12`)와 숫자 토큰이 달라 경고가 붙는다. 금액 숫자는 맞으므로 사용자 영향은 경고 라벨 과다. 후속에서 월·일 토큰 규칙을 검토한다.
+- **답변 지연이 평가 환경의 `LLM_TIMEOUT_MS` 120초에 가깝다**: 2회차 `b12` 115초, `b06` 104초. 1회차의 시간 초과 4건은 테스트 스위트 동시 실행 부하 때문이었다. 제품 기본 시간 초과와 질문 길이에 따른 여유를 확인한다.
+- **불안정 테스트**: `retrieval-plan.test.ts`의 현실형 블록(조용한 호스트 p95 약 77 ms, 부하 12–16에서 299–345 ms)과 50k 블록. 한도는 올리지 않았다([테스트 전략](TESTING.md)의 "불안정 테스트").
+- **관찰: 벡터 단독 MRR 0.762가 하이브리드 0.723과 같은 수준**: 표본(보고서 1건, 질문 14개)이 작아 결정을 바꾸지 않았다. 의역 질문이 늘면 재평가한다.
+- **평가 한계와 도구 공백**: 1보고서·14질문·라벨러 1명. 평가 CLI의 `parseVariants`, 덤프-언로드 순서, `already_pending` 안내는 자동 테스트가 없다(로컬 도구, CI 아님). K0 지연의 이전 기록(724–760 ms)은 재현되지 않았고 원인은 모른다.
+- **보안 잔여(수용)**: 태그 이름 안의 Cyrillic·Greek 닮은 글자와 zero-width 문자, DB 오류를 비-Error 객체로 감싼 경우, 문단 표지의 파일 번호 무시(같은 `para_id`가 여러 파일에 있을 때 첫 포함 문단에 귀속). 가드된 `fetch`가 모든 리다이렉트를 거부하므로 OpenDART가 3xx로 응답하면 색인 재실행이 실패한다(안전한 방향).
+- **E2E 합계 차이(해소)**: P2-M4 기록 898 대비 818. 확인됨: `npx playwright test --list` 기준 전체 E2E는 818개(18개 파일)이며 E2E 파일은 develop 이후 바뀌지 않았다. P2-M4의 898은 나눠 실행한 묶음(110 + 350 + 432 + 6)을 더한 값으로, 묶음끼리 80개가 겹쳐 두 번 세어졌다. 실제 테스트 수는 그때도 818개였다.
+
 ### P2-M4에서 이월 (수용/관찰)
 
 - **브라우저 QA viewport 한계**: Chrome 창 viewport가 500px로 고정되어 1280/375px 레이아웃은 서버 렌더링 HTML을 스크립트 없는 샌드박스 iframe에서 측정했고 상호작용은 500px에서 확인했다. 1280/375 상호작용은 E2E(desktop, mobile)가 덮는다. 방문자 키보드 전체 순회와 400/409 질문 오류 대화상자의 브라우저 확인은 하지 않았다.
 - **워커가 꺼져 있을 때 폴링 지속(수용)**: 질문이 `queued`로 남으면 열린 탭이 5초마다 `router.refresh()`를 계속한다(로컬 DB 읽기 1회, 추가 상한 없음, [ADR-072](DECISIONS.md)).
 - **테스트 공백**: 컴포넌트 단위 테스트 없음(E2E와 정적 검사가 덮음), 숨겨진 탭은 시뮬레이션, UI에서의 429 `rate_limited`는 E2E가 덮지 않는다(서버는 통합 테스트가 덮음). N쪽(N>1) 마지막 행 삭제 시 자동 리다이렉트는 하지 않는다(의도, [ADR-074](DECISIONS.md)).
-- 이전 이월 항목(P2-M5의 키워드 레그 지연과 하이브리드 재평가, 보안 잔여, D7 한계, P2-M2 R2-1 등)은 그대로 유지한다.
+- 이전 이월 항목(P2-M5의 키워드 레그 지연과 하이브리드 재평가, 보안 잔여, D7 한계, P2-M2 R2-1 등) 중 키워드 레그 지연·하이브리드 재평가·호모글리프·`describeError`·R2-1은 해소됨 (2026-12-14, P2-M5). 나머지(D7 한계 등)는 위 "P2-M5에서 이월"에서 이어진다.
 
 ### P2-M3에서 이월 (수용/관찰)
 
-- **DB LOW A / 성능(P2-M5로 이월)**: 키워드 검색 레그가 실제 보고서(청크 약 1,200개, 키워드 4개)에서 0.72–0.89초(중앙값 724–760 ms, 최대 892 ms)로 PD-26의 200 ms 목표를 넘는다. 벡터 레그는 약 8 ms이고 합성 5만 청크 테스트는 약 17 ms였다. `QA_MAX_KEYWORDS=8`이면 약 1.5–2초로 예상한다. CPU가 `word_similarity`에 쓰인다. 분 단위 답변(실제 종단 51–78초)에서는 허용 가능하다고 판단했다. 선택지는 [ADR-067](DECISIONS.md).
+- (해소됨 2026-12-14, P2-M5, [ADR-076](DECISIONS.md)) **DB LOW A / 성능(P2-M5로 이월)**: 키워드 검색 레그가 실제 보고서(청크 약 1,200개, 키워드 4개)에서 0.72–0.89초(중앙값 724–760 ms, 최대 892 ms)로 PD-26의 200 ms 목표를 넘는다. 벡터 레그는 약 8 ms이고 합성 5만 청크 테스트는 약 17 ms였다. `QA_MAX_KEYWORDS=8`이면 약 1.5–2초로 예상한다. CPU가 `word_similarity`에 쓰인다. 분 단위 답변(실제 종단 51–78초)에서는 허용 가능하다고 판단했다. 선택지는 [ADR-067](DECISIONS.md).
 - **보안 잔여(수용, 심층 방어)**: U+FE64 같은 호모글리프 구분자 유사 문자는 무력화하지 않는다([ADR-068](DECISIONS.md)). 웹 라우트의 예상하지 못한 DB 오류는 drizzle 파라미터를 로그에 남길 수 있다(프로젝트 전체 `describeError` 강화 후보, [ADR-071](DECISIONS.md)는 Q&A·요약 저장 경로만 다룬다). 질문·보고서에 의한 프롬프트 주입은 인용 검증과 AI 라벨, `number_warning`으로 위험을 줄일 뿐 없애지 않는다.
 - **D7 한계(보수적, 의도)**: 천·백 같은 작은 단위 합성(예: 500백만원)은 해석하지 않아 경고가 남는다. 인용의 합성 수 일부만 말하는 문장도 경고를 받는다. 표 단위 일치는 10^k 오차를 완전히 막지 못한다([ADR-069](DECISIONS.md)).
 - **P2-M4 제약**: `getQaQuestion`은 `includeAdminDetails`를 관리자에게만 켠다, Q&A 텍스트는 텍스트 노드로만 렌더링한다, `/status` Q&A 호출 수와 요약 라벨 변경, AI 생성 라벨.
@@ -120,9 +140,9 @@ M5 이전 항목(대체됨, 단 항목 0의 업그레이드 절차 자체는 여
 
 ### P2-M2에서 이월 (수용/관찰, 모두 LOW)
 
-- **code R2-1**: 스윕 순서. 모델·청커 변경 단계(`ready` → `queued`)가 죽은 `queued` 단계(최신 종료 작업이 `dead` → `failed/index_interrupted`)보다 먼저 돌아, 마지막 작업이 `dead`인 `ready` 보고서가 같은 tick에서 재임베딩 대신 `failed`가 될 수 있다(현재 매우 드묾). 권고: 죽은 `queued` 단계를 먼저 실행하고 테스트 1건 추가(`src/core/reports/index-sweep.ts`).
+- (해소됨 2026-12-14, P2-M5, [ADR-081](DECISIONS.md)) **code R2-1**: 스윕 순서. 모델·청커 변경 단계(`ready` → `queued`)가 죽은 `queued` 단계(최신 종료 작업이 `dead` → `failed/index_interrupted`)보다 먼저 돌아, 마지막 작업이 `dead`인 `ready` 보고서가 같은 tick에서 재임베딩 대신 `failed`가 될 수 있다(현재 매우 드묾). 권고: 죽은 `queued` 단계를 먼저 실행하고 테스트 1건 추가(`src/core/reports/index-sweep.ts`).
 - **DB3(수용한 잔여 위험)**: 대체된 비-ready 보고서의 부분 청크는 그 보고서의 `report.index` 작업이 실행될 때만 지워진다. 대체된 `failed` 보고서나 작업이 `dead`이거나 없는 보고서는 향후 정리 단계가 생길 때까지 청크가 남는다(저장 낭비만, 검색은 `is_current`·`ready`로 거름). [데이터 모델](DATA_MODEL.md).
-- **test-engineer 관찰**: 한 tick에 죽은 `queued`가 50건을 넘으면 초과분은 `report.index` 작업이 한 번 더 등록된 뒤 `dead`가 되고 나서 `failed`가 된다(유한하고 스스로 교정됨).
+- (해소됨 2026-12-14, P2-M5, [ADR-081](DECISIONS.md)) **test-engineer 관찰**: 한 tick에 죽은 `queued`가 50건을 넘으면 초과분은 `report.index` 작업이 한 번 더 등록된 뒤 `dead`가 되고 나서 `failed`가 된다(유한하고 스스로 교정됨).
 - **임베딩 한도 잔여 위험**: 숫자·라틴 문자가 매우 많은 내용은 약 0.9 토큰/글자까지 갈 수 있어 임베딩 입력(최대 2,275자)이 약 2,050 토큰에 닿을 수 있다. `truncate:true`가 방어한다([ADR-059](DECISIONS.md)).
 - 선택 테스트: `prepare`의 `report FOR UPDATE`와 `persistExtraction`을 두 연결로 겹치는 동시성 테스트(DB1 경합 수정을 순서 변경으로부터 보호).
 - P2-M1 이월 항목(code F2, F4, DB LOW 1, `alert-detail` 간헐 E2E)은 아래에서 그대로 열려 있다. DB LOW 1(대체된 이전 버전의 대기 `document.fetch` 미취소)의 색인 영향은 `is_current` 필터로 무력화되어 있다.
@@ -253,6 +273,10 @@ M5 이전 항목(대체됨, 단 항목 0의 업그레이드 절차 자체는 여
 
 | 날짜       | 명령                                                 | 결과                                                                                 |
 | ---------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 2026-12-14 | 이슈 #72 P2-M5: `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`, `pnpm build:worker` | 통과(수정 사이클 1 이후 최종) |
+| 2026-12-14 | 이슈 #72 P2-M5: `pnpm test`, `pnpm test:integration`, `pnpm test:e2e` | 단위 1859(73개 파일), 통합 2502(98개 파일), E2E 818 통과. 평가 실행 중 동시에 돌린 일부 계획·린트 테스트는 부하(load average 11–29)로 시간 초과가 났고 단독·조용한 호스트에서 통과(환경, 한도 불변) |
+| 2026-12-14 | 이슈 #72 P2-M5: `pnpm eval:qa`(로컬, 일회용 `dart_api_eval`, OpenDART 2회, 로컬 `bge-m3`·`qwen3:8b`) | 색인 1,187청크 약 191초. 검색: 하이브리드 `hit@prompt` 14/14, MRR 벡터 0.762 / 키워드 0.584 / 하이브리드 0.723. 키워드 레그 풀링 p95 265.4 → 25.3(K5) → 34.5 ms(대소문자 접기), 벡터 5.6 ms. 답변 1회차 7/14(검증기 결함 3 + 부하 시간 초과 4), 수정 후 2회차 14/14, `llm_call` 전부 `ollama`/`qwen3:8b`([평가 결과](research/2026-12-14-p2-m5-qa-eval.md)) |
+| 2026-12-14 | 이슈 #72 P2-M5: 리뷰 | 1라운드 code `No blocking findings`(MEDIUM 2건·LOW 3건 수정 또는 이월), security `No security blockers`(LOW 2건 수정), db `No DB blockers`(MEDIUM 1건·LOW 1건 수정, LOW 1건 이월). 2라운드 세 리뷰 모두 발견 사항 없음. QA 해당 없음 |
 | 2026-12-12 | 이슈 #69 P2-M4: `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build` | 통과(수정 사이클 1 이후, `ƒ /qa`, `ƒ /qa/[questionId]` 빌드됨) |
 | 2026-12-12 | 이슈 #69 P2-M4: `pnpm test`, `pnpm test:integration`, `pnpm test:e2e` | 단위 1642(68개 파일), 통합 2469(97개 파일, 회귀만, 수정 사이클 1에서는 다시 실행하지 않음) 통과. E2E 898 통과(`qa.spec.ts` desktop + mobile 110 두 번 연속, 교차·화면 스펙 350, 나머지 화면 스펙 432, `no-encryption-key` 6, 실패·건너뜀 0). 리뷰 LOW 반영 후 `qa.spec.ts` 110 다시 통과 |
 | 2026-12-12 | 이슈 #69 P2-M4: 브라우저 QA(테스트 DB, `next start`, 워커 없음) | `PASS`, 결함 없음(Q1~Q20). 한계: viewport 500px 고정, 1280/375는 샌드박스 iframe 측정 |

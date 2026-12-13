@@ -1,6 +1,6 @@
 # 테스트 전략
 
-최종 수정: 2026-12-12
+최종 수정: 2026-12-14
 
 상태: Phase 1(M0–M6) 테스트 구현 완료(2026-12-10, 단위 1233 / 통합 1656 / E2E 632). 최초 기록: M0 테스트 인프라 + M1 단위/통합/E2E 테스트 구현됨. 아래 검증 매트릭스의 M2 이후 테스트는 계획이며, 매트릭스의 파일명은 계획값으로 M1 실제 파일과 다를 수 있다(아래 M1 표 참고).
 
@@ -356,6 +356,39 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 
 실행 메모: `qa.spec.ts`는 시드를 직접 만들기 때문에 같은 DB를 쓰는 다른 실행(브라우저 QA 포함)과 동시에 돌리면 상태가 사라진다. 이 화면의 컴포넌트 단위 테스트는 없다(E2E와 정적 검사가 덮음).
 
+## 현재 테스트 파일 (P2-M5, 2026-12-14, 이슈 #72)
+
+최종 합계: `pnpm test` 단위 1859(73개 파일, P2-M4 대비 +217), `pnpm test:integration` 2502(98개 파일, +33), `pnpm test:e2e` 818(회귀만, UI 변경 없음). `lint`, `format:check`, `typecheck`, `build`, `build:worker` 통과. 브라우저 QA는 화면 변경이 없어 해당 없음. E2E 합계는 P2-M4 기록(898)보다 80 적다. 확인됨: `npx playwright test --list` 기준 전체 E2E는 818개(18개 파일)이며 E2E 파일은 develop 이후 바뀌지 않았다. P2-M4의 898은 나눠 실행한 묶음(110 + 350 + 432 + 6)을 더한 값으로, 묶음끼리 80개가 겹쳐 두 번 세어졌다. 실제 테스트 수는 그때도 818개였다.
+
+| 위치 | 내용 |
+| ---- | ---- |
+| `tests/unit/qa/prompt.test.ts`(수정) | 호모글리프 구분자 행렬([ADR-078](DECISIONS.md)): `<` 닮은꼴 11종 × `/` 닮은꼴·틈 문자열·태그 이름(소문자·대문자·혼합·전각) 조합마다 출력 길이 불변과 `<` 하나만 `＜`로 바뀜, 상수 고정, 빠른 경로(`normalize` 미호출), 구분자가 아닌 닮은꼴(`〈표〉`, `≤document` 등) 불변, `buildQaInput` 예산 불변, 수용한 잔여(Cyrillic·Greek·이름 안 zero-width) 고정, 보조 평면 글자(수학용 영숫자) 태그 이름과 잘린·외톨이 서로게이트 입력 |
+| `tests/unit/qa/validate.test.ts`(수정) | `stripParagraphMarker`와 표지가 붙은 인용의 검증([ADR-080](DECISIONS.md)): 표지 모양별 제거, 한 번만 제거, 중간·잘못된 표지 불변, 같은 본문 문단 중 표지가 가리키는 문단 우선, 모르는 `para_id` 폴백, 5자 미만·300자 초과, 중복 인용 한 번으로 셈, D7 경고 계산에서 표지 숫자 제외(+33) |
+| `tests/unit/shared/logger-mask.test.ts`, `tests/unit/jobs/describe-error.test.ts`(신규), `tests/unit/server/http-error-redaction.test.ts`(신규), `tests/support/db-errors.ts`(신규) | DB 오류 위생([ADR-079](DECISIONS.md)): SQLSTATE·제약·테이블 유지, 쿼리·파라미터·메시지·`detail` 제거, 연결 수준 오류의 `causeName`·`causeCode`(원인 메시지 없음, 잘못된 코드 거부), 웹 `http.unhandled_error`·`http.app_error`, 일반 오류 형식 불변 |
+| `tests/integration/jobs/last-error-redaction.test.ts`(신규, 실제 DB) | 실제 `22P02`(`SELECT ${센티널}::int`)로 `jobs.last_error`와 작업 로그에 센티널·쿼리 문장이 없고 `22P02`가 남음, 실제 `23505` 제약 이름만 남음 |
+| `tests/integration/worker/scheduler-report-index-sweep.test.ts`(수정) | R2-1([ADR-081](DECISIONS.md)): `ready` + 모델·청커 변경 + 마지막 작업 `dead`는 `failed`가 아니라 `queued`로 등록, 혼합 tick, `finished_at >= updated_at` 판정(`queued` 이전에 끝난 `dead`는 무시, 이후는 `failed/index_interrupted`, 최신 종료 작업만 인정), 55개 보고서 3 tick 초과분 시나리오. 시각은 SQL로 고정 |
+| `tests/integration/qa/retrieval.test.ts`(수정) | 키워드 레그 K5([ADR-076](DECISIONS.md)): IDF(희귀 키워드 우선), 키워드 합, tf 동점, `chunk_no` 결정적 순서, df=0 기여 없음, `DISTINCT`, `%`·`_`·`\` 리터럴, 독립 구현 점수식과 순위 일치, 보고서 범위·`is_current`·`ready`, 대소문자 접기 7개(양방향·혼합·tf·df·중복 제거·한글 불변). 기존 고정 동작 5개는 변경 없이 통과 |
+| `tests/integration/qa/retrieval-plan.test.ts`(수정) | 제품 SQL 빌더(`vectorLegQuery`, `keywordLegQuery`)를 직접 `EXPLAIN`. 키워드 인덱스 단언을 PK 접두 하나로 좁히고 trgm GIN 부재를 확인. 1,250청크 현실형 블록 추가(해시 기반 한글 본문, 키워드 df 목표 ±허용, p95 < 200 ms). 지연 단언 메시지에 `loadavg`를 포함 |
+| `tests/unit/eval/qa-eval-lib.test.ts`, `tests/unit/eval/eval-db-guard.test.ts`(신규) | 평가 스크립트의 순수 부분: 골든·라벨 검증, 순위·지표 함수, 게이트 계산(`ceil`·부동소수 경계), 허용 출처·OpenDART 호출 상한·`redirect:'error'` 강제·`assertOllamaOnly`, 변형 선택 규칙 1–4, DB URL 가드(`localhost:54339`, `dart_api_eval`만, 비밀번호가 오류에 없음), 캐시 파일 이름 |
+| `tests/unit/tooling/eval-not-in-ci.test.ts`(신규) | `src/`가 `scripts/eval`을 가져오지 않음, `scripts/eval` 아래 테스트 없음, `test*` 스크립트와 훅·vitest·playwright 설정이 평가를 참조하지 않음, `eval:qa`만 평가를 호출 |
+
+### P2-M5 평가 실행 (로컬 전용, CI 아님)
+
+평가는 테스트가 아니며 `pnpm test*`에 포함되지 않는다. 실제 OpenDART 호출(색인 단계, 최대 3회)과 로컬 Ollama(`bge-m3`, `qwen3:8b`), 로컬 Docker PostgreSQL(`localhost:54339`의 일회용 `dart_api_eval`)이 필요하다. 결과와 해석은 [평가 결과](research/2026-12-14-p2-m5-qa-eval.md).
+
+| 단계 | 명령(환경 변수는 이름만) | 설명 |
+| ---- | ------------------------ | ---- |
+| 색인 | `EVAL_CACHE_DIR=<저장소 밖 디렉터리> pnpm eval:qa --phase=index` | `dart_api_eval` 생성·마이그레이션, 삼성전자 보고서 수집·색인(OpenDART 2회), 캐시 `pg_dump`(0600, 디렉터리 0700). 이미 있으면 `--recreate` 없이는 거부 |
+| 복원 | `pnpm eval:qa --phase=restore` | 캐시에서 DB를 복원(OpenDART 0회). 이전 답변 실행이 중단되어 `already_pending`이 나면 먼저 실행 |
+| 측정 | `pnpm eval:qa --phase=measure --golden=<경로> --expect-sha256=<해시> --variants=K0,K1,...` | 키워드 문서 빈도, `EXPLAIN`, 변형별 지연(질의당 예열 3 + 측정 30), K0 대비 출력 동등성. `--variants`로 나눠 실행하면 `measure.json`에 합쳐진다 |
+| 검색 | `pnpm eval:qa --phase=retrieval --golden=<경로> --labels=<경로> --variants=K0,K1,K3,K4,K5` 또는 `--variants=product` | 3방식 지표와 질문별 순위. `product`는 다른 변형과 함께 쓸 수 없다 |
+| 답변 | `pnpm eval:qa --phase=answer --golden=<경로> --labels=<경로>` | 질문 14개를 순서대로 `createQaQuestion`으로 등록하고 `qa.answer`를 소진한다(질문당 1~2분). 다른 부하(테스트 스위트 등)와 동시에 돌리지 않는다 |
+| 삭제 | `pnpm eval:qa --phase=drop` | `dart_api_eval` 삭제(캐시 덤프는 남김) |
+
+- 스크립트는 `tsx --conditions=react-server`로 `server-only`를 해소한다. 원본 출력은 `spikes-output/p2m5-eval/`(gitignore)에 쓰인다.
+- 가드: 비로컬 DB·다른 DB 이름 거부, 허용 출처 외 네트워크 차단, OpenDART 상한 3회(색인에서만), 생성은 `ollama`/`qwen3:8b`만, 종료 시 두 모델 언로드와 `/api/ps` 확인. 이 가드의 순수 부분은 위 단위 테스트가, 실제 동작은 평가 출력이 근거다. CLI 자체(`qa-eval.ts`의 `parseVariants`, 덤프-언로드 순서, `already_pending` 안내)와 캐시 덤프·복원은 자동 테스트가 없다.
+- 위 명령의 `<경로>`는 골든·라벨 파일(`docs/research/data/p2-m5-golden-blind.json`, `p2-m5-gold-labels.json`)이다. 결과 파일에 질문 텍스트가 필요하면 골든 파일만 읽는다.
+
 ## QA 시나리오
 
 브라우저 QA(Claude in Chrome)는 UI 변경 시 필수. 재사용 시나리오(요구사항 S1–S20 기반):
@@ -452,6 +485,8 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 - 방문자는 계정이 필요 없다.
 
 ## 불안정 테스트
+
+- **P2-M5 `tests/integration/qa/retrieval-plan.test.ts`의 현실형 키워드 블록과 50k 블록(관찰 중, 환경 의존)**: 호스트 부하가 높을 때 실패한다. 조용한 호스트에서는 현실형 블록 키워드 p95가 약 77 ms(최대 88.9 ms, 200 ms 한도의 약 2.5배 여유)이지만 부하(load average 12–16)에서 단독 3회 실행이 299, 345, 318 ms로 실패했고, 부하 15–29에서 50k 블록의 벡터 p95 단언도 두 번 실패했다. 같은 기간 `tests/unit/server/*-boundary-lint.test.ts`(첫 ESLint 기동 5초)와 `scrypt-format.test.ts`(30초)도 시간 초과가 났다. 분류: 환경(평가의 GPU·Docker 작업과 동시 실행). 제품 결함이 아니다. 한도는 올리지 않았고 단언 메시지에 `loadavg`(1/5/15분)를 포함해 부하 때문인지 구분한다. 규칙: 이 테스트와 전체 스위트는 평가 실행이나 다른 무거운 작업과 동시에 돌리지 않는다. 한도를 넘으면 먼저 `loadavg`를 확인하고, 조용한 호스트에서도 실패하면 제품 회귀로 다룬다(약화 금지). 합성 본문은 실제 한국어보다 엔트로피가 높아 보수적인 최악 사례다(실제 보고서 풀링 p95는 34.5 ms).
 
 - P2-M4: 불안정 테스트 없음. 첫 전체 실행의 `M4-10` 마지막 행 삭제 테스트 3건 실패는 제품 결함(삭제 대화상자 공급자 위치, ADR-074)이었고 수정 후 `qa.spec.ts`를 두 번 연속 통과(110개)했다. 시계 의존 테스트: 숨겨진 탭은 시뮬레이션이고 폴링은 실제 5초 간격 + 10초 한도로 확인한다.
 - P2-M3: 불안정 테스트 없음. 신규·시간 민감 스위트(`tests/integration/qa`, `scheduler-qa-sweep`, `llm-lane-serialization`, `queries/qa`, `summaries/summary-pipeline`)를 각 보고 때마다 두 번 반복해 모두 통과했다. 작성 중 실패는 모두 test-engineer의 기대값 오류였다. 참고: `retrieval-plan` 테스트는 200 ms 한도에 대해 약 14–17 ms를 측정하므로(약 10초 실행) 훨씬 느린 환경에서는 한도를 먼저 재검토한다.

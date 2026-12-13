@@ -3,9 +3,16 @@
 // - 발췌마다 "# 발췌 n — 제목 경로 (표: 맥락)" 머리 줄(인용 대상 아님) 뒤에 "[f{파일 seq+1}.p00123] 문단" 줄을 둔다.
 //   보고서는 파일이 2개 이상이므로 라벨은 항상 파일 번호를 붙인다
 // - 질문·문단·제목·표 맥락 안의 "<question" / "</question" / "<document" / "</document" (대소문자 무시)는
-//   프롬프트 사본에서만 '<' 를 전각 '＜' 로 바꿔 구분자를 흉내 낼 수 없게 한다 (길이는 바뀌지 않는다).
-//   '<'·'/'·태그 이름 사이의 공백(\s — 전각·이데오그래픽 공백 U+3000, NBSP 포함)도 허용해서 잡는다
-//   (예: "</ document>", "< /question>", "<　/document>")
+//   프롬프트 사본에서만 '<' 자리 한 글자를 전각 '＜' 로 바꿔 구분자를 흉내 낼 수 없게 한다 (길이는 바뀌지 않는다).
+//   정규식 대신 UTF-16 단위 스캐너로 찾는다 (P2-M5, PD-53):
+//   · '<' 닮은꼴(QA_LT_LOOKALIKES: ＜ ﹤ ‹ 〈 〈 ⟨ ❬ ❮ ˂ ᐸ — ≤ 는 수식이라 제외)을 모두 '<' 로 본다
+//   · '/' 닮은꼴(QA_SLASH_LOOKALIKES: ／ ⁄ ∕ ⧸)을 '/' 로 본다
+//   · 사이의 무시 문자(QA_GAP_CHARS): \s(NBSP·U+3000·U+FEFF 포함) + 폭 없는 문자 U+200B–U+200D·U+2060·U+00AD
+//   · 태그 이름 글자는 코드 포인트 하나씩 NFKC 로 접어 ASCII 글자 하나가 되면 소문자로 비교한다
+//     (전각 ｄｏｃｕｍｅｎｔ, 대소문자 혼합, 보조 평면 수학 영숫자 기호 𝐝𝐨𝐜𝐮𝐦𝐞𝐧𝐭 — U+1D400–U+1D7FF)
+//   · 바꾸는 것은 '<' 닮은꼴 한 글자(항상 BMP, UTF-16 단위 1개)뿐이라 이름이 보조 평면 글자여도 길이는 바뀌지 않는다
+//   (예: "</ document>", "< /question>", "<　/document>", "﹤／ＤＯＣＵＭＥＮＴ>", "‹\u200Bquestion")
+//   남은 위험(ADR-078): 이름 안의 키릴·그리스 닮은꼴(dоcument 의 U+043E), 이름 안의 폭 없는 문자
 // - 숫자 제한(문장 수·길이, 인용 수·길이)은 스키마가 아니라 검증기(validate.ts)가 강제한다
 
 import { createHash } from 'node:crypto';
@@ -78,12 +85,99 @@ export interface QaInput {
   sha256: string;
 }
 
-/** 구분자 흉내의 '<' (뒤에 공백·'/'·공백·태그 이름이 오는 경우). 미리보기로만 확인하고 '<' 한 글자만 바꾼다 */
-const QA_DELIMITER_RE = /<(?=\s*\/?\s*(?:document|question))/gi;
+/** 구분자 흉내를 무력화할 때 '<' 자리에 쓰는 글자 (전각 ＜, U+FF1C) */
+const QA_NEUTRAL_LT = '\uFF1C';
 
-/** 프롬프트 사본용: <question>·<document> 구분자 흉내를 막는다 (길이 불변) */
+/** '<' 로 보는 글자 (UTF-16 단위 1개씩). U+2264 ≤ 는 수식이라 넣지 않는다 */
+export const QA_LT_LOOKALIKES: ReadonlySet<string> = new Set([
+  '\u003C', // <
+  '\uFF1C', // ＜ (NFKC → <)
+  '\uFE64', // ﹤ (NFKC → <)
+  '\u2039', // ‹
+  '\u3008', // 〈
+  '\u2329', // 〈
+  '\u27E8', // ⟨
+  '\u276C', // ❬
+  '\u276E', // ❮
+  '\u02C2', // ˂
+  '\u1438', // ᐸ
+]);
+
+/** '/' 로 보는 글자 */
+export const QA_SLASH_LOOKALIKES: ReadonlySet<string> = new Set([
+  '\u002F', // /
+  '\uFF0F', // ／
+  '\u2044', // ⁄
+  '\u2215', // ∕
+  '\u29F8', // ⧸
+]);
+
+/** \s 외에 '<'·'/'·태그 이름 사이에서 건너뛰는 폭 없는 문자 */
+export const QA_GAP_CHARS: ReadonlySet<string> = new Set([
+  '\u200B',
+  '\u200C',
+  '\u200D',
+  '\u2060',
+  '\u00AD',
+]);
+
+const QA_DELIMITER_NAMES = ['document', 'question'] as const;
+
+/** 무시 문자인가 (\s 또는 QA_GAP_CHARS) */
+function isQaGap(ch: string): boolean {
+  return /\s/.test(ch) || QA_GAP_CHARS.has(ch);
+}
+
+/** 태그 이름 글자 접기: NFKC 결과가 ASCII 글자 하나면 소문자, 아니면 null (코드 포인트 1개 기준) */
+function foldNameChar(ch: string): string | null {
+  const f = ch.normalize('NFKC');
+  return f.length === 1 && /[A-Za-z]/.test(f) ? f.toLowerCase() : null;
+}
+
+/** i 위치의 '<' 닮은꼴 뒤에 (무시 문자)·('/' 닮은꼴)·(무시 문자)·document|question 이 오는가 */
+function isQaDelimiterAt(text: string, i: number): boolean {
+  let j = i + 1;
+  while (j < text.length && isQaGap(text.charAt(j))) j++;
+  if (j < text.length && QA_SLASH_LOOKALIKES.has(text.charAt(j))) {
+    j++;
+    while (j < text.length && isQaGap(text.charAt(j))) j++;
+  }
+  return QA_DELIMITER_NAMES.some((name) => {
+    // 이름 글자는 코드 포인트 단위로 비교한다: 보조 평면 닮은꼴(수학 영숫자 기호 U+1D41D 𝐝 등)은
+    // 서로게이트 쌍이라 UTF-16 단위로는 NFKC 가 접히지 않는다 (P2-M5 보안 리뷰)
+    let p = j;
+    for (let k = 0; k < name.length; k++) {
+      const cp = text.codePointAt(p);
+      if (cp === undefined) return false;
+      const ch = String.fromCodePoint(cp);
+      if (foldNameChar(ch) !== name[k]) return false;
+      p += ch.length;
+    }
+    return true;
+  });
+}
+
+/**
+ * 프롬프트 사본용: <question>·<document> 구분자 흉내를 막는다 (길이 불변).
+ * '<' 닮은꼴 한 글자만 '＜' 로 바꾸고 다른 글자는 건드리지 않는다. '<' 닮은꼴이 없으면 원문을 그대로 돌려준다
+ */
 export function neutralizeQaDelimiters(text: string): string {
-  return text.replace(QA_DELIMITER_RE, '＜');
+  let hasLt = false;
+  for (let i = 0; i < text.length; i++) {
+    if (QA_LT_LOOKALIKES.has(text.charAt(i))) {
+      hasLt = true;
+      break;
+    }
+  }
+  if (!hasLt) return text;
+  let out = '';
+  let last = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (!QA_LT_LOOKALIKES.has(text.charAt(i)) || !isQaDelimiterAt(text, i)) continue;
+    out += text.slice(last, i) + QA_NEUTRAL_LT;
+    last = i + 1;
+  }
+  return last === 0 ? text : out + text.slice(last);
 }
 
 /** 질문 블록 ("<question>\n질문\n</question>\n") */

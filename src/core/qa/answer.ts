@@ -70,7 +70,7 @@ import { validateQaOutput, type QaValidation } from './validate';
 /** Q&A 일일 상한 예약 직렬화용 advisory lock 키 (hashtext). 요약의 llm_daily_cap 과 별도 */
 export const QA_CAP_LOCK = 'qa_daily_cap';
 /** Ollama 입력 예산에서 프롬프트·라벨 몫으로 남겨 두는 토큰 수 (요약과 같다) */
-const OLLAMA_PROMPT_RESERVE = 1024;
+export const OLLAMA_PROMPT_RESERVE = 1024;
 /** 응답이 알려 준 모델 이름·중단 사유 최대 길이 */
 const REPORTED_TEXT_MAX = 200;
 
