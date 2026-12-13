@@ -420,6 +420,76 @@ describe('모델 변경: 현재 ready 의 embed_model 이 설정과 다르면 �
     });
   });
 
+  it('R2-1: 모델이 바뀐 ready 보고서의 마지막 작업이 dead 여도 failed 가 아니라 queued 로 되돌려 같은 tick 에 새로 등록한다', async () => {
+    const r = await addReport();
+    await setReady(r.reportId, 'bge-m3');
+    // 예전에 색인이 dead 로 끝났다가 이후 ready 가 된 보고서 (마지막 종료 작업이 dead)
+    const old = await addJob(r.reportId, 'dead');
+    clock.advance(MIN);
+    const cap = await runTick({ reportIndex: { embedModel: 'bge-m3:v2' } });
+    // 죽은 queued 단계가 모델 변경 단계보다 먼저 돌므로, 이 보고서는 그 단계에서 아직 ready 라 건드려지지 않는다
+    expect(await reportById(db, r.reportId)).toMatchObject({
+      indexStatus: 'queued',
+      errorCode: null,
+      embedModel: 'bge-m3', // 중단 처리였다면 NULL 이 됐을 것이다
+      chunkCount: 1,
+    });
+    const jobs = await indexJobs(db);
+    expect(jobs.map((j) => [j.id, j.status])).toEqual([
+      [old.id, 'dead'],
+      [jobs[1]!.id, 'queued'],
+    ]);
+    expect(jobs[1]!.dedupeKey).toBe(reportIndexDedupeKey(r.reportId));
+    expect(await indexQueued()).toEqual([{ reportId: r.reportId }]);
+    expect(cap.records.find((x) => x.msg === 'scheduler.report_index_swept')).toMatchObject({
+      modelChanged: 1,
+      interrupted: 0,
+      requeued: 1,
+    });
+    // 다음 tick: 활성 작업이 있어 죽은 queued 단계가 건너뛴다 (failed 로 바뀌지 않고 중복 등록도 없다)
+    clock.advance(MIN);
+    const again = await runTick({ reportIndex: { embedModel: 'bge-m3:v2' } });
+    expect(await reportById(db, r.reportId)).toMatchObject({
+      indexStatus: 'queued',
+      errorCode: null,
+    });
+    expect(await indexJobs(db)).toHaveLength(2);
+    expect(again.records.some((x) => x.msg === 'scheduler.report_index_swept')).toBe(false);
+  });
+
+  it('R2-1: chunker_version 이 달라진 ready 보고서도 마지막 작업이 dead 여도 같은 tick 에 queued 로 되돌려 등록한다', async () => {
+    const r = await addReport();
+    await setReady(r.reportId, MODEL, CHUNKER_VERSION - 1);
+    await addJob(r.reportId, 'dead');
+    const res = await sweepReportIndex(db, clock.now(), { embedModel: MODEL });
+    expect(res).toEqual({ modelChanged: 1, interrupted: 0, requeued: 1 });
+    expect(await reportById(db, r.reportId)).toMatchObject({
+      indexStatus: 'queued',
+      errorCode: null,
+    });
+    expect((await indexJobs(db)).map((j) => j.status)).toEqual(['dead', 'queued']);
+  });
+
+  it('R2-1: 같은 tick 에 (a) 모델이 바뀐 ready + dead (b) 이미 queued + dead 가 있으면 (a) 는 재등록, (b) 만 failed 로 바뀐다', async () => {
+    const changed = await addReport();
+    await setReady(changed.reportId, 'bge-m3');
+    await addJob(changed.reportId, 'dead');
+    const stuck = await addReport(); // 시드 기본 상태 queued
+    await addJob(stuck.reportId, 'dead');
+    const res = await sweepReportIndex(db, clock.now(), { embedModel: 'bge-m3:v2' });
+    expect(res).toEqual({ modelChanged: 1, interrupted: 1, requeued: 1 });
+    expect(await reportById(db, changed.reportId)).toMatchObject({
+      indexStatus: 'queued',
+      errorCode: null,
+    });
+    expect(await reportById(db, stuck.reportId)).toMatchObject({
+      indexStatus: 'failed',
+      errorCode: 'index_interrupted',
+      embedModel: null,
+    });
+    expect(await indexQueued()).toEqual([{ reportId: changed.reportId }]);
+  });
+
   it('DB4: chunker_version 이 같거나 대체된 ready 는 건드리지 않는다', async () => {
     const same = await addReport();
     await setReady(same.reportId, MODEL, CHUNKER_VERSION);
@@ -546,5 +616,135 @@ describe('sweepReportIndex 직접 호출', () => {
       reportIndexDedupeKey(a.reportId),
     ]);
     expect((await getJob(db, jobs[1]!.id))!.status).toBe('queued');
+  });
+});
+
+// P2-M5 리뷰 F3: 죽은 queued 는 그 dead 작업이 보고서가 마지막으로 queued 가 된 뒤(finished_at >= updated_at)에
+// 끝났을 때만 failed 로 바꾼다. 3) 이 50건을 넘겨 다음 tick 으로 밀린 보고서가 예전 dead 작업 때문에 실패하지 않아야 한다
+describe('죽은 queued: dead 작업 종료 시각과 report.updated_at 비교 (F3)', () => {
+  const at = (offsetMs: number) => new Date(clock.now().getTime() + offsetMs).toISOString();
+  /** report.updated_at 과 그 보고서 모든 report.index 작업의 finished_at 을 지정한 시각으로 고정한다 */
+  async function pin(
+    reportId: number,
+    updatedAt: string,
+    jobId: number | null,
+    finishedAt: string,
+  ) {
+    if (jobId === null) throw new Error('작업 ID 가 없다 (중복 등록?)');
+    await db.execute(
+      sql`UPDATE report SET updated_at = ${updatedAt}::timestamptz WHERE id = ${reportId}`,
+    );
+    await db.execute(
+      sql`UPDATE jobs SET finished_at = ${finishedAt}::timestamptz WHERE id = ${jobId}`,
+    );
+  }
+  const interruptedCount = async () =>
+    Number(
+      (
+        await db.execute(
+          sql`SELECT count(*)::int AS n FROM report WHERE index_status = 'failed' AND error_code = 'index_interrupted'`,
+        )
+      ).rows[0]!.n,
+    );
+
+  it('보고서가 queued 가 되기 전에 끝난 dead 작업은 보고서를 실패시키지 않고 새로 등록한다', async () => {
+    const a = await addReport();
+    const j = await addJob(a.reportId, 'dead');
+    // dead 는 1분 전, 보고서는 지금 queued 가 되었다 (예: 관리자 재색인·원문 재추출 무효화)
+    await pin(a.reportId, at(0), j.id, at(-MIN));
+    const cap = await runTick();
+    expect(await reportById(db, a.reportId)).toMatchObject({
+      indexStatus: 'queued',
+      errorCode: null,
+    });
+    expect(await indexQueued()).toEqual([{ reportId: a.reportId }]);
+    expect(cap.records.find((r) => r.msg === 'scheduler.report_index_swept')).toMatchObject({
+      interrupted: 0,
+      requeued: 1,
+    });
+  });
+
+  it('보고서가 queued 가 된 뒤에 끝난 dead 작업은 보고서를 failed/index_interrupted 로 바꾼다 (S12/F5 유지)', async () => {
+    const a = await addReport();
+    const j = await addJob(a.reportId, 'dead');
+    // 보고서는 1분 전에 queued, 준비 단계 실패로 작업은 지금 dead (트랜잭션이 되돌아 updated_at 은 그대로)
+    await pin(a.reportId, at(-MIN), j.id, at(0));
+    const cap = await runTick();
+    expect(await reportById(db, a.reportId)).toMatchObject({
+      indexStatus: 'failed',
+      errorCode: 'index_interrupted',
+      embedModel: null,
+    });
+    expect((await indexJobs(db)).map((x) => x.status)).toEqual(['dead']); // 새 작업 없음
+    expect(cap.records.find((r) => r.msg === 'scheduler.report_index_swept')).toMatchObject({
+      interrupted: 1,
+      requeued: 0,
+    });
+  });
+
+  it('같은 tick 에서 둘이 갈린다: 종료가 updated_at 보다 앞이면 등록, 뒤이면 failed', async () => {
+    const before = await addReport();
+    const after = await addReport();
+    const jb = await addJob(before.reportId, 'dead');
+    const ja = await addJob(after.reportId, 'dead');
+    await pin(before.reportId, at(0), jb.id, at(-2 * MIN));
+    await pin(after.reportId, at(-2 * MIN), ja.id, at(-MIN));
+    await runTick();
+    expect((await reportById(db, before.reportId)).indexStatus).toBe('queued');
+    expect(await reportById(db, after.reportId)).toMatchObject({
+      indexStatus: 'failed',
+      errorCode: 'index_interrupted',
+    });
+    expect(await indexQueued()).toEqual([{ reportId: before.reportId }]);
+  });
+
+  it('가장 최근 종료 작업만 본다: 오래된 dead 뒤에 updated_at 이후 succeeded 가 있으면 실패시키지 않는다', async () => {
+    const a = await addReport();
+    const dead = await addJob(a.reportId, 'dead');
+    const ok = await addJob(a.reportId, 'succeeded');
+    await pin(a.reportId, at(-2 * MIN), dead.id, at(-MIN));
+    await db.execute(sql`UPDATE jobs SET finished_at = ${at(0)}::timestamptz WHERE id = ${ok.id!}`);
+    await runTick();
+    expect((await reportById(db, a.reportId)).indexStatus).toBe('queued');
+    expect(await indexQueued()).toEqual([{ reportId: a.reportId }]);
+  });
+
+  it(`모델이 바뀐 ready 보고서가 ${REPORT_INDEX_SWEEP_LIMIT}건을 넘어도 한도 밖 보고서가 예전 dead 작업 때문에 failed 가 되지 않고 모두 등록된다 (여러 tick)`, async () => {
+    const total = REPORT_INDEX_SWEEP_LIMIT + 5;
+    const ids: number[] = [];
+    for (let i = 0; i < total; i++) {
+      const r = await addReport();
+      await setReady(r.reportId, 'bge-m3');
+      const j = await addJob(r.reportId, 'dead');
+      // 예전 색인이 dead 로 끝난 뒤 ready 가 된 보고서 (마지막 종료 작업이 dead, 이후 한참 지나 모델이 바뀜)
+      await pin(r.reportId, at(-HOUR), j.id, at(-2 * HOUR));
+      ids.push(r.reportId);
+    }
+    clock.advance(MIN);
+    const opts = { reportIndex: { embedModel: 'bge-m3:v2' } };
+
+    const first = await runTick(opts);
+    expect(first.records.find((r) => r.msg === 'scheduler.report_index_swept')).toMatchObject({
+      modelChanged: total,
+      interrupted: 0,
+      requeued: REPORT_INDEX_SWEEP_LIMIT,
+    });
+    expect(await indexQueued()).toHaveLength(REPORT_INDEX_SWEEP_LIMIT);
+    // 한도 밖 5건은 queued 로 남고 failed 가 아니다
+    expect(await interruptedCount()).toBe(0);
+
+    // 다음 tick 들: 한도 밖 보고서가 예전 dead 작업 때문에 failed(index_interrupted) 가 되지 않고 등록된다
+    for (let t = 0; t < 2; t++) {
+      clock.advance(MIN);
+      await runTick(opts);
+      expect(await interruptedCount()).toBe(0);
+    }
+    const queuedReportIds = (await indexQueued())
+      .map((p) => (p as { reportId: number }).reportId)
+      .sort((x, y) => x - y);
+    expect(queuedReportIds).toEqual(ids);
+    for (const id of ids) {
+      expect(await reportById(db, id)).toMatchObject({ indexStatus: 'queued', errorCode: null });
+    }
   });
 });

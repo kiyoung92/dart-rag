@@ -109,7 +109,7 @@
 import { sql } from 'drizzle-orm';
 import type { DbOrTx } from '../../db/client';
 import type { JobStatus } from '../../db/schema/ops';
-import { maskString } from '../shared/logger';
+import { isDbError, maskString, redactDbError } from '../shared/logger';
 
 export type { JobStatus };
 
@@ -222,10 +222,20 @@ function mapRow(r: RawRow): Job {
   };
 }
 
-/** 오류를 last_error 저장용 문자열로 변환 (비밀값 마스킹 + 길이 제한) */
+/**
+ * 오류를 last_error 저장용 문자열로 변환 (비밀값 마스킹 + 길이 제한).
+ * DB 오류는 쿼리·매개변수·pg 메시지를 버리고 "이름[SQLSTATE]: 고정 문구 (제약)" 만 남긴다 (P2-M5, PD-54).
+ * SQLSTATE 가 없으면 "이름[-/Node 오류 코드]: 고정 문구 (원인 cause 이름)" 이다
+ */
 export function describeError(error: unknown): string {
   let text: string;
-  if (error instanceof Error) {
+  if (isDbError(error)) {
+    const r = redactDbError(error);
+    // SQLSTATE 가 없으면 cause 의 Node 오류 코드·이름을 덧붙인다: "DrizzleQueryError[-/ECONNREFUSED]: 고정 문구 (원인 Error)"
+    const code = `${r.code ?? '-'}${r.causeCode ? `/${r.causeCode}` : ''}`;
+    const cause = r.causeName ? ` (원인 ${r.causeName})` : '';
+    text = `${r.name}[${code}]: ${r.message}${r.constraint ? ` (${r.constraint})` : ''}${cause}`;
+  } else if (error instanceof Error) {
     const code = (error as { code?: unknown }).code;
     text = `${error.name}${code !== undefined ? `[${String(code)}]` : ''}: ${error.message}`;
   } else {

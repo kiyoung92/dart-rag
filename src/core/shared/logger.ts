@@ -98,13 +98,123 @@ export function maskString(input: string): string {
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// DB 오류 가리기 (P2-M5, PD-54 — ADR-079)
+// drizzle DrizzleQueryError 는 message 에 "Failed query: <sql>\nparams: <매개변수>" 를 담고, pg DatabaseError 의
+// message·detail·where 에도 값이 들어간다 (예: 22P02 의 입력값, 23505 의 Key (x)=(값)). 질문·키워드·답변 텍스트가
+// 매개변수로 묶인 쿼리가 실패하면 로그와 jobs.last_error 로 새므로, DB 오류는 이름·SQLSTATE·제약/테이블 이름만 남긴다.
+// 로거는 넓게 번들되므로 drizzle·pg 를 import 하지 않고 모양으로 판단한다.
+// ---------------------------------------------------------------------------
+
+/** DB 오류를 대신하는 고정 문구 */
+export const DB_ERROR_REDACTED_MESSAGE = '쿼리 실패(쿼리·매개변수 생략)';
+
+/** 스키마 식별자 형태 (제약·테이블 이름). 아니면 버린다 */
+const DB_IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_$]{0,62}$/;
+/** SQLSTATE (5자) */
+const SQLSTATE_RE = /^[0-9A-Z]{5}$/;
+/** Node 시스템 오류 코드 (ECONNREFUSED·ETIMEDOUT 등). 사용자 데이터가 들어갈 수 없는 모양만 남긴다 */
+const NODE_ERROR_CODE_RE = /^E[A-Z0-9_]{2,30}$/;
+/** 오류 이름(생성자 이름) 형태 */
+const ERROR_NAME_RE = /^[A-Za-z_$][\w$]{0,63}$/;
+
+const ctorName = (e: object): string | null => {
+  const name = (e as { constructor?: { name?: unknown } }).constructor?.name;
+  return typeof name === 'string' ? name : null;
+};
+
+/** pg DatabaseError 모양인가 (생성자 이름 + 5자 SQLSTATE) */
+function isPgDatabaseError(e: object): boolean {
+  const code = (e as { code?: unknown }).code;
+  return ctorName(e) === 'DatabaseError' && typeof code === 'string' && SQLSTATE_RE.test(code);
+}
+
+/**
+ * 쿼리·매개변수·pg 메시지를 담을 수 있는 DB 오류인가 (drizzle·pg 를 import 하지 않는 덕 타이핑).
+ * DrizzleQueryError, query 문자열 + params 를 가진 오류, pg DatabaseError 를 잡는다
+ */
+export function isDbError(e: unknown): boolean {
+  if (typeof e !== 'object' || e === null) return false;
+  if (ctorName(e) === 'DrizzleQueryError') return true;
+  if (typeof (e as { query?: unknown }).query === 'string' && 'params' in e) return true;
+  return isPgDatabaseError(e);
+}
+
+/** 오류 자신 또는 cause 에서 SQLSTATE 를 꺼낸다 (summaries/generate.ts 의 dbErrorCode 와 같은 규칙) */
+function pickSqlState(e: object): string | null {
+  const pick = (v: unknown): string | null => {
+    if (typeof v !== 'object' || v === null) return null;
+    const code = (v as { code?: unknown }).code;
+    return typeof code === 'string' && SQLSTATE_RE.test(code) ? code : null;
+  };
+  return pick(e) ?? pick((e as { cause?: unknown }).cause);
+}
+
+/** 오류 자신 또는 cause 에서 식별자 형태의 필드(constraint·table)를 꺼낸다 */
+function pickIdentifier(e: object, field: 'constraint' | 'table'): string | undefined {
+  const pick = (v: unknown): string | undefined => {
+    if (typeof v !== 'object' || v === null) return undefined;
+    const value = (v as Record<string, unknown>)[field];
+    return typeof value === 'string' && DB_IDENTIFIER_RE.test(value) ? value : undefined;
+  };
+  return pick(e) ?? pick((e as { cause?: unknown }).cause);
+}
+
+export interface RedactedDbError {
+  name: string;
+  message: string;
+  code: string | null;
+  constraint?: string;
+  table?: string;
+  /** SQLSTATE 가 없을 때만: cause 의 생성자 이름 (연결 오류 진단용, 메시지는 남기지 않는다) */
+  causeName?: string;
+  /** SQLSTATE 가 없을 때만: cause 의 Node 시스템 오류 코드 (예: ECONNREFUSED) */
+  causeCode?: string;
+}
+
+/** 오류 객체의 이름: 생성자 이름 우선, 없으면 name. 식별자 모양이 아니면 null */
+function safeErrorName(e: object): string | null {
+  const raw = ctorName(e) ?? (e as { name?: unknown }).name;
+  return typeof raw === 'string' && ERROR_NAME_RE.test(raw) ? raw : null;
+}
+
+/**
+ * DB 오류를 로그·저장용으로 줄인다: 이름·고정 문구·SQLSTATE·제약/테이블 이름만 남기고
+ * message·stack·query·params·detail·where·cause 의 메시지는 버린다.
+ * SQLSTATE 가 없으면(연결 거부·풀 시간 초과·연결 끊김 등) cause 의 생성자 이름과 Node 시스템 오류 코드만 더 남겨
+ * 장애와 버그를 구분할 수 있게 한다 (P2-M5 리뷰 F2). cause 의 메시지는 어떤 경우에도 남기지 않는다
+ */
+export function redactDbError(e: unknown): RedactedDbError {
+  const obj = typeof e === 'object' && e !== null ? e : {};
+  const name = safeErrorName(obj) ?? 'Error';
+  const out: RedactedDbError = {
+    name,
+    message: DB_ERROR_REDACTED_MESSAGE,
+    code: pickSqlState(obj),
+  };
+  const constraint = pickIdentifier(obj, 'constraint');
+  if (constraint) out.constraint = constraint;
+  const table = pickIdentifier(obj, 'table');
+  if (table) out.table = table;
+  const cause = (obj as { cause?: unknown }).cause;
+  if (out.code === null && typeof cause === 'object' && cause !== null) {
+    const causeName = safeErrorName(cause);
+    if (causeName) out.causeName = causeName;
+    const causeCode = (cause as { code?: unknown }).code;
+    if (typeof causeCode === 'string' && NODE_ERROR_CODE_RE.test(causeCode)) {
+      out.causeCode = causeCode;
+    }
+  }
+  return out;
+}
+
 const MAX_DEPTH = 8;
 
 /**
  * 임의의 값을 로그 출력용으로 직렬화 가능한 형태로 변환하면서 비밀값을 가린다.
  * - 민감한 필드명의 값은 통째로 MASK
  * - 문자열은 maskString 적용
- * - Error 는 name/message/stack/cause/code 로 풀어서 마스킹
+ * - Error 는 name/message/stack/cause/code 로 풀어서 마스킹 (DB 오류는 redactDbError 로 줄인다)
  * - 순환 참조/과도한 깊이는 잘라낸다
  */
 export function maskValue(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
@@ -122,6 +232,8 @@ export function maskValue(value: unknown, depth = 0, seen = new WeakSet<object>(
   seen.add(obj);
 
   if (value instanceof Error) {
+    // DB 오류는 쿼리·매개변수·pg 메시지를 담을 수 있으므로 이름·SQLSTATE·제약/테이블 이름만 남긴다 (PD-54)
+    if (isDbError(value)) return { ...redactDbError(value) };
     const out: Record<string, unknown> = {
       name: value.name,
       message: maskString(value.message),

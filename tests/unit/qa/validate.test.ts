@@ -1,6 +1,6 @@
 // P2-M3-6/7 (D5, D6, D7): Q&A 출력 검증 — 구조 위반, 근거 없음, 인용별 제외, 숫자 경고
 import { describe, expect, it } from 'vitest';
-import { validateQaOutput } from '@/core/qa/validate';
+import { stripParagraphMarker, validateQaOutput } from '@/core/qa/validate';
 import type { SourceParagraph } from '@/core/summaries/prompt';
 import { matchQuotes } from '@/core/summaries/validate';
 
@@ -353,5 +353,252 @@ describe('matchQuotes (요약·Q&A 공용 P5 규칙)', () => {
 
   it('빈 목록은 빈 결과', () => {
     expect(matchQuotes([], P)).toEqual({ citations: [], dropped: 0 });
+  });
+});
+
+describe('stripParagraphMarker (P2-M5 C2: 인용 맨 앞의 문단 줄 표지)', () => {
+  it.each([
+    ['[ 있음 · 공백 있음', '[f1.p07494] 합 계 | 128,271', '합 계 | 128,271', 'p07494'],
+    ['[ 없음 (닫는 ] 만)', 'f1.p07494] 합 계 | 128,271', '합 계 | 128,271', 'p07494'],
+    ['뒤 공백 없음', '[f1.p07494]합 계 | 128,271', '합 계 | 128,271', 'p07494'],
+    ['[ 없음 · 뒤 공백 없음', 'f1.p07494]합 계 | 128,271', '합 계 | 128,271', 'p07494'],
+    ['뒤 공백 여러 개', '[f1.p00695]    2025년 매출', '2025년 매출', 'p00695'],
+    ['앞 공백·줄바꿈', '  \n [f12.p00695] 2025년 매출', '2025년 매출', 'p00695'],
+    ['파일 번호가 두 자리', '[f12.p00001] 보통주식', '보통주식', 'p00001'],
+  ])('표지를 뗀다: %s', (_n, raw, quote, paraId) => {
+    expect(stripParagraphMarker(raw)).toEqual({ quote, paraId });
+  });
+
+  it('맨 앞 표지 하나만 떼고 반복된 표지는 그대로 둔다', () => {
+    expect(stripParagraphMarker('[f1.p00001] [f1.p00001] 보통주식')).toEqual({
+      quote: '[f1.p00001] 보통주식',
+      paraId: 'p00001',
+    });
+    expect(stripParagraphMarker('f1.p00001] f1.p00002] 보통주식')).toEqual({
+      quote: 'f1.p00002] 보통주식',
+      paraId: 'p00001',
+    });
+  });
+
+  it('인용 중간의 표지 모양 글자는 건드리지 않는다', () => {
+    expect(stripParagraphMarker('x f1.p00001] y 보통주')).toEqual({
+      quote: 'x f1.p00001] y 보통주',
+      paraId: null,
+    });
+    expect(stripParagraphMarker('보통주식 [f1.p00001] 발행')).toEqual({
+      quote: '보통주식 [f1.p00001] 발행',
+      paraId: null,
+    });
+  });
+
+  it.each([
+    ['파일 번호 없이 p 번호만', 'p1234] 보통주식'],
+    ['p 번호 자릿수가 5자리가 아님(4자리)', '[f1.p0123] 보통주식'],
+    ['p 번호 자릿수가 5자리가 아님(6자리)', '[f1.p000123] 보통주식'],
+    ['닫는 ] 없음', '[f1.p00001 보통주식'],
+    ['f 가 아닌 접두(g)', 'g1.p00001] 보통주식'],
+    ['f 뒤에 숫자 없음', '[f.p00001] 보통주식'],
+    ['점 없음', '[f1p00001] 보통주식'],
+    ['p 가 대문자', '[f1.P00001] 보통주식'],
+  ])('잘못된 표지는 그대로 둔다: %s', (_n, raw) => {
+    expect(stripParagraphMarker(raw)).toEqual({ quote: raw, paraId: null });
+  });
+
+  it('표지가 없는 인용은 정규화(공백 정리)만 한다', () => {
+    expect(stripParagraphMarker('  보통주식   1,000,000주를 \n')).toEqual({
+      quote: '보통주식 1,000,000주를',
+      paraId: null,
+    });
+  });
+
+  it('표지 뒤가 비면 빈 인용이다', () => {
+    expect(stripParagraphMarker('[f1.p00001]')).toEqual({ quote: '', paraId: 'p00001' });
+    expect(stripParagraphMarker('f1.p00001]   ')).toEqual({ quote: '', paraId: 'p00001' });
+  });
+});
+
+describe('표지가 붙은 인용의 검증 (P2-M5 C2)', () => {
+  // 같은 본문이 p00001 과 p07494 에 모두 있다 (힌트 선택 확인용), p00128 은 숫자 128 이 본문에 없다
+  const M: SourceParagraph[] = [
+    { fileName: 'a.xml', paraId: 'p00001', text: '합 계 | 매출 | 연결 기준 항목' },
+    { fileName: 'a.xml', paraId: 'p00128', text: '사업의 내용 | 주요 제품 현황' },
+    { fileName: 'a.xml', paraId: 'p07494', text: '합 계 | 매출 | 연결 기준 항목' },
+    { fileName: 'a.xml', paraId: 'p00695', text: '2025년 반도체 부문 매출액은 128,271원입니다.' },
+  ];
+  const runM = (statements: unknown, ctx = {}) => validateQaOutput(out(statements), 'stop', M, ctx);
+
+  it('표지가 붙은 인용은 ready 이고 저장 인용은 표지를 뗀 텍스트이며 문단의 부분 문자열이다', () => {
+    for (const raw of [
+      'f1.p00695] 2025년 반도체 부문 매출액은',
+      '[f1.p00695] 2025년 반도체 부문 매출액은',
+    ]) {
+      const r = runM([st('2025년 반도체 부문 매출액', [raw])], { fiscalYear: '2025' });
+      expect(r.kind).toBe('ready');
+      if (r.kind !== 'ready') return;
+      const c = r.statements[0]!.citations[0]!;
+      expect(c).toMatchObject({
+        paraId: 'p00695',
+        charStart: 0,
+        quote: '2025년 반도체 부문 매출액은',
+      });
+      expect(c.quote).not.toContain('f1.');
+      const para = M.find((p) => p.paraId === c.paraId)!;
+      expect(para.text.slice(c.charStart, c.charEnd)).toBe(c.quote);
+      expect(r.droppedCitations).toBe(0);
+    }
+  });
+
+  it('같은 본문이 앞 문단에도 있으면 표지가 가리키는 문단을 우선한다', () => {
+    const r = runM([st('합계', ['f1.p07494] 합 계 | 매출 | 연결 기준'])]);
+    expect(r.kind).toBe('ready');
+    if (r.kind === 'ready') {
+      expect(r.statements[0]!.citations[0]).toMatchObject({ paraId: 'p07494', charStart: 0 });
+    }
+    // 표지가 없으면 종전처럼 처음 문단
+    const plain = runM([st('합계', ['합 계 | 매출 | 연결 기준'])]);
+    if (plain.kind === 'ready') expect(plain.statements[0]!.citations[0]!.paraId).toBe('p00001');
+    else throw new Error('ready 여야 한다');
+  });
+
+  it('표지가 가리키는 문단에 본문이 없으면 일반 규칙(처음 포함하는 문단)으로 돌아간다', () => {
+    // p00128 에는 이 본문이 없고 p00001 에 있다
+    const r = runM([st('합계', ['[f1.p00128] 합 계 | 매출 | 연결 기준'])]);
+    expect(r.kind).toBe('ready');
+    if (r.kind === 'ready') {
+      expect(r.statements[0]!.citations[0]).toMatchObject({ paraId: 'p00001' });
+      expect(r.droppedCitations).toBe(0);
+    }
+  });
+
+  it('모르는 para_id 의 표지도 떼고 처음 포함하는 문단으로 대응한다', () => {
+    const r = runM([st('합계', ['[f1.p09999] 합 계 | 매출 | 연결 기준'])]);
+    expect(r.kind).toBe('ready');
+    if (r.kind === 'ready') {
+      const c = r.statements[0]!.citations[0]!;
+      expect(c).toMatchObject({ paraId: 'p00001', quote: '합 계 | 매출 | 연결 기준' });
+    }
+  });
+
+  it('표지 뒤 텍스트가 문단의 부분 문자열이 아니면 버린다 (표지가 맞아도)', () => {
+    const r = runM([st('가', ['[f1.p07494] 합 계 | 존재하지 않는 구절입니다'])]);
+    expect(r).toEqual({
+      kind: 'no_evidence',
+      code: 'no_valid_citations',
+      droppedCitations: 1,
+      droppedStatements: 1,
+    });
+    // 다른 유효 인용이 있으면 문장은 유지하고 표지 인용만 센다
+    const mixed = runM([
+      st('가', ['[f1.p07494] 합 계 | 존재하지 않는 구절입니다', '합 계 | 매출 | 연결 기준']),
+    ]);
+    expect(mixed.kind).toBe('ready');
+    if (mixed.kind === 'ready') {
+      expect(mixed.droppedCitations).toBe(1);
+      expect(mixed.statements[0]!.citations).toHaveLength(1);
+    }
+  });
+
+  it('모든 인용이 표지만 맞고 본문이 틀리면 no_valid_citations 이고 버린 수를 센다', () => {
+    const r = runM([
+      st('가', ['[f1.p00001] 없는 구절 하나입니다', 'f1.p00128] 없는 구절 둘입니다']),
+      st('나', ['[f1.p00695] 없는 구절 셋입니다']),
+    ]);
+    expect(r).toEqual({
+      kind: 'no_evidence',
+      code: 'no_valid_citations',
+      droppedCitations: 3,
+      droppedStatements: 2,
+    });
+  });
+
+  it('표지가 붙은 인용과 붙지 않은 같은 인용은 한 문장 안에서 하나로 센다 (제외 수 0)', () => {
+    const r = runM([
+      st('합계', [
+        '[f1.p07494] 합 계 | 매출 | 연결 기준',
+        '합 계 | 매출 | 연결 기준',
+        'f1.p07494] 합 계 | 매출 | 연결 기준',
+      ]),
+    ]);
+    expect(r.kind).toBe('ready');
+    if (r.kind === 'ready') {
+      expect(r.statements[0]!.citations).toHaveLength(1);
+      // 먼저 나온 표지의 힌트로 대응한다
+      expect(r.statements[0]!.citations[0]!.paraId).toBe('p07494');
+      expect(r.droppedCitations).toBe(0);
+    }
+  });
+
+  it('표지를 떼고 남은 텍스트가 5자 미만이면 버린다 (표지 길이는 세지 않는다)', () => {
+    const r = runM([st('가', ['[f1.p00001] 합 계', '[f1.p00001] 합 계 | 매출 | 연결 기준'])]);
+    // '합 계' 는 3자(5자 미만) → 버림, 나머지 하나는 유효
+    expect(r.kind).toBe('ready');
+    if (r.kind === 'ready') expect(r.droppedCitations).toBe(1);
+    const empty = runM([st('가', ['[f1.p00001]'])]);
+    expect(empty).toEqual({
+      kind: 'no_evidence',
+      code: 'no_valid_citations',
+      droppedCitations: 1,
+      droppedStatements: 1,
+    });
+  });
+
+  it('표지를 떼도 300자를 넘는 인용은 버린다', () => {
+    const r = runM([st('가', [`[f1.p00001] ${'가'.repeat(301)}`])]);
+    expect(r).toMatchObject({
+      kind: 'no_evidence',
+      code: 'no_valid_citations',
+      droppedCitations: 1,
+    });
+  });
+
+  it('표지가 없는 인용의 결과는 종전과 같다', () => {
+    const r = runM([st('합계', ['합 계 | 매출 | 연결 기준', '없는 구절 입니다 정말로'])]);
+    expect(r.kind).toBe('ready');
+    if (r.kind === 'ready') {
+      expect(r.statements[0]!.citations.map((c) => c.paraId)).toEqual(['p00001']);
+      expect(r.droppedCitations).toBe(1);
+    }
+  });
+
+  describe('D7 숫자 경고는 표지를 뗀 인용으로 계산한다', () => {
+    it('표지의 숫자(128)는 인용 숫자가 아니다 — 문장의 128 은 근거가 없어 경고', () => {
+      // 인용 본문 '사업의 내용 | 주요 제품 현황' 에는 숫자가 없다
+      const r = runM([st('제품은 128개이다', ['f1.p00128] 사업의 내용 | 주요 제품 현황'])]);
+      expect(r.kind).toBe('ready');
+      if (r.kind === 'ready') {
+        expect(r.statements[0]!.numberWarning).toBe(true);
+        expect(r.numberWarnings).toBe(1);
+      }
+    });
+
+    it('표지의 파일 번호(f1 의 1)도 인용 숫자가 아니다', () => {
+      const r = runM([st('제품은 1개이다', ['[f1.p00128] 사업의 내용 | 주요 제품 현황'])]);
+      expect(r.kind).toBe('ready');
+      if (r.kind === 'ready') expect(r.statements[0]!.numberWarning).toBe(true);
+    });
+
+    it('표지가 붙어도 본문의 숫자는 그대로 근거가 된다 (경고 없음)', () => {
+      const r = runM([
+        st('매출액은 128,271원이다', ['[f1.p00695] 반도체 부문 매출액은 128,271원']),
+      ]);
+      expect(r.kind).toBe('ready');
+      if (r.kind === 'ready') {
+        expect(r.statements[0]!.numberWarning).toBe(false);
+        expect(r.numberWarnings).toBe(0);
+      }
+    });
+
+    it('표지가 있든 없든 같은 인용이면 경고 결과가 같다', () => {
+      const text = '매출액은 99,999원이다';
+      const a = runM([st(text, ['[f1.p00695] 반도체 부문 매출액은 128,271원'])]);
+      const b = runM([st(text, ['반도체 부문 매출액은 128,271원'])]);
+      expect(a.kind).toBe('ready');
+      expect(b.kind).toBe('ready');
+      if (a.kind === 'ready' && b.kind === 'ready') {
+        expect(a.statements[0]!.numberWarning).toBe(true);
+        expect(b.statements[0]!.numberWarning).toBe(true);
+        expect(a.statements[0]!.citations).toEqual(b.statements[0]!.citations);
+      }
+    });
   });
 });

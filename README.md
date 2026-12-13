@@ -208,6 +208,8 @@ Annual-report Q&A (Phase 2 P2-M3 backend, P2-M4 pages):
   P2-M3 on, `/status` shows them as separate cards: "오늘 요약 LLM 호출" (summary calls only) and "오늘 Q&A 호출".
 - Every tick a Q&A sweep marks questions left `generating` or `queued` without a job as failed (`lease_expired`),
   together with their pending LLM call. It runs regardless of DART halts.
+- Retrieval and answer quality are measured locally with `pnpm eval:qa` (see "Annual-report Q&A evaluation" below
+  and the P2-M5 write-up under `docs/research/`).
 
 Expired `rate_limited` / `maintenance` halts are cleared by the tick; a `config_error` halt stays until the key is
 fixed.
@@ -473,6 +475,7 @@ every other rollback (order 0009 → 0008 → 0007 → 0006 → 0005 → 0004).
 | `pnpm hash-password`                                          | Create the scrypt hash for `ADMIN_PASSWORD_HASH`             |
 | `pnpm auth:clear-throttle [-- --all]`                         | Break-glass: delete failed login attempts (lifts throttling) |
 | `pnpm spike:*`                                                | OpenDART / LLM spikes (see below)                            |
+| `pnpm eval:qa --phase=…`                                      | Local annual-report Q&A evaluation (not CI, see below)       |
 
 ## Spikes (M0)
 
@@ -500,6 +503,44 @@ Useful options:
 
 S5 needs the chosen provider's settings (`ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` + `OPENAI_MODEL`, or a running
 Ollama with `OLLAMA_MODEL`). It does not call OpenDART.
+
+## Annual-report Q&A evaluation (local, not CI)
+
+`scripts/eval/qa-eval.ts` measures the Q&A retrieval and answers on one real report (Samsung Electronics, rcept
+`20260310002820`) in a disposable database. It runs the real job handlers (`report.discover` → `document.fetch` →
+`report.index`, and `qa.answer` through the product `createQaQuestion` path) without the scheduler, so nothing else
+calls OpenDART. It is not referenced by `pnpm test*`, Vitest or Playwright. Results and the method are written up
+in the P2-M5 evaluation document under `docs/research/`.
+
+Prerequisites: `docker compose up -d db`, a running Ollama with `bge-m3` (and `qwen3:8b` for the answer phase), and
+`.env` with `DATABASE_URL` pointing at `localhost:54339` (only host, port and credentials are reused),
+`OPENDART_API_KEY` and `OLLAMA_EMBED_MODEL=bge-m3`. `LLM_PROVIDER`, `OLLAMA_MODEL`, `ANTHROPIC_*` and `OPENAI_*` are
+ignored: generation is always local `qwen3:8b`.
+
+```bash
+pnpm eval:qa --phase=index                     # create dart_api_eval, discover + fetch (2 OpenDART calls) + index, dump cache
+pnpm eval:qa --phase=restore                   # rebuild dart_api_eval from the cache dump (no OpenDART, no embedding)
+pnpm eval:qa --phase=measure --golden=<questions.json> [--variants=K0,K1] [--reps=30]
+pnpm eval:qa --phase=retrieval --golden=<questions.json> --labels=<labels.json> [--dry-validate] [--variants=…|product]
+pnpm eval:qa --phase=answer --golden=<questions.json> --labels=<labels.json>
+pnpm eval:qa --phase=drop                      # drop dart_api_eval (the cache dump stays)
+```
+
+Guards, all enforced in code (the script exits non-zero on any violation):
+
+- **Database**: only `localhost`/`127.0.0.1` port `54339`, and only the database `dart_api_eval` (never `dart_api`
+  or `dart_api_test`). Connection strings are masked in every line.
+- **Network**: every `fetch` goes through a guard. Only the local Ollama origin is allowed, plus the OpenDART origin
+  during `index`, capped at 3 calls (2 expected).
+- **Provider**: generation is rejected unless it is Ollama `qwen3:8b`. The script never calls Claude or OpenAI.
+- **Models**: `bge-m3` and `qwen3:8b` are unloaded at the end of each phase and on exit (also on Ctrl+C), and
+  `/api/ps` is printed before and after.
+- **Questions**: `--golden` must match `--expect-sha256` (default: the frozen P2-M5 set).
+
+The cache (`pg_dump -Fc` of `dart_api_eval`, about 8 MB) and the cached question vectors go to `EVAL_CACHE_DIR`
+(default `$HOME/dart-api-eval`, directory mode 700, files mode 600). The dump holds the public report text, so keep
+it outside the repository. Raw outputs (counts, ranks, timings and statuses only, no report or answer text) go to
+`spikes-output/p2m5-eval/` (git-ignored).
 
 ## Login throttling and proxies
 

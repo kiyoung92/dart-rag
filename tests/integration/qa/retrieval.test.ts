@@ -1,7 +1,7 @@
-// P2-M3 M3-4 (P2-12): Q&A 검색 — 보고서 1건 범위(현재·ready 조인), 벡터 정확 검색, pg_trgm 키워드 다리, RRF 결합,
+// P2-M3 M3-4 (P2-12): Q&A 검색 — 보고서 1건 범위(현재·ready 조인), 벡터 정확 검색, 키워드 다리(P2-M5 K5: 부분 문자열 IDF), RRF 결합,
 // 문단 해석(PK 조회), 예산 채우기(너무 큰 발췌 건너뜀·최대 12개·12,000자), 조각 청크의 문단 1회 포함.
 // 실제 임베딩 서버 없이 결정적 가짜 벡터(fakeVector)를 쓴다.
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   QA_CANDIDATES_PER_LEG,
@@ -187,7 +187,7 @@ describe('벡터 다리 (정확 검색)', () => {
   });
 });
 
-describe('키워드 다리 (pg_trgm <% + word_similarity 합)', () => {
+describe('키워드 다리 (P2-M5 K5, ADR-076: 부분 문자열 IDF 점수)', () => {
   it('키워드가 없으면 빈 목록이고 쿼리를 보내지 않는다', async () => {
     const s = await seedQaReport(db, clock);
     expect(await keywordLeg(db, s.reportId, [])).toEqual([]);
@@ -242,6 +242,329 @@ describe('키워드 다리 (pg_trgm <% + word_similarity 합)', () => {
     const paragraphs = Array.from({ length: 60 }, (_, i) => para(`반도체 부문 문단 ${i}`));
     const s = await seedQaReport(db, clock, { files: [{ fileName: 'a.xml', paragraphs }] });
     expect(await keywordLeg(db, s.reportId, ['반도체'])).toHaveLength(50);
+  });
+});
+
+/**
+ * K5 점수 검증용 시드: bodies[i] 가 chunk_no i 의 본문이다 (문단 텍스트는 본문과 무관한 자리표시자).
+ * 필러 본문에는 시험 키워드가 들어 있지 않아야 한다
+ */
+async function seedBodies(bodies: string[], rceptNo = '20260301000001', fiscalPeriod = '2025.12') {
+  return seedQaReport(db, clock, {
+    rceptNo,
+    fiscalPeriod,
+    files: [{ fileName: 'a.xml', paragraphs: bodies.map((_, i) => para(`자리표시자 문단 ${i}`)) }],
+    chunks: bodies.map((body, i) => ({
+      startSeq: i,
+      endSeq: i,
+      body,
+      embedText: `e-${rceptNo}-${i}`,
+    })),
+  });
+}
+const filler = (i: number) => `관련 없는 필러 문단 ${i} 입니다`;
+/** body 안 부분 문자열 k 의 겹치지 않는 출현 횟수 (SQL 의 replace 길이 차 방식과 독립인 구현) */
+const countOccurrences = (body: string, k: string) => body.split(k).length - 1;
+
+describe('키워드 다리 — K5 점수 규칙 (IDF · tf · 동점 · 리터럴 · DISTINCT)', () => {
+  it('더 드문 키워드(df 작음)가 맞는 청크가, 흔한 키워드만 맞는 청크보다 앞선다 (IDF) — chunk_no 가 더 커도', async () => {
+    // N=12. 흔한말 df=6 (chunk 0~5), 희귀어 df=1 (chunk 9). 둘 다 tf=1
+    const bodies = Array.from({ length: 12 }, (_, i) =>
+      i <= 5 ? `${filler(i)} 흔한말` : i === 9 ? `${filler(i)} 희귀어` : filler(i),
+    );
+    const s = await seedBodies(bodies);
+    const out = await keywordLeg(db, s.reportId, ['흔한말', '희귀어']);
+    expect(out[0]).toBe(9);
+    // 흔한 키워드 청크는 동점이므로 chunk_no 오름차순으로 뒤따른다
+    expect(out).toEqual([9, 0, 1, 2, 3, 4, 5]);
+    // 키워드를 하나도 포함하지 않는 청크는 나오지 않는다
+    for (const n of [6, 7, 8, 10, 11]) expect(out).not.toContain(n);
+  });
+
+  it('두 키워드가 모두 맞는 청크가 하나만 맞는 청크보다 앞선다 (점수 합)', async () => {
+    const bodies = [
+      `${filler(0)} 알파`, // 알파 df=3
+      `${filler(1)} 베타`, // 베타 df=3
+      `${filler(2)} 알파 베타`,
+      `${filler(3)} 알파`,
+      `${filler(4)} 베타`,
+      filler(5),
+    ];
+    const s = await seedBodies(bodies);
+    const out = await keywordLeg(db, s.reportId, ['알파', '베타']);
+    expect(out[0]).toBe(2);
+    expect(out).toEqual([2, 0, 1, 3, 4]);
+  });
+
+  it('같은 키워드 점수는 본문 출현 횟수(tf)가 많은 청크가 앞선다 (chunk_no 가 더 커도)', async () => {
+    const bodies = [
+      `${filler(0)} 반도체`, // tf 1
+      filler(1),
+      `${filler(2)} 반도체 반도체`, // tf 2
+      `${filler(3)} 반도체 사이 반도체 사이 반도체`, // tf 3
+      filler(4),
+      `${filler(5)} 반도체`, // tf 1
+    ];
+    const s = await seedBodies(bodies);
+    expect(await keywordLeg(db, s.reportId, ['반도체'])).toEqual([3, 2, 0, 5]);
+  });
+
+  it('tf 는 겹치지 않는 출현 횟수다 (같은 글자가 이어진 키워드도 리터럴로 센다)', async () => {
+    // '가가' 는 '가가가가' 에서 겹치지 않게 2번, '가가가' 에서 1번 센다 → 2번 청크가 앞선다
+    const bodies = [`${filler(0)} 가가가`, filler(1), `${filler(2)} 가가가가`, filler(3)];
+    const s = await seedBodies(bodies);
+    expect(await keywordLeg(db, s.reportId, ['가가'])).toEqual([2, 0]);
+  });
+
+  it('점수가 같으면 chunk_no 오름차순이고 결과는 결정적이다', async () => {
+    const bodies = [
+      filler(0),
+      `${filler(1)} 동점어`,
+      `${filler(2)} 동점어`,
+      filler(3),
+      `${filler(4)} 동점어`,
+    ];
+    const s = await seedBodies(bodies);
+    const a = await keywordLeg(db, s.reportId, ['동점어']);
+    expect(a).toEqual([1, 2, 4]);
+    for (let i = 0; i < 3; i++) expect(await keywordLeg(db, s.reportId, ['동점어'])).toEqual(a);
+  });
+
+  it('본문에 한 번도 나오지 않는 키워드(df=0)는 점수에 기여하지 않는다 (있는 키워드만 쓴 결과와 같다)', async () => {
+    const bodies = [
+      `${filler(0)} 반도체`,
+      `${filler(1)} 반도체 매출액`,
+      filler(2),
+      `${filler(3)} 매출액`,
+    ];
+    const s = await seedBodies(bodies);
+    const base = await keywordLeg(db, s.reportId, ['반도체', '매출액']);
+    expect(base[0]).toBe(1);
+    expect(
+      await keywordLeg(db, s.reportId, ['반도체', '매출액', '없는키워드영', '없는키워드일']),
+    ).toEqual(base);
+    expect(await keywordLeg(db, s.reportId, ['없는키워드영', '반도체', '매출액'])).toEqual(base);
+    // 모두 df=0 이면 빈 목록
+    expect(await keywordLeg(db, s.reportId, ['없는키워드영', '없는키워드일'])).toEqual([]);
+  });
+
+  it('빈 문자열 키워드는 무시한다 (모든 청크에 맞지 않는다)', async () => {
+    const bodies = [`${filler(0)} 반도체`, filler(1), filler(2)];
+    const s = await seedBodies(bodies);
+    expect(await keywordLeg(db, s.reportId, [''])).toEqual([]);
+    expect(await keywordLeg(db, s.reportId, ['', '반도체'])).toEqual([0]);
+  });
+
+  it('중복된 키워드는 한 번만 센다 (DISTINCT) — 중복해도 점수·순서가 달라지지 않는다', async () => {
+    // 알파: chunk 4 에만, 베타: chunk 1 에만 (둘 다 df=1, tf=1 → 점수 동점, chunk_no 오름차순이면 [1, 4]).
+    // 알파를 두 번 센다면 chunk 4 가 앞서 [4, 1] 이 된다
+    const bodies = [
+      filler(0),
+      `${filler(1)} 베타`,
+      filler(2),
+      filler(3),
+      `${filler(4)} 알파`,
+      filler(5),
+    ];
+    const s = await seedBodies(bodies);
+    expect(await keywordLeg(db, s.reportId, ['알파', '베타'])).toEqual([1, 4]);
+    expect(await keywordLeg(db, s.reportId, ['알파', '알파', '알파', '베타'])).toEqual([1, 4]);
+    expect(await keywordLeg(db, s.reportId, ['알파', '알파'])).toEqual(
+      await keywordLeg(db, s.reportId, ['알파']),
+    );
+  });
+
+  it("'%' · '_' · '\\' 키워드는 LIKE 와일드카드·이스케이프가 아니라 리터럴로 맞춘다", async () => {
+    const bodies = [
+      filler(0), // 어느 것도 없음 ('%' 가 모두에 맞으면 여기도 나온다)
+      `${filler(1)} 이익률 12% 증가`, // %
+      `${filler(2)} 변수 snake_case 이름`, // _
+      `${filler(3)} 경로 C:\\dir\\file`, // \
+      `${filler(4)} 100%% 와 a_b`, // % 2번, _ 1번
+      '평범한 문장입니다',
+    ];
+    // 필러에는 '_' 가 없어야 한다 (위 필러 문구 확인)
+    expect(bodies.filter((b) => b.includes('_')).length).toBe(2);
+    const s = await seedBodies(bodies);
+    // '%' : chunk 1(tf 1), chunk 4(tf 2) 만. tf 가 큰 4 가 앞선다. LIKE 라면 모든 청크에 맞는다
+    expect(await keywordLeg(db, s.reportId, ['%'])).toEqual([4, 1]);
+    // '_' : chunk 2, 4 만 (LIKE 라면 한 글자 와일드카드라 전부 맞는다)
+    expect(await keywordLeg(db, s.reportId, ['_'])).toEqual([2, 4]);
+    // '\' : chunk 3 만 (이스케이프 문자로 해석되지 않는다)
+    expect(await keywordLeg(db, s.reportId, ['\\'])).toEqual([3]);
+    // 여러 개가 섞여도 각자 리터럴
+    expect((await keywordLeg(db, s.reportId, ['%', '_', '\\'])).sort()).toEqual([1, 2, 3, 4]);
+  });
+
+  it('독립적으로 구현한 점수식(IDF × (1+ln tf), 동점은 chunk_no)과 순위가 일치한다', async () => {
+    const N = 40;
+    const bodies = Array.from({ length: N }, (_, i) => {
+      const parts = [filler(i)];
+      if (i % 2 === 0) parts.push('가나'); // df 20
+      if (i % 3 === 0) parts.push(...Array<string>((i % 4) + 1).fill('다라')); // df 14, tf 1~4
+      if (i % 7 === 0) parts.push('마바', '마바'); // df 6, tf 2
+      if (i === 11) parts.push('사아'); // df 1
+      return parts.join(' ');
+    });
+    const keywords = ['가나', '다라', '마바', '사아', '없는말'];
+    const s = await seedBodies(bodies);
+    const df = new Map(
+      keywords.map((k) => [k, bodies.filter((b) => countOccurrences(b, k) > 0).length] as const),
+    );
+    const expected = bodies
+      .map((b, i) => {
+        let score = 0;
+        for (const k of keywords) {
+          const tf = countOccurrences(b, k);
+          if (tf > 0) score += Math.log((N + 1) / (df.get(k)! + 0.5)) * (1 + Math.log(tf));
+        }
+        return { i, score };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || a.i - b.i)
+      .slice(0, QA_CANDIDATES_PER_LEG)
+      .map((x) => x.i);
+    expect(expected.length).toBeGreaterThan(10);
+    expect(await keywordLeg(db, s.reportId, keywords)).toEqual(expected);
+  });
+
+  it('df·N 은 선택한 보고서 안에서만 센다 (다른 보고서의 청크가 많아도 순위가 달라지지 않는다)', async () => {
+    // 보고서 A: N=8, 흔한말 df=4 (chunk 0~3), 희귀어 df=1 (chunk 5)
+    const a = await seedBodies(
+      Array.from({ length: 8 }, (_, i) =>
+        i <= 3 ? `${filler(i)} 흔한말` : i === 5 ? `${filler(i)} 희귀어` : filler(i),
+      ),
+      '20260301000001',
+      '2025.12',
+    );
+    // 보고서 B: 흔한말·희귀어가 모든 청크(20개)에 있다 — 전역 df 였다면 희귀어도 흔해진다
+    const b = await seedBodies(
+      Array.from({ length: 20 }, (_, i) => `${filler(i)} 흔한말 희귀어`),
+      '20260301000002',
+      '2024.12',
+    );
+    const outA = await keywordLeg(db, a.reportId, ['흔한말', '희귀어']);
+    expect(outA).toEqual([5, 0, 1, 2, 3]);
+    // B 는 두 키워드 모두 df=N 이라 점수가 같고, 후보 상한 50 안에서 chunk_no 오름차순 20개다
+    expect(await keywordLeg(db, b.reportId, ['흔한말', '희귀어'])).toEqual(
+      Array.from({ length: 20 }, (_, i) => i),
+    );
+  });
+
+  it('대체된(is_current=false)·ready 가 아닌 보고서는 키워드가 본문에 있어도 비어 있고, 현재·ready 보고서는 그대로 맞는다', async () => {
+    const cur = await seedBodies(
+      [`${filler(0)} 반도체`, `${filler(1)} 매출액`],
+      '20260301000001',
+      '2025.12',
+    );
+    const old = await seedBodies(
+      [`${filler(0)} 반도체`, `${filler(1)} 매출액`],
+      '20260301000002',
+      '2024.12',
+    );
+    const pending = await seedBodies([`${filler(0)} 반도체`], '20260301000003', '2023.12');
+    await db
+      .update(report)
+      .set({ isCurrent: false, supersededAt: clock.now() })
+      .where(eq(report.id, old.reportId));
+    await db.update(report).set({ indexStatus: 'indexing' }).where(eq(report.id, pending.reportId));
+    expect(await keywordLeg(db, cur.reportId, ['반도체', '매출액'])).toEqual([0, 1]);
+    expect(await keywordLeg(db, old.reportId, ['반도체', '매출액'])).toEqual([]);
+    expect(await keywordLeg(db, pending.reportId, ['반도체'])).toEqual([]);
+  });
+});
+
+// P2-M5 리뷰 F1: 키워드·본문 모두 lower() 로 접어 대소문자 구분 없이 맞춘다 (영문 약어 HBM·DRAM)
+describe('키워드 다리 — 대소문자 접기 (K5 lower())', () => {
+  it("소문자 키워드 'hbm' 이 본문의 'HBM3E' 에 맞는다", async () => {
+    const s = await seedBodies([filler(0), `${filler(1)} HBM3E 양산`, filler(2)]);
+    expect(await keywordLeg(db, s.reportId, ['hbm'])).toEqual([1]);
+  });
+
+  it("역방향: 대문자 키워드 'HBM' 이 본문의 소문자 'hbm3e' 에 맞는다", async () => {
+    const s = await seedBodies([filler(0), `${filler(1)} hbm3e 양산`, filler(2)]);
+    expect(await keywordLeg(db, s.reportId, ['HBM'])).toEqual([1]);
+  });
+
+  it('혼합 대소문자 키워드·본문도 맞는다 (Hbm ↔ hBM)', async () => {
+    const s = await seedBodies([filler(0), `${filler(1)} hBM 공급`, filler(2)]);
+    expect(await keywordLeg(db, s.reportId, ['Hbm'])).toEqual([1]);
+  });
+
+  it('tf 도 대소문자를 구분하지 않는다: 대소문자가 섞인 3회 출현이 1회 출현보다 앞선다 (chunk_no 가 더 커도)', async () => {
+    // 접지 않으면 'hbm' 은 chunk 2 에서 소문자 1회만 세어 chunk 0 과 동점 → [0, 2] 가 된다
+    const s = await seedBodies([
+      `${filler(0)} hbm`,
+      filler(1),
+      `${filler(2)} HBM hbm Hbm`,
+      filler(3),
+    ]);
+    expect(await keywordLeg(db, s.reportId, ['hbm'])).toEqual([2, 0]);
+  });
+
+  it('df 도 대소문자를 구분하지 않는다: 철자가 다른 3개 청크에 나오면 흔한 키워드로 쳐서 희귀어가 앞선다', async () => {
+    // 접지 않으면 'hbm' 은 소문자 chunk 1 만 맞아 df=1 이 되고 희귀어와 동점 → [1, 5] (chunk 0·2 는 빠진다)
+    const bodies = [
+      `${filler(0)} HBM`,
+      `${filler(1)} hbm`,
+      `${filler(2)} Hbm`,
+      filler(3),
+      filler(4),
+      `${filler(5)} 희귀어`,
+    ];
+    const s = await seedBodies(bodies);
+    expect(await keywordLeg(db, s.reportId, ['hbm', '희귀어'])).toEqual([5, 0, 1, 2]);
+  });
+
+  it("['HBM', 'hbm'] 은 접은 뒤 한 키워드로 센다 (이중 가산 없음)", async () => {
+    // HBM(chunk 4) 과 베타(chunk 1) 는 df=1·tf=1 로 동점 → chunk_no 오름차순 [1, 4].
+    // HBM 이 두 번 세어지면 chunk 4 가 앞서 [4, 1] 이 된다
+    const bodies = [
+      filler(0),
+      `${filler(1)} 베타`,
+      filler(2),
+      filler(3),
+      `${filler(4)} HBM`,
+      filler(5),
+    ];
+    const s = await seedBodies(bodies);
+    expect(await keywordLeg(db, s.reportId, ['HBM', 'hbm', '베타'])).toEqual([1, 4]);
+    expect(await keywordLeg(db, s.reportId, ['HBM', 'hbm', 'Hbm', '베타'])).toEqual([1, 4]);
+    expect(await keywordLeg(db, s.reportId, ['HBM', 'hbm'])).toEqual(
+      await keywordLeg(db, s.reportId, ['hbm']),
+    );
+  });
+
+  it('한글 키워드·본문은 그대로다: 한글과 영문이 섞인 키워드의 순위가 독립 구현과 일치한다', async () => {
+    const bodies = [
+      `${filler(0)} 반도체 HBM3E`,
+      `${filler(1)} 반도체`,
+      `${filler(2)} hbm`,
+      filler(3),
+      `${filler(4)} 매출액 반도체 반도체`,
+    ];
+    const s = await seedBodies(bodies);
+    const keywords = ['반도체', 'hbm', '매출액'];
+    // 독립 구현: lowercase 본문·키워드로 IDF × (1 + ln tf), 동점은 chunk_no 오름차순
+    const lowered = bodies.map((b) => b.toLowerCase());
+    const n = lowered.length;
+    const score = new Map<number, number>();
+    for (const k of keywords) {
+      const df = lowered.filter((b) => b.includes(k)).length;
+      if (df === 0) continue;
+      lowered.forEach((b, i) => {
+        const tf = countOccurrences(b, k);
+        if (tf > 0) {
+          score.set(i, (score.get(i) ?? 0) + Math.log((n + 1) / (df + 0.5)) * (1 + Math.log(tf)));
+        }
+      });
+    }
+    const expected = [...score.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+      .map(([i]) => i);
+    expect(await keywordLeg(db, s.reportId, keywords)).toEqual(expected);
+    // 한글 키워드만 쓴 결과에서도 한글 청크가 그대로 맞는다
+    expect(await keywordLeg(db, s.reportId, ['반도체'])).toEqual([4, 0, 1]);
   });
 });
 
