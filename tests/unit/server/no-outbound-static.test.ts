@@ -335,7 +335,8 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
     // M6: POST /api/admin/poll/run-now, POST /api/admin/system/clear-halt 2개가 추가되어 17 → 19
     // P2-M2: POST /api/admin/reports/[reportId]/reindex 1개가 추가되어 19 → 20
     // P2-M3: POST /api/admin/qa/questions, DELETE /api/admin/qa/questions/[questionId] 2개가 추가되어 20 → 22
-    expect(routes.length).toBe(22);
+    // P3-M1: POST /api/admin/financials/refresh 1개가 추가되어 22 → 23
+    expect(routes.length).toBe(23);
     for (const f of routes) {
       const code = stripComments(read(f));
       expect(code, rel(f)).toContain('runRoute');

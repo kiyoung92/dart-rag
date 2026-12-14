@@ -9,7 +9,8 @@
 //     알림 커밋 이후 별도 레인에서 실행되므로 요약이 알림을 막지 않는다 (AC19).
 //     우선순위(D10): 질의 응답(qa.answer, 20) > 요약(summary.generate, 10) > 색인(report.index, 0).
 //     색인은 64청크 단위마다 양보(YIELD_JOB)하므로 요약·응답이 한 단위 이상 기다리지 않는다.
-//   - 'fin.' 으로 시작하는 큐는 Phase 3 Python 워커 전용으로 예약되어 있다. TS 워커는 클레임하지 않는다.
+//   - fin.bulk_load (dart 레인, P3-M1): 재무 주요계정 일괄 적재. ADR-090: Python 워커 없음.
+//     TS 워커는 핸들러가 등록된 큐만 클레임한다 (접두사로 거르지 않는다, runner.ts queuesForLane).
 
 import { z } from 'zod';
 import type { DbOrTx } from '../../db/client';
@@ -54,6 +55,13 @@ export const queuePayloadSchemas = {
   /** 사업보고서 청크·임베딩 색인 (P2-M2). 단위(64청크)마다 양보하며 같은 작업이 이어서 실행된다 */
   'report.index': z.object({
     reportId: z.number().int().positive(),
+  }),
+  /** 재무 주요계정 일괄 적재 (P3-M1). 스케줄러가 주기적으로, 관리자가 수동으로('manual' → 최근 2개 연도 즉시 갱신) 등록한다 */
+  'fin.bulk_load': z.object({
+    reason: z.enum(['scheduled', 'manual']).default('scheduled'),
+    // 수동 요청 시각 (관리자 라우트가 넣는다). 이 시각 이후에 완료한 기간은 강제 갱신하지 않는다.
+    // 선택값: 이 필드가 없는 기존 대기 작업도 그대로 처리한다
+    requestedAt: z.iso.datetime().optional(),
   }),
   /** 사업보고서 질문 답변 생성 (P2-M3, 질문당 LLM 호출 최대 1회, 자동 재시도 없음) */
   'qa.answer': z.object({
@@ -121,6 +129,9 @@ export function reportIndexDedupeKey(reportId: number): string {
 export function qaAnswerDedupeKey(questionId: number): string {
   return `qa-answer:${questionId}`;
 }
+
+/** fin.bulk_load 의 dedupe 키 (활성 작업 최대 1건, P3-19). 관리자 라우트·상태 쿼리도 쓴다 */
+export const FIN_BULK_LOAD_DEDUPE_KEY = 'fin.bulk_load';
 
 /** llm 레인 우선순위 (D10): 질의 응답 > 요약 > 색인 */
 export const SUMMARY_GENERATE_PRIORITY = 10;
@@ -192,6 +203,18 @@ export const queueDefinitions: { [Q in QueueName]: QueueDefinition<Q> } = {
     // 정기 폴링(10)·이벤트 원문(5)·백필(0) 다음, 시장 구분 갱신(-10)보다 먼저.
     // 보고서 원문 document.fetch 도 같은 값(REPORT_JOB_PRIORITY)으로 등록한다
     priority: REPORT_JOB_PRIORITY,
+  },
+  'fin.bulk_load': {
+    lane: 'dart',
+    // 실패·중단해도 스케줄러가 재시도 간격(30분)·다음 KST 날짜·halt 만료 후 커서부터 다시 등록하므로 큐 재시도는 하지 않는다
+    maxAttempts: 1,
+    // 실행이 길어지면 heartbeat 가 리스를 연장한다
+    leaseMs: 10 * MIN,
+    backoffBaseMs: 5 * MIN,
+    backoffMaxMs: 60 * MIN,
+    dedupeKey: () => FIN_BULK_LOAD_DEDUPE_KEY,
+    // 시장 구분 갱신과 같이 가장 낮다: 폴링(10)·원문(5)·백필(0)·보고서(-5)가 먼저 클레임된다
+    priority: -10,
   },
   'notify.slack': {
     lane: 'side',

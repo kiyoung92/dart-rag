@@ -9,7 +9,7 @@
 1. 이 문서 (`docs/PROJECT_CONTEXT.md`)
 2. `docs/PROJECT_STATUS.md` — 현재 마일스톤과 미해결 항목
 3. `docs/DECISIONS.md` — 확정된 의사결정(ADR)
-4. 활성 기능 기록: [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(진행 중, 이슈 #78, P3-M0 결과는 [스파이크 문서](research/2026-12-15-p3-m0-spike.md)), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
+4. 활성 기능 기록: [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(진행 중, 이슈 #78, P3-M0 결과는 [스파이크 문서](research/2026-12-15-p3-m0-spike.md), P3-M1 주요계정 일괄 적재는 이슈 #84로 완료·병합 대기), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 5. 2026-12-03 모델 변경(우리 회사/경쟁사 → 관심 회사)은 [ADR-033](DECISIONS.md)와 기능 기록의 "관심 회사 전환" 절 참고
 6. 2026-12-03 하드닝 배치(감사 로그, DB 요청 제한, catch-up 백필 등)는 [ADR-034~039](DECISIONS.md)와 기능 기록의 "하드닝 배치" 절 참고
 7. 2026-12-05 M4(알림함, Slack 전송, 공시 상세, 읽음 처리)는 [ADR-040~041](DECISIONS.md)과 기능 기록의 "M4" 절 참고
@@ -28,7 +28,7 @@
 - 단계별 로드맵:
   1. Phase 1 — 공시 모니터링 및 알림 (출처 인용이 있는 LLM 요약 포함)
   2. Phase 2 — 사업보고서 Q&A (인용 포함) — 완료(2026-12-10 시작, P2-M0~M5 완료, P2-25 평가 통과, 이슈 #72의 PR 병합과 릴리스 PR 후 #51 닫음)
-  3. Phase 3 — 회사 간 재무 비교 (계정과목 정규화) — 진행 중(2026-12-15, 이슈 #78, 제품 결정 D1–D12는 [ADR-086](DECISIONS.md), 기록은 [기능 기록](features/2026-12-15-phase3-peer-comparison.md)). P3-M0 스파이크 완료(이슈 #81, [결과](research/2026-12-15-p3-m0-spike.md), [ADR-087](DECISIONS.md)~[ADR-090](DECISIONS.md)), 다음은 P3-M1. D4 확정(Python 없음)
+  3. Phase 3 — 회사 간 재무 비교 (계정과목 정규화) — 진행 중(2026-12-15, 이슈 #78, 제품 결정 D1–D12는 [ADR-086](DECISIONS.md), 기록은 [기능 기록](features/2026-12-15-phase3-peer-comparison.md)). P3-M0 스파이크 완료(이슈 #81, [결과](research/2026-12-15-p3-m0-spike.md), [ADR-087](DECISIONS.md)~[ADR-090](DECISIONS.md)), P3-M1 구현 완료(이슈 #84, 마이그레이션 `0011`, 큐 `fin.bulk_load`, [ADR-091](DECISIONS.md)~[ADR-095](DECISIONS.md), 병합 대기), 다음은 P3-M2. D4 확정(Python 없음)
   4. Phase 4 — 지분/주주 변동 추적
 - 핵심 설계 원칙: 로컬 우선(Docker Compose Postgres), 웹과 워커는 별도 프로세스, 외부 호출은 워커만 수행(신뢰 경계), LLM은 제공자 중립 인터페이스 + 우리 코드에서 인용문 검증.
 
@@ -101,7 +101,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 
 | 경로                                         | 역할                                                                                                                                                                                    |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/core/**`                                | 도메인 로직(서버 전용). 웹/워커 공용. `config`, `shared`(M6: `poll-schedule.ts` 순수 폴링 일정 헬퍼), `opendart`, `master`, `workspace`, `classification`, `ingestion`, `alerts`, `notifications`, `documents`, `summaries`, `jobs` |
+| `src/core/**`                                | 도메인 로직(서버 전용). 웹/워커 공용. `config`, `shared`(M6: `poll-schedule.ts` 순수 폴링 일정 헬퍼), `opendart`, `master`, `workspace`, `classification`, `ingestion`, `alerts`, `notifications`, `documents`, `summaries`, `jobs`, `financials`(P3-M1, **워커 전용**: `accounts`, `parse`, `plan`, `persist`, `bulk-load`. 웹 코드는 ESLint로 임포트할 수 없고 웹은 `@/db/schema/financials`, `@/lib/fin-bulk`만 쓴다) |
 | `src/db/**`                                  | Drizzle 스키마와 클라이언트                                                                                                                                                             |
 | `drizzle/`                                   | SQL 마이그레이션 `0000`–`0009`(`0009_p2_qa`: `qa_question`, `qa_answer`, 대기 질문 1건 부분 유니크 인덱스; `0007_p2_reports`: `vector` 확장, `report`, `report_discovery_state`, `filing.origin`; `0008_p2_chunks`: `report_chunk`(`vector(1024)`), `report` 색인 메타데이터 열)                                                                                                                                                                        |
 | `src/worker/**`                              | 워커 진입점, 스케줄러, 핸들러 레지스트리                                                                                                                                                |
@@ -125,6 +125,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 - 웹 전용: `ADMIN_MUTATION_RATE_LIMIT_PER_MIN`(관리자 변경 요청 전역 분당 한도, 정수 1–100000, 기본 60), `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR`(제공자별 연결 테스트 시간당 한도, 정수 1–100000, 기본 10), `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`(`pnpm hash-password` 출력, 부팅 시 형식 검증), `SESSION_SECRET`(32바이트 이상, 세션 토큰/IP 해시용 HMAC 키), `SESSION_TTL_HOURS`, `TRUSTED_PROXY_HOPS`(정수 ≥0, 기본 0. 0이면 XFF 무시·전역 상한만, ≥1이면 XFF 오른쪽 N번째 항목 기준 IP별 제한. ADR-023)
 - 워커 / OpenDART: `OPENDART_API_KEY`(워커 전용, 웹 env 스키마에는 없음), `OPENDART_BASE_URL`(https 또는 loopback http만 허용, ADR-037), `DART_DAILY_SOFT_CAP`, `DART_QUOTA_RESET_HOUR_KST`, `DART_HTTP_TIMEOUT_MS`, `DART_MAX_RETRIES`, `DART_RETRY_BASE_MS`
 - 폴링: `POLL_PEAK_DAYS`, `POLL_PEAK_START`, `POLL_PEAK_END`, `POLL_PEAK_INTERVAL_MIN`, `POLL_OFFPEAK_INTERVAL_MIN`, `POLL_LOOKBACK_DAYS`, `BACKFILL_DAYS`, `LIST_PAGE_COUNT`, `MASTER_SYNC_INTERVAL_DAYS`, `MARKET_SYNC_INTERVAL_DAYS`(시장 구분 일괄 갱신 주기, 기본 7일), `MARKET_SYNC_MAX_COMPANY_CALLS`(실행당 `company.json` 호출 상한, 기본 1000)
+- 재무 일괄 적재(P3-M1, 워커 전용): `FIN_BULK_ENABLED`(기본 true, 스케줄 등록만 끈다. 핸들러는 항상 등록되어 관리자 버튼은 동작), `FIN_BULK_YEARS`(기본 5, 1–10, 첫 적재 회계연도 수), `FIN_BULK_REFRESH_DAYS`(기본 7, 1–365, 최신 두 회계연도 갱신 주기). 큐 `fin.bulk_load`, 마이그레이션 `0011`, 원장 목적 `fin_bulk`([ADR-091](DECISIONS.md)~[ADR-095](DECISIONS.md)).
 - 문서: `DOCUMENT_NOT_FOUND_RETRY_MIN`, `DOCUMENT_MAX_ZIP_MB`(M5부터 응답 크기와 압축 해제 총 크기에 적용)
 - Slack: `SLACK_WEBHOOK_URL`(워커 전용, https만, 비어 있으면 비활성. M4부터 사용: 비활성이면 새 알림의 전송 행은 `skipped`), `SLACK_MAX_RETRIES`(기본 3, 0–10, 총 POST ≤ 1 + 값). Slack 메시지의 상세 링크는 `APP_BASE_URL`로 만들어지므로 기본값 `http://localhost:3000`에서는 로컬에서만 열린다. M4에서 새 환경 변수는 없다
 - LLM 공통: `LLM_PROVIDER`(`ollama|anthropic|openai|none`, `mock`은 테스트 전용), `LLM_DAILY_CAP`, `LLM_MAX_INPUT_CHARS`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_MS`(M5에서 기본값 120000 → **300000**, [ADR-045](DECISIONS.md)). `LLM_DAILY_CAP`은 요약 호출(`llm_call`, `purpose=filing_summary`)만 센다(기본 50). `QA_DAILY_CAP`(P2-M3, 공통, 정수 0 이상, 기본 50)은 사업보고서 Q&A 호출(`purpose=qa_answer`)만 세며 요약 상한과 독립이다(0이면 모든 질문이 `cap_exceeded`). 웹은 `/status` 표시에, 워커는 상한 판정에 쓴다. P2-M3의 다른 설정(검색 K, 예산, 키워드 수 등)은 코드 상수이고 기존 `LLM_*`, `OLLAMA_*`를 재사용한다

@@ -402,6 +402,29 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 
 실행: `pnpm exec vitest run --project integration tests/integration/db/migration-0010.test.ts tests/integration/db/migration-0009.test.ts tests/integration/db/migration-0008.test.ts tests/integration/db/migration-rollback.test.ts tests/integration/db/schema-constraints.test.ts`, `pnpm exec vitest run --project unit tests/unit/qa/numbers.test.ts tests/unit/qa/validate.test.ts`, `pnpm exec vitest run --project integration tests/integration/qa/`. 통합 스위트는 공유 DB `dart_api_test`를 쓰므로 동시에 돌리지 않는다. 최종 결과: 단위 1902(73개 파일), 통합 2517(99개 파일), `typecheck`/`lint`/`format:check`/`build`/`build:worker` 통과.
 
+## 현재 테스트 파일 (P3-M1, 2026-12-15, 이슈 #84)
+
+OpenDART는 모의 `fetch`만 사용한다(실호출 없음). 공용 하네스는 `tests/support/fin-bulk.ts`.
+
+| 파일 | 내용 |
+| ---- | ---- |
+| `tests/unit/financials/{parse,accounts,plan}.test.ts` | 금액 `bigint`·`-`/빈 값 null·int64 범위, 기간 날짜, 계정 매핑과 `net_income` 순위·중복, 회계연도 창·갱신·`retry`·`requestedAt`·순서 |
+| `tests/unit/server/financials-boundary-lint.test.ts` | 웹 코드가 `core/financials`를 임포트하지 못하게 하는 ESLint 경계 |
+| `tests/unit/config/env.test.ts`, `tests/unit/server/no-outbound-static.test.ts`(수정) | `FIN_BULK_*` 검증, 라우트 파일 수 22 → 23 |
+| `tests/integration/opendart/multi-acnt-client.test.ts` | 쉼표 목록·파라미터 검증·013·HTML-200 `DartUnparseableResponseError`·원장 `fin_bulk`·소프트 상한·중단 |
+| `tests/integration/financials/bulk-load.test.ts` | 적재·분할 재시도(≤7회)·실패 집계·재실행 변경 0·정정 덮어쓰기·`retry` |
+| `tests/integration/financials/bulk-load-resume.test.ts` | 커서 재개, 소프트 상한·양보, 수동 `requestedAt`, 이전 형식 payload |
+| `tests/integration/financials/persist.test.ts` | 다중 청크 upsert, `failures` 50건 절삭, stale delete 범위 |
+| `tests/integration/financials/refresh-route.test.ts` | 401 → 403 → 429 → 412 → 409 → 202, 동시 요청에서 작업 1건 |
+| `tests/integration/worker/scheduler-fin-bulk.test.ts` | 스케줄러 등록 조건·재시도 간격·`retry` 등록 |
+| `tests/integration/queries/status-fin.test.ts` | `StatusDTO.finBulk`, 방문자 SQL이 `failures`를 선택하지 않음 |
+| `tests/integration/db/migration-0011.test.ts`(일회용 DB `dart_api_m0011_test`) | 0011 테이블·제약·롤백 |
+| `tests/integration/db/migration-rollback.test.ts`, `schema-constraints.test.ts`, `migration-0008/0009/0010.test.ts`(수정) | 0011 롤백 블록을 가장 먼저 실행(기록 12행), 새 테이블 CHECK·PK·FK 없음 |
+| `tests/integration/{opendart/ledger-softcap,jobs/runner,worker/handlers-report-registration,worker/llm-handlers,workspace/backfill-handler}.test.ts`(수정) | `fin_bulk` 소프트 상한, `fin.bulk_load` 등록·dart 레인 |
+| `tests/e2e/status.spec.ts`, `tests/e2e/key-leak.spec.ts`, `tests/e2e/support/{status-data,matrix}.ts`(수정) | `/status` 재무 섹션(빈 상태, 공개 집계, 방문자 HTML·RSC에 실패 데이터 없음, 관리자 실패 목록, 버튼 202/409, 키보드), a11y·반응형 매트릭스에 fin 시드 포함 |
+
+2026-12-15 최종 결과: 단위 2007(77개 파일), 통합 2683(107개 파일), E2E 848.
+
 ## QA 시나리오
 
 브라우저 QA(Claude in Chrome)는 UI 변경 시 필수. 재사용 시나리오(요구사항 S1–S20 기반):
@@ -420,6 +443,13 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 - Claude/OpenAI: API 키 저장(마지막 4자만 표시, 입력 비움)/삭제, `APP_ENCRYPTION_KEY` 없음 안내, 연결 테스트 `missing_key` 안내.
 - 워커 SIGTERM 중단 시 UI가 "결과를 받지 못함"을 표시하는지.
 - 방문자 화면은 읽기 전용(콤보박스/키/테스트 결과 없음), 키보드 조작, 375px/1280px 가로 스크롤 없음.
+
+### P3-M1 QA 시나리오 추가 (2026-12-15)
+
+- `/status`에 "재무 데이터 적재 (주요계정)" 섹션이 시장 구분 갱신 뒤·Slack 전에 있다. 빈 상태(방문자: 안내만, 관리자: 시작 힌트)와 시드 행(완료·일시 중단·실패·적재 중)의 상태 배지는 텍스트로 표시된다.
+- 방문자 HTML과 RSC 페이로드에 corp_code 범위·오류 분류·관리자 버튼이 없다. 관리자에게는 연도별 실패 배치 목록이 보이고 상태 코드가 중복 표시되지 않는다.
+- 관리자 버튼 "재무 데이터 지금 갱신": 키보드로 초점 → Enter → 202 ResultDialog → 작업 줄 "대기 중", 두 번째는 409, 상장사 없음은 412. 표 스크롤 영역은 키보드 초점과 라벨이 있다.
+- 한계: 실제 375px 뷰포트와 429는 검증하지 못했다(iframe 시뮬레이션과 E2E 모바일 프로젝트로 대체).
 
 ### 관심 회사 전환 QA 시나리오 추가 (2026-12-03)
 
@@ -498,6 +528,8 @@ M6 테스트 보조 사항: 센티널 형식 규칙은 아래 "M6 이월 정리 
 - 방문자는 계정이 필요 없다.
 
 ## 불안정 테스트
+
+- **알림 E2E 교착(관찰 중, 2026-12-15, 이슈 #84)**: `tests/e2e/alerts.spec.ts`(모바일)의 시드 단계에서 `deadlock detected`가 `tests/e2e/support/feed-data.ts:26`의 reset(truncate)에서 한 번 발생했다. 같은 spec 단독 54개와 전체 재실행 848개는 통과했다. P3-M1 파일과 무관하며 동시 쓰기 주체는 특정하지 못했다(신뢰도 중간). reset을 재시도에 안전하게 만드는 일은 별도 작업이다.
 
 - **P2-M5 이월 정리(2026-12-15, 이슈 #75, [ADR-085](DECISIONS.md)) 정책 변경**: `retrieval-plan.test.ts`의 지연 단언은 측정 블록을 최대 3번 반복하고 한 블록이라도 p95 < 200 ms면 통과한다(`measureBlocks`, `MAX_BLOCKS = 3`). 호스트 경쟁은 지연을 한쪽으로만 늘리므로 한 블록의 통과는 그 호스트에서 제품 쿼리가 목표를 만족한다는 직접 증거다. 실제 회귀(트라이그램 스캔 재도입 0.7~0.9초, 순차 스캔)는 모든 블록을 올려 계속 실패한다. 한도 200 ms, 표본 수, p95 정의, 계획 단언, 모든 블록의 정확성 단언은 그대로이고 실패 메시지는 모든 블록의 p95와 `loadavg`를 담는다. 아래 P2-M5 항목의 "규칙"(평가·무거운 작업과 동시에 돌리지 않기)은 여전히 유효하다. 상태: 관찰 중, 수정 후 최종 통합 전체 실행(약 243초)은 `loadavg` 5 안팎에서 통과했다. 새 위험: 간헐 회귀가 일부 블록에만 나타나면 가려질 수 있다(결정적 SQL 계획과 계획 단언이 구조적 원인을 막는다).
 

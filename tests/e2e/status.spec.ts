@@ -8,15 +8,24 @@
 // 데이터는 테스트 DB 에 직접 시드한다 (워커·Slack 없음, 실제 외부 호출 없음). 1280 / 375 프로젝트에서 모두 실행된다.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { sql } from 'drizzle-orm';
 import { createTestDb } from '../support/db';
 import { addAlert, addDelivery, resetAlertData, setSlackReport } from './support/alerts-data';
-import { becomeVisitor, expectNoHorizontalScroll, loginAsAdminApi } from './support/audit';
+import {
+  becomeVisitor,
+  expectNoHorizontalScroll,
+  expectNoSeriousAxe,
+  loginAsAdminApi,
+} from './support/audit';
 import { LNF, POSCO, addMember, rno } from './support/feed-data';
 import { addQaLlmCalls, addSummaryLlmCalls, resetQaData } from './support/qa-data';
 import {
+  FIN_ADMIN_ONLY,
+  FIN_ADMIN_ONLY_STRINGS,
   auditActions,
   clearHaltRow,
   emptyWorkspace,
+  finJobCount,
   haltRowExists,
   jobCount,
   REPORT_ERROR_SENTINEL,
@@ -25,6 +34,7 @@ import {
   resetStatusData,
   seedIndexingProgress,
   seedMembers,
+  seedFinPeriods,
   seedPipelineCounts,
   seedReportCounts,
   seedReportFailures,
@@ -1138,5 +1148,241 @@ test.describe('P2-M4: LLM 호출 카드 (요약 / Q&A)', () => {
       expect(new Set(tops).size).toBe(6); // 한 줄에 한 장
     }
     await expectNoHorizontalScroll(page);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// P3-M1: 재무 주요계정 적재 현황 (P3-18) — 공개 집계 + 관리자 전용 실패 배치, "재무 데이터 지금 갱신" 버튼 (P3-15)
+// ---------------------------------------------------------------------------------------------------------
+test.describe('P3-M1: 재무 데이터 적재 현황', () => {
+  const refreshBtn = (page: Page) => page.getByTestId('admin-fin-refresh');
+
+  test('적재 기록이 없으면 빈 상태 문구와 "적재 작업: 없음" 이 보이고, 관리자에게만 시작 안내가 있다', async ({
+    page,
+  }) => {
+    await page.goto('/status');
+    await expect(
+      page.getByRole('heading', { name: '재무 데이터 적재 (주요계정)', level: 2 }),
+    ).toBeVisible();
+    await expect(page.getByTestId('fin-empty')).toHaveText(
+      '재무 데이터를 아직 불러오지 않았습니다.',
+    );
+    await expect(page.getByTestId('fin-job')).toContainText('없음');
+    await expect(page.getByTestId('fin-empty-admin-hint')).toHaveCount(0);
+    await expect(page.getByTestId('fin-table-region')).toHaveCount(0);
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await expect(page.getByTestId('fin-empty-admin-hint')).toHaveText(
+      "관리 작업의 '재무 데이터 지금 갱신'으로 시작할 수 있습니다.",
+    );
+  });
+
+  test('섹션은 시장 구분 섹션과 Slack 섹션 사이에 있고 방문자도 사업연도별 집계(회사 수·마지막 완료·상태·실패 배치 수)를 본다', async ({
+    page,
+  }) => {
+    await seedFinPeriods(db);
+    await page.goto('/status');
+    const headings = await page.locator('main h2').allInnerTexts();
+    const fin = headings.indexOf('재무 데이터 적재 (주요계정)');
+    expect(fin).toBeGreaterThan(-1);
+    expect(headings.indexOf('Slack 전송')).toBeGreaterThan(fin);
+    const rows = page.getByTestId('fin-period-row');
+    await expect(rows).toHaveCount(3);
+    // 사업연도 내림차순
+    await expect(rows.nth(0).locator('td').nth(0)).toHaveText('2025');
+    await expect(rows.nth(1).locator('td').nth(0)).toHaveText('2024');
+    await expect(rows.nth(2).locator('td').nth(0)).toHaveText('2023');
+    await expect(rows.nth(0)).toContainText('3,912개');
+    await expect(rows.nth(0)).toContainText('완료');
+    await expect(rows.nth(0).locator('td').nth(4)).toHaveText('2개'); // 실패 배치 수는 공개 집계
+    await expect(rows.nth(1)).toContainText('3,875개');
+    await expect(rows.nth(1).locator('td').nth(4)).toHaveText('0개');
+    // 일시 중단 + 사유는 색이 아니라 텍스트로 구분한다, 마지막 완료 없음
+    await expect(rows.nth(2)).toContainText('일시 중단 (자동 재개)');
+    await expect(rows.nth(2).getByTestId('fin-stop-reason')).toContainText(
+      '사유: 일일 호출 소프트 상한 도달로 보류',
+    );
+    await expect(rows.nth(2).locator('td').nth(2)).toHaveText('없음');
+    // 마지막 완료는 KST 로 표시하고 <time dateTime> 이 시드한 시각과 같다
+    const completedIso = (
+      await db.execute(
+        sql`SELECT to_char(last_completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI') AS t FROM fin_load_period WHERE bsns_year = 2025`,
+      )
+    ).rows[0] as { t: string };
+    await expect(rows.nth(0).locator('time')).toHaveAttribute(
+      'datetime',
+      new RegExp(`^${completedIso.t}`),
+    );
+    await expect(rows.nth(0).locator('td').nth(2)).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    // 표 머리글(scope=col)과 키보드로 스크롤 가능한 영역
+    await expect(page.locator('[data-testid="fin-bulk-status"] th[scope="col"]')).toHaveText([
+      '사업연도',
+      '데이터 있는 회사',
+      '마지막 완료 (KST)',
+      '상태',
+      '실패 배치',
+    ]);
+    await expect(page.getByTestId('fin-table-region')).toHaveAttribute('tabindex', '0');
+    await expect(page.getByRole('region', { name: /재무 데이터 적재 현황 표/ })).toBeVisible();
+  });
+
+  test('방문자: 실패 배치 목록·재갱신 버튼이 없고 HTML(RSC 페이로드 포함)에 corp_code 범위·오류 분류·버튼 문구가 한 번도 나오지 않는다', async ({
+    page,
+  }) => {
+    await seedFinPeriods(db);
+    const html = await (await page.request.get('/status')).text();
+    expect(html).toContain('__next_f');
+    expect(html).toContain('재무 데이터 적재 (주요계정)'); // 공개 집계는 그대로
+    expect(html).toContain('3,912');
+    for (const needle of FIN_ADMIN_ONLY_STRINGS) {
+      expect(html, `방문자 HTML 에 "${needle}" 가 있습니다`).not.toContain(needle);
+    }
+    await page.goto('/status');
+    await expect(page.getByTestId('fin-failures')).toHaveCount(0);
+    await expect(page.getByTestId('fin-failure')).toHaveCount(0);
+    await expect(refreshBtn(page)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '재무 데이터 지금 갱신' })).toHaveCount(0);
+  });
+
+  test('방문자의 클라이언트 탐색(RSC 요청) 응답에도 재무 관리자 전용 문자열이 없다', async ({
+    page,
+  }) => {
+    await seedFinPeriods(db);
+    const bodies: string[] = [];
+    page.on('response', async (res) => {
+      const type = res.headers()['content-type'] ?? '';
+      if (res.url().includes('/status') && type.includes('text/x-component')) {
+        bodies.push(await res.text().catch(() => ''));
+      }
+    });
+    await page.goto('/feed');
+    await page.getByRole('navigation').getByRole('link', { name: '상태' }).first().click();
+    await expect(page).toHaveURL(/\/status$/);
+    await expect(page.getByTestId('fin-period-row')).toHaveCount(3);
+    expect(bodies.length).toBeGreaterThan(0);
+    for (const body of bodies) {
+      for (const needle of FIN_ADMIN_ONLY_STRINGS.filter((n) => n !== 'fin-failure')) {
+        expect(body, needle).not.toContain(needle);
+      }
+    }
+  });
+
+  test('관리자: 실패 배치가 최근 순으로 corp_code 범위·크기·오류 라벨·코드·시각(KST)과 함께 보이고 버튼이 있다', async ({
+    page,
+  }) => {
+    await seedFinPeriods(db);
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await expect(
+      page.getByRole('heading', { name: '실패 배치 (관리자 전용)', level: 3 }),
+    ).toBeVisible();
+    const items = page.getByTestId('fin-failure');
+    await expect(items).toHaveCount(2);
+    // 최근(1시간 전) 실패가 먼저
+    await expect(items.nth(0)).toContainText(`${FIN_ADMIN_ONLY.firstA}–${FIN_ADMIN_ONLY.lastA}`);
+    await expect(items.nth(0)).toContainText('100개 회사');
+    await expect(items.nth(0)).toContainText('OpenDART 오류 (상태 코드 021)');
+    // 라벨에 이미 상태 코드가 있으면 상태 코드를 한 번 더 붙이지 않는다
+    await expect(items.nth(0)).toContainText('(코드 dart_021)');
+    await expect(items.nth(0)).not.toContainText(', 상태 코드 021');
+    await expect(items.nth(0)).toContainText('(KST)');
+    await expect(items.nth(1)).toContainText(`${FIN_ADMIN_ONLY.firstB}–${FIN_ADMIN_ONLY.lastB}`);
+    await expect(items.nth(1)).toContainText('응답 형식 오류');
+    await expect(refreshBtn(page)).toBeVisible();
+    await expect(refreshBtn(page)).toBeEnabled();
+    await expect(refreshBtn(page)).toHaveText('재무 데이터 지금 갱신');
+  });
+
+  test('관리자: 실패 배치가 없으면 "기록된 실패 배치가 없습니다." 가 보인다', async ({ page }) => {
+    await seedFinPeriods(db);
+    await db.execute(sql`UPDATE fin_load_period SET failures = '[]'::jsonb, batches_failed = 0`);
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await expect(page.getByTestId('fin-failures')).toContainText('기록된 실패 배치가 없습니다.');
+    await expect(page.getByTestId('fin-failure')).toHaveCount(0);
+  });
+
+  test('재무 데이터 지금 갱신: 202 → 완료 대화상자 → 닫으면 버튼에 포커스 복귀, fin.bulk_load 작업 1건(대기 중 표시), 감사 행 없음', async ({
+    page,
+  }) => {
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await expect(page.getByTestId('fin-job')).toContainText('없음');
+    await refreshBtn(page).click();
+    await expectResultDialog(
+      page,
+      '완료',
+      '재무 데이터 갱신 작업을 등록했습니다. 워커가 곧 실행합니다.',
+      {
+        title: '재무 데이터 지금 갱신',
+        focus: refreshBtn(page),
+      },
+    );
+    expect(await finJobCount(db)).toBe(1);
+    expect(await jobCount(db, 'poll.run')).toBe(0); // 정기 폴링 작업을 만들지 않는다
+    const job = (
+      await db.execute(
+        sql`SELECT payload, status, priority FROM jobs WHERE queue = 'fin.bulk_load'`,
+      )
+    ).rows[0] as { payload: unknown; status: string; priority: number };
+    expect(job).toMatchObject({ payload: { reason: 'manual' }, status: 'queued', priority: -10 });
+    expect(await auditActions(db)).toEqual([]);
+    // 화면이 새로고침되어 작업 상태가 "대기 중" 으로 보인다
+    await expect(page.getByTestId('fin-job')).toContainText('대기 중');
+  });
+
+  test('한 번 더 누르면 409 안내(이미 대기 중이거나 실행 중), 작업은 늘지 않는다', async ({
+    page,
+  }) => {
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await refreshBtn(page).click();
+    await expectResultDialog(page, '완료', '재무 데이터 갱신 작업을 등록했습니다', {
+      focus: refreshBtn(page),
+    });
+    await refreshBtn(page).click();
+    await expectResultDialog(page, '오류', '재무 데이터 적재가 이미 대기 중이거나 실행 중입니다.', {
+      focus: refreshBtn(page),
+    });
+    expect(await finJobCount(db)).toBe(1);
+  });
+
+  test('키보드만으로 실행한다 (버튼 포커스 → Enter → 확인(Enter) → 포커스 복귀)', async ({
+    page,
+  }) => {
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await refreshBtn(page).focus();
+    await expect(refreshBtn(page)).toBeFocused();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: /^완료/ });
+    await expect(dialog).toContainText('재무 데이터 갱신 작업을 등록했습니다');
+    await page.keyboard.press('Enter'); // 확인 버튼이 기본 포커스
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(refreshBtn(page)).toBeFocused();
+    expect(await finJobCount(db)).toBe(1);
+  });
+
+  test('방문자 API 호출은 401 이고 작업이 생기지 않는다', async ({ page }) => {
+    const res = await page.request.post('/api/admin/financials/refresh', {
+      headers: { 'X-Requested-With': 'fetch' },
+    });
+    expect(res.status()).toBe(401);
+    expect(await finJobCount(db)).toBe(0);
+  });
+
+  test('axe 심각·치명 위반이 없고 가로 스크롤이 없다 (관리자: 실패 목록 + 버튼, 방문자: 표)', async ({
+    page,
+  }) => {
+    await seedFinPeriods(db);
+    await page.goto('/status');
+    await expect(page.getByTestId('fin-period-row')).toHaveCount(3);
+    await expectNoSeriousAxe(page, '[재무 / 방문자]');
+    await expectNoHorizontalScroll(page, '[재무 / 방문자]');
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await expect(page.getByTestId('fin-failure')).toHaveCount(2);
+    await expectNoSeriousAxe(page, '[재무 / 관리자]');
+    await expectNoHorizontalScroll(page, '[재무 / 관리자]');
   });
 });

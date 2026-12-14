@@ -1,7 +1,7 @@
 // Postgres 기반 작업 큐 (jobs 테이블).
 //
 // ============================================================================
-// 클레임 프로토콜 (외부 워커 — 예: Phase 3 Python 워커 — 도 이 SQL 을 그대로 따른다)
+// 클레임 프로토콜 (다른 언어의 외부 워커를 추가한다면 이 SQL 을 그대로 따른다)
 // ============================================================================
 //
 // 상태 전이
@@ -15,12 +15,12 @@
 //
 // 규칙
 //   - 시각($now)은 워커가 주입한 시계 값을 사용한다 (DB now() 에 의존하지 않음 → 테스트 결정성).
-//     따라서 모든 소비자(TS/Python 워커, 리퍼를 실행하는 프로세스)는 NTP 로 동기화된 시계를 써야 하며,
+//     따라서 모든 소비자(워커 프로세스, 리퍼를 실행하는 프로세스)는 NTP 로 동기화된 시계를 써야 하며,
 //     프로세스 간 시계 오차는 가장 짧은 리스(현재 2분)보다 훨씬 작아야 한다 (수 초 이내 권장).
 //   - 워커는 자신이 담당하는 큐 이름 목록만 명시적으로 클레임한다. 다른 큐의 작업을 가져가지 않는다.
 //     (TS 워커: master.sync, master.market_sync, poll.run, backfill.company, document.fetch, report.discover, notify.slack,
-//      summary.generate, report.index, llm.models_refresh, llm.connection_test
-//      Python 워커(예정): 'fin.' 으로 시작하는 큐만)
+//      summary.generate, report.index, qa.answer, llm.models_refresh, llm.connection_test, fin.bulk_load.
+//      핸들러가 등록된 큐만 클레임한다. ADR-090: Python 워커 없음)
 //   - attempts 는 클레임 시점에 1 증가한다 (= 현재 시도 번호). 이 값은 "클레임 1회"를 식별하는
 //     펜싱 토큰($attempt)으로도 쓰인다. 같은 프로세스의 여러 슬롯은 worker_id 를 공유하므로
 //     worker_id 만으로는 리퍼 회수 후 같은 프로세스의 다른 슬롯이 재클레임한 경우를 구분할 수 없다.

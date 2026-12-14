@@ -1785,3 +1785,225 @@ describe('qa_question·qa_answer (0009)', () => {
     expect(await names('qa_answer', 'index')).toContain('qa_answer_question_seq_uq');
   });
 });
+
+// P3-M1 (P3-5, P3-25): 0011 의 fin_key_account / fin_load_period — 서비스 코드를 우회한 직접 쓰기에도 DB 가 막는다
+describe('fin_key_account (P3-M1)', () => {
+  const T = '2026-12-15T00:00:00.000Z';
+  const valid = (over: Record<string, unknown> = {}) => ({
+    corp_code: '00126380',
+    bsns_year: 2025,
+    reprt_code: '11011',
+    fs_div: 'CFS',
+    account_key: 'total_assets',
+    sj_div: 'BS',
+    account_nm: '자산총계',
+    ord: 10,
+    currency: 'KRW',
+    rcept_no: '20260315000123',
+    thstrm_dt: '2025.12.31 현재',
+    period_start: null as string | null,
+    period_end: '2025-12-31' as string | null,
+    thstrm_amount: '123456789012' as string | null,
+    ...over,
+  });
+  const ins = (over: Record<string, unknown> = {}) => {
+    const v = valid(over);
+    return db.execute(sql`
+      INSERT INTO fin_key_account (corp_code, bsns_year, reprt_code, fs_div, account_key, sj_div, account_nm, ord,
+                                   currency, rcept_no, thstrm_dt, period_start, period_end, thstrm_amount, updated_at)
+      VALUES (${v.corp_code}, ${v.bsns_year}, ${v.reprt_code}, ${v.fs_div}, ${v.account_key}, ${v.sj_div},
+              ${v.account_nm}, ${v.ord}, ${v.currency}, ${v.rcept_no}, ${v.thstrm_dt}, ${v.period_start},
+              ${v.period_end}, ${v.thstrm_amount}, ${T})
+    `);
+  };
+  const count = async () =>
+    Number((await db.execute(sql`SELECT count(*)::int AS n FROM fin_key_account`)).rows[0]!.n);
+
+  it('유효한 행은 들어가고 금액은 정확한 정수(bigint)로 보존된다. NULL 금액·NULL 기간도 허용된다', async () => {
+    await ins();
+    await ins({ account_key: 'revenue', sj_div: 'IS', thstrm_amount: null, period_end: null });
+    await ins({ account_key: 'net_income', thstrm_amount: '-9223372036854775808' });
+    await ins({ account_key: 'net_income_secondary', thstrm_amount: '9223372036854775807' });
+    expect(await count()).toBe(4);
+    const rows = (
+      await db.execute(
+        sql`SELECT account_key, thstrm_amount::text AS amount FROM fin_key_account ORDER BY account_key`,
+      )
+    ).rows as Array<{ account_key: string; amount: string | null }>;
+    expect(rows.find((r) => r.account_key === 'total_assets')!.amount).toBe('123456789012');
+    expect(rows.find((r) => r.account_key === 'revenue')!.amount).toBeNull();
+    expect(rows.find((r) => r.account_key === 'net_income')!.amount).toBe('-9223372036854775808');
+  });
+
+  it('금액이 int64 범위를 넘으면 거부된다 (22003 numeric_value_out_of_range)', async () => {
+    await expectPg(ins({ thstrm_amount: '9223372036854775808' }), '22003');
+    expect(await count()).toBe(0);
+  });
+
+  it('기본 키(회사·연도·보고서·기준·계정 키)가 같으면 거부된다 (23505)', async () => {
+    await ins();
+    await expectPg(ins({ ord: 11 }), '23505', 'fin_key_account_pk');
+    // 기준(fs_div)이나 계정 키가 다르면 다른 행이다
+    await ins({ fs_div: 'OFS' });
+    await ins({ account_key: 'total_equity' });
+    expect(await count()).toBe(3);
+  });
+
+  it.each([
+    ['corp_code 형식', { corp_code: '1234567a' }, 'fin_key_account_corp_code_chk'],
+    ['bsns_year 범위 아래', { bsns_year: 1999 }, 'fin_key_account_bsns_year_chk'],
+    ['bsns_year 범위 위', { bsns_year: 2101 }, 'fin_key_account_bsns_year_chk'],
+    ['reprt_code 집합', { reprt_code: '11015' }, 'fin_key_account_reprt_code_chk'],
+    ['fs_div 집합', { fs_div: 'XXX' }, 'fin_key_account_fs_div_chk'],
+    ['account_key 대문자', { account_key: 'Total' }, 'fin_key_account_key_chk'],
+    ['account_key 숫자 시작', { account_key: '1abc' }, 'fin_key_account_key_chk'],
+    ['account_key 빈 값', { account_key: '' }, 'fin_key_account_key_chk'],
+    ['sj_div 집합', { sj_div: 'ZZ' }, 'fin_key_account_sj_div_chk'],
+    ['ord 음수', { ord: -1 }, 'fin_key_account_ord_chk'],
+    ['currency 소문자', { currency: 'krw' }, 'fin_key_account_currency_chk'],
+    ['rcept_no 13자리', { rcept_no: '2026031500012' }, 'fin_key_account_rcept_no_chk'],
+    [
+      '기간 시작이 종료보다 늦음',
+      { period_start: '2025-12-31', period_end: '2025-01-01' },
+      'fin_key_account_period_chk',
+    ],
+  ])('CHECK: %s 위반은 23514 로 거부된다', async (_name, over, constraint) => {
+    await expectPg(ins(over), '23514', constraint);
+    expect(await count()).toBe(0);
+  });
+
+  it('NOT NULL: account_nm·thstrm_dt·rcept_no·currency 는 비울 수 없다 (23502)', async () => {
+    await expectPg(ins({ account_nm: null }), '23502');
+    await expectPg(ins({ thstrm_dt: null }), '23502');
+    await expectPg(ins({ rcept_no: null }), '23502');
+    await expectPg(ins({ currency: null }), '23502');
+  });
+
+  it('회사(corp)에 대한 FK 가 없다 (마스터 동기화 순서와 무관하게 적재할 수 있다)', async () => {
+    await ins({ corp_code: '99999999' }); // corp 행 없음
+    expect(await count()).toBe(1);
+  });
+
+  it('제약 이름이 계획한 대로 존재하고 보조 인덱스는 기본 키 하나뿐이다', async () => {
+    const cons = (
+      await db.execute(
+        sql`SELECT conname FROM pg_constraint WHERE conrelid = 'fin_key_account'::regclass`,
+      )
+    ).rows.map((r) => (r as { conname: string }).conname);
+    expect(cons.sort()).toEqual(
+      [
+        'fin_key_account_pk',
+        'fin_key_account_corp_code_chk',
+        'fin_key_account_bsns_year_chk',
+        'fin_key_account_reprt_code_chk',
+        'fin_key_account_fs_div_chk',
+        'fin_key_account_key_chk',
+        'fin_key_account_sj_div_chk',
+        'fin_key_account_ord_chk',
+        'fin_key_account_currency_chk',
+        'fin_key_account_rcept_no_chk',
+        'fin_key_account_period_chk',
+      ].sort(),
+    );
+    const idx = (
+      await db.execute(sql`SELECT indexname FROM pg_indexes WHERE tablename = 'fin_key_account'`)
+    ).rows.map((r) => (r as { indexname: string }).indexname);
+    expect(idx).toEqual(['fin_key_account_pk']);
+  });
+});
+
+describe('fin_load_period (P3-M1)', () => {
+  const T = '2026-12-15T00:00:00.000Z';
+  const ins = (over: Record<string, unknown> = {}) => {
+    const v = {
+      bsns_year: 2025,
+      reprt_code: '11011',
+      status: 'running',
+      cursor_corp_code: null as string | null,
+      corp_count: 0,
+      batches_ok: 0,
+      batches_no_data: 0,
+      batches_failed: 0,
+      failures: '[]',
+      ...over,
+    };
+    return db.execute(sql`
+      INSERT INTO fin_load_period (bsns_year, reprt_code, status, pass_started_at, last_attempt_at, cursor_corp_code,
+                                   corp_count, batches_ok, batches_no_data, batches_failed, failures, updated_at)
+      VALUES (${v.bsns_year}, ${v.reprt_code}, ${v.status}, ${T}, ${T}, ${v.cursor_corp_code}, ${v.corp_count},
+              ${v.batches_ok}, ${v.batches_no_data}, ${v.batches_failed}, ${v.failures}::jsonb, ${T})
+    `);
+  };
+  const count = async () =>
+    Number((await db.execute(sql`SELECT count(*)::int AS n FROM fin_load_period`)).rows[0]!.n);
+
+  it('유효한 행이 들어가고 기본값(corp_count 0, failures [])이 적용된다', async () => {
+    await db.execute(sql`
+      INSERT INTO fin_load_period (bsns_year, reprt_code, status, pass_started_at, last_attempt_at, updated_at)
+      VALUES (2025, '11011', 'completed', ${T}, ${T}, ${T})
+    `);
+    const row = (
+      await db.execute(
+        sql`SELECT corp_count, batches_ok, failures, stop_reason FROM fin_load_period`,
+      )
+    ).rows[0] as {
+      corp_count: number;
+      batches_ok: number;
+      failures: unknown;
+      stop_reason: string | null;
+    };
+    expect(row).toEqual({ corp_count: 0, batches_ok: 0, failures: [], stop_reason: null });
+  });
+
+  it('기본 키(사업연도·보고서)가 같으면 거부된다 (23505)', async () => {
+    await ins();
+    await expectPg(ins(), '23505', 'fin_load_period_pk');
+    await ins({ bsns_year: 2024 });
+    expect(await count()).toBe(2);
+  });
+
+  it.each([
+    ['bsns_year 범위', { bsns_year: 1999 }, 'fin_load_period_bsns_year_chk'],
+    ['reprt_code 집합', { reprt_code: '99999' }, 'fin_load_period_reprt_code_chk'],
+    ['status 집합', { status: 'done' }, 'fin_load_period_status_chk'],
+    ['cursor 형식', { cursor_corp_code: 'abc' }, 'fin_load_period_cursor_chk'],
+    ['corp_count 음수', { corp_count: -1 }, 'fin_load_period_counts_chk'],
+    ['batches_ok 음수', { batches_ok: -1 }, 'fin_load_period_counts_chk'],
+    ['batches_no_data 음수', { batches_no_data: -1 }, 'fin_load_period_counts_chk'],
+    ['batches_failed 음수', { batches_failed: -1 }, 'fin_load_period_counts_chk'],
+    ['failures 가 배열이 아님', { failures: '{"a":1}' }, 'fin_load_period_failures_chk'],
+    ['failures 가 문자열', { failures: '"x"' }, 'fin_load_period_failures_chk'],
+  ])('CHECK: %s 위반은 23514 로 거부된다', async (_name, over, constraint) => {
+    await expectPg(ins(over), '23514', constraint);
+    expect(await count()).toBe(0);
+  });
+
+  it('커서는 NULL(처음부터) 또는 8자리 숫자만 허용한다', async () => {
+    await ins({ bsns_year: 2025, cursor_corp_code: null });
+    await ins({ bsns_year: 2024, cursor_corp_code: '00126380' });
+    expect(await count()).toBe(2);
+  });
+
+  it('제약 이름이 계획한 대로 존재하고 보조 인덱스는 기본 키 하나뿐이다', async () => {
+    const cons = (
+      await db.execute(
+        sql`SELECT conname FROM pg_constraint WHERE conrelid = 'fin_load_period'::regclass`,
+      )
+    ).rows.map((r) => (r as { conname: string }).conname);
+    expect(cons.sort()).toEqual(
+      [
+        'fin_load_period_pk',
+        'fin_load_period_bsns_year_chk',
+        'fin_load_period_reprt_code_chk',
+        'fin_load_period_status_chk',
+        'fin_load_period_cursor_chk',
+        'fin_load_period_counts_chk',
+        'fin_load_period_failures_chk',
+      ].sort(),
+    );
+    const idx = (
+      await db.execute(sql`SELECT indexname FROM pg_indexes WHERE tablename = 'fin_load_period'`)
+    ).rows.map((r) => (r as { indexname: string }).indexname);
+    expect(idx).toEqual(['fin_load_period_pk']);
+  });
+});

@@ -28,6 +28,9 @@
 //   - report.discover (P2-M1, schedule.reports 가 있을 때 = REPORT_DISCOVERY_ENABLED): 탐색 성공 기록이 없거나,
 //     재추가되었거나, 마지막 성공 이후 폴링·백필이 새 사업보고서를 저장한 활성 관심 회사
 //     (연속 실패 수에 따른 재시도 간격, 소프트 상한 도달 시 보류 → 다음 KST 날 재개, halt 해제 후 재개)
+//   - fin.bulk_load (P3-M1, schedule.finBulk 가 있을 때 = FIN_BULK_ENABLED): 마스터 동기화 성공 기록과 상장사가 있고
+//     대상 기간 중 할 일(미완료 재개 — 마지막 시도 후 30분, 첫 적재, 주간 갱신, 실패 배치가 남은 연도 재실행)이 있으면
+//     (소프트 상한 도달 시 보류 → 다음 KST 날 커서부터 재개, halt 해제 후 재개)
 // 모든 등록은 큐의 dedupe 키로 중복이 막힌다.
 
 import { and, eq, isNull, max, sql } from 'drizzle-orm';
@@ -41,6 +44,8 @@ import { enqueueJob } from '../core/jobs/queues';
 import { sweepStaleSlackDeliveries } from '../core/notifications/slack-delivery';
 import { purgeExpiredRateLimits } from '../core/rate-limit/bucket';
 import { readMarketSyncState } from '../core/master/market-state';
+import { hasListedCorp, readFinPeriods } from '../core/financials/persist';
+import { planFinPeriods } from '../core/financials/plan';
 import { clearExpiredDartHalt, getDartHalt } from '../core/opendart/guard';
 import { countDartCalls } from '../core/opendart/ledger';
 import type { Clock } from '../core/shared/clock';
@@ -87,6 +92,11 @@ export interface SchedulerConfig {
    * 이미 등록된 보고서 원문의 재등록은 documents 설정을 따른다
    */
   reports?: { notFoundRetryMin: readonly number[] };
+  /**
+   * 재무 주요계정 일괄 적재 등록 설정 (P3-M1, FIN_BULK_YEARS·FIN_BULK_REFRESH_DAYS).
+   * 생략하면(FIN_BULK_ENABLED=false) 자동 등록하지 않는다 (관리자 수동 갱신은 그대로 동작)
+   */
+  finBulk?: { years: number; refreshDays: number };
 }
 
 export interface TickDeps {
@@ -195,6 +205,7 @@ export async function scheduleJobs(deps: TickDeps, cfg: SchedulerConfig): Promis
   const softCapReached = (await countDartCalls(deps.db, toKstDate(now))) >= cfg.softCap;
   if (!softCapReached) {
     await enqueueDueMarketSync(deps, cfg, now);
+    if (cfg.finBulk) await enqueueDueFinBulkLoad(deps, cfg.finBulk, now);
     await resumeStalledBackfills(deps, now);
     if (cfg.documents) await requeueDocuments(deps.db, now, cfg.documents, deps.logger);
     if (cfg.reports) await enqueueDueReportDiscoveries(deps.db, now, deps.logger);
@@ -274,6 +285,31 @@ export async function enqueueDueMarketSync(
   const res = await enqueueJob(deps.db, 'master.market_sync', { reason: 'scheduled' }, { now });
   if (res.deduped) return null;
   deps.logger.info('scheduler.market_sync_enqueued', { jobId: res.id });
+  return res.id;
+}
+
+/** 재무 주요계정 일괄 적재 등록 (P3-M1). 반환: 등록한 작업 ID (없으면 null) */
+export async function enqueueDueFinBulkLoad(
+  deps: TickDeps,
+  cfg: { years: number; refreshDays: number },
+  now: Date,
+): Promise<number | null> {
+  // 마스터 동기화 성공 기록과 상장사가 있어야 적재할 대상이 있다 (마스터는 비어 있으면 자동 등록된다)
+  const [master] = await deps.db
+    .select({ id: corpMasterSync.id })
+    .from(corpMasterSync)
+    .where(sql`${corpMasterSync.status} in ('success', 'skipped')`)
+    .limit(1);
+  if (!master) return null;
+  if (!(await hasListedCorp(deps.db))) return null;
+  const due = planFinPeriods(await readFinPeriods(deps.db), now, cfg, { applyRetryGap: true });
+  if (due.length === 0) return null;
+  const res = await enqueueJob(deps.db, 'fin.bulk_load', { reason: 'scheduled' }, { now });
+  if (res.deduped) return null;
+  deps.logger.info('scheduler.fin_bulk_enqueued', {
+    jobId: res.id,
+    periods: due.map((p) => `${p.bsnsYear}/${p.reprtCode}:${p.kind}`),
+  });
   return res.id;
 }
 

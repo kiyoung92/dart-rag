@@ -3,13 +3,16 @@
 // 상태 화면의 "관리 작업" 버튼 (관리자 전용, M6 D3 · M6-4).
 // - "지금 폴링": POST /api/admin/poll/run-now → 202 작업 등록. 409(이미 대기·실행 중)·423(OpenDART 호출 중단)·429 는 서버 문구를 그대로 보여 준다.
 // - "중단 해제": config_error 중단일 때만 보인다. POST /api/admin/system/clear-halt → 204. 409(다른 사유의 중단)는 서버 문구를 보여 준다.
-// - 요청 중에는 두 버튼 모두 비활성화해 중복 요청을 막는다. 결과는 결과 대화상자로 알린다 (ADR-029).
+// - "재무 데이터 지금 갱신": POST /api/admin/financials/refresh → 202 작업 등록 (P3-M1 D-f).
+//   409(이미 대기·실행 중)·412(회사 마스터 비어 있음)·429 는 서버 문구를 그대로 보여 준다.
+// - 요청 중에는 모든 버튼 비활성화해 중복 요청을 막는다. 결과는 결과 대화상자로 알린다 (ADR-029).
 // - 대화상자를 닫으면 누른 버튼으로 포커스를 되돌린다. 새로고침 뒤 버튼이 사라졌으면(중단 해제 성공) 섹션 제목으로 옮긴다.
 // - 서버 데이터는 스칼라 값(haltReason)만 받는다.
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import {
   CLEAR_HALT_SUCCESS_MESSAGE,
+  FIN_REFRESH_SUCCESS_MESSAGE,
   RUN_NOW_SUCCESS_MESSAGE,
   type HaltReason,
   type JobAcceptedResponse,
@@ -18,7 +21,7 @@ import { apiRequest } from './api-client';
 import { Button } from './ui/Button';
 import { ResultDialog, useResultDialog } from './ui/ResultDialog';
 
-type Action = 'run-now' | 'clear-halt';
+type Action = 'run-now' | 'clear-halt' | 'fin-refresh';
 
 const ACTIONS: Record<Action, { title: string; path: string; success: string }> = {
   'run-now': {
@@ -30,6 +33,11 @@ const ACTIONS: Record<Action, { title: string; path: string; success: string }> 
     title: '중단 해제',
     path: '/api/admin/system/clear-halt',
     success: CLEAR_HALT_SUCCESS_MESSAGE,
+  },
+  'fin-refresh': {
+    title: '재무 데이터 지금 갱신',
+    path: '/api/admin/financials/refresh',
+    success: FIN_REFRESH_SUCCESS_MESSAGE,
   },
 };
 
@@ -80,6 +88,23 @@ export function AdminStatusActions({
           data-testid="admin-run-now"
         >
           지금 폴링
+        </Button>
+      </div>
+      <div className="space-y-2">
+        <h3 className="text-sm font-semibold text-slate-800">재무 데이터 갱신</h3>
+        <p className="text-xs text-slate-600">
+          정기 일정을 기다리지 않고 상장사 재무 주요계정 적재를 바로 등록합니다. 최근 2개 사업연도를
+          다시 받고 밀린 연도와 실패 배치가 남은 연도를 이어서 적재하며, 워커가 실행 중이어야
+          처리됩니다. 회사 마스터가 비어 있으면 등록할 수 없습니다.
+        </p>
+        <Button
+          variant="secondary"
+          busy={busyAction === 'fin-refresh'}
+          disabled={busy}
+          onClick={() => void run('fin-refresh')}
+          data-testid="admin-fin-refresh"
+        >
+          재무 데이터 지금 갱신
         </Button>
       </div>
       {haltReason === 'config_error' ? (

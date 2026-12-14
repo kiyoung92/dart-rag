@@ -9,6 +9,8 @@
 // 관리자에게만 채운다 (방문자는 null).
 // LLM 호출 집계(P2-M3): llmCallsToday 는 요약(filing_summary) 호출만 센다 (LLM_DAILY_CAP 과 같은 기준).
 // 사업보고서 Q&A 호출은 qaCallsToday / qaDailyCap(QA_DAILY_CAP) 로 따로 보여 준다 (공개 집계).
+// 재무 주요계정 적재(P3-M1): 기간별 상태·데이터 있는 회사 수·마지막 완료·실패 배치 수·활성 작업 상태는 공개하고,
+// 배치별 실패 목록(fin_load_period.failures)은 관리자에게만 채운다. 방문자 요청은 그 jsonb 열을 선택하지 않는다.
 
 import 'server-only';
 import { and, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
@@ -16,6 +18,8 @@ import type { CommonEnv } from '@/core/config/env';
 import type { DbOrTx } from '@/db/client';
 import { companyPollState } from '@/db/schema/filings';
 import { corp, corpMasterSync } from '@/db/schema/master';
+import { finLoadPeriod, parseFinFailures } from '@/db/schema/financials';
+import { isFinLoadStatus, isFinStopReason } from '@/lib/fin-bulk';
 import { normalizeReportName } from '@/core/classify/normalize';
 import {
   SYSTEM_STATE_KEYS,
@@ -24,6 +28,7 @@ import {
   parseDartHaltValue,
   parseMarketSyncValue,
   parseSlackNotifyStateValue,
+  jobs,
   systemState,
   type DartHaltValue,
 } from '@/db/schema/ops';
@@ -49,6 +54,9 @@ import {
   type CompanyStatusDTO,
   type DartHaltDTO,
   type DeliveryStatus,
+  type FinBulkFailureDTO,
+  type FinBulkPeriodDTO,
+  type FinBulkStatusDTO,
   type MarketSyncDTO,
   type PipelineStatusDTO,
   type ReportIndexFailureDTO,
@@ -528,6 +536,80 @@ export async function readPipelineStatus(db: DbOrTx): Promise<PipelineStatusDTO>
   };
 }
 
+/**
+ * 재무 주요계정 적재 현황 (P3-M1). 기간은 사업연도 내림차순.
+ * 배치별 실패 목록은 admin 일 때만 failures 열을 선택해 채운다 (방문자는 null, ADR-047)
+ */
+export async function readFinBulkStatus(db: DbOrTx, admin: boolean): Promise<FinBulkStatusDTO> {
+  const base = {
+    bsnsYear: finLoadPeriod.bsnsYear,
+    reprtCode: finLoadPeriod.reprtCode,
+    status: finLoadPeriod.status,
+    stopReason: finLoadPeriod.stopReason,
+    corpCount: finLoadPeriod.corpCount,
+    lastCompletedAt: finLoadPeriod.lastCompletedAt,
+    lastAttemptAt: finLoadPeriod.lastAttemptAt,
+    batchesFailed: finLoadPeriod.batchesFailed,
+  };
+  const order = [desc(finLoadPeriod.bsnsYear), finLoadPeriod.reprtCode] as const;
+  const [rows, jobRows] = await Promise.all([
+    admin
+      ? db
+          .select({ ...base, failures: finLoadPeriod.failures })
+          .from(finLoadPeriod)
+          .orderBy(...order)
+      : db
+          .select(base)
+          .from(finLoadPeriod)
+          .orderBy(...order),
+    db
+      .select({ status: jobs.status })
+      .from(jobs)
+      .where(and(eq(jobs.queue, 'fin.bulk_load'), inArray(jobs.status, ['queued', 'running'])))
+      .orderBy(desc(jobs.id))
+      .limit(1),
+  ]);
+  const periods: FinBulkPeriodDTO[] = rows.map((r) => {
+    let failures: FinBulkFailureDTO[] | null = null;
+    if (admin && 'failures' in r) {
+      // 저장 순서는 오래된 것부터 → 최근 순으로 뒤집는다. 형식이 틀린 항목은 버린다
+      failures = parseFinFailures(r.failures)
+        .reverse()
+        .map((f) => ({
+          firstCorpCode: f.first,
+          lastCorpCode: f.last,
+          size: f.size,
+          errorClass: f.errorClass,
+          dartStatus: f.dartStatus,
+          errorLabel: pollErrorLabel(f.errorClass) ?? f.errorClass,
+          failedAt: f.at,
+        }));
+    }
+    return {
+      bsnsYear: r.bsnsYear,
+      reprtCode: r.reprtCode,
+      // DB CHECK 가 상태 집합을 보장한다. 모르는 값은 failed 로 본다
+      status: isFinLoadStatus(r.status) ? r.status : 'failed',
+      stopReason:
+        r.stopReason === null
+          ? null
+          : isFinStopReason(r.stopReason)
+            ? r.stopReason
+            : 'internal_error',
+      corpCount: r.corpCount,
+      lastCompletedAt: r.lastCompletedAt ? r.lastCompletedAt.toISOString() : null,
+      lastAttemptAt: r.lastAttemptAt.toISOString(),
+      batchesFailed: r.batchesFailed,
+      failures,
+    };
+  });
+  const jobStatus = jobRows[0]?.status;
+  return {
+    job: jobStatus === 'queued' || jobStatus === 'running' ? jobStatus : null,
+    periods,
+  };
+}
+
 /** 색인 실패 목록 최대 건수 */
 export const REPORT_INDEX_FAILURES_LIMIT = 50;
 
@@ -668,6 +750,7 @@ export async function getStatus(
     slack,
     pipeline,
     reportIndexFailures,
+    finBulk,
   ] = await Promise.all([
     readHalt(d, now),
     readMasterMarket(d),
@@ -688,6 +771,8 @@ export async function getStatus(
     readPipelineStatus(d),
     // 관리자 전용 (방문자는 조회하지 않고 null)
     admin ? readReportIndexFailures(d) : Promise.resolve(null),
+    // 실패 목록 열은 관리자일 때만 선택한다
+    readFinBulkStatus(d, admin),
   ]);
 
   const { masterRowCount } = masterMarket;
@@ -715,6 +800,7 @@ export async function getStatus(
     slack,
     pipeline,
     reportIndexFailures,
+    finBulk,
     isConfigured,
     banners: computeBanners(
       {

@@ -7,6 +7,8 @@
 // - 클라이언트 컴포넌트에는 스칼라 값만 넘긴다 (RSC 페이로드에 DTO 전체를 싣지 않는다).
 // - LLM 호출 수는 용도별로 나눠 보여 준다: "오늘 요약 LLM 호출"(filing_summary)과 "오늘 Q&A 호출"(qa_answer)
 //   (P2-M4 PD-42, P2-24, ADR-066). 둘 다 방문자·관리자에게 같은 공개 집계다.
+// - "재무 데이터 적재 (주요계정)" 섹션(P3-M1): 사업연도별 집계·상태는 공개, 배치 실패 목록은 관리자 전용이다.
+//   방문자에게는 failures 를 아예 넘기지 않는다 (서버도 null 로 준다).
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { ADMIN_DETAILS_HIDDEN_NOTICE, LLM_PROVIDER_LABELS } from '@/server/contracts';
@@ -15,6 +17,7 @@ import { getStatus } from '@/server/queries/status';
 import { formatBytes } from '@/lib/format-bytes';
 import { formatKstDateTime, toIsoAttribute } from '@/lib/kst-format';
 import { AdminStatusActions } from '@/components/AdminStatusActions';
+import { FinBulkStatus, type FinBulkPeriodView } from '@/components/FinBulkStatus';
 import { MarketSyncInfo } from '@/components/MarketSyncInfo';
 import { PageHeader } from '@/components/PageHeader';
 import { PipelineStatus } from '@/components/PipelineStatus';
@@ -55,6 +58,28 @@ export default async function StatusPage() {
           retryable: f.retryable,
         }))
       : null;
+  // 재무 적재 현황: 필요한 필드만 넘기고, 실패 진단은 관리자 화면일 때만 싣는다
+  const finPeriods: FinBulkPeriodView[] = status.finBulk.periods.map((p) => ({
+    bsnsYear: p.bsnsYear,
+    reprtCode: p.reprtCode,
+    status: p.status,
+    stopReason: p.stopReason,
+    corpCount: p.corpCount,
+    lastCompletedAt: p.lastCompletedAt,
+    batchesFailed: p.batchesFailed,
+    failures:
+      showDiagnostics && p.failures
+        ? p.failures.map((f) => ({
+            firstCorpCode: f.firstCorpCode,
+            lastCorpCode: f.lastCorpCode,
+            size: f.size,
+            errorClass: f.errorClass,
+            dartStatus: f.dartStatus,
+            errorLabel: f.errorLabel,
+            failedAt: f.failedAt,
+          }))
+        : null,
+  }));
 
   return (
     <>
@@ -185,6 +210,19 @@ export default async function StatusPage() {
             lastSyncAt={status.marketLastSyncAt}
             unknownListedCount={status.marketUnknownListedCount}
             lastRun={status.marketSync}
+          />
+        </div>
+      </section>
+
+      <section aria-labelledby="fin-heading" className="mb-8" data-testid="fin-bulk-status">
+        <h2 id="fin-heading" className="mb-3 text-lg font-semibold">
+          재무 데이터 적재 (주요계정)
+        </h2>
+        <div className="rounded-lg border border-slate-200 bg-white p-4">
+          <FinBulkStatus
+            job={status.finBulk.job}
+            periods={finPeriods}
+            showFailures={showDiagnostics}
           />
         </div>
       </section>
