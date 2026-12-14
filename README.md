@@ -200,10 +200,11 @@ Annual-report Q&A (Phase 2 P2-M3 backend, P2-M4 pages):
   an audit row are written in one transaction; the web app never calls a model.
 - The worker runs `qa.answer` on the `llm` lane at priority 20 (before summaries and index units). It embeds the
   question once with `OLLAMA_EMBED_MODEL`, retrieves up to 12 excerpts (about 12,000 characters) from that report only
-  (vector top 50 + trigram keyword top 50, fused with RRF), and makes at most one call to the active text provider
+  (vector top 50 + substring keyword top 50, fused with RRF), and makes at most one call to the active text provider
   (same provider, model, `LLM_*` and `OLLAMA_NUM_CTX` settings as summaries). There is no automatic retry. Answers
   are 1–5 statements, each backed by verbatim quotes that are checked against the report paragraphs; a statement
-  whose numbers do not all appear in its quotes is flagged. No supporting quote gives "근거를 찾지 못함".
+  whose numbers do not all appear in its quotes is flagged (years, months and days backed by the question, a date in
+  the quotes, or the report's period end are accepted). No supporting quote gives "근거를 찾지 못함".
 - Q&A calls are capped by `QA_DAILY_CAP` per KST day (default 50), counted separately from `LLM_DAILY_CAP`. From
   P2-M3 on, `/status` shows them as separate cards: "오늘 요약 LLM 호출" (summary calls only) and "오늘 Q&A 호출".
 - Every tick a Q&A sweep marks questions left `generating` or `queued` without a job as failed (`lease_expired`),
@@ -412,8 +413,8 @@ After the first start every active watched company is due for discovery at once:
 
 To roll back, restore the backup and check out the previous commit. A tested manual SQL is in `docs/DATA_MODEL.md`;
 it is lossy (discovered hidden filings, report documents and discovery state are deleted, and can be rebuilt by
-rediscovery after migrating forward again). If `0009` or `0008` is applied, run those rollbacks first (order 0009 → 0008
-→ 0007 → 0006 → 0005 → 0004).
+rediscovery after migrating forward again). If `0010`, `0009` or `0008` is applied, run those rollbacks first (order
+0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004).
 
 ### Upgrading to migration `0008_p2_chunks`
 
@@ -439,8 +440,8 @@ before the upgrade keep priority 0 until they run; new ones use 10.
 
 To roll back, restore the backup and check out the previous commit. A tested manual SQL is in `docs/DATA_MODEL.md`;
 it is lossy (chunks and embeddings are deleted and indexed or index-failed reports return to "색인 대기"; everything
-is rebuilt by indexing again after migrating forward). Run it right after the `0009` rollback (if applied) and before
-any older rollback (order 0009 → 0008 → 0007 → 0006 → 0005 → 0004).
+is rebuilt by indexing again after migrating forward). Run it right after the `0010` and `0009` rollbacks (if
+applied) and before any older rollback (order 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004).
 
 ### Upgrading to migration `0009_p2_qa`
 
@@ -459,8 +460,27 @@ No new model is needed: Q&A uses the text model you already use for summaries an
 P2-M2. Only current reports that finished indexing can be asked about.
 
 To roll back, restore the backup and check out the previous commit. A tested manual SQL is in `docs/DATA_MODEL.md`;
-it is lossy (questions and answers are deleted; Q&A `llm_call` ledger rows and audit rows are kept). Run it before
-every other rollback (order 0009 → 0008 → 0007 → 0006 → 0005 → 0004).
+it is lossy (questions and answers are deleted; Q&A `llm_call` ledger rows and audit rows are kept). Run it right
+after the `0010` rollback (if applied) and before every other rollback (order 0010 → 0009 → 0008 → 0007 → 0006 → 0005
+→ 0004).
+
+### Upgrading to migration `0010_p2_drop_chunk_trgm`
+
+Migration `0010` changes indexes only (no columns, constraints or data): it drops the unused trigram index
+`report_chunk_body_trgm_idx` on the chunk text. Q&A keyword search has not used it since P2-M5. The `pg_trgm`
+extension and the company-name index `corp_name_trgm_idx` stay. Old and new code both work with either schema. The
+drop runs inside the migration transaction (not `CONCURRENTLY`) and locks `report_chunk` for a few milliseconds, so
+stop the processes first:
+
+1. Stop the web app and the worker.
+2. Back up the database outside the repository (e.g. `"$HOME/dart-api-backup-before-0010.sql"`, `chmod 600`).
+3. `pnpm db:migrate` (applies `0010`)
+4. Start the new build (web and worker).
+
+To roll back, restore the backup and check out the previous commit. A tested manual SQL is in `docs/DATA_MODEL.md`;
+it is lossless. It rebuilds the index in one build over the whole `report_chunk` table (current and superseded
+reports), which blocks writes to `report_chunk` until the build finishes (seconds per indexed report, so longer with
+many reports); reads continue. Stop the web app and the worker while rolling back. Run it before every other rollback (order 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004).
 
 ## Scripts
 

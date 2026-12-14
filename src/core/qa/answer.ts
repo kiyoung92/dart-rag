@@ -334,8 +334,9 @@ export async function runQaAnswer(
     return 'report_not_ready';
   }
   const rceptNo = rep.rcept_no;
-  // D7 연도 검사용 사업연도 ("2025.12" → "2025")
+  // D7 연도 검사용 사업연도 ("2025.12" → "2025")와 월·일 검사용 사업기간 ("2025.12" → 12월 31일, ADR-083)
   const fiscalYear = typeof rep.fiscal_period === 'string' ? rep.fiscal_period.slice(0, 4) : null;
+  const fiscalPeriod = typeof rep.fiscal_period === 'string' ? rep.fiscal_period : null;
 
   // 4) 상한 사전 확인 (잠금 없음 — 임베딩 GPU 작업을 아낀다)
   if ((await countQaCallsToday(db, clock.now())) >= cfg.dailyCap) {
@@ -553,6 +554,7 @@ export async function runQaAnswer(
   const validation = validateQaOutput(result.text, stopReason, input.includedParagraphs, {
     question,
     fiscalYear,
+    fiscalPeriod,
   });
   const envelope = JSON.stringify(outputEnvelope(result.text, validation, retrieval.stats));
   const status = validation.kind;

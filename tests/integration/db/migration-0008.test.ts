@@ -137,8 +137,9 @@ describe('M2-1: 0007 상태 + 기존 보고서 → 0008 적용', () => {
 
   it('0008 적용: 기존 report 행·상태는 그대로이고 새 색인 열 4개는 모두 NULL 이다', async () => {
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    // P2-M3: 전체 폴더 적용에는 0009_p2_qa 도 포함되어 이력이 9 → 10건이다 (0008 의 효과 검증은 그대로)
-    expect(await migrationCount()).toBe(10);
+    // P2-M3: 전체 폴더 적용에는 0009_p2_qa 도, P2-M5 이월: 0010_p2_drop_chunk_trgm 도 포함되어 이력이 9 → 11건이다
+    // (0008 의 효과 검증은 그대로)
+    expect(await migrationCount()).toBe(11);
     expect(
       await q(
         `SELECT id, rcept_no, corp_code, fiscal_period, is_current, index_status, error_code, discovered_at, updated_at FROM report ORDER BY id`,
@@ -171,7 +172,7 @@ describe('M2-1: 0007 상태 + 기존 보고서 → 0008 적용', () => {
     expect(await q(`SELECT count(*)::int AS n FROM filing_document`)).toEqual([{ n: 4 }]);
   });
 
-  it('report_chunk 가 비어 있고 vector(1024) 열, PK, trigram GIN 인덱스가 있다', async () => {
+  it('report_chunk 가 비어 있고 vector(1024) 열과 PK 가 있으며 trigram GIN 인덱스는 0010 이 지운다', async () => {
     expect(await hasTable('report_chunk')).toBe(true);
     expect(await q(`SELECT count(*)::int AS n FROM report_chunk`)).toEqual([{ n: 0 }]);
     expect(
@@ -182,11 +183,9 @@ describe('M2-1: 0007 상태 + 기존 보고서 → 0008 적용', () => {
     const idx = await q<{ indexname: string; indexdef: string }>(
       `SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'report_chunk' ORDER BY indexname`,
     );
-    expect(idx.map((i) => i.indexname)).toEqual([
-      'report_chunk_body_trgm_idx',
-      'report_chunk_report_id_chunk_no_pk',
-    ]);
-    expect(idx[0]!.indexdef).toMatch(/gin_trgm_ops/);
+    // P2-M5 이월(0010): 전체 폴더 적용은 0010 이 본문 trgm GIN 인덱스를 지운다 (0008 이 만든 것은 migration-0010.test.ts 가 확인)
+    expect(idx.map((i) => i.indexname)).toEqual(['report_chunk_report_id_chunk_no_pk']);
+    expect(idx.some((i) => /gin_trgm_ops|report_chunk_body_trgm_idx/.test(i.indexdef))).toBe(false);
     expect(idx.some((i) => /hnsw|ivfflat/i.test(i.indexdef))).toBe(false);
   });
 
@@ -219,11 +218,11 @@ describe('M2-1: 0007 상태 + 기존 보고서 → 0008 적용', () => {
 
   it('마이그레이션을 다시 실행해도 변화가 없다 (멱등)', async () => {
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    expect(await migrationCount()).toBe(10); // P2-M3: 0009 포함
+    expect(await migrationCount()).toBe(11); // P2-M3: 0009, P2-M5 이월: 0010 포함
     expect(await q(`SELECT count(*)::int AS n FROM report`)).toEqual([{ n: 4 }]);
   });
 
-  it('이력에서 0008 행의 created_at 이 저널 0008 when 이고 0007 when 보다 크며 바로 다음 행이 0009 이다', async () => {
+  it('이력에서 0008 행의 created_at 이 저널 0008 when 이고 0007 when 보다 크며 바로 다음 행이 0009, 마지막 행이 0010 이다', async () => {
     const journal = JSON.parse(
       await readFile(path.join(MIGRATIONS_FOLDER, 'meta', '_journal.json'), 'utf8'),
     ) as { entries: Array<{ tag: string; when: number }> };
@@ -232,19 +231,21 @@ describe('M2-1: 0007 상태 + 기존 보고서 → 0008 적용', () => {
     expect(when8).toBeGreaterThan(when7);
     const when9 = journal.entries.find((e) => e.tag === '0009_p2_qa')!.when;
     expect(when9).toBeGreaterThan(when8);
+    const when10 = journal.entries.find((e) => e.tag === '0010_p2_drop_chunk_trgm')!.when;
+    expect(when10).toBeGreaterThan(when9);
     const hist = await q<{ created_at: string }>(
-      `SELECT created_at FROM drizzle.__drizzle_migrations ORDER BY id DESC LIMIT 2`,
+      `SELECT created_at FROM drizzle.__drizzle_migrations ORDER BY id DESC LIMIT 3`,
     );
-    // P2-M3: 마지막 행은 0009 이고 그 직전 행이 0008 이다
-    expect(hist.map((h) => Number(h.created_at))).toEqual([when9, when8]);
+    // P2-M5 이월: 마지막 행은 0010, 그 앞이 0009, 그 앞이 0008 이다
+    expect(hist.map((h) => Number(h.created_at))).toEqual([when10, when9, when8]);
   });
 });
 
 describe('M2-1: 새(빈) DB 에 전체 마이그레이션', () => {
-  it('0000~0009 가 적용되고 report_chunk·색인 열이 있다 (P2-M3: 0009 포함 10건)', async () => {
+  it('0000~0010 이 적용되고 report_chunk·색인 열이 있다 (P2-M3: 0009, P2-M5 이월: 0010 포함 11건)', async () => {
     await recreateDb();
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    expect(await migrationCount()).toBe(10);
+    expect(await migrationCount()).toBe(11);
     expect(await hasTable('report_chunk')).toBe(true);
     expect(await reportColumns()).toEqual(
       expect.arrayContaining(['chunk_count', 'chunker_version', 'embed_model', 'indexed_at']),
