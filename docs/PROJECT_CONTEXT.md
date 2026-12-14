@@ -9,7 +9,7 @@
 1. 이 문서 (`docs/PROJECT_CONTEXT.md`)
 2. `docs/PROJECT_STATUS.md` — 현재 마일스톤과 미해결 항목
 3. `docs/DECISIONS.md` — 확정된 의사결정(ADR)
-4. 활성 기능 기록: [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(계획, 이슈 #78), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
+4. 활성 기능 기록: [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(진행 중, 이슈 #78, P3-M0 결과는 [스파이크 문서](research/2026-12-15-p3-m0-spike.md)), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 5. 2026-12-03 모델 변경(우리 회사/경쟁사 → 관심 회사)은 [ADR-033](DECISIONS.md)와 기능 기록의 "관심 회사 전환" 절 참고
 6. 2026-12-03 하드닝 배치(감사 로그, DB 요청 제한, catch-up 백필 등)는 [ADR-034~039](DECISIONS.md)와 기능 기록의 "하드닝 배치" 절 참고
 7. 2026-12-05 M4(알림함, Slack 전송, 공시 상세, 읽음 처리)는 [ADR-040~041](DECISIONS.md)과 기능 기록의 "M4" 절 참고
@@ -28,7 +28,7 @@
 - 단계별 로드맵:
   1. Phase 1 — 공시 모니터링 및 알림 (출처 인용이 있는 LLM 요약 포함)
   2. Phase 2 — 사업보고서 Q&A (인용 포함) — 완료(2026-12-10 시작, P2-M0~M5 완료, P2-25 평가 통과, 이슈 #72의 PR 병합과 릴리스 PR 후 #51 닫음)
-  3. Phase 3 — 회사 간 재무 비교 (계정과목 정규화) — 계획 확정(2026-12-15, 이슈 #78, 제품 결정 D1–D12는 [ADR-086](DECISIONS.md), 기록은 [기능 기록](features/2026-12-15-phase3-peer-comparison.md)), 다음은 P3-M0 스파이크. D4에 따라 Python 없음
+  3. Phase 3 — 회사 간 재무 비교 (계정과목 정규화) — 진행 중(2026-12-15, 이슈 #78, 제품 결정 D1–D12는 [ADR-086](DECISIONS.md), 기록은 [기능 기록](features/2026-12-15-phase3-peer-comparison.md)). P3-M0 스파이크 완료(이슈 #81, [결과](research/2026-12-15-p3-m0-spike.md), [ADR-087](DECISIONS.md)~[ADR-090](DECISIONS.md)), 다음은 P3-M1. D4 확정(Python 없음)
   4. Phase 4 — 지분/주주 변동 추적
 - 핵심 설계 원칙: 로컬 우선(Docker Compose Postgres), 웹과 워커는 별도 프로세스, 외부 호출은 워커만 수행(신뢰 경계), LLM은 제공자 중립 인터페이스 + 우리 코드에서 인용문 검증.
 
@@ -87,7 +87,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (2502, P2-M5 2026-12-14)                                  |
 | E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (818, 회귀만, P2-M5 2026-12-14. 데스크톱 1280 + 모바일 375 + `no-encryption-key` 프로젝트(포트 3101)) |
 | 로컬 평가(Q&A, CI 아님) | `pnpm eval:qa --phase=<단계>`(단계: index, restore, measure, retrieval, answer, drop) (실제 OpenDART 2회, 로컬 Ollama `bge-m3`·`qwen3:8b`, 일회용 `dart_api_eval`. [테스트 전략](TESTING.md)의 "P2-M5 평가 실행") | 검증됨 (2026-12-13~14 실행, [평가 결과](research/2026-12-14-p2-m5-qa-eval.md)) |
-| 스파이크(실제 API 사용, `.env` 필요) | `pnpm spike:corpcode`, `pnpm spike:list`, `pnpm spike:document`, `pnpm spike:llm` | `spike:corpcode/list/document`는 2026-12-02 실행됨. S5(LLM)는 2026-12-09 로컬 Ollama로 1회 실행(스크립트 임시 변형, 아래 "S5" 참고) |
+| 스파이크(실제 API 사용, `.env` 필요) | `pnpm spike:corpcode`, `pnpm spike:list`, `pnpm spike:document`, `pnpm spike:llm`, `pnpm spike:fin` | `spike:fin`은 2026-12-15 P3-M0로 실행됨(호출 99회, 누적 예산 150회, 캐시로 재실행 무비용, [결과](research/2026-12-15-p3-m0-spike.md)). `spike:corpcode/list/document`는 2026-12-02 실행됨. S5(LLM)는 2026-12-09 로컬 Ollama로 1회 실행(스크립트 임시 변형, 아래 "S5" 참고) |
 
 참고: `docs/`는 `.prettierignore`에 등록되었다(과거 prettier가 문서를 재포맷한 적이 있음).
 
@@ -160,6 +160,8 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 ## 미검증 항목 (G1–G16)
 
 2026-12-02 스파이크 S1–S3로 G1, G2, G4, G5, G14가 해결되었고([결과](research/2026-12-02-opendart-spikes.md)) G7은 결정되었다. G3, G6은 미검증이고 G16은 부분 해결(2026-12-09 S5)이다(G10, G11은 2026-12-02 수동 확인으로 해결/부분 해결)(표의 방법/폴백 열은 원래 계획이며, 해결 항목은 ADR-013 ~ ADR-018 참고). 각 항목은 M0 스파이크에서 검증하고 폴백을 둔다. 설계는 가정된 답에 의존하지 않는다.
+
+2026-12-15 Phase 3 P3-M0 스파이크([결과](research/2026-12-15-p3-m0-spike.md))는 G3(할당량 초기화 시각)를 측정하지 않았고 미검증으로 유지한다. G7(DS005)은 변함없다. 새로 확인된 OpenDART 재무 API 사실(`fnlttMultiAcnt` 계약, `013`, HTML-200, 상장 정의)은 [ADR-087](DECISIONS.md)~[ADR-090](DECISIONS.md)에 있다.
 
 | ID  | 내용                                                                 | 검증 방법 / 폴백                                                                                            |
 | --- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
