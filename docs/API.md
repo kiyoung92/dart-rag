@@ -274,7 +274,18 @@ P2-M1(2026-12-10)도 새 JSON API 라우트와 페이지 라우트를 추가하�
 
 새 JSON API 라우트는 M5에 없다(요약은 RSC가 DB를 읽고 요약 재생성 버튼/라우트는 P4에 따라 만들지 않았다).
 
+### POST /api/admin/financials/refresh (구현됨, P3-M1)
+
+- 인증: 관리자 + 동일 출처 + `X-Requested-With: fetch`
+- 요청: 없음(본문은 읽지 않는다)
+- 응답: 202 `{jobId}`(`JobAcceptedResponse`). 큐 `fin.bulk_load` 작업 1건을 payload `{reason: 'manual', requestedAt: <ISO>}`로 등록한다. 성공 메시지 상수 `FIN_REFRESH_SUCCESS_MESSAGE`("재무 데이터 갱신 작업을 등록했습니다. 워커가 곧 실행합니다."). `Cache-Control: no-store`.
+- 에러(판정 순서): 401 `unauthorized` → 403 `forbidden` → 429 `rate_limited`(`Retry-After`, `requireAdmin`) → 412 `master_empty`("회사 마스터가 비어 있습니다. 마스터 동기화 후 다시 시도하세요.", `stock_code`가 있는 `corp` 행 없음) → 409 `already_running`("재무 데이터 적재가 이미 대기 중이거나 실행 중입니다.", 디듀프 키 `fin.bulk_load` 적중). 412와 409에서는 작업이 만들어지지 않는다.
+- 동작: 423(중단)과 감사 행은 없다([ADR-095](DECISIONS.md)). 워커가 중단·소프트 상한 게이트를 처리한다. 수동 작업은 최신 두 회계연도(`L`, `L−1`)를 나이와 무관하게 한 번 다시 받고 미완료 연도는 커서부터 이어서 한다([ADR-091](DECISIONS.md)). 이 라우트 자체는 외부 호출을 하지 않는다. 동시에 여러 번 호출해도 부분 유니크 인덱스로 작업은 하나다.
+- 예시: `curl -X POST -H 'X-Requested-With: fetch' $APP_BASE_URL/api/admin/financials/refresh`(관리자 세션 쿠키 필요) → 202 `{"jobId":1}`
+
 ## 읽기 모델 DTO (요약)
+
+- P3-M1 상태 읽기 모델 추가(`src/server/contracts.ts`, `src/server/queries/status.ts` `readFinBulkStatus`, 비파괴 추가 필드): `StatusDTO.finBulk: FinBulkStatusDTO = {job: 'queued'|'running'|null, periods: FinBulkPeriodDTO[]}`(`bsnsYear` 내림차순). `FinBulkPeriodDTO = {bsnsYear, reprtCode, status: FinLoadStatus, stopReason: FinStopReason|null, corpCount, lastCompletedAt, lastAttemptAt, batchesFailed, failures}`. `status`는 `running|paused|completed|failed`(`FIN_LOAD_STATUS_LABELS`), `stopReason`은 7개 코드(`FIN_STOP_REASON_LABELS`). `failures`는 방문자에게 `null`이다(쿼리가 jsonb 열을 선택하지 않는다). 관리자에게는 최근 순 `FinBulkFailureDTO = {firstCorpCode, lastCorpCode, size, errorClass, dartStatus, errorLabel, failedAt}` 최대 50건이다. 집계(`corpCount`, 상태, 마지막 완료 시각, 실패 배치 수)는 공개이고 corp_code 범위와 오류 분류는 관리자 전용이다([ADR-093](DECISIONS.md), [ADR-095](DECISIONS.md)).
 
 - `FeedItemDTO` = `{rceptNo, corpCode, corpName, isFormer: boolean, category, categoryLabel, isAlertCategory, reportNm, isAmendment, originalRceptNo|null, rceptDt, flrNm, hasAlert, isBackfill, dartViewerUrl}`(M2 구현: `reportNmDetail`, 시장 `corpCls` 등 추가 필드는 `src/server/contracts.ts`가 기준). `dartViewerUrl` = `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>`(G11 확인)
 - 피드 필터 `former=1`은 종료된 관심 회사("이전 관심 회사") 포함(ADR-030 의미 유지, 역할 필터는 ADR-033으로 삭제). `FeedCompanyDTO.role`도 `isFormer`로 바뀌었다. `AlertDTO.roleAtDetection`, `FilingDetailDTO.alert.roleAtDetection`, `CompanyStatusDTO.role`은 삭제되었다. `getFeed`는 빈 상태용 회사별 `lastSuccessAt`도 반환(AC13). 쿼리 구현 `src/server/queries/feed.ts`, URL 파싱 `src/lib/feed-query.ts`, 카테고리 라벨 `src/lib/categories.ts`
@@ -318,3 +329,4 @@ P2-M1(2026-12-10)도 새 JSON API 라우트와 페이지 라우트를 추가하�
 | 2026-12-10 | P2-M2: `POST /api/admin/reports/{reportId}/reindex`(202/400/404/409) 구현(라우트 파일 19 → 20개). `ApiErrorCode`에 `already_indexing`, `not_retryable` 추가. 읽기 모델: `PipelineStatusDTO.reportChunks`/`reportIndexProgress`(공개), `StatusDTO.reportIndexFailures`(관리자 전용, 방문자 `null`) 추가(비파괴). 새 내부 큐 `report.index`(HTTP 아님) |
 | 2026-12-11 | P2-M3: `POST /api/admin/qa/questions`(202/400/404/409)와 `DELETE /api/admin/qa/questions/{questionId}`(204/400/404/409) 구현(라우트 파일 20 → 22개). `ApiErrorCode`에 `report_not_ready`, `llm_disabled`, `already_pending`, `question_pending` 추가. 읽기 모델 `getQaQuestions`/`getQaQuestion`/`getQaAskState`와 Q&A DTO 추가(방문자는 `admin=null`). `StatusDTO.qaCallsToday`/`qaDailyCap` 추가, `llmCallsToday`는 요약 호출만 센다(의미 변경). 원문 뷰어 `cite`가 `qa_answer` 인용도 받는다. 새 내부 큐 `qa.answer`(HTTP 아님), 새 env `QA_DAILY_CAP` |
 | 2026-12-12 | P2-M4: 새 JSON 라우트 없음(라우트 파일 22개 그대로). 새 페이지 `GET /qa`(공개, 관리자에게만 질문 폼·삭제 버튼)와 `GET /qa/{questionId}`(공개, 관리자에게만 진단 정보). 대기 중 질문은 `router.refresh()` 5초 폴링으로 갱신한다. `/status` 카드 "오늘 LLM 호출"을 "오늘 요약 LLM 호출"로 바꾸고 "오늘 Q&A 호출" 카드를 추가했다(DTO 변경 없음) |
+| 2026-12-15 | P3-M1: `POST /api/admin/financials/refresh`(202/409/412) 구현(라우트 파일 22 → 23개, [ADR-095](DECISIONS.md)). 읽기 모델: `StatusDTO.finBulk` 추가(비파괴). 새 내부 큐 `fin.bulk_load`(HTTP 아님) |

@@ -177,6 +177,26 @@ flowchart LR
 5. 답변 보기: 상태별 본문(`ready`는 "AI 생성 답변" 라벨, 부분 답변 안내, 문장별 숫자 경고, "인용 n 원문 보기" 링크 `/filings/{rceptNo}/source?cite={id}`, 제공자·모델·KST 시각, "출처: 금융감독원 DART"). 질문·답변·인용문은 텍스트 노드로만 렌더링한다.
 6. `/status`: "오늘 요약 LLM 호출"과 "오늘 Q&A 호출" 카드를 따로 보인다(ADR-075).
 
+### 재무 주요계정 일괄 적재 (P3-M1, 2026-12-15, [ADR-091](DECISIONS.md) ~ [ADR-095](DECISIONS.md))
+
+```mermaid
+flowchart LR
+  SCH[스케줄러 tick] -->|fin.bulk_load scheduled| Q[(jobs, dedupe fin.bulk_load)]
+  ADM[관리자 버튼 POST /api/admin/financials/refresh] -->|manual + requestedAt| Q
+  Q --> W[워커 dart 레인 handler]
+  W --> PLAN[planFinPeriods]
+  PLAN --> LOOP[runFinBulkLoad: 100개 배치]
+  LOOP -->|fnlttMultiAcnt, 목적 fin_bulk| DART[OpenDART]
+  LOOP --> PERSIST[persistFinRows: upsert와 stale delete]
+  PERSIST --> DB[(fin_key_account, fin_load_period)]
+  DB --> STATUS[/status finBulk]
+```
+
+- 모듈은 워커 전용 `src/core/financials/`(`accounts`, `parse`, `plan`, `persist`, `bulk-load`)다. ESLint 경계가 웹 코드의 임포트(정적·동적·`./` 프록시)를 막고 웹은 `@/db/schema/financials`, `@/lib/fin-bulk`, `@/core/jobs/queues`만 쓴다.
+- 흐름: 스케줄러가 `corp_master_sync` 성공과 상장사 1곳 이상을 확인한 뒤(중단·소프트 상한 게이트 안) 계획에 대상 기간이 있으면 등록한다. 핸들러는 기간별로 keyset으로 상장사 100개씩 `fnlttMultiAcnt`를 호출하고, 응답을 파싱해 한 트랜잭션으로 upsert한다. 커서(`fin_load_period`)로 중단 지점부터 재개하고 5배치마다 폴링 작업이 있으면 `YIELD_JOB`으로 양보한다.
+- 실패 처리: HTML-200은 반으로 나눠 재시도(최소 25, 배치당 ≤7회, [ADR-092](DECISIONS.md)). 가드·중단·소프트 상한·중지는 `paused` + 사유로 기록하고 다음 일정에 이어 한다. 예상 밖 오류는 `failed/internal_error`로 기록하고 다시 던진다.
+- 방문자 요청은 OpenDART·LLM 호출과 작업 생성을 하지 않는다. `/status`는 저장된 상태만 읽고, 관리자만 실패 배치 상세를 본다.
+
 ### Slack 전송 (최대 1회, M4 구현, [ADR-040](DECISIONS.md))
 
 ```mermaid
@@ -331,7 +351,7 @@ flowchart LR
 
 | 서비스    | 호출 방식                                                                                                                                                            |
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OpenDART  | 워커의 `src/core/opendart` 클라이언트만 사용. 호출 전 가드(halt + soft cap) 통과, 시도마다 `api_call_ledger` 1행(키는 저장하지 않음)                                 |
+| OpenDART  | 워커의 `src/core/opendart` 클라이언트만 사용. 호출 전 가드(halt + soft cap) 통과, 시도마다 `api_call_ledger` 1행(키는 저장하지 않음). P3-M1: `fnlttMultiAcnt.json`(`getMultiAccounts`, 목적 `fin_bulk`, 소프트 상한 대상, 응답 상한 10 MiB, 파라미터는 호출 전 검증) |
 | LLM(M3 설정/연결 테스트) | `src/core/llm/*`(워커 전용): Anthropic/OpenAI는 SDK에 `fetch`, 명시적 `baseURL`, `maxRetries: 0`, 타임아웃 30초를 주입. Ollama는 주입된 `fetch`로 `/api/tags`, `/api/show`, `/api/chat`을 호출(`redirect: 'error'`, 응답 크기 상한). 벤더 오류 본문은 저장하지 않고 고정 코드만 저장 |
 | LLM(요약, M5)       | `src/core/summaries/provider.ts` 인터페이스: `generateSummary(req) → {json, modelUsed, stopReason, usage}`. 어댑터 anthropic/openai/ollama/mock. SDK `maxRetries: 0` |
 | 임베딩(P2-M2) | `src/core/llm/embed-ollama.ts`(워커 전용): 주입된 `fetch`로 `POST {OLLAMA_BASE_URL}/api/embed`(`redirect: 'error'`, 요청당 60초, 응답 2 MiB 상한, 입력 1–16개, `truncate: true`, `keep_alive: '5m'`). 개수·차원(1024)·유한값·float4 범위를 검증하고 위반은 `embedding_invalid_response`. `llm_call`에 기록하지 않는다(ADR-062) |

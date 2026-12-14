@@ -6,7 +6,7 @@ import { sql } from 'drizzle-orm';
 import type { Db } from '../../../src/db/client';
 import { addAlert, addDelivery, setSlackReport } from './alerts-data';
 import { ECO_BM, LNF, POSCO, addMember, rno } from './feed-data';
-import { resetStatusData, setHalt, setPollState } from './status-data';
+import { resetStatusData, seedFinPeriods, setHalt, setPollState } from './status-data';
 import { LONG_TOKEN, QA_ADMIN_INPUT_TOKENS, seedQaQuestion, seedQaReport } from './qa-data';
 import { addSummaryFiling, seedDocument, seedSummary } from './summary-data';
 
@@ -129,6 +129,8 @@ export async function seedMatrix(
       updatedAt: new Date(Date.now() - (50 + i) * 60_000),
     });
   }
+  // P3-M1: 재무 적재 현황 (/status 재무 섹션 — 완료·일시 중단 기간과 관리자 전용 실패 배치 2건)
+  await seedFinPeriods(db);
   if (opts.halt) {
     await setHalt(db, {
       reason: 'config_error',

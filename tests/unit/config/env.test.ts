@@ -302,6 +302,64 @@ describe('워커 스키마: 필수 키', () => {
     ).toBe(60);
   });
 
+  // P3-M1: 재무 주요계정 일괄 적재 env (워커 전용)
+  it('P3-M1 기본값: FIN_BULK_ENABLED true, FIN_BULK_YEARS 5, FIN_BULK_REFRESH_DAYS 7', () => {
+    expect(parseWorkerEnv(baseWorker)).toMatchObject({
+      FIN_BULK_ENABLED: true,
+      FIN_BULK_YEARS: 5,
+      FIN_BULK_REFRESH_DAYS: 7,
+    });
+  });
+
+  it('P3-M1: 빈 값은 기본값, 명시한 값(문자열 숫자·불리언)이 우선하고 경계 값(1·10, 1·365)은 통과한다', () => {
+    expect(
+      parseWorkerEnv({
+        ...baseWorker,
+        FIN_BULK_ENABLED: '',
+        FIN_BULK_YEARS: '',
+        FIN_BULK_REFRESH_DAYS: '',
+      }),
+    ).toMatchObject({ FIN_BULK_ENABLED: true, FIN_BULK_YEARS: 5, FIN_BULK_REFRESH_DAYS: 7 });
+    expect(
+      parseWorkerEnv({
+        ...baseWorker,
+        FIN_BULK_ENABLED: 'false',
+        FIN_BULK_YEARS: '10',
+        FIN_BULK_REFRESH_DAYS: '365',
+      }),
+    ).toMatchObject({ FIN_BULK_ENABLED: false, FIN_BULK_YEARS: 10, FIN_BULK_REFRESH_DAYS: 365 });
+    expect(
+      parseWorkerEnv({ ...baseWorker, FIN_BULK_YEARS: '1', FIN_BULK_REFRESH_DAYS: '1' }),
+    ).toMatchObject({ FIN_BULK_YEARS: 1, FIN_BULK_REFRESH_DAYS: 1 });
+    for (const v of ['0', 'no']) {
+      expect(parseWorkerEnv({ ...baseWorker, FIN_BULK_ENABLED: v })).toMatchObject({
+        FIN_BULK_ENABLED: false,
+      });
+    }
+  });
+
+  it('P3-M1: 범위를 벗어난 값은 기동 검증에서 실패하고 키 이름을 알려준다', () => {
+    const bad: Array<[string, string[]]> = [
+      ['FIN_BULK_YEARS', ['0', '11', '-1', '1.5', 'abc']],
+      ['FIN_BULK_REFRESH_DAYS', ['0', '366', '-1', '1.5', 'abc']],
+      ['FIN_BULK_ENABLED', ['maybe', 'TRUE2', '2']],
+    ];
+    for (const [key, values] of bad) {
+      for (const v of values) {
+        const msg = configErrorMessage(() => parseWorkerEnv({ ...baseWorker, [key]: v }));
+        expect(msg, `${key}=${v}`).toContain(key);
+      }
+    }
+  });
+
+  it('P3-M1: 재무 적재 env 키는 워커 스키마에만 있다 (웹·공통 스키마에는 없다)', () => {
+    for (const key of ['FIN_BULK_ENABLED', 'FIN_BULK_YEARS', 'FIN_BULK_REFRESH_DAYS']) {
+      expect(Object.keys(workerEnvSchema.shape), key).toContain(key);
+      expect(Object.keys(webEnvSchema.shape), key).not.toContain(key);
+      expect(Object.keys(commonEnvSchema.shape), key).not.toContain(key);
+    }
+  });
+
   // P2-M1 (M1-12): 사업보고서 탐색·원문 env
   it('P2-M1 기본값: REPORT_DISCOVERY_ENABLED true, REPORT_DISCOVERY_LOOKBACK_DAYS 730, REPORT_MAX_PARAGRAPHS 40000', () => {
     const env = parseWorkerEnv(baseWorker);

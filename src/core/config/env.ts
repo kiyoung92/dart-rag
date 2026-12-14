@@ -269,6 +269,14 @@ export const workerEnvSchema = commonEnvSchema
     // (작업은 등록되지만 실행되지 않고 보고서는 queued 로 남는다. GPU 부담을 미루거나 Ollama 가 없는 장비용)
     REPORT_INDEX_ENABLED: bool(true),
 
+    // 재무 주요계정 일괄 적재 (P3-M1)
+    // 스케줄러 자동 등록 여부. false 면 자동 등록만 멈춘다 (관리자 "재무 데이터 지금 갱신"은 계속 동작)
+    FIN_BULK_ENABLED: bool(true),
+    // 적재할 사업보고서 회계연도 수 (최신 L = KST 연도 − 1 부터 과거로). 첫 적재 호출 수 ≈ 상장사/100 × 이 값
+    FIN_BULK_YEARS: int(5, 1, 10),
+    // 최근 2개 연도({L, L − 1})를 다시 적재하는 주기(일). 정정 공시를 반영한다
+    FIN_BULK_REFRESH_DAYS: int(7, 1, 365),
+
     // Slack (비어 있으면 비활성)
     SLACK_WEBHOOK_URL: z.preprocess(emptyToUndefined, z.url({ protocol: /^https$/ }).optional()),
     SLACK_MAX_RETRIES: int(3, 0, 10),

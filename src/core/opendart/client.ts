@@ -8,6 +8,8 @@
 // - 응답 본문은 엔드포인트별 상한(DART_RESPONSE_MAX_BYTES)까지만 읽는다. 넘으면 재시도 없는 invalid_response.
 //   원문(document.xml)은 documentMaxBytes(DOCUMENT_MAX_ZIP_MB)가 더 작으면 그 값을 쓰고,
 //   넘으면 DartResponseTooLargeError (errorClass response_too_large, 본문은 풀지 않음).
+// - HTTP 200 인데 status 를 읽을 수 없는 본문(HTML 오류 페이지 등)은 DartUnparseableResponseError (재시도 없음).
+//   다중회사 주요계정 적재는 이 오류에서만 배치를 반으로 나눠 다시 요청한다 (ADR-087).
 
 import { z } from 'zod';
 import type { DbOrTx } from '../../db/client';
@@ -29,13 +31,17 @@ import {
   DartNetworkError,
   DartNotFoundError,
   DartResponseTooLargeError,
+  DartUnparseableResponseError,
   type DartCallContext,
   type DartCompanyInfo,
   type DartEndpoint,
   type DartListItem,
   type DartListResponse,
+  type DartMultiAcntRow,
   type DartRawResult,
   type ListFilingsParams,
+  type MultiAcntParams,
+  type MultiAcntResult,
 } from './types';
 
 export interface OpenDartClientOptions {
@@ -75,6 +81,11 @@ export interface OpenDartClient {
   downloadCorpCode(ctx?: Partial<DartCallContext>): Promise<Uint8Array>;
   /** 공시 원문 ZIP. 014/013 은 DartNotFoundError */
   downloadDocument(rceptNo: string, ctx: DartCallContext): Promise<Uint8Array>;
+  /**
+   * 다중회사 주요계정 (fnlttMultiAcnt.json, P3-M1). 회사 1~100개를 쉼표로 묶어 한 번에 조회한다.
+   * 013(데이터 없음)은 no_data. 잘못된 인자는 원장 기록·네트워크 호출 전에 TypeError 로 거부한다
+   */
+  getMultiAccounts(params: MultiAcntParams, ctx: DartCallContext): Promise<MultiAcntResult>;
   /** 저수준 요청 (재시도·가드·원장 포함). 000/013 상태와 ZIP 만 반환한다 */
   request(
     endpoint: DartEndpoint,
@@ -94,6 +105,8 @@ const MIB = 1024 * 1024;
 export const DART_RESPONSE_MAX_BYTES: Readonly<Record<DartEndpoint, number>> = {
   'list.json': 10 * MIB,
   'company.json': 10 * MIB,
+  // 회사 100개 응답 실측 약 1 MB(최대 1.24 MB, P3-M0). 상한은 올리지 않는다 (ADR-037)
+  'fnlttMultiAcnt.json': 10 * MIB,
   'corpCode.xml': 100 * MIB,
   'document.xml': 100 * MIB,
 };
@@ -172,6 +185,54 @@ const companyResponseSchema = z
     stock_code: z.string().default(''),
   })
   .passthrough();
+
+// fnlttMultiAcnt.json 응답 검증 (필요한 필드는 문자열 필수, 나머지는 통과). 000 인데 list 가 없으면 빈 목록
+const multiAcntRowSchema = z
+  .object({
+    rcept_no: z.string(),
+    bsns_year: z.string(),
+    corp_code: z.string(),
+    fs_div: z.string(),
+    sj_div: z.string(),
+    account_nm: z.string(),
+    thstrm_dt: z.string(),
+    thstrm_amount: z.string(),
+    ord: z.string(),
+    currency: z.string(),
+    reprt_code: z.string(),
+  })
+  .passthrough();
+const multiAcntResponseSchema = z.object({
+  status: z.string(),
+  list: z.array(multiAcntRowSchema).optional().default([]),
+});
+
+/** 한 번에 조회할 수 있는 최대 회사 수 (넘으면 OpenDART 021) */
+export const MULTI_ACNT_MAX_CORPS = 100;
+const MULTI_ACNT_REPRT_CODES: readonly string[] = ['11011', '11012', '11013', '11014'];
+const CORP_CODE_RE = /^\d{8}$/;
+
+/** 다중회사 주요계정 인자 검증 (위반이면 TypeError). 원장 기록·가드·네트워크 호출 전에 실행한다 */
+function assertMultiAcntParams(params: MultiAcntParams): void {
+  const codes = params.corpCodes;
+  if (!Array.isArray(codes) || codes.length < 1 || codes.length > MULTI_ACNT_MAX_CORPS) {
+    throw new TypeError(`corpCodes 는 1~${MULTI_ACNT_MAX_CORPS}개여야 합니다.`);
+  }
+  for (const code of codes) {
+    if (typeof code !== 'string' || !CORP_CODE_RE.test(code)) {
+      throw new TypeError('corpCodes 에 8자리 숫자가 아닌 값이 있습니다.');
+    }
+  }
+  if (new Set(codes).size !== codes.length) {
+    throw new TypeError('corpCodes 에 중복된 값이 있습니다.');
+  }
+  if (!Number.isInteger(params.bsnsYear) || params.bsnsYear < 1000 || params.bsnsYear > 9999) {
+    throw new TypeError('bsnsYear 는 4자리 정수여야 합니다.');
+  }
+  if (!MULTI_ACNT_REPRT_CODES.includes(params.reprtCode)) {
+    throw new TypeError('reprtCode 가 올바르지 않습니다.');
+  }
+}
 
 function isTimeoutError(err: unknown): boolean {
   return err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
@@ -262,7 +323,7 @@ export function createOpenDartClient(options: OpenDartClientOptions): OpenDartCl
         result = { kind: 'zip', bytes, httpStatus: res.status };
       } else {
         const parsed = parseDartStatusBody(bytes);
-        if (!parsed) throw new DartInvalidResponseError('OpenDART 응답 형식을 해석할 수 없습니다.');
+        if (!parsed) throw new DartUnparseableResponseError();
         dartStatus = parsed.status;
         result = {
           kind: 'status',
@@ -451,6 +512,27 @@ export function createOpenDartClient(options: OpenDartClientOptions): OpenDartCl
         corpCls: d.corp_cls,
         stockCode: d.stock_code,
       };
+    },
+
+    async getMultiAccounts(params, ctx) {
+      assertMultiAcntParams(params);
+      const query: Record<string, string> = {
+        // URLSearchParams 가 쉼표를 %2C 로 인코딩하며 OpenDART 는 이를 그대로 받는다 (P3-M0 실측)
+        corp_code: params.corpCodes.join(','),
+        bsns_year: String(params.bsnsYear),
+        reprt_code: params.reprtCode,
+      };
+      // 여러 회사를 묶은 호출이므로 원장의 corp_code 는 비운다
+      const raw = await request('fnlttMultiAcnt.json', query, { ...ctx, corpCode: null });
+      if (raw.kind !== 'status') {
+        throw new DartInvalidResponseError('fnlttMultiAcnt.json 응답이 JSON 이 아닙니다.');
+      }
+      if (raw.dartStatus === '013') return { kind: 'no_data' };
+      const parsed = multiAcntResponseSchema.safeParse(raw.json);
+      if (!parsed.success) {
+        throw new DartInvalidResponseError('fnlttMultiAcnt.json 응답 형식이 올바르지 않습니다.');
+      }
+      return { kind: 'ok', rows: parsed.data.list as DartMultiAcntRow[] };
     },
 
     async downloadCorpCode(ctx) {

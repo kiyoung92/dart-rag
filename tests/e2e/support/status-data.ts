@@ -15,6 +15,8 @@ export async function resetStatusData(db: Db): Promise<void> {
   await db.execute(
     sql`TRUNCATE TABLE jobs, poll_run, admin_audit_log, rate_limit_bucket, api_call_ledger RESTART IDENTITY CASCADE`,
   );
+  // P3-M1: 재무 적재 상태와 값 (다른 스펙이 남긴 행이 /status 재무 섹션을 흔들지 않게 한다)
+  await db.execute(sql`TRUNCATE TABLE fin_load_period, fin_key_account`);
   await db.execute(sql`DELETE FROM system_state WHERE key IN ('dart_halt', 'slack_notify')`);
 }
 
@@ -355,4 +357,76 @@ export async function reportState(
   );
   const r = res.rows[0] as { index_status: string; error_code: string | null };
   return { indexStatus: r.index_status, errorCode: r.error_code };
+}
+
+/** 재무 적재 실패 배치(관리자 전용)의 식별 가능한 값 — 방문자 화면·페이로드(HTML·RSC)에 나오면 안 된다 (P3-18) */
+export const FIN_ADMIN_ONLY = {
+  /** 실패 배치 corp_code 범위 */
+  firstA: '00555001',
+  lastA: '00555100',
+  firstB: '00666001',
+  lastB: '00666050',
+  /** 실패 오류 분류 코드 */
+  errorClassA: 'dart_021',
+  errorClassB: 'invalid_response',
+} as const;
+
+/** 방문자에게 나오면 안 되는 재무 관리자 전용 문자열 */
+export const FIN_ADMIN_ONLY_STRINGS: string[] = [
+  FIN_ADMIN_ONLY.firstA,
+  FIN_ADMIN_ONLY.lastA,
+  FIN_ADMIN_ONLY.firstB,
+  FIN_ADMIN_ONLY.lastB,
+  FIN_ADMIN_ONLY.errorClassA,
+  FIN_ADMIN_ONLY.errorClassB,
+  '실패 배치 (관리자 전용)',
+  'fin-failure',
+  '재무 데이터 지금 갱신',
+  '/api/admin/financials/refresh',
+];
+
+/**
+ * 재무 적재 기간 3개를 시드한다 (P3-M1, /status 재무 섹션 검증용):
+ * - 2025: 완료 (3,912개 회사), 실패 배치 2건(관리자 전용 목록) — 하나는 긴 범위 문자열 점검용
+ * - 2024: 완료 (3,875개 회사), 실패 없음
+ * - 2023: 일시 중단(soft_cap), 1,500개 회사 — 마지막 완료 없음
+ */
+export async function seedFinPeriods(db: Db): Promise<void> {
+  const now = Date.now();
+  const iso = (msAgo: number) => new Date(now - msAgo).toISOString();
+  const failures = [
+    {
+      first: FIN_ADMIN_ONLY.firstB,
+      last: FIN_ADMIN_ONLY.lastB,
+      size: 50,
+      errorClass: FIN_ADMIN_ONLY.errorClassB,
+      dartStatus: null,
+      at: iso(2 * 3_600_000),
+    },
+    {
+      first: FIN_ADMIN_ONLY.firstA,
+      last: FIN_ADMIN_ONLY.lastA,
+      size: 100,
+      errorClass: FIN_ADMIN_ONLY.errorClassA,
+      dartStatus: '021',
+      at: iso(1 * 3_600_000),
+    },
+  ];
+  await db.execute(sql`
+    INSERT INTO fin_load_period (bsns_year, reprt_code, status, stop_reason, pass_started_at, last_attempt_at,
+                                 last_completed_at, cursor_corp_code, corp_count, batches_ok, batches_no_data,
+                                 batches_failed, failures, updated_at)
+    VALUES
+      (2025, '11011', 'completed', NULL, ${iso(86_400_000)}, ${iso(86_000_000)}, ${iso(86_000_000)}, NULL,
+       3912, 39, 0, 2, ${JSON.stringify(failures)}::jsonb, now()),
+      (2024, '11011', 'completed', NULL, ${iso(5 * 86_400_000)}, ${iso(5 * 86_400_000)},
+       ${iso(5 * 86_400_000)}, NULL, 3875, 41, 0, 0, '[]'::jsonb, now()),
+      (2023, '11011', 'paused', 'soft_cap', ${iso(3_600_000)}, ${iso(1_800_000)}, NULL, '00300000',
+       1500, 15, 0, 0, '[]'::jsonb, now())
+  `);
+}
+
+/** fin.bulk_load 작업 수 (상태 무관) */
+export async function finJobCount(db: Db): Promise<number> {
+  return jobCount(db, 'fin.bulk_load');
 }

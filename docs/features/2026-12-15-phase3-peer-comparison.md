@@ -4,7 +4,7 @@
 
 ## 개요
 
-상태: 진행 중 (이슈 #78 "Phase 3: 회사 간 재무 비교". 2026-12-15 사용자가 product-analyst 권장안 12개를 모두 채택해 제품 결정 D1–D12가 확정되었다. P3-M0 스파이크(이슈 #81, 브랜치 `feature/81-p3m0-spike`)는 실행·기록을 마쳤고 병합을 기다린다. 제품 코드 구현은 시작하지 않았고 다음은 P3-M1 계획이다.)
+상태: 진행 중 (이슈 #78 "Phase 3: 회사 간 재무 비교". 2026-12-15 사용자가 product-analyst 권장안 12개를 모두 채택해 제품 결정 D1–D12가 확정되었다. P3-M0 스파이크(이슈 #81)는 병합을 마쳤다(develop `626fade` PR #82, main `bffa2b9` 릴리스 PR #83). P3-M1 주요계정 일괄 적재(이슈 #84, 브랜치 `feature/84-p3m1-bulk-load`)는 구현·검증·리뷰를 마쳤고 병합을 기다린다(2026-12-15). 다음은 P3-M2 계획이다.)
 
 앱을 실행하는 누구나 상장사 두 곳을 골라 최근 회계연도의 주요계정과 몇 가지 파생 비율을 나란히 본다. 모든 숫자는 출처 DART 공시로 추적할 수 있다. 관심 회사에 대해서는 전체 재무제표도 볼 수 있다.
 
@@ -136,11 +136,18 @@
 
 | 마일스톤 | 내용                                                                                                                                                                       | 상태 |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| P3-M0    | 스파이크(제품 코드 없음). 아래 체크리스트의 모든 [SPIKE] 항목. OpenDART 호출 예산 ≤150회(실제 99회). 결과는 [스파이크 문서](../research/2026-12-15-p3-m0-spike.md)와 ADR-087~090 | 완료 (병합 대기, 이슈 #81) |
-| P3-M1    | 주요계정 일괄 적재. 마이그레이션(`fin_*` 테이블), `fin.bulk_load` 작업(배치, 상한·중단 시 재개, 정정 처리), 새 원장 목적, 스케줄러 갱신과 관리자 갱신 라우트, `/status` 현황 | 계획 |
+| P3-M0    | 스파이크(제품 코드 없음). 아래 체크리스트의 모든 [SPIKE] 항목. OpenDART 호출 예산 ≤150회(실제 99회). 결과는 [스파이크 문서](../research/2026-12-15-p3-m0-spike.md)와 ADR-087~090 | 완료 (병합됨, 이슈 #81) |
+| P3-M1    | 주요계정 일괄 적재. 마이그레이션(`fin_*` 테이블), `fin.bulk_load` 작업(배치, 상한·중단 시 재개, 정정 처리), 새 원장 목적, 스케줄러 갱신과 관리자 갱신 라우트, `/status` 현황 | 완료 (병합 대기, 이슈 #84) |
 | P3-M2    | 비교 읽기 모델과 UI. 비율·YoY 엔진, `/compare` 페이지, 선택기, URL 상태, 단위, 기준, 누락 데이터, 출처 링크, axe 1280/375, 전체 모집단 데이터 성능 점검                      | 계획 |
 | P3-M3    | 전체 재무제표 조회. `fin.fetch_full` 작업, D7의 트리거(관심 회사 자동 선적재 + 관리자 버튼), `account_id` 정렬 보기, 원본 저장(ADR-007의 `fin_raw_statement`)                | 계획 |
 | P3-M4    | 내보내기·차트·평가·하드닝. CSV와 SVG 차트(D8, D10), 실제 보고서 대비 골든값 평가, 새 표면 보안 리뷰, README와 문서                                                         | 계획 |
+
+### P3-M1 구현 계획 (이슈 #84, 2026-12-15)
+
+- 플래그: `보안 리뷰`: 필요(사용자 규칙으로 매 사이클). `DB 리뷰`: 필요(마이그레이션 `0011`). `QA`: 필요(`/status` 화면과 관리자 버튼).
+- 사용자 결정(모두 권장안): 마이그레이션 `0011` 승인, 원본 응답 저장 없음([ADR-094](../DECISIONS.md)), 회계연도 창 `L` = KST 연도 − 1 / 첫 적재 `L…L−4` / 주간 갱신 `{L, L−1}`([ADR-091](../DECISIONS.md)), 관리자 갱신 버튼을 P3-M1에 포함([ADR-095](../DECISIONS.md)).
+- 계획 기본값: `thstrm`만 저장, 알 수 없는 계정은 개수만 세고 버림, 금액 `bigint`([ADR-093](../DECISIONS.md)), 최소 분할 25([ADR-092](../DECISIONS.md)), `FIN_BULK_ENABLED` 기본 true, 423·감사 행 없음, 큐 `fin.bulk_load`.
+- 소유: backend-developer(스키마·마이그레이션·`src/core/financials/*`·클라이언트·큐·스케줄러·라우트·`/status` 쿼리), frontend-developer(`FinBulkStatus`, `/status` 섹션, `AdminStatusActions` 버튼).
 
 ### P3-M0 스파이크 체크리스트 ([SPIKE] 항목, 호출 ≤150회)
 
@@ -159,11 +166,26 @@
 
 - 해결: "상장"의 정의 → `stock_code IS NOT NULL` 전체(4,025곳)를 요청하고 선택기는 데이터 있는 회사만 제공한다([ADR-088](../DECISIONS.md)).
 - 해결: 정정 이력 → 최신 `rcept_no`와 값만 유지한다([ADR-089](../DECISIONS.md)).
-- 열림: HTML-200 배치 실패의 원인(분할 재시도로 우회 가능, [ADR-087](../DECISIONS.md)), `당기순이익(손실)` 두 행(`ord` 29/61)의 선택 규칙, `영업이익`/`영업이익(손실)` 같은 지표 묶기, 원본 응답 보존 정책(연도당 약 41 MB).
+- 해결(P3-M1): `당기순이익(손실)` 두 행은 `ord` 순서대로 `net_income`/`net_income_secondary`로 저장한다([ADR-093](../DECISIONS.md)). 원본 응답은 P3-M1에서 저장하지 않는다([ADR-094](../DECISIONS.md)). HTML-200 배치는 분할 재시도로 우회한다([ADR-092](../DECISIONS.md)).
+- 열림: HTML-200 배치 실패의 원인, `영업이익`/`영업이익(손실)` 같은 지표 묶기(P3-M2), 원본 응답 보존(P3-M3에서 재검토).
 
 ## 구현 내역
 
-제품 코드는 아직 구현하지 않았다. P3-M0 스파이크(이슈 #81, 브랜치 `feature/81-p3m0-spike`)가 추가한 파일:
+### P3-M1 주요계정 일괄 적재 (이슈 #84)
+
+- 마이그레이션 `drizzle/0011_p3_fin_key_account.sql`: 새 테이블 `fin_key_account`(값)·`fin_load_period`(기간별 상태)만 생성한다(create-only, FK·보조 인덱스 없음). 상세는 [DATA_MODEL.md](../DATA_MODEL.md), 결정은 [ADR-093](../DECISIONS.md). 개발 DB 적용은 병합 후 `pg_dump` 백업을 거쳐 한다(병합 후 적용 예정).
+- OpenDART 클라이언트: `getMultiAccounts`(`fnlttMultiAcnt.json`, 1~100개 8자리 `corp_code`, 파라미터 사전 검증, 013 → `no_data`), `DartUnparseableResponseError`, 새 원장 목적 `fin_bulk`(`SOFT_CAP_PURPOSES`에 포함).
+- 워커 전용 모듈 `src/core/financials/`: `accounts.ts`(33개 키와 매핑), `parse.ts`(금액 `bigint`, 기간 날짜), `plan.ts`(`planFinPeriods`), `persist.ts`(upsert·stale delete·기간 상태), `bulk-load.ts`(`runFinBulkLoad`, 분할 재시도, 커서 재개, 5배치마다 양보). 공유 코드·라벨은 `src/lib/fin-bulk.ts`. ESLint 경계 `core/financials`를 웹 코드에서 막는다.
+- 큐 `fin.bulk_load`(dart 레인, `maxAttempts` 1, 임대 10분, 우선순위 −10, 디듀프 키 `fin.bulk_load`), payload `{ reason, requestedAt? }`. 스케줄러 `enqueueDueFinBulkLoad`는 중단·소프트 상한 게이트 안에서 시장 동기화 뒤에 실행한다.
+- 환경 변수(워커): `FIN_BULK_ENABLED`(기본 true), `FIN_BULK_YEARS`(기본 5, 1–10), `FIN_BULK_REFRESH_DAYS`(기본 7, 1–365).
+- API: `POST /api/admin/financials/refresh`([API.md](../API.md), [ADR-095](../DECISIONS.md)). `StatusDTO.finBulk` 추가.
+- 화면: `/status`에 "재무 데이터 적재 (주요계정)" 섹션(`FinBulkStatus`, 시장 구분 갱신 뒤·Slack 전), 관리자 전용 실패 배치 목록, 관리자 버튼 "재무 데이터 지금 갱신".
+- 문서: `README.md`(스케줄러·관리자 API·운영 절차·`0011` 업그레이드), `docs/DATA_MODEL.md`(재무 주요계정, `rollback-0011` 블록).
+- 일괄 적재 계획 구성과 상세 규칙은 [ADR-091](../DECISIONS.md)~[ADR-095](../DECISIONS.md).
+
+### P3-M0 스파이크 (이슈 #81)
+
+P3-M0 스파이크(이슈 #81, 브랜치 `feature/81-p3m0-spike`)가 추가한 파일:
 
 - `scripts/spikes/s7-fin.ts`와 `package.json`의 `spike:fin` 항목: 단계형 스파이크 스크립트(시도 원장 기반 누적 예산 150회, 결정적 캐시로 재실행 무비용, 중단 코드 정지, 운영 `parseCorpCodeZip` 재사용). 제품 코드·DB·스키마는 바꾸지 않았다.
 - [스파이크 결과](../research/2026-12-15-p3-m0-spike.md)와 집계 JSON `docs/research/data/p3-m0-spike-summary.json`.
@@ -171,6 +193,41 @@
 - API·데이터 변경 없음. 인수 기준 P3-3·P3-4·P3-5의 문구만 스파이크 값으로 보완했다.
 
 ## 검증 이력
+
+### P3-M1 주요계정 일괄 적재 (이슈 #84, 2026-12-15)
+
+OpenDART 실호출은 하지 않았다(모의 fetch만 사용). 개발 DB `dart_api`는 건드리지 않았다.
+
+#### 1회차 (구현 직후 → 테스트 → QA → 리뷰)
+
+| 검증 | 결과 |
+| --- | --- |
+| 테스트(test-engineer) | `Sufficient automated evidence`. 단위 1995(77개 파일), 통합 2665(106개 파일), E2E 데스크톱 421 + 모바일 421 + `no-encryption-key` 6 통과. `typecheck`/`lint`/`format:check` 통과 |
+| QA(qa-engineer) | `PASS`. 14개 시나리오(섹션 위치, 빈 상태, 시드 행, 작업 줄, 방문자 데이터 비노출, 관리자 실패 목록, 버튼 키보드·202·409·412, 스크롤 영역). 결함 D1(LOW): 실패 항목에 상태 코드가 두 번 표시됨 |
+| code-reviewer | `No blocking findings`. F1 MEDIUM(양보한 수동 잡이 `force`를 다시 적용해 이미 완료한 기간을 되풀이), F2 MEDIUM(갱신 집합 밖 연도의 실패 배치가 재시도되지 않음), F3 LOW(형식 오류 행 때문에 저장 값이 stale delete로 삭제될 수 있음) |
+| security-reviewer | `No security blockers` |
+| db-reviewer | `No DB blockers`. LOW 3건: F1(다중 청크 upsert 미테스트, 테스트), F2(`failures` 50건 절삭 미테스트, 테스트), F3(stale delete 범위, 코드 수정) |
+
+테스트 중 발견한 결함은 모두 테스트 결함이었고 단언을 약화하지 않았다. `backfill-handler.test.ts`의 등록 목록이 `fin.bulk_load`를 빠뜨려 1회 실패했고 설계에 따라 갱신했다.
+
+#### 수정 1회차
+
+- CR-F1: `fin.bulk_load` payload에 선택 필드 `requestedAt`(ISO)을 추가했다. 라우트가 설정하고 `planFinPeriods`는 `requestedAt` 이후에 완료된 기간을 강제 대상에서 뺀다(없으면 기존 동작).
+- CR-F2: 새 계획 종류 `retry`(갱신 집합 밖 완료 기간에 `batches_failed > 0`). 순서는 재개 → 첫 적재 → 갱신 → `retry`.
+- CR-F3 / DB-F3: stale delete를 응답에 매핑된 행이 있는 `(corp_code, fs_div)`로 한정하고, 아는 계정명의 형식 오류 행 키는 보존 집합에 넣었다.
+- QA D1: 상태 코드 접미사는 라벨에 그 코드가 없을 때만 붙인다.
+- 테스트(DB-F1, DB-F2 포함): `plan.test.ts` +12, `bulk-load-resume.test.ts` +3, `bulk-load.test.ts` +2, 새 `persist.test.ts` 11, `scheduler-fin-bulk.test.ts` +2, `status.spec.ts`의 D1 단언 변경. 변형(mutation) 점검: `requestedAt`를 payload에서 빼면 CR-F1 테스트가, 수정 전 `persist.ts`로 되돌리면 F3 테스트 4개가 실패함을 확인했다.
+
+#### 2회차 (재검증)
+
+| 검증 | 결과 |
+| --- | --- |
+| 테스트 | `Sufficient automated evidence`. 단위 2007(77개 파일), 통합 2683(107개 파일), E2E 848 통과(첫 실행은 알림 spec의 DB 교착 1건 환경성 실패, 같은 spec 단독 54개와 전체 재실행 848개 통과) |
+| code-reviewer | `No blocking findings`. R2-F1 LOW(스케줄러 주석과 관리자 도움말에 `retry` 규칙 누락)는 main 세션이 바로 고쳤다. 1회차 F1~F3 해소 확인 |
+| security-reviewer | `No security blockers` |
+| db-reviewer | `No DB blockers`. DB-F1~F3 해소 확인. 신규 F1 LOW: `당기순이익(손실)` 두 행 중 하나가 형식 오류이면 `net_income` `ord` 순위가 어긋남 → 이월로 수용 |
+
+push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 검사`에 기록한다.
 
 ### P3-M0 스파이크 (2026-12-15)
 
@@ -201,11 +258,20 @@
 ## 커밋
 
 - 이슈 #78 계획 문서(브랜치 `feature/78-phase3-plan`): 병합됨(`06ee790`, PR #79).
-- 이슈 #81 P3-M0 스파이크(브랜치 `feature/81-p3m0-spike`): 커밋 해시와 PR 번호는 병합 후 기록한다.
+- 이슈 #81 P3-M0 스파이크(브랜치 `feature/81-p3m0-spike`): 병합됨. feature 커밋 `5d7a670` → develop 스쿼시 `626fade`(PR #82, `Refs #81`) → 릴리스 PR #83으로 main `bffa2b9`(`Closes #81`).
+- 이슈 #84 P3-M1 주요계정 일괄 적재(브랜치 `feature/84-p3m1-bulk-load`): 커밋 해시와 PR 번호는 병합 후 기록한다.
 
 ## 후속 작업
 
-- P3-M1 계획 수립(마이그레이션 `fin_*` 테이블은 사용자 승인 필요). 입력: [ADR-087](../DECISIONS.md)~[ADR-090](../DECISIONS.md), 스파이크 문서의 "P3-M1 설계 영향".
+- P3-M2(비교 읽기 모델과 UI) 계획 수립. `fin_key_account` 읽기 쿼리가 정해지면 보조 인덱스를 추가한다([ADR-093](../DECISIONS.md)).
+- 개발 DB `dart_api`의 마이그레이션 `0011`: 병합 후 `pg_dump` 백업 뒤 적용 예정(병합 후 기록).
+- P3-M1 이월 항목:
+  - DB 2라운드 F1(LOW): `당기순이익(손실)` 행 하나가 형식 오류일 때 `net_income`/`net_income_secondary` `ord` 순위 어긋남(수용).
+  - 알림 E2E 교착 불안정: `tests/e2e/support/feed-data.ts`의 reset에서 `deadlock detected`가 한 번 났다(재실행 통과, 원인 미특정).
+  - QA가 실제 375px 뷰포트와 429를 검증하지 못했다(창 크기 변경 불가, 속도 제한 해제 환경). 375px은 E2E 모바일 프로젝트가 커버한다.
+  - 마지막 배치 직후 양보 점검이 완료 관측보다 먼저 실행될 수 있다(`batchCount % 5 === 0`이고 폴링 잡이 대기 중이면 양보, 재실행이 곧바로 완료하므로 무해, `bulk-load-resume.test.ts`에 고정).
+  - `retry`는 실패한 배치만이 아니라 해당 연도 전체(약 41회 호출)를 다시 돈다.
+  - 다중 워커의 `fin.bulk_load` 동시 점유 테스트는 없다(잡 레이어 일반 테스트가 커버).
 - 법적 항목 G10(상업적 이용 FAQ)은 사용자 확인이 남아 있다.
 
 ## 미해결 질문

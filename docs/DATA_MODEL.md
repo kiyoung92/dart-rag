@@ -1,8 +1,8 @@
 # 데이터 모델
 
-최종 수정: 2026-12-14
+최종 수정: 2026-12-15
 
-상태: 2026-12-14 P2-M5 이월 정리(이슈 #75)로 마이그레이션 `0010_p2_drop_chunk_trgm` 추가(최신): 쓰이지 않는 `report_chunk_body_trgm_idx`(GIN)만 삭제한다. 데이터 변경 없음, `pg_trgm` 확장과 `corp_name_trgm_idx`는 유지([ADR-082](DECISIONS.md)). 2026-12-14 P2-M5(이슈 #72)는 스키마·마이그레이션·인덱스 변경이 없었다. 키워드 검색이 `pg_trgm` GIN 인덱스를 더 이상 쓰지 않게 됐다([ADR-076](DECISIONS.md)). 2026-12-11 P2-M3로 마이그레이션 `0009_p2_qa` 추가(`qa_question`·`qa_answer` 테이블, 대기 중 질문 1건 부분 유니크 인덱스, 기존 테이블 DDL 없음). 2026-12-10 P2-M2로 마이그레이션 `0008_p2_chunks` 추가(`report_chunk` 테이블(`vector(1024)` 임베딩, trigram GIN), `report`의 색인 메타데이터 열 4개와 CHECK 2개). 2026-12-10 P2-M1로 마이그레이션 `0007_p2_reports` 추가(`vector` 확장 생성, `report`·`report_discovery_state` 테이블, `filing.origin` 열). 2026-12-10 M6로 마이그레이션 `0006_m6_indexes` 추가(인덱스만: `jobs_dedupe_key_terminal_idx`, `alert_created_id_idx`, `alert_created_idx` 대체). 2026-12-03 하드닝 배치로 마이그레이션 `0005_audit_rate_limit` 추가(`admin_audit_log`, `rate_limit_bucket`, [ADR-034](DECISIONS.md), [ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 마이그레이션 `0004_watchlist` 추가(`workspace_member.large_holding_alert` 추가, `role`/`role_at_detection` 삭제, [ADR-033](DECISIONS.md)). M3에서 마이그레이션 `0003_llm_settings` 추가(`llm_settings`, `llm_provider_config` 2개 테이블 + `system_state` 키 `llm_ollama_models`). M2는 마이그레이션 없음. M1에서 전체 Phase 1 스키마(`drizzle/0002_phase1_schema.sql`, 20개 테이블 + M0의 `jobs`) 구현 완료. 아래 제약/인덱스는 구현 기준이며 계획과의 차이는 [ADR-019](DECISIONS.md)에 기록했다. 모든 테이블은 M1에서 일괄 생성한다(ADR-010; M3의 LLM 설정 테이블 2개 제외). 모든 타임스탬프는 UTC `timestamptz`, 영업일 날짜는 KST 기준 `date`. LLM 설정 테이블은 ER 다이어그램에 관계가 없다(독립 테이블).
+상태: 2026-12-15 P3-M1(이슈 #84)로 마이그레이션 `0011_p3_fin_key_account` 추가(최신): 새 테이블 `fin_key_account`(주요계정 값)·`fin_load_period`(기간별 적재 상태)만 만든다. 기존 테이블 DDL·FK·보조 인덱스 없음(아래 "재무 주요계정"). 2026-12-14 P2-M5 이월 정리(이슈 #75)로 마이그레이션 `0010_p2_drop_chunk_trgm` 추가: 쓰이지 않는 `report_chunk_body_trgm_idx`(GIN)만 삭제한다. 데이터 변경 없음, `pg_trgm` 확장과 `corp_name_trgm_idx`는 유지([ADR-082](DECISIONS.md)). 2026-12-14 P2-M5(이슈 #72)는 스키마·마이그레이션·인덱스 변경이 없었다. 키워드 검색이 `pg_trgm` GIN 인덱스를 더 이상 쓰지 않게 됐다([ADR-076](DECISIONS.md)). 2026-12-11 P2-M3로 마이그레이션 `0009_p2_qa` 추가(`qa_question`·`qa_answer` 테이블, 대기 중 질문 1건 부분 유니크 인덱스, 기존 테이블 DDL 없음). 2026-12-10 P2-M2로 마이그레이션 `0008_p2_chunks` 추가(`report_chunk` 테이블(`vector(1024)` 임베딩, trigram GIN), `report`의 색인 메타데이터 열 4개와 CHECK 2개). 2026-12-10 P2-M1로 마이그레이션 `0007_p2_reports` 추가(`vector` 확장 생성, `report`·`report_discovery_state` 테이블, `filing.origin` 열). 2026-12-10 M6로 마이그레이션 `0006_m6_indexes` 추가(인덱스만: `jobs_dedupe_key_terminal_idx`, `alert_created_id_idx`, `alert_created_idx` 대체). 2026-12-03 하드닝 배치로 마이그레이션 `0005_audit_rate_limit` 추가(`admin_audit_log`, `rate_limit_bucket`, [ADR-034](DECISIONS.md), [ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 마이그레이션 `0004_watchlist` 추가(`workspace_member.large_holding_alert` 추가, `role`/`role_at_detection` 삭제, [ADR-033](DECISIONS.md)). M3에서 마이그레이션 `0003_llm_settings` 추가(`llm_settings`, `llm_provider_config` 2개 테이블 + `system_state` 키 `llm_ollama_models`). M2는 마이그레이션 없음. M1에서 전체 Phase 1 스키마(`drizzle/0002_phase1_schema.sql`, 20개 테이블 + M0의 `jobs`) 구현 완료. 아래 제약/인덱스는 구현 기준이며 계획과의 차이는 [ADR-019](DECISIONS.md)에 기록했다. 모든 테이블은 M1에서 일괄 생성한다(ADR-010; M3의 LLM 설정 테이블 2개 제외). 모든 타임스탬프는 UTC `timestamptz`, 영업일 날짜는 KST 기준 `date`. LLM 설정 테이블은 ER 다이어그램에 관계가 없다(독립 테이블).
 
 ## ER 다이어그램
 
@@ -88,6 +88,18 @@ erDiagram
 - 감사 기록(TS 유니온 확장만, DDL 없음): `qa.ask`(target = `rcept_no`, detail `{questionId, reportId, jobId}`), `qa.question_delete`(target = `rcept_no`, detail `{questionId, reportId, status}`). 질문 원문은 넣지 않는다.
 - 검색(코드 규약, 스키마 변경 없음): 벡터 다리는 `report_chunk` PK 접두(`report_id`) 정확 검색 상위 50, 키워드 다리는 P2-M5부터 정확 부분 문자열 IDF(`strpos(lower(body), lower(키워드)) > 0`, 점수 `Σ ln((N+1)/(df+0.5))·(1+ln tf)`, GIN 미사용, PK 접두 `report_id` 범위만 읽음) 상위 50(종전 `k <% body` + `word_similarity`는 대체됨 2026-12-14, ADR-076), 둘 다 `report.is_current AND index_status='ready'` 조인으로 보고서 1건 범위다. 문단은 `paraIdOf(seq)`로 만든 `(file_name, para_id)` 목록으로 `document_paragraph` PK 조회한다(`unnest(text[], text[])`로 배열 2개를 바인딩해 파라미터 수가 상수, 수정 사이클 1). 실제 보고서(청크 1,187개, 질문 14개 + 8키워드 프로브)에서 키워드 다리 풀링 p95는 이전(`word_similarity`) 265.4 ms에서 34.5 ms(대소문자 접기 포함)로, 벡터 다리는 5.6 ms다([평가 결과](research/2026-12-14-p2-m5-qa-eval.md), [ADR-076](DECISIONS.md)). 비용은 보고서의 청크 수에 선형이다. 이전 기록(P2-M3의 0.72–0.89초, 중앙값 724–760 ms)은 P2-M5 재측정에서 재현되지 않았다(대체됨 2026-12-14).
 
+### 재무 주요계정 (P3-M1, 마이그레이션 `0011`)
+
+- `fin_key_account`(회사·회계연도·보고서·기준·계정 키당 1행, `fnlttMultiAcnt.json` 응답): `corp_code char(8)`, `bsns_year smallint`, `reprt_code char(5)`(P3-M1은 `11011` 사업보고서만 적재), `fs_div char(3)`(`CFS` 연결, `OFS` 별도), `account_key text`(TS 고정 집합 `FIN_ACCOUNT_KEYS`, `src/core/financials/accounts.ts`. `(sj_div, account_nm)`을 키로 바꾼다. 같은 이름이 두 번 나오는 `당기순이익(손실)`은 회사·기준 안에서 `ord`가 작은 행이 `net_income`, 큰 행이 `net_income_secondary`. `영업이익`과 `영업이익(손실)`은 별도 키. 모르는 계정명은 버리고 개수만 로그에 남긴다), `sj_div text`(원문 구분 BS/IS), `account_nm text`(원문 계정명, 출처), `ord smallint`, `currency char(3)`, `rcept_no char(14)`(값의 출처 접수번호, 정정이 있으면 최신), `thstrm_dt text`(원문 기간 문자열), `period_start date null`(손익 기간 시작, BS는 null), `period_end date null`(기준일·기간 종료일, 해석 실패면 null), `thstrm_amount bigint null`(원 단위 정확 정수. `-`·빈 값·해석 불가·int64 범위 밖은 null이며 0으로 바꾸지 않는다, P3-5), `updated_at timestamptz`. PK `fin_key_account_pk (corp_code, bsns_year, reprt_code, fs_div, account_key)`. 체크: `corp_code ~ '^[0-9]{8}$'`, `bsns_year BETWEEN 2000 AND 2100`, `reprt_code IN ('11011','11012','11013','11014')`, `fs_div IN ('CFS','OFS')`, `account_key ~ '^[a-z][a-z0-9_]{0,63}$'`(키 추가는 마이그레이션 불필요, ADR-010 방식), `sj_div IN ('BS','IS','CIS','CF','SCE')`, `ord >= 0`, `currency ~ '^[A-Z]{3}$'`, `rcept_no ~ '^[0-9]{14}$'`, `period_start <= period_end`(둘 다 있을 때). `corp`에 FK 없음(`filing.corp_code`와 같은 방식, ADR-019). 보조 인덱스 없음(P3-M2가 측정 후 추가).
+  - 당기 값(`thstrm_amount`)만 저장한다. 각 연도 값은 그 연도의 호출에서만 읽는다(ADR-089, 전기·전전기 열은 저장하지 않는다). 원문 응답은 저장하지 않는다(출처는 `rcept_no` + `thstrm_dt`).
+  - 쓰기: 배치(≤100개 회사) 응답마다 한 트랜잭션. 요청한 회사의 행만 남기고, 회사별 최대 `rcept_no` 행만 쓰며, 같은 키는 `ord`가 작은 행 하나로 줄인 뒤 1,000행 단위 `INSERT … ON CONFLICT (PK) DO UPDATE … WHERE (원문 열들) IS DISTINCT FROM (excluded.…)`로 upsert한다. 같은 응답으로 다시 실행하면 0행이 바뀐다(`updated_at` 포함, P3-2). 정정으로 `rcept_no`가 바뀌면 값과 출처를 덮어쓴다(P3-6). 이번 응답에서 매핑된 행이 1개 이상 나온 `(corp_code, fs_div)` 조합에 한해, 응답에 없는 `account_key` 행을 지운다. 응답에 없는 회사(013, 실패)와 행이 모두 모르는 계정명인 회사·기준(계정명 변경 등)의 행은 지우지 않는다. 응답에 있지만 형식 오류로 버린 행이 아는 계정명이면 그 키의 저장된 값도 지우지 않고 유지한다(`당기순이익(손실)`이면 `net_income`, `net_income_secondary` 둘 다).
+  - 금액은 drizzle에서 JS `bigint`로 읽힌다. DTO는 문자열로 직렬화해야 한다(P3-M2 몫, P3-M1 DTO에는 금액이 없다).
+  - 용량: 연도당 약 7만 행(2025년 73,923행), 5년 약 36만 행 ≈ 85MB(힙 + PK), 연도 추가마다 약 17MB.
+- `fin_load_period`(기간(`bsns_year` × `reprt_code`)당 1행, 적재 상태와 재개 커서): `bsns_year smallint`, `reprt_code char(5)`, `status text`(체크 `running`,`paused`,`completed`,`failed`), `stop_reason text null`(`src/lib/fin-bulk.ts`의 `FIN_STOP_REASONS`: `soft_cap`,`rate_limited`,`maintenance`,`config_error`,`aborted`,`yielded`,`internal_error`. DB CHECK 없음), `pass_started_at`, `last_attempt_at timestamptz NOT NULL`, `last_completed_at timestamptz null`(패스를 끝까지 마친 마지막 시각, /status "마지막 완료"), `cursor_corp_code char(8) null`(이번 패스에서 마지막으로 끝낸 배치의 마지막 `corp_code`. 재개는 이보다 큰 코드부터 → 끝낸 배치를 다시 호출하지 않는다, P3-3), `corp_count integer`(데이터 있는 회사 수, 패스 종료·중단 때 재계산), `batches_ok`·`batches_no_data`·`batches_failed integer`(이번 패스 집계. 완료된 기간의 `batches_failed > 0`이면 대상 창의 모든 연도에서 완료 후 `FIN_BULK_REFRESH_DAYS`일 뒤 또는 관리자 수동 갱신 때 패스 전체를 다시 실행한다), `failures jsonb DEFAULT '[]'`(관리자 전용 최근 50건 `[{first, last, size, errorClass, dartStatus, at}]`, 메시지·본문 없음, 새 패스 시작 때 비운다. 웹 쿼리는 방문자에게 이 열을 선택하지 않는다, ADR-047), `updated_at`. PK `fin_load_period_pk (bsns_year, reprt_code)`. 체크: 연도·보고서 코드 범위, 상태 집합, 커서 형식, 집계 ≥ 0, `jsonb_typeof(failures) = 'array'`.
+  - 대상 기간: L = KST 연도 − 1. 첫 적재는 L … L−(`FIN_BULK_YEARS`−1)(기본 5개), 주간 갱신은 {L, L−1}(`FIN_BULK_REFRESH_DAYS`, 기본 7일). 창에서 빠진 연도의 값과 행은 남는다.
+- `api_call_ledger`(DDL 없음): 용도 `fin_bulk`(TS 유니온 확장만, 소프트 상한 대상), 엔드포인트 `fnlttMultiAcnt.json`, 배치 호출이라 `corp_code`는 null.
+- `jobs`(DDL 없음): 큐 `fin.bulk_load`(dart 레인, 우선순위 −10, dedupe 키 `fin.bulk_load`로 활성 작업 최대 1건, P3-19).
+
 ### 요약/LLM
 
 - `filing_summary`: `id`, `rcept_no UNIQUE`, `status`(`queued`,`waiting_source`,`generating`,`ready`,`no_source`,`validation_failed`,`cap_exceeded`,`failed`,`disabled`), `provider`, `model_requested`, `model_used`, `prompt_version`(`filing-summary@1`), `source_text_sha256`, `input_chars`, `truncated`, `output_raw jsonb`, `input_tokens`, `output_tokens`, `stop_reason`, `error_class`, `created_at`, `completed_at`. 체크: status 집합. 유니크 `filing_summary_rcept_no_uq`.
@@ -105,11 +117,11 @@ erDiagram
 
 ### 운영
 
-- `api_call_ledger`: `id bigserial`, `called_at`, `kst_date`, `endpoint`, `purpose`(코드에서 검증하는 TS 유니온: `poll`,`backfill`,`document`,`master`,`market_sync`(M2 추가, 소프트 상한이 차단),`spike`; DB CHECK 없음, ADR-019), `corp_code`, `rcept_no`, `http_status`, `dart_status`, `duration_ms`, `error_class`. HTTP 시도마다 1행(재시도 포함). 인덱스 `api_call_ledger_kst_date_purpose_idx` `(kst_date, purpose)`, `api_call_ledger_called_idx` `(called_at DESC)`. 키는 저장하지 않는다.
+- `api_call_ledger`: `id bigserial`, `called_at`, `kst_date`, `endpoint`, `purpose`(코드에서 검증하는 TS 유니온: `poll`,`backfill`,`document`,`master`,`market_sync`(M2 추가, 소프트 상한이 차단),`spike`,`report_discovery`(P2-M1),`fin_bulk`(P3-M1, 소프트 상한이 차단); DB CHECK 없음, ADR-019), `corp_code`, `rcept_no`, `http_status`, `dart_status`, `duration_ms`, `error_class`. HTTP 시도마다 1행(재시도 포함). 인덱스 `api_call_ledger_kst_date_purpose_idx` `(kst_date, purpose)`, `api_call_ledger_called_idx` `(called_at DESC)`. 키는 저장하지 않는다.
 - `system_state`: `key PK`, `value jsonb`, `updated_at`. 키: `dart_halt` = `{reason: rate_limited|config_error|maintenance, until(ISO 또는 null), dartStatus, dartMessage(마스킹됨), keyFingerprint, setAt}`(JSON 키는 camelCase)(지문은 sha256(key) 앞 8 hex, 시작 시 지문이 다르면 `config_error` 자동 해제), `soft_cap_paused_date`, `market_sync`(M2, 아래), `slack_notify`(M4, 아래).
   - `slack_notify` 값(camelCase, M4): `{enabled: boolean, maxRetries: 0–10 정수, reportedAt: ISO}`(`SYSTEM_STATE_KEYS.slackNotify`, 타입 `SlackNotifyStateValue`, `src/db/schema/ops.ts`). 워커가 부팅 때 최선 노력으로 upsert하며 웹훅 URL은 절대 저장하지 않는다. `parseSlackNotifyStateValue`는 잘못된 값에 `null`을 돌려주고 추가 키를 버린다. 웹은 이 값으로 상태 페이지의 Slack 사용 여부를 보여주고(`null`이면 "워커 보고 없음") 전역 배너는 만들지 않는다.
   - `market_sync` 값(camelCase): `{status(running|success|partial|halted|failed), startedAt, finishedAt|null, updatedCount, remainingUnknown|null, error(고정 코드 또는 null), lastSuccessAt|null, phaseAPages?, phaseAUpdated?, phaseBCalls?, phaseBUpdated?, phaseACompletedAt?, phaseBCursor?}`(타입 `MarketSyncStateValue`, `src/db/schema/ops.ts`). `error`는 `src/lib/market-sync-errors.ts`의 `MARKET_SYNC_ERROR_CODES`(`soft_cap`, `rate_limited`, `config_error`, `maintenance`, `aborted`, `yielded_to_poll`, `call_limit_reached`, `phase_a_failed`, `phase_b_failed`, `internal_error`)만 기록. `phaseACompletedAt`이 `MARKET_SYNC_INTERVAL_DAYS` 이내이면 재시도에서 Phase A 생략, `phaseBCursor`(마지막 시도 `corp_code`) 다음부터 Phase B 재개.
-- `jobs`: `id bigserial`, `queue`, `payload jsonb`, `status`(`queued`,`running`,`succeeded`,`failed`,`dead`), `priority int`, `run_after`, `attempts`, `max_attempts`, `locked_by`, `locked_until`, `dedupe_key null`, `last_error`, 타임스탬프. 부분 유니크 `(dedupe_key) WHERE status IN ('queued','running')`, 인덱스 `(queue, status, run_after, priority)`. 소비자는 `FOR UPDATE SKIP LOCKED`로 명시된 큐 목록만 claim. `priority` 사용(M2): `poll.run` 10, `master.market_sync` −10, 나머지 0. P2-M2(D10): llm 레인은 `summary.generate` 10, `report.index` 0, `qa.answer` 20(P2-M3). 업그레이드 전에 이미 대기 중이던 `summary.generate` 행은 0으로 남는다. 양보(yield, P2-M2): 핸들러가 `YIELD_JOB`을 돌려주면 작업을 `queued`로 되돌리고 `max_attempts`를 1 올린다(`attempts`는 그대로라 펜싱이 유지되고 실패 예산은 줄지 않으며 dedupe 키는 계속 활성). 그래서 색인 작업 행의 `max_attempts`는 보고서 1건에 약 20까지 커질 수 있다. 양보 후 재클레임도 `attempts`를 올리므로 러너 기본 백오프(`attempts` 기준)는 양보 횟수만큼 커진다. 그래서 `report.index`는 재시도 가능한 임베딩 실패의 백오프를 실패 순번 `failureOrdinal = attempts - (max_attempts - 3)`(최소 1)으로 계산해 `RetryJobError`로 넘긴다(1 → 2 → … 분, 상한 10분, 실패 예산 3회 그대로). 그 밖의 예상하지 못한 오류(DB 오류, 마무리 검증 실패)는 러너 기본 백오프를 쓴다. 백필 재개는 dedupe 키 `backfill:<memberId>`이며 최근 dead/failed가 있으면 15분/1시간/6시간/24시간으로 재큐 지연을 늘린다.
+- `jobs`: `id bigserial`, `queue`, `payload jsonb`, `status`(`queued`,`running`,`succeeded`,`failed`,`dead`), `priority int`, `run_after`, `attempts`, `max_attempts`, `locked_by`, `locked_until`, `dedupe_key null`, `last_error`, 타임스탬프. 부분 유니크 `(dedupe_key) WHERE status IN ('queued','running')`, 인덱스 `(queue, status, run_after, priority)`. 소비자는 `FOR UPDATE SKIP LOCKED`로 명시된 큐 목록만 claim. `priority` 사용(M2): `poll.run` 10, `master.market_sync` −10, `fin.bulk_load` −10(P3-M1), 나머지 0. P2-M2(D10): llm 레인은 `summary.generate` 10, `report.index` 0, `qa.answer` 20(P2-M3). 업그레이드 전에 이미 대기 중이던 `summary.generate` 행은 0으로 남는다. 양보(yield, P2-M2): 핸들러가 `YIELD_JOB`을 돌려주면 작업을 `queued`로 되돌리고 `max_attempts`를 1 올린다(`attempts`는 그대로라 펜싱이 유지되고 실패 예산은 줄지 않으며 dedupe 키는 계속 활성). 그래서 색인 작업 행의 `max_attempts`는 보고서 1건에 약 20까지 커질 수 있다. 양보 후 재클레임도 `attempts`를 올리므로 러너 기본 백오프(`attempts` 기준)는 양보 횟수만큼 커진다. 그래서 `report.index`는 재시도 가능한 임베딩 실패의 백오프를 실패 순번 `failureOrdinal = attempts - (max_attempts - 3)`(최소 1)으로 계산해 `RetryJobError`로 넘긴다(1 → 2 → … 분, 상한 10분, 실패 예산 3회 그대로). 그 밖의 예상하지 못한 오류(DB 오류, 마무리 검증 실패)는 러너 기본 백오프를 쓴다. 백필 재개는 dedupe 키 `backfill:<memberId>`이며 최근 dead/failed가 있으면 15분/1시간/6시간/24시간으로 재큐 지연을 늘린다.
 - `admin_session`: `token_hash char(64) PK`(= HMAC-SHA256(`SESSION_SECRET`, 토큰), ADR-021), `created_at`, `expires_at`, `last_seen_at`. 인덱스 `admin_session_expires_idx`. 만료 세션은 워커 tick이 삭제.
 - `login_attempt`: `id`, `ip_hash`(HMAC 해시; `TRUSTED_PROXY_HOPS=0`이면 상수 `direct` 키의 해시), `attempted_at`, `success`. 인덱스 `login_attempt_ip_time_idx` `(ip_hash, attempted_at)`, `login_attempt_failed_time_idx` `(attempted_at) WHERE success = false`(전역 상한/정리용). 24시간 지난 행은 워커 tick이 삭제.
 
@@ -132,7 +144,7 @@ erDiagram
 
 ### 이후 단계 (계획, Phase 1 범위 밖)
 
-Phase 2: 모두 추가됨(`report`와 `report_discovery_state`는 P2-M1 `0007`, `report_chunk`는 P2-M2 `0008`, `qa_question`과 `qa_answer`는 P2-M3 `0009`). Phase 3: `fin_raw_statement`, `account_mapping`, `fin_normalized_metric`. Phase 4: `ownership_report`.
+Phase 2: 모두 추가됨(`report`와 `report_discovery_state`는 P2-M1 `0007`, `report_chunk`는 P2-M2 `0008`, `qa_question`과 `qa_answer`는 P2-M3 `0009`). Phase 3: `fin_key_account`와 `fin_load_period`는 P3-M1 `0011`에서 추가됨. 원문 보관(`fin_raw_statement`)은 P3-M1에서 만들지 않았다(전체 재무제표 `fnlttSinglAcntAll`과 함께 P3-M3에서 결정). `account_mapping`, `fin_normalized_metric`은 계획. Phase 4: `ownership_report`.
 
 ## 마이그레이션 이력
 
@@ -153,13 +165,14 @@ Phase 2: 모두 추가됨(`report`와 `report_discovery_state`는 P2-M1 `0007`, 
 | 2026-12-10 | `drizzle/0007_p2_reports.sql` (+ `drizzle/meta/0007_snapshot.json`, 저널 항목 1개, `when` = `1796883292104`) | 생성 후 맨 앞에 손으로 `CREATE EXTENSION IF NOT EXISTS vector;`와 한글 머리 주석을 붙였다(`0000` 선례). 신규 테이블 `report`(유니크 `report_rcept_no_uq`, 부분 유니크 `report_current_uq`, CHECK 3개, FK `filing_document`), `report_discovery_state`(CHECK 1개, FK `corp`), `filing.origin text NOT NULL DEFAULT 'list'` + `filing_origin_chk`. 기존 `filing` 행은 모두 `origin='list'`. `ADD COLUMN ... DEFAULT`는 PG11+에서 메타데이터만 바꾸고(짧은 ACCESS EXCLUSIVE), CHECK 추가는 `filing`을 한 번 검사한다. 한 트랜잭션(drizzle `migrate()`): `CREATE EXTENSION vector`는 superuser가 필요하며(pgvector는 trusted 아님) 실패하면 전체가 `0006` 상태로 되돌아간다. superuser가 아닌 앱 역할은 superuser가 먼저 확장을 만든다(README). **새 코드는 이전 스키마와 호환되지 않는다**(열·테이블 없음) → 새 코드 시작 전에 `pnpm db:migrate`. 이전 코드는 새 스키마에서 동작한다(INSERT 기본값 `list`) | 전진 전용. 1차 롤백: `pg_dump` 복원 + 이전 커밋. 수동 롤백 SQL은 아래(손실 있음: 탐색으로 들어온 숨은 공시, 보고서 원문, 탐색 기록 삭제. 재마이그레이션 후 재탐색으로 복구 가능. 0008을 먼저 되돌린 뒤 0006, 0005, 0004보다 먼저 실행) |
 | 2026-12-10 | `drizzle/0008_p2_chunks.sql` (+ `drizzle/meta/0008_snapshot.json`, 저널 항목 1개, `when` = `1796901418038`) | 생성 후 맨 앞에 한글 머리 주석만 붙였다. 신규 테이블 `report_chunk`(PK `(report_id, chunk_no)`, GIN `report_chunk_body_trgm_idx`, CHECK 4개, FK `report` ON DELETE CASCADE, `embedding vector(1024)`), `report`에 널 허용 열 4개(`chunk_count`, `chunker_version`, `embed_model`, `indexed_at`)와 CHECK 2개(`report_chunk_count_chk`, `report_ready_chk`). 기존 `report` 행은 새 열이 모두 null이고 P2-M1이 `ready`를 쓰지 않으므로 CHECK를 통과한다. `ADD COLUMN`(기본값 없음)은 메타데이터만 바꾸고 CHECK 추가는 작은 `report`를 한 번 검사한다. 새 테이블은 비어 있다. 한 트랜잭션(drizzle `migrate()`)이라 실패하면 `0007` 상태로 되돌아간다. **새 코드는 이전 스키마와 호환되지 않는다** → 새 코드 시작 전에 `pnpm db:migrate`. 이전(P2-M1) 코드는 새 스키마에서 동작한다(새 열·테이블을 무시하고 `ready`를 쓰지 않는다). 업그레이드 후 첫 기동 때 현재 `queued` 보고서를 모두 색인한다(README) | 전진 전용. 1차 롤백: `pg_dump` 복원 + 이전 커밋. 수동 롤백 SQL은 아래(손실 있음: 청크와 임베딩 삭제, 재색인으로 복구 가능. 0010, 0009 다음에 실행) |
 | 2026-12-11 | `drizzle/0009_p2_qa.sql` (+ `drizzle/meta/0009_snapshot.json`, 저널 항목 1개, `when` = `1796946264689`) | 생성 후 맨 앞에 한글 머리 주석만 붙였다. 신규 테이블 `qa_question`(CHECK 5개, FK `report`·`llm_call`, 부분 유니크 `qa_question_pending_uq` `((true)) WHERE status in ('queued','generating')`, 유니크 `qa_question_llm_call_uq`), `qa_answer`(CHECK 2개, FK `qa_question` ON DELETE CASCADE, 유니크 `qa_answer_question_seq_uq`). 순수 추가(빈 테이블 2개): 기존 테이블 변경·백필 없음. `report`·`llm_call`을 참조하는 FK 생성 동안 짧은 SHARE ROW EXCLUSIVE 잠금. 한 트랜잭션(drizzle `migrate()`)이라 실패하면 `0008` 상태로 되돌아간다. **새 코드는 이전 스키마와 호환되지 않는다** → 새 코드 시작 전에 `pnpm db:migrate`. 이전(P2-M2) 코드는 새 스키마에서 동작한다(새 테이블을 무시하고 남은 `qa.answer` 작업은 핸들러가 없어 클레임되지 않는다) | 전진 전용. 1차 롤백: `pg_dump` 복원 + 이전 커밋. 수동 롤백 SQL은 아래(손실 있음: 질문과 답변 삭제. `qa_answer` 용도 `llm_call` 행과 감사 기록은 남긴다. 0010 다음, 나머지 롤백보다 먼저 실행) |
-| 2026-12-14 | `drizzle/0010_p2_drop_chunk_trgm.sql` (+ `drizzle/meta/0010_snapshot.json`, 저널 항목 1개, `when` = `1797259393127`) | 생성 후 맨 앞에 한글 머리 주석만 붙였다. 본문은 생성된 `DROP INDEX "report_chunk_body_trgm_idx";` 한 줄(인덱스만 삭제, 컬럼·제약·데이터 변경 없음, 백필·재작성 없음). `pg_trgm` 확장과 `corp_name_trgm_idx`는 유지. drizzle `migrate()`가 한 트랜잭션으로 실행하므로 `CONCURRENTLY`는 쓰지 않는다. `report_chunk`에 밀리초 단위 ACCESS EXCLUSIVE 잠금. 이전 코드와 새 코드는 양방향 호환(어느 실행 경로도 이 인덱스를 쓰지 않는다). 그래도 `pnpm db:generate`와 스냅숏이 일치하도록 새 코드 시작 전에 `pnpm db:migrate`를 권장한다 | 전진 전용. 1차 롤백: `pg_dump` 복원 + 이전 커밋. 수동 롤백 SQL은 아래(손실 없음, 인덱스 재생성 중 `report_chunk` 쓰기 잠금, 통합 테스트로 검증됨. 다른 모든 롤백보다 먼저 실행) |
+| 2026-12-14 | `drizzle/0010_p2_drop_chunk_trgm.sql` (+ `drizzle/meta/0010_snapshot.json`, 저널 항목 1개, `when` = `1797259393127`) | 생성 후 맨 앞에 한글 머리 주석만 붙였다. 본문은 생성된 `DROP INDEX "report_chunk_body_trgm_idx";` 한 줄(인덱스만 삭제, 컬럼·제약·데이터 변경 없음, 백필·재작성 없음). `pg_trgm` 확장과 `corp_name_trgm_idx`는 유지. drizzle `migrate()`가 한 트랜잭션으로 실행하므로 `CONCURRENTLY`는 쓰지 않는다. `report_chunk`에 밀리초 단위 ACCESS EXCLUSIVE 잠금. 이전 코드와 새 코드는 양방향 호환(어느 실행 경로도 이 인덱스를 쓰지 않는다). 그래도 `pnpm db:generate`와 스냅숏이 일치하도록 새 코드 시작 전에 `pnpm db:migrate`를 권장한다 | 전진 전용. 1차 롤백: `pg_dump` 복원 + 이전 커밋. 수동 롤백 SQL은 아래(손실 없음, 인덱스 재생성 중 `report_chunk` 쓰기 잠금, 통합 테스트로 검증됨. 0011 다음, 나머지 롤백보다 먼저 실행) |
+| 2026-12-15 | `drizzle/0011_p3_fin_key_account.sql` (+ `drizzle/meta/0011_snapshot.json`, 저널 항목 1개, `when` = `1797270478184`) | 생성 후 맨 앞에 한글 머리 주석만 붙였다. 신규 테이블 `fin_key_account`(PK 5열, CHECK 10개, `thstrm_amount bigint`), `fin_load_period`(PK 2열, CHECK 6개, `failures jsonb DEFAULT '[]'`). 순수 추가(빈 테이블 2개): 기존 테이블 변경·잠금·백필·FK·보조 인덱스 없음. 한 트랜잭션(drizzle `migrate()`)이라 실패하면 `0010` 상태로 되돌아간다. **새 코드는 이전 스키마와 호환되지 않는다** → 새 코드 시작 전에 `pnpm db:migrate`. 이전(P2) 코드는 새 스키마에서 동작한다(새 테이블을 무시하고, 남은 `fin.bulk_load` 작업은 핸들러가 없어 클레임되지 않으며, 원장의 `fin_bulk` 용도 행은 DB CHECK가 없어 무해하다) | 전진 전용. 1차 롤백: `pg_dump` 복원 + 이전 커밋. 수동 롤백 SQL은 아래(손실 있음: 적재한 주요계정 값과 적재 상태 삭제, 재마이그레이션 후 재적재(약 205회 호출)로 복구 가능. 다른 모든 롤백보다 먼저 실행) |
 
 ### 0004 수동 롤백 SQL (손실 있음, 통합 테스트로 검증됨)
 
 DB 리뷰(LOW) 지적에 따라 기록한다. `tests/integration/db/migration-rollback.test.ts`가 이 문서의 SQL 블록을 마커로 추출해 일회용 DB에서 그대로 실행하며 검증한다(2026-12-03). 1차 롤백은 `pg_dump` 복원이며 이 SQL은 백업이 없을 때의 근사 복원이다. `alert.role_at_detection`의 원래 값은 복구할 수 없고 감지 시점 멤버십으로 추정한다. 이전 코드로 되돌려도 `pnpm db:migrate`가 `0004`를 다시 적용하지 않도록 마지막 단계에서 `drizzle.__drizzle_migrations`의 0004 행을 지운다. 0004 행은 저널 `when` 값인 `created_at = 1796228328349`로 식별한다(`max(id)`는 0005 이후 다른 행을 지우므로 쓰지 않는다).
 
-**선행 조건:** 0010이 적용되어 있으면 아래 "0010 수동 롤백 SQL"을, 0009가 적용되어 있으면 "0009 수동 롤백 SQL"을, 0008이 적용되어 있으면 "0008 수동 롤백 SQL"을, 0007이 적용되어 있으면 "0007 수동 롤백 SQL"을, 0006이 적용되어 있으면 "0006 수동 롤백 SQL"을, 그다음 "0005 수동 롤백 SQL"을 먼저 실행한다(순서 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004). `created_at`이 더 큰 행(0005 이후)이 남은 채 0004 행만 지우면 drizzle migrator가 그 행 때문에 0004를 다시 적용하지 않는다.
+**선행 조건:** 0011이 적용되어 있으면 아래 "0011 수동 롤백 SQL"을, 0010이 적용되어 있으면 "0010 수동 롤백 SQL"을, 0009가 적용되어 있으면 "0009 수동 롤백 SQL"을, 0008이 적용되어 있으면 "0008 수동 롤백 SQL"을, 0007이 적용되어 있으면 "0007 수동 롤백 SQL"을, 0006이 적용되어 있으면 "0006 수동 롤백 SQL"을, 그다음 "0005 수동 롤백 SQL"을 먼저 실행한다(순서 0011 → 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004). `created_at`이 더 큰 행(0005 이후)이 남은 채 0004 행만 지우면 drizzle migrator가 그 행 때문에 0004를 다시 적용하지 않는다.
 
 <!-- test:rollback-0004 -->
 ```sql
@@ -207,7 +220,7 @@ COMMIT;
 
 ### 0006 수동 롤백 SQL (손실 없음, 통합 테스트로 검증됨)
 
-0006(인덱스 2개 추가, `alert_created_idx` 교체)을 되돌린다. 순서: 웹/워커 중지 → 코드를 0006 이전 커밋으로 되돌리기 → 이 SQL 실행 → 시작. 인덱스만 바뀌므로 데이터 손실이 없다. 이전 코드는 이 SQL 없이도 동작하므로 이 롤백은 재마이그레이션 위생을 위한 것이다. 0010, 0009, 0008, 0007이 적용되어 있으면 아래 "0010 수동 롤백 SQL", "0009 수동 롤백 SQL", "0008 수동 롤백 SQL", "0007 수동 롤백 SQL"을 먼저 실행한다. 실행 순서는 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004다. 1차 롤백은 여전히 `pg_dump` 복원이다. 0006 행은 저널 `when` 값인 `created_at`으로 식별한다.
+0006(인덱스 2개 추가, `alert_created_idx` 교체)을 되돌린다. 순서: 웹/워커 중지 → 코드를 0006 이전 커밋으로 되돌리기 → 이 SQL 실행 → 시작. 인덱스만 바뀌므로 데이터 손실이 없다. 이전 코드는 이 SQL 없이도 동작하므로 이 롤백은 재마이그레이션 위생을 위한 것이다. 0011, 0010, 0009, 0008, 0007이 적용되어 있으면 아래 "0011 수동 롤백 SQL", "0010 수동 롤백 SQL", "0009 수동 롤백 SQL", "0008 수동 롤백 SQL", "0007 수동 롤백 SQL"을 먼저 실행한다. 실행 순서는 0011 → 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004다. 1차 롤백은 여전히 `pg_dump` 복원이다. 0006 행은 저널 `when` 값인 `created_at`으로 식별한다.
 
 0006 `created_at` 값 `1796833298023`은 `drizzle/meta/_journal.json`의 0006 항목 `when` 값이다(0006을 병합 전에 다시 생성하면 이 숫자를 갱신해야 한다). 이 SQL은 `tests/integration/db/migration-rollback.test.ts`가 실행해 검증한다.
 
@@ -225,7 +238,7 @@ COMMIT;
 
 ### 0007 수동 롤백 SQL (손실 있음, 통합 테스트로 검증됨)
 
-0007(`vector` 확장, `report`, `report_discovery_state`, `filing.origin`)을 되돌린다. 순서: 웹/워커 중지 → 코드를 0007 이전 커밋으로 되돌리기 → 이 SQL 실행 → 시작. 0006, 0005, 0004 롤백보다 **먼저** 실행한다(순서 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004). 0010, 0009, 0008이 적용되어 있으면 먼저 0010 블록, 0009 블록, 0008 블록을 이 순서로 실행한다. 그렇지 않으면 `DROP TABLE report`가 `qa_question`·`report_chunk` FK 때문에, `DROP EXTENSION vector`가 벡터 열 때문에 실패한다. 1차 롤백은 여전히 `pg_dump` 복원이다.
+0007(`vector` 확장, `report`, `report_discovery_state`, `filing.origin`)을 되돌린다. 순서: 웹/워커 중지 → 코드를 0007 이전 커밋으로 되돌리기 → 이 SQL 실행 → 시작. 0006, 0005, 0004 롤백보다 **먼저** 실행한다(순서 0011 → 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004). 0011, 0010, 0009, 0008이 적용되어 있으면 먼저 0011 블록, 0010 블록, 0009 블록, 0008 블록을 이 순서로 실행한다. 그렇지 않으면 `DROP TABLE report`가 `qa_question`·`report_chunk` FK 때문에, `DROP EXTENSION vector`가 벡터 열 때문에 실패한다. 1차 롤백은 여전히 `pg_dump` 복원이다.
 
 손실: 탐색으로만 들어온 숨은 공시(`origin='report_discovery'`), 요약이 없는 보고서 원문(`filing_document`와 연쇄 삭제되는 파일·문단), 탐색 기록이 사라진다. 이전 코드에서는 `origin` 구분이 없어 숨은 공시가 피드에 보이게 되므로 지운다. 모두 다시 마이그레이션한 뒤 재탐색으로 만들 수 있다. `api_call_ledger`의 `report_discovery` 행은 호출 기록이 사실대로 남도록 지우지 않는다(이전 코드는 원장 용도를 검증하지 않고 센다). 보고서 원문의 남은 `document.fetch` 작업은 이전 코드에서 `document.missing` 로그만 남기고 끝난다.
 
@@ -256,7 +269,7 @@ DROP EXTENSION IF EXISTS vector;
 
 ### 0008 수동 롤백 SQL (손실 있음, 통합 테스트로 검증됨)
 
-0008(`report_chunk`, `report`의 색인 메타데이터 열과 CHECK)을 되돌린다. 순서: 웹/워커 중지 → 코드를 0008 이전 커밋으로 되돌리기 → 이 SQL 실행 → 시작. 0009 롤백 바로 다음, 0007 이전 롤백보다 **먼저** 실행한다(순서 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004). 0010, 0009가 적용되어 있으면 먼저 0010 블록과 0009 블록을 이 순서로 실행한다. 1차 롤백은 여전히 `pg_dump` 복원이다.
+0008(`report_chunk`, `report`의 색인 메타데이터 열과 CHECK)을 되돌린다. 순서: 웹/워커 중지 → 코드를 0008 이전 커밋으로 되돌리기 → 이 SQL 실행 → 시작. 0009 롤백 바로 다음, 0007 이전 롤백보다 **먼저** 실행한다(순서 0011 → 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004). 0011, 0010, 0009가 적용되어 있으면 먼저 0011 블록, 0010 블록, 0009 블록을 이 순서로 실행한다. 1차 롤백은 여전히 `pg_dump` 복원이다.
 
 손실: 청크와 임베딩이 모두 사라진다. 이전(P2-M1) 코드는 `waiting_source`·`queued`·`failed`만 쓰므로 색인 결과(`indexing`·`ready`)와 색인 실패(색인 오류 코드의 `failed`)를 색인 대기(`queued`)로 되돌린다. 다시 마이그레이션한 뒤 재색인으로 모두 만들 수 있다. 원문 실패 코드(`dart_013` 등)의 `failed`는 그대로 둔다. `summary.generate`의 우선순위 10 행은 이전 코드에 무해하다. `report.reindex` 감사 기록은 추가 전용 기록이므로 남긴다.
 
@@ -282,7 +295,7 @@ COMMIT;
 
 ### 0009 수동 롤백 SQL (손실 있음, 통합 테스트로 검증됨)
 
-0009(`qa_question`, `qa_answer`)를 되돌린다. 순서: 웹/워커 중지 → 코드를 0009 이전 커밋으로 되돌리기 → 이 SQL 실행 → 시작. 0010 롤백 바로 다음, 나머지 롤백보다 **먼저** 실행한다(순서 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004). 0010이 적용되어 있으면 먼저 "0010 수동 롤백 SQL"을 실행한다(0010 행이 남으면 `created_at`이 더 큰 그 행 때문에 drizzle migrator가 0009 이하를 다시 적용하지 않는다). `qa_question`이 `report`를 참조하므로 이 블록을 먼저 실행하지 않으면 0007의 `DROP TABLE report`가 실패한다. 1차 롤백은 여전히 `pg_dump` 복원이다.
+0009(`qa_question`, `qa_answer`)를 되돌린다. 순서: 웹/워커 중지 → 코드를 0009 이전 커밋으로 되돌리기 → 이 SQL 실행 → 시작. 0010 롤백 바로 다음, 나머지 롤백보다 **먼저** 실행한다(순서 0011 → 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004). 0011, 0010이 적용되어 있으면 먼저 "0011 수동 롤백 SQL"과 "0010 수동 롤백 SQL"을 이 순서로 실행한다(0010 행이 남으면 `created_at`이 더 큰 그 행 때문에 drizzle migrator가 0009 이하를 다시 적용하지 않는다). `qa_question`이 `report`를 참조하므로 이 블록을 먼저 실행하지 않으면 0007의 `DROP TABLE report`가 실패한다. 1차 롤백은 여전히 `pg_dump` 복원이다.
 
 손실: 질문과 답변 문장, 그 인용(`owner_type='qa_answer'`)이 모두 사라진다. `purpose='qa_answer'`인 `llm_call` 행은 추가 전용 원장이므로 **남긴다**. 이전 코드의 요약 상한은 `filing_summary`만 세므로 영향이 없고, 이전 `/status` 코드는 롤백한 날에만 "오늘 LLM 호출"에 이 행을 함께 센다(표시만 달라짐). `qa.ask`·`qa.question_delete` 감사 기록도 남긴다. 남은 `qa.answer` 작업은 지운다(이전 코드에는 핸들러가 없다).
 
@@ -303,7 +316,7 @@ COMMIT;
 
 ### 0010 수동 롤백 SQL (손실 없음, 통합 테스트로 검증됨)
 
-0010(`report_chunk_body_trgm_idx` 삭제)을 되돌린다. 순서: 웹/워커 중지 → 코드를 0010 이전 커밋으로 되돌리기 → 이 SQL 실행 → 시작. 인덱스만 바뀌므로 데이터 손실이 없다. 이전 코드는 이 SQL 없이도 동작하므로(인덱스를 쓰지 않는다) 이 롤백은 재마이그레이션 위생과 인덱스 계획 K0 재측정을 위한 것이다. 다른 모든 롤백보다 **먼저** 실행한다(순서 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004). 0010 행이 남은 채 이전 행을 지우면 `created_at`이 더 큰 0010 행 때문에 drizzle migrator가 아무것도 다시 적용하지 않는다. GIN 재생성은 `report_chunk` 테이블 전체(현재·대체된 보고서 모두)를 한 번에 빌드하며, 색인된 보고서 1건당 몇 초씩 늘어난다. 빌드가 끝날 때까지 `report_chunk` 쓰기가 잠기고(읽기는 가능) 롤백 동안 웹/워커는 중지해 둔다. 1차 롤백은 여전히 `pg_dump` 복원이다.
+0010(`report_chunk_body_trgm_idx` 삭제)을 되돌린다. 순서: 웹/워커 중지 → 코드를 0010 이전 커밋으로 되돌리기 → 이 SQL 실행 → 시작. 인덱스만 바뀌므로 데이터 손실이 없다. 이전 코드는 이 SQL 없이도 동작하므로(인덱스를 쓰지 않는다) 이 롤백은 재마이그레이션 위생과 인덱스 계획 K0 재측정을 위한 것이다. 0011 롤백 바로 다음, 나머지 롤백보다 **먼저** 실행한다(0011이 적용되어 있으면 먼저 "0011 수동 롤백 SQL"을 실행한다. 순서 0011 → 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004). 0010 행이 남은 채 이전 행을 지우면 `created_at`이 더 큰 0010 행 때문에 drizzle migrator가 아무것도 다시 적용하지 않는다. GIN 재생성은 `report_chunk` 테이블 전체(현재·대체된 보고서 모두)를 한 번에 빌드하며, 색인된 보고서 1건당 몇 초씩 늘어난다. 빌드가 끝날 때까지 `report_chunk` 쓰기가 잠기고(읽기는 가능) 롤백 동안 웹/워커는 중지해 둔다. 1차 롤백은 여전히 `pg_dump` 복원이다.
 
 0010 `created_at` 값 `1797259393127`은 `drizzle/meta/_journal.json`의 0010 항목 `when` 값이다(0010을 병합 전에 다시 생성하면 이 숫자를 갱신해야 한다). 이 SQL은 `tests/integration/db/migration-rollback.test.ts`가 실행해 검증한다.
 
@@ -314,6 +327,25 @@ BEGIN;
 CREATE INDEX "report_chunk_body_trgm_idx" ON "report_chunk" USING gin ("body" gin_trgm_ops);
 -- 마이그레이션 기록 삭제(저널 when 으로 0010 행만 지운다)
 DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1797259393127;
+COMMIT;
+```
+
+### 0011 수동 롤백 SQL (손실 있음, 통합 테스트로 검증됨)
+
+0011(`fin_key_account`, `fin_load_period`)을 되돌린다. 순서: 웹/워커 중지 → 코드를 0011 이전 커밋으로 되돌리기 → 이 SQL 실행 → 시작. 다른 모든 롤백보다 **먼저** 실행한다(순서 0011 → 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004). 0011 행이 남은 채 이전 행을 지우면 `created_at`이 더 큰 0011 행 때문에 drizzle migrator가 아무것도 다시 적용하지 않는다. 적재한 주요계정 값과 기간별 적재 상태가 사라진다(재마이그레이션 후 재적재로 복구, 첫 적재 약 205회 호출). 남은 `fin.bulk_load` 작업도 지운다. `api_call_ledger`의 `fin_bulk` 용도 행은 남긴다(DB CHECK가 없어 이전 코드에 무해하고 호출 이력을 보존한다). 이전 코드는 이 SQL 없이도 동작하므로(새 테이블을 쓰지 않는다) 이 롤백은 재마이그레이션 위생을 위한 것이다. 1차 롤백은 여전히 `pg_dump` 복원이다.
+
+0011 `created_at` 값 `1797270478184`은 `drizzle/meta/_journal.json`의 0011 항목 `when` 값이다(0011을 병합 전에 다시 생성하면 이 숫자를 갱신해야 한다). 이 SQL은 `tests/integration/db/migration-rollback.test.ts`가 실행해 검증한다.
+
+<!-- test:rollback-0011 -->
+```sql
+BEGIN;
+-- 0011 이전으로: 재무 적재 작업과 두 테이블을 지운다 (손실 있음: 적재된 주요계정 값과 적재 상태. 재마이그레이션 후 재적재로 복구, 약 205회 호출)
+DELETE FROM jobs WHERE queue = 'fin.bulk_load';
+DROP TABLE "fin_load_period";
+DROP TABLE "fin_key_account";
+-- api_call_ledger 의 purpose 'fin_bulk' 행은 남긴다 (DB CHECK 없음, 이전 코드에 무해, 호출 이력 보존)
+-- 마이그레이션 기록 삭제(저널 when 으로 0011 행만 지운다)
+DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1797270478184;
 COMMIT;
 ```
 

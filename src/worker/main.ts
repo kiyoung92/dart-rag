@@ -165,6 +165,14 @@ async function main(): Promise<void> {
   // 사업보고서 Q&A (P2-M3). 모델 이름은 비밀값이 아니다
   logger.info('worker.qa', { dailyCap: env.QA_DAILY_CAP, embedModel: env.OLLAMA_EMBED_MODEL });
 
+  // 재무 주요계정 일괄 적재 (P3-M1). FIN_BULK_ENABLED 는 자동 등록만 끈다 (핸들러는 항상 등록, 관리자 수동 갱신용)
+  const finBulk = { years: env.FIN_BULK_YEARS, refreshDays: env.FIN_BULK_REFRESH_DAYS };
+  logger.info('worker.fin_bulk', {
+    enabled: env.FIN_BULK_ENABLED,
+    years: env.FIN_BULK_YEARS,
+    refreshDays: env.FIN_BULK_REFRESH_DAYS,
+  });
+
   const handlers = createHandlers({
     db,
     client: dartClient,
@@ -176,6 +184,7 @@ async function main(): Promise<void> {
       pageCount: env.LIST_PAGE_COUNT,
     },
     ...(reportIndex ? { reportIndex } : {}),
+    finBulk,
     qa: {
       envProvider: env.LLM_PROVIDER,
       dailyCap: env.QA_DAILY_CAP,
@@ -229,6 +238,7 @@ async function main(): Promise<void> {
     ...(env.REPORT_DISCOVERY_ENABLED
       ? { reports: { notFoundRetryMin: env.DOCUMENT_NOT_FOUND_RETRY_MIN } }
       : {}),
+    ...(env.FIN_BULK_ENABLED ? { finBulk } : {}),
   };
 
   const runner = createRunner({
