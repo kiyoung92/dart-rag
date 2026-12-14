@@ -1,0 +1,4060 @@
+{
+    "docsNote": "curated-summary.json 사본. ledger.attempts 99는 스크립트가 기록한 시도 전체(bisect 9건 포함, phase 'bisect')이며 실제 누적 호출과 같다. multi 배치 29(HTML 200)는 failedBatches 에 기록되고 measured 분모에서 제외된다.",
+    "spike": "s7-fin",
+    "generatedAt": "2026-12-14T16:52:39.741Z",
+    "source": "출처: 금융감독원 DART (OpenDART)",
+    "ledger": {
+        "attempts": 99,
+        "budget": 150,
+        "byEndpoint": {
+            "corpCode.xml": 1,
+            "fnlttMultiAcnt.json": 76,
+            "fnlttSinglAcntAll.json": 7,
+            "fnlttCmpnyIndx.json": 3,
+            "fnlttSinglIndx.json": 1,
+            "list.json": 1,
+            "company.json": 10
+        },
+        "byPhase": {
+            "corp": 1,
+            "multi": 42,
+            "years": 20,
+            "probes": 5,
+            "single": 7,
+            "indx": 4,
+            "correction": 1,
+            "cls1": 10,
+            "bisect": 9
+        }
+    },
+    "universe": {
+        "totalRecords": 120279,
+        "skipped": 0,
+        "listedByStockCode": 4025,
+        "batches": 41,
+        "batchSize": 100,
+        "unlistedTotal": 116254,
+        "unlistedSample": 100,
+        "sampleBatchIndices": [
+            3,
+            16,
+            10,
+            21
+        ]
+    },
+    "envelope": {
+        "fnlttMultiAcnt.json": {
+            "responses": 66,
+            "httpStatus": {
+                "200": 66
+            },
+            "contentType": {
+                "application/json;charset=UTF-8": 65,
+                "text/html": 1
+            },
+            "topLevelKeys": {
+                "status": 65,
+                "message": 65,
+                "list": 63
+            },
+            "status": {
+                "000": {
+                    "count": 63,
+                    "message": "정상"
+                },
+                "(non-json)": {
+                    "count": 1,
+                    "message": ""
+                },
+                "021": {
+                    "count": 1,
+                    "message": "조회 가능한 회사 개수가 초과하였습니다.(최대 100건)"
+                },
+                "013": {
+                    "count": 1,
+                    "message": "조회된 데이타가 없습니다."
+                }
+            }
+        },
+        "fnlttSinglAcntAll.json": {
+            "responses": 7,
+            "httpStatus": {
+                "200": 7
+            },
+            "contentType": {
+                "application/json;charset=UTF-8": 7
+            },
+            "topLevelKeys": {
+                "status": 7,
+                "message": 7,
+                "list": 6
+            },
+            "status": {
+                "000": {
+                    "count": 6,
+                    "message": "정상"
+                },
+                "013": {
+                    "count": 1,
+                    "message": "조회된 데이타가 없습니다."
+                }
+            }
+        },
+        "fnlttCmpnyIndx.json": {
+            "responses": 3,
+            "httpStatus": {
+                "200": 3
+            },
+            "contentType": {
+                "application/json;charset=UTF-8": 3
+            },
+            "topLevelKeys": {
+                "status": 3,
+                "message": 3,
+                "list": 2
+            },
+            "status": {
+                "000": {
+                    "count": 2,
+                    "message": "정상"
+                },
+                "013": {
+                    "count": 1,
+                    "message": "조회된 데이타가 없습니다."
+                }
+            }
+        },
+        "fnlttSinglIndx.json": {
+            "responses": 1,
+            "httpStatus": {
+                "200": 1
+            },
+            "contentType": {
+                "application/json;charset=UTF-8": 1
+            },
+            "topLevelKeys": {
+                "status": 1,
+                "message": 1,
+                "list": 1
+            },
+            "status": {
+                "000": {
+                    "count": 1,
+                    "message": "정상"
+                }
+            }
+        },
+        "list.json": {
+            "responses": 1,
+            "httpStatus": {
+                "200": 1
+            },
+            "contentType": {
+                "application/json;charset=UTF-8": 1
+            },
+            "topLevelKeys": {
+                "status": 1,
+                "message": 1,
+                "page_no": 1,
+                "page_count": 1,
+                "total_count": 1,
+                "total_page": 1,
+                "list": 1
+            },
+            "status": {
+                "000": {
+                    "count": 1,
+                    "message": "정상"
+                }
+            }
+        },
+        "company.json": {
+            "responses": 10,
+            "httpStatus": {
+                "200": 10
+            },
+            "contentType": {
+                "application/json;charset=UTF-8": 10
+            },
+            "topLevelKeys": {
+                "status": 10,
+                "message": 10,
+                "corp_code": 10,
+                "corp_name": 10,
+                "stock_code": 10,
+                "corp_cls": 10,
+                "induty_code": 10,
+                "acc_mt": 10
+            },
+            "status": {
+                "000": {
+                    "count": 10,
+                    "message": "정상"
+                }
+            },
+            "topLevelKeysNote": "개인·연락처 계열 필드명은 이 문서용 사본에서 제외했다(값은 원래도 저장하지 않음)"
+        }
+    },
+    "multiFieldSet": {
+        "account_nm": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "bfefrmtrm_amount": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "bfefrmtrm_dt": {
+            "present": 73019,
+            "nonEmpty": 73019
+        },
+        "bfefrmtrm_nm": {
+            "present": 73019,
+            "nonEmpty": 73019
+        },
+        "bsns_year": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "corp_code": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "currency": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "frmtrm_amount": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "frmtrm_dt": {
+            "present": 73551,
+            "nonEmpty": 73551
+        },
+        "frmtrm_nm": {
+            "present": 73551,
+            "nonEmpty": 73551
+        },
+        "fs_div": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "fs_nm": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "ord": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "rcept_no": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "reprt_code": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "sj_div": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "sj_nm": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "stock_code": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "thstrm_amount": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "thstrm_dt": {
+            "present": 73923,
+            "nonEmpty": 73923
+        },
+        "thstrm_nm": {
+            "present": 73923,
+            "nonEmpty": 73923
+        }
+    },
+    "fsDivPerCorp": {
+        "both": 2141,
+        "cfsOnly": 13,
+        "ofsOnly": 561,
+        "noFsDiv": 0,
+        "corps": 2715
+    },
+    "keyAccounts": [
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "유동자산",
+            "rows": 2089,
+            "modalOrd": "1",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "비유동자산",
+            "rows": 2089,
+            "modalOrd": "3",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "자산총계",
+            "rows": 2155,
+            "modalOrd": "5",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "유동부채",
+            "rows": 2089,
+            "modalOrd": "7",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "비유동부채",
+            "rows": 2089,
+            "modalOrd": "9",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "부채총계",
+            "rows": 2155,
+            "modalOrd": "11",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "자본금",
+            "rows": 2138,
+            "modalOrd": "13",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "이익잉여금",
+            "rows": 2140,
+            "modalOrd": "17",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "자본총계",
+            "rows": 2154,
+            "modalOrd": "21",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "예수부채",
+            "rows": 43,
+            "modalOrd": "31",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "차입부채",
+            "rows": 77,
+            "modalOrd": "33",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "당기손익-공정가치측정금융자산",
+            "rows": 160,
+            "modalOrd": "35",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "기타포괄손익-공정가치측정금융자산",
+            "rows": 115,
+            "modalOrd": "37",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "상각후원가측정금융자산",
+            "rows": 40,
+            "modalOrd": "39",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "보험계약자산",
+            "rows": 12,
+            "modalOrd": "41",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "보험계약부채",
+            "rows": 19,
+            "modalOrd": "43",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "금융부채",
+            "rows": 1,
+            "modalOrd": "45",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "파생상품자산",
+            "rows": 54,
+            "modalOrd": "47",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "BS",
+            "account_nm": "파생상품부채",
+            "rows": 63,
+            "modalOrd": "49",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "IS",
+            "account_nm": "매출액",
+            "rows": 2086,
+            "modalOrd": "23",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "IS",
+            "account_nm": "영업이익",
+            "rows": 2089,
+            "modalOrd": "25",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "IS",
+            "account_nm": "법인세차감전 순이익",
+            "rows": 2152,
+            "modalOrd": "27",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "IS",
+            "account_nm": "당기순이익(손실)",
+            "rows": 4278,
+            "modalOrd": "29",
+            "distinctOrd": 2
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "IS",
+            "account_nm": "순이자손익",
+            "rows": 32,
+            "modalOrd": "51",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "IS",
+            "account_nm": "이자수익",
+            "rows": 72,
+            "modalOrd": "53",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "IS",
+            "account_nm": "이자비용",
+            "rows": 71,
+            "modalOrd": "55",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "IS",
+            "account_nm": "파생상품관련손익",
+            "rows": 10,
+            "modalOrd": "57",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "IS",
+            "account_nm": "영업이익(손실)",
+            "rows": 66,
+            "modalOrd": "59",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "IS",
+            "account_nm": "총포괄손익",
+            "rows": 2078,
+            "modalOrd": "63",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "IS",
+            "account_nm": "영업비용",
+            "rows": 152,
+            "modalOrd": "65",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "IS",
+            "account_nm": "순수수료손익",
+            "rows": 32,
+            "modalOrd": "67",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "CFS",
+            "sj_div": "IS",
+            "account_nm": "금융상품관련순손익",
+            "rows": 9,
+            "modalOrd": "69",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "유동자산",
+            "rows": 2621,
+            "modalOrd": "2",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "비유동자산",
+            "rows": 2599,
+            "modalOrd": "4",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "자산총계",
+            "rows": 2703,
+            "modalOrd": "6",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "유동부채",
+            "rows": 2611,
+            "modalOrd": "8",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "비유동부채",
+            "rows": 2619,
+            "modalOrd": "10",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "부채총계",
+            "rows": 2703,
+            "modalOrd": "12",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "자본금",
+            "rows": 2683,
+            "modalOrd": "15",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "이익잉여금",
+            "rows": 2687,
+            "modalOrd": "19",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "자본총계",
+            "rows": 2703,
+            "modalOrd": "22",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "예수부채",
+            "rows": 38,
+            "modalOrd": "32",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "차입부채",
+            "rows": 89,
+            "modalOrd": "34",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "당기손익-공정가치측정금융자산",
+            "rows": 183,
+            "modalOrd": "36",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "기타포괄손익-공정가치측정금융자산",
+            "rows": 124,
+            "modalOrd": "38",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "상각후원가측정금융자산",
+            "rows": 44,
+            "modalOrd": "40",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "보험계약자산",
+            "rows": 9,
+            "modalOrd": "42",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "보험계약부채",
+            "rows": 14,
+            "modalOrd": "44",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "금융부채",
+            "rows": 1,
+            "modalOrd": "46",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "파생상품자산",
+            "rows": 44,
+            "modalOrd": "48",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "BS",
+            "account_nm": "파생상품부채",
+            "rows": 62,
+            "modalOrd": "50",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "IS",
+            "account_nm": "매출액",
+            "rows": 2578,
+            "modalOrd": "24",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "IS",
+            "account_nm": "영업이익",
+            "rows": 2609,
+            "modalOrd": "26",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "IS",
+            "account_nm": "법인세차감전 순이익",
+            "rows": 2701,
+            "modalOrd": "28",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "IS",
+            "account_nm": "당기순이익(손실)",
+            "rows": 5398,
+            "modalOrd": "30",
+            "distinctOrd": 2
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "IS",
+            "account_nm": "순이자손익",
+            "rows": 37,
+            "modalOrd": "52",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "IS",
+            "account_nm": "이자수익",
+            "rows": 86,
+            "modalOrd": "54",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "IS",
+            "account_nm": "이자비용",
+            "rows": 86,
+            "modalOrd": "56",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "IS",
+            "account_nm": "파생상품관련손익",
+            "rows": 9,
+            "modalOrd": "58",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "IS",
+            "account_nm": "영업이익(손실)",
+            "rows": 91,
+            "modalOrd": "60",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "IS",
+            "account_nm": "총포괄손익",
+            "rows": 2659,
+            "modalOrd": "64",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "IS",
+            "account_nm": "영업비용",
+            "rows": 277,
+            "modalOrd": "66",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "IS",
+            "account_nm": "순수수료손익",
+            "rows": 34,
+            "modalOrd": "68",
+            "distinctOrd": 1
+        },
+        {
+            "fs_div": "OFS",
+            "sj_div": "IS",
+            "account_nm": "금융상품관련순손익",
+            "rows": 12,
+            "modalOrd": "70",
+            "distinctOrd": 1
+        }
+    ],
+    "amountFormats": {
+        "bfefrmtrm_amount": {
+            "with_commas": 72634,
+            "dash_only": 1119,
+            "digits": 170
+        },
+        "frmtrm_amount": {
+            "with_commas": 73244,
+            "dash_only": 457,
+            "digits": 222
+        },
+        "thstrm_amount": {
+            "with_commas": 73543,
+            "digits": 221,
+            "dash_only": 159
+        }
+    },
+    "period": {
+        "thstrmDtShapes": {
+            "dddd.dd.dd 현재": 44219,
+            "dddd.dd.dd ~ dddd.dd.dd": 29704
+        },
+        "nonDecemberCount": 50
+    },
+    "currency": {
+        "distribution": {
+            "KRW": 73487,
+            "USD": 286,
+            "CNY": 135,
+            "JPY": 15
+        },
+        "nonKrwCount": 21
+    },
+    "rceptNoPerCorp": {
+        "1": 2715
+    },
+    "coverage": {
+        "latestYear": 2025,
+        "responses": 41,
+        "expectedResponses": 41,
+        "failedResponses": 1,
+        "listed": 4025,
+        "listedMeasured": 3925,
+        "covered": 2715,
+        "share": 0.675,
+        "shareMeasured": 0.692,
+        "measuredNote": "listedMeasured/shareMeasured 는 실패 배치(failedBatches.multi)의 회사를 분모에서 뺀 값이다.",
+        "byStockCodeClass": {
+            "numeric": {
+                "listed": 3905,
+                "listedMeasured": 3806,
+                "covered": 2650,
+                "share": 0.679,
+                "shareMeasured": 0.696
+            },
+            "alphanumeric": {
+                "listed": 80,
+                "listedMeasured": 80,
+                "covered": 45,
+                "share": 0.563,
+                "shareMeasured": 0.563
+            },
+            "numeric_9": {
+                "listed": 40,
+                "listedMeasured": 39,
+                "covered": 20,
+                "share": 0.5,
+                "shareMeasured": 0.513
+            }
+        },
+        "byStratum": {
+            "other": {
+                "listed": 3651,
+                "listedMeasured": 3559,
+                "covered": 2563,
+                "share": 0.702,
+                "shareMeasured": 0.72
+            },
+            "reit": {
+                "listed": 36,
+                "listedMeasured": 36,
+                "covered": 27,
+                "share": 0.75,
+                "shareMeasured": 0.75
+            },
+            "alnum-stock": {
+                "listed": 42,
+                "listedMeasured": 42,
+                "covered": 21,
+                "share": 0.5,
+                "shareMeasured": 0.5
+            },
+            "spac": {
+                "listed": 256,
+                "listedMeasured": 249,
+                "covered": 84,
+                "share": 0.328,
+                "shareMeasured": 0.337
+            },
+            "stock-9": {
+                "listed": 40,
+                "listedMeasured": 39,
+                "covered": 20,
+                "share": 0.5,
+                "shareMeasured": 0.513
+            }
+        },
+        "unrequestedCorpsInRows": 0,
+        "sampleYears": [
+            {
+                "year": 2020,
+                "responses": 4,
+                "requested": 400,
+                "covered": 258,
+                "share": 0.645,
+                "statuses": [
+                    "000",
+                    "000",
+                    "000",
+                    "000"
+                ]
+            },
+            {
+                "year": 2021,
+                "responses": 4,
+                "requested": 400,
+                "covered": 255,
+                "share": 0.638,
+                "statuses": [
+                    "000",
+                    "000",
+                    "000",
+                    "000"
+                ]
+            },
+            {
+                "year": 2022,
+                "responses": 4,
+                "requested": 400,
+                "covered": 255,
+                "share": 0.638,
+                "statuses": [
+                    "000",
+                    "000",
+                    "000",
+                    "000"
+                ]
+            },
+            {
+                "year": 2023,
+                "responses": 4,
+                "requested": 400,
+                "covered": 270,
+                "share": 0.675,
+                "statuses": [
+                    "000",
+                    "000",
+                    "000",
+                    "000"
+                ]
+            },
+            {
+                "year": 2024,
+                "responses": 4,
+                "requested": 400,
+                "covered": 267,
+                "share": 0.668,
+                "statuses": [
+                    "000",
+                    "000",
+                    "000",
+                    "000"
+                ]
+            }
+        ],
+        "samplingCaveat": "corp_code 정렬 배치라 등록 시기별로 몰린 표본이다 (약 10%)."
+    },
+    "failedBatches": {
+        "multi": [
+            {
+                "tag": "multi-b29",
+                "batchIndex": 29,
+                "bsnsYear": "2025",
+                "corps": 100,
+                "httpStatus": 200,
+                "bodyKind": "text",
+                "status": null
+            }
+        ],
+        "years": []
+    },
+    "restatement": {
+        "note": "표본 배치에서 같은 회사·fs_div·sj_div·account_nm 기준. 금액은 남기지 않고 일치 건수만 센다.",
+        "frmtrm2025_vs_thstrm2024": {
+            "match": 6344,
+            "mismatch": 364,
+            "missingRef": 248,
+            "emptyLatest": 4
+        },
+        "bfefrmtrm2025_vs_thstrm2023": {
+            "match": 6253,
+            "mismatch": 390,
+            "missingRef": 314,
+            "emptyLatest": 3
+        }
+    },
+    "probes": [
+        {
+            "tag": "probe-a-101codes",
+            "phase": "probes",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 101,
+                "corp_code_sha8": "f3219fe5",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "021",
+            "message": "조회 가능한 회사 개수가 초과하였습니다.(최대 100건)",
+            "rows": 0,
+            "bytes": 100,
+            "durationMs": 29
+        },
+        {
+            "tag": "probe-b-2026",
+            "phase": "probes",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "9acba2ab",
+                "bsns_year": "2026",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 30,
+            "bytes": 16261,
+            "durationMs": 47
+        },
+        {
+            "tag": "probe-c-2014",
+            "phase": "probes",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "9acba2ab",
+                "bsns_year": "2014",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "013",
+            "message": "조회된 데이타가 없습니다.",
+            "rows": 0,
+            "bytes": 65,
+            "durationMs": 2197
+        },
+        {
+            "tag": "probe-d-unlisted",
+            "phase": "probes",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "65608051",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 30,
+            "bytes": 13211,
+            "durationMs": 49
+        },
+        {
+            "tag": "probe-e-q3",
+            "phase": "probes",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "9acba2ab",
+                "bsns_year": "2025",
+                "reprt_code": "11014"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1936,
+            "bytes": 936351,
+            "durationMs": 332
+        }
+    ],
+    "financialSector": [
+        {
+            "name": "KB금융지주",
+            "resolved": false
+        },
+        {
+            "name": "신한지주",
+            "resolved": true,
+            "corpCode": "00382199",
+            "matches": 1,
+            "listed": true,
+            "rows": 35,
+            "fsDiv": [
+                "CFS",
+                "OFS"
+            ],
+            "accounts": [
+                "CFS|BS|당기손익-공정가치측정금융자산",
+                "CFS|BS|보험계약부채",
+                "CFS|BS|보험계약자산",
+                "CFS|BS|부채총계",
+                "CFS|BS|예수부채",
+                "CFS|BS|이익잉여금",
+                "CFS|BS|자본금",
+                "CFS|BS|자본총계",
+                "CFS|BS|자산총계",
+                "CFS|BS|파생상품부채",
+                "CFS|BS|파생상품자산",
+                "CFS|IS|당기순이익(손실)",
+                "CFS|IS|법인세차감전 순이익",
+                "CFS|IS|순수수료손익",
+                "CFS|IS|순이자손익",
+                "CFS|IS|영업이익(손실)",
+                "CFS|IS|이자비용",
+                "CFS|IS|이자수익",
+                "CFS|IS|총포괄손익",
+                "OFS|BS|당기손익-공정가치측정금융자산",
+                "OFS|BS|부채총계",
+                "OFS|BS|이익잉여금",
+                "OFS|BS|자본금",
+                "OFS|BS|자본총계",
+                "OFS|BS|자산총계",
+                "OFS|IS|당기순이익(손실)",
+                "OFS|IS|법인세차감전 순이익",
+                "OFS|IS|순수수료손익",
+                "OFS|IS|순이자손익",
+                "OFS|IS|영업이익(손실)",
+                "OFS|IS|이자비용",
+                "OFS|IS|이자수익",
+                "OFS|IS|총포괄손익"
+            ],
+            "has매출액": false,
+            "has영업이익": false
+        },
+        {
+            "name": "중소기업은행",
+            "resolved": false
+        },
+        {
+            "name": "삼성생명보험",
+            "resolved": false
+        },
+        {
+            "name": "삼성화재해상보험",
+            "resolved": true,
+            "corpCode": "00139214",
+            "matches": 1,
+            "listed": true,
+            "rows": 37,
+            "fsDiv": [
+                "CFS",
+                "OFS"
+            ],
+            "accounts": [
+                "CFS|BS|기타포괄손익-공정가치측정금융자산",
+                "CFS|BS|당기손익-공정가치측정금융자산",
+                "CFS|BS|보험계약부채",
+                "CFS|BS|보험계약자산",
+                "CFS|BS|부채총계",
+                "CFS|BS|이익잉여금",
+                "CFS|BS|자본금",
+                "CFS|BS|자본총계",
+                "CFS|BS|자산총계",
+                "CFS|BS|차입부채",
+                "CFS|BS|파생상품부채",
+                "CFS|BS|파생상품자산",
+                "CFS|IS|당기순이익(손실)",
+                "CFS|IS|법인세차감전 순이익",
+                "CFS|IS|영업이익(손실)",
+                "CFS|IS|이자비용",
+                "CFS|IS|이자수익",
+                "CFS|IS|총포괄손익",
+                "OFS|BS|기타포괄손익-공정가치측정금융자산",
+                "OFS|BS|당기손익-공정가치측정금융자산",
+                "OFS|BS|보험계약부채",
+                "OFS|BS|보험계약자산",
+                "OFS|BS|부채총계",
+                "OFS|BS|이익잉여금",
+                "OFS|BS|자본금",
+                "OFS|BS|자본총계",
+                "OFS|BS|자산총계",
+                "OFS|BS|파생상품부채",
+                "OFS|BS|파생상품자산",
+                "OFS|IS|당기순이익(손실)",
+                "OFS|IS|법인세차감전 순이익",
+                "OFS|IS|영업이익(손실)",
+                "OFS|IS|이자비용",
+                "OFS|IS|이자수익",
+                "OFS|IS|총포괄손익"
+            ],
+            "has매출액": false,
+            "has영업이익": false
+        },
+        {
+            "name": "미래에셋증권",
+            "resolved": true,
+            "corpCode": "00111722",
+            "matches": 2,
+            "listed": true,
+            "rows": 36,
+            "fsDiv": [
+                "CFS",
+                "OFS"
+            ],
+            "accounts": [
+                "CFS|BS|기타포괄손익-공정가치측정금융자산",
+                "CFS|BS|당기손익-공정가치측정금융자산",
+                "CFS|BS|부채총계",
+                "CFS|BS|상각후원가측정금융자산",
+                "CFS|BS|예수부채",
+                "CFS|BS|이익잉여금",
+                "CFS|BS|자본금",
+                "CFS|BS|자본총계",
+                "CFS|BS|자산총계",
+                "CFS|IS|당기순이익(손실)",
+                "CFS|IS|매출액",
+                "CFS|IS|법인세차감전 순이익",
+                "CFS|IS|영업비용",
+                "CFS|IS|영업이익(손실)",
+                "CFS|IS|이자비용",
+                "CFS|IS|이자수익",
+                "CFS|IS|총포괄손익",
+                "OFS|BS|기타포괄손익-공정가치측정금융자산",
+                "OFS|BS|당기손익-공정가치측정금융자산",
+                "OFS|BS|부채총계",
+                "OFS|BS|상각후원가측정금융자산",
+                "OFS|BS|예수부채",
+                "OFS|BS|이익잉여금",
+                "OFS|BS|자본금",
+                "OFS|BS|자본총계",
+                "OFS|BS|자산총계",
+                "OFS|IS|당기순이익(손실)",
+                "OFS|IS|매출액",
+                "OFS|IS|법인세차감전 순이익",
+                "OFS|IS|영업비용",
+                "OFS|IS|영업이익(손실)",
+                "OFS|IS|이자비용",
+                "OFS|IS|이자수익",
+                "OFS|IS|총포괄손익"
+            ],
+            "has매출액": true,
+            "has영업이익": false
+        }
+    ],
+    "sizeLatency": {
+        "byEndpoint": {
+            "fnlttMultiAcnt.json": {
+                "n": 66,
+                "bytes": {
+                    "p50": 995873,
+                    "p95": 1232570,
+                    "max": 1236150
+                },
+                "maxRatioTo10MiB": 0.1179,
+                "over10MiB": 0,
+                "durationMs": {
+                    "p50": 370,
+                    "p95": 3231,
+                    "max": 4075
+                }
+            },
+            "fnlttSinglAcntAll.json": {
+                "n": 7,
+                "bytes": {
+                    "p50": 66255,
+                    "p95": 114947,
+                    "max": 114947
+                },
+                "maxRatioTo10MiB": 0.011,
+                "over10MiB": 0,
+                "durationMs": {
+                    "p50": 67,
+                    "p95": 11010,
+                    "max": 11010
+                }
+            },
+            "fnlttCmpnyIndx.json": {
+                "n": 3,
+                "bytes": {
+                    "p50": 278148,
+                    "p95": 388263,
+                    "max": 388263
+                },
+                "maxRatioTo10MiB": 0.037,
+                "over10MiB": 0,
+                "durationMs": {
+                    "p50": 237,
+                    "p95": 256,
+                    "max": 256
+                }
+            },
+            "fnlttSinglIndx.json": {
+                "n": 1,
+                "bytes": {
+                    "p50": 3541,
+                    "p95": 3541,
+                    "max": 3541
+                },
+                "maxRatioTo10MiB": 0.0003,
+                "over10MiB": 0,
+                "durationMs": {
+                    "p50": 1565,
+                    "p95": 1565,
+                    "max": 1565
+                }
+            },
+            "list.json": {
+                "n": 1,
+                "bytes": {
+                    "p50": 2422,
+                    "p95": 2422,
+                    "max": 2422
+                },
+                "maxRatioTo10MiB": 0.0002,
+                "over10MiB": 0,
+                "durationMs": {
+                    "p50": 35,
+                    "p95": 35,
+                    "max": 35
+                }
+            },
+            "company.json": {
+                "n": 10,
+                "bytes": {
+                    "p50": 501,
+                    "p95": 600,
+                    "max": 600
+                },
+                "maxRatioTo10MiB": 0.0001,
+                "over10MiB": 0,
+                "durationMs": {
+                    "p50": 28,
+                    "p95": 993,
+                    "max": 993
+                }
+            }
+        },
+        "extrapolatedFullLoad": {
+            "calls": 205,
+            "assumption": "B 배치 × 5개 연도, 호출당 p50 지연 + 300ms 간격",
+            "seconds": 137.4
+        }
+    },
+    "singleAcntAll": {
+        "calls": [
+            {
+                "tag": "single-samsung-2025-CFS",
+                "phase": "single",
+                "endpoint": "fnlttSinglAcntAll.json",
+                "params": {
+                    "corp_code": "00126380",
+                    "bsns_year": "2025",
+                    "reprt_code": "11011",
+                    "fs_div": "CFS"
+                },
+                "httpStatus": 200,
+                "contentType": "application/json;charset=UTF-8",
+                "bodyKind": "json",
+                "status": "000",
+                "message": "정상",
+                "rows": 229,
+                "bytes": 114947,
+                "durationMs": 67
+            },
+            {
+                "tag": "single-samsung-2025-OFS",
+                "phase": "single",
+                "endpoint": "fnlttSinglAcntAll.json",
+                "params": {
+                    "corp_code": "00126380",
+                    "bsns_year": "2025",
+                    "reprt_code": "11011",
+                    "fs_div": "OFS"
+                },
+                "httpStatus": 200,
+                "contentType": "application/json;charset=UTF-8",
+                "bodyKind": "json",
+                "status": "000",
+                "message": "정상",
+                "rows": 141,
+                "bytes": 66255,
+                "durationMs": 47
+            },
+            {
+                "tag": "single-lgchem-2024-CFS",
+                "phase": "single",
+                "endpoint": "fnlttSinglAcntAll.json",
+                "params": {
+                    "corp_code": "00356361",
+                    "bsns_year": "2024",
+                    "reprt_code": "11011",
+                    "fs_div": "CFS"
+                },
+                "httpStatus": 200,
+                "contentType": "application/json;charset=UTF-8",
+                "bodyKind": "json",
+                "status": "000",
+                "message": "정상",
+                "rows": 213,
+                "bytes": 104834,
+                "durationMs": 179
+            },
+            {
+                "tag": "single-ofsonly-2025-CFS",
+                "phase": "single",
+                "endpoint": "fnlttSinglAcntAll.json",
+                "params": {
+                    "corp_code": "00101257",
+                    "bsns_year": "2025",
+                    "reprt_code": "11011",
+                    "fs_div": "CFS"
+                },
+                "httpStatus": 200,
+                "contentType": "application/json;charset=UTF-8",
+                "bodyKind": "json",
+                "status": "013",
+                "message": "조회된 데이타가 없습니다.",
+                "rows": 0,
+                "bytes": 65,
+                "durationMs": 11010
+            },
+            {
+                "tag": "single-ofsonly-2025-OFS",
+                "phase": "single",
+                "endpoint": "fnlttSinglAcntAll.json",
+                "params": {
+                    "corp_code": "00101257",
+                    "bsns_year": "2025",
+                    "reprt_code": "11011",
+                    "fs_div": "OFS"
+                },
+                "httpStatus": 200,
+                "contentType": "application/json;charset=UTF-8",
+                "bodyKind": "json",
+                "status": "000",
+                "message": "정상",
+                "rows": 140,
+                "bytes": 63169,
+                "durationMs": 97
+            },
+            {
+                "tag": "single-special-non-December-2025-CFS",
+                "phase": "single",
+                "endpoint": "fnlttSinglAcntAll.json",
+                "params": {
+                    "corp_code": "00106614",
+                    "bsns_year": "2025",
+                    "reprt_code": "11011",
+                    "fs_div": "CFS"
+                },
+                "httpStatus": 200,
+                "contentType": "application/json;charset=UTF-8",
+                "bodyKind": "json",
+                "status": "000",
+                "message": "정상",
+                "rows": 121,
+                "bytes": 57237,
+                "durationMs": 56
+            },
+            {
+                "tag": "single-samsung-2020-CFS",
+                "phase": "single",
+                "endpoint": "fnlttSinglAcntAll.json",
+                "params": {
+                    "corp_code": "00126380",
+                    "bsns_year": "2020",
+                    "reprt_code": "11011",
+                    "fs_div": "CFS"
+                },
+                "httpStatus": 200,
+                "contentType": "application/json;charset=UTF-8",
+                "bodyKind": "json",
+                "status": "000",
+                "message": "정상",
+                "rows": 209,
+                "bytes": 99187,
+                "durationMs": 67
+            }
+        ],
+        "fieldSet": {
+            "account_detail": {
+                "present": 1053,
+                "nonEmpty": 1053
+            },
+            "account_id": {
+                "present": 1053,
+                "nonEmpty": 1053
+            },
+            "account_nm": {
+                "present": 1053,
+                "nonEmpty": 1053
+            },
+            "bfefrmtrm_amount": {
+                "present": 1053,
+                "nonEmpty": 1043
+            },
+            "bfefrmtrm_nm": {
+                "present": 1053,
+                "nonEmpty": 1053
+            },
+            "bsns_year": {
+                "present": 1053,
+                "nonEmpty": 1053
+            },
+            "corp_code": {
+                "present": 1053,
+                "nonEmpty": 1053
+            },
+            "currency": {
+                "present": 1053,
+                "nonEmpty": 1053
+            },
+            "frmtrm_amount": {
+                "present": 1053,
+                "nonEmpty": 1034
+            },
+            "frmtrm_nm": {
+                "present": 1053,
+                "nonEmpty": 1053
+            },
+            "ord": {
+                "present": 1053,
+                "nonEmpty": 1053
+            },
+            "rcept_no": {
+                "present": 1053,
+                "nonEmpty": 1053
+            },
+            "reprt_code": {
+                "present": 1053,
+                "nonEmpty": 1053
+            },
+            "sj_div": {
+                "present": 1053,
+                "nonEmpty": 1053
+            },
+            "sj_nm": {
+                "present": 1053,
+                "nonEmpty": 1053
+            },
+            "thstrm_add_amount": {
+                "present": 169,
+                "nonEmpty": 0
+            },
+            "thstrm_amount": {
+                "present": 1053,
+                "nonEmpty": 1040
+            },
+            "thstrm_nm": {
+                "present": 1053,
+                "nonEmpty": 1053
+            }
+        },
+        "sjDiv": {
+            "SCE": 375,
+            "BS": 282,
+            "CF": 227,
+            "CIS": 92,
+            "IS": 77
+        },
+        "accountIdClass": {
+            "ifrs-full_": 689,
+            "dart_": 246,
+            "non_standard_literal": 118
+        },
+        "nonStandardPerSjDiv": {
+            "BS": {
+                "rows": 282,
+                "nonStandard": 23,
+                "share": 0.082
+            },
+            "IS": {
+                "rows": 77,
+                "nonStandard": 4,
+                "share": 0.052
+            },
+            "CIS": {
+                "rows": 92,
+                "nonStandard": 6,
+                "share": 0.065
+            },
+            "CF": {
+                "rows": 227,
+                "nonStandard": 40,
+                "share": 0.176
+            },
+            "SCE": {
+                "rows": 375,
+                "nonStandard": 45,
+                "share": 0.12
+            }
+        },
+        "mainStatements": {
+            "sjDiv": [
+                "BS",
+                "IS",
+                "CIS",
+                "CF"
+            ],
+            "rows": 678,
+            "nonStandard": 73,
+            "share": 0.108,
+            "threshold": 0.2,
+            "d4ReReview": false
+        },
+        "cfsOnOfsOnlyCompany": {
+            "status": "013",
+            "message": "조회된 데이타가 없습니다.",
+            "rows": 0
+        },
+        "samsungStandardAccountIdOverlap2025vs2020": {
+            "in2025": 126,
+            "in2020": 94,
+            "intersection": 66,
+            "union": 154,
+            "jaccard": 0.429
+        }
+    },
+    "indx": {
+        "endpointFound": true,
+        "calls": [
+            {
+                "tag": "indx-cmpny-2025-M210000",
+                "phase": "indx",
+                "endpoint": "fnlttCmpnyIndx.json",
+                "params": {
+                    "corp_code_count": 100,
+                    "corp_code_sha8": "e9a1b2f1",
+                    "bsns_year": "2025",
+                    "reprt_code": "11011",
+                    "idx_cl_code": "M210000"
+                },
+                "httpStatus": 200,
+                "contentType": "application/json;charset=UTF-8",
+                "bodyKind": "json",
+                "status": "000",
+                "message": "정상",
+                "rows": 1190,
+                "bytes": 278148,
+                "durationMs": 256
+            },
+            {
+                "tag": "indx-cmpny-2025-M220000",
+                "phase": "indx",
+                "endpoint": "fnlttCmpnyIndx.json",
+                "params": {
+                    "corp_code_count": 100,
+                    "corp_code_sha8": "e9a1b2f1",
+                    "bsns_year": "2025",
+                    "reprt_code": "11011",
+                    "idx_cl_code": "M220000"
+                },
+                "httpStatus": 200,
+                "contentType": "application/json;charset=UTF-8",
+                "bodyKind": "json",
+                "status": "000",
+                "message": "정상",
+                "rows": 1675,
+                "bytes": 388263,
+                "durationMs": 237
+            },
+            {
+                "tag": "indx-cmpny-2022-M210000",
+                "phase": "indx",
+                "endpoint": "fnlttCmpnyIndx.json",
+                "params": {
+                    "corp_code_count": 100,
+                    "corp_code_sha8": "e9a1b2f1",
+                    "bsns_year": "2022",
+                    "reprt_code": "11011",
+                    "idx_cl_code": "M210000"
+                },
+                "httpStatus": 200,
+                "contentType": "application/json;charset=UTF-8",
+                "bodyKind": "json",
+                "status": "013",
+                "message": "조회된 데이타가 없습니다.",
+                "rows": 0,
+                "bytes": 65,
+                "durationMs": 54
+            },
+            {
+                "tag": "indx-singl-samsung-2025-M210000",
+                "phase": "indx",
+                "endpoint": "fnlttSinglIndx.json",
+                "params": {
+                    "corp_code": "00126380",
+                    "bsns_year": "2025",
+                    "reprt_code": "11011",
+                    "idx_cl_code": "M210000"
+                },
+                "httpStatus": 200,
+                "contentType": "application/json;charset=UTF-8",
+                "bodyKind": "json",
+                "status": "000",
+                "message": "정상",
+                "rows": 15,
+                "bytes": 3541,
+                "durationMs": 1565
+            }
+        ],
+        "fieldSet": {
+            "bsns_year": {
+                "present": 2880,
+                "nonEmpty": 2880
+            },
+            "corp_code": {
+                "present": 2880,
+                "nonEmpty": 2880
+            },
+            "idx_cl_code": {
+                "present": 2880,
+                "nonEmpty": 2880
+            },
+            "idx_cl_nm": {
+                "present": 2880,
+                "nonEmpty": 2880
+            },
+            "idx_code": {
+                "present": 2880,
+                "nonEmpty": 2880
+            },
+            "idx_nm": {
+                "present": 2880,
+                "nonEmpty": 2880
+            },
+            "idx_val": {
+                "present": 2140,
+                "nonEmpty": 2140
+            },
+            "reprt_code": {
+                "present": 2880,
+                "nonEmpty": 2880
+            },
+            "stlm_dt": {
+                "present": 2880,
+                "nonEmpty": 2880
+            },
+            "stock_code": {
+                "present": 2880,
+                "nonEmpty": 2880
+            }
+        },
+        "idxNames": {
+            "세전계속사업이익률": 81,
+            "순이익률": 81,
+            "총포괄이익률": 81,
+            "ROE": 81,
+            "판관비율": 81,
+            "총자산영업이익률": 81,
+            "총자산세전계속사업이익률": 81,
+            "자기자본영업이익률": 81,
+            "자기자본세전계속사업이익률": 81,
+            "자본금영업이익률": 81,
+            "자본금세전계속사업이익률": 81,
+            "납입자본이익률": 81,
+            "영업수익경비율": 81,
+            "자기자본비율": 80,
+            "부채비율": 80,
+            "자본유보율": 80,
+            "재무레버리지": 80,
+            "유형자산구성비율": 80,
+            "매출총이익률": 76,
+            "매출원가율": 76,
+            "유동비율": 75,
+            "당좌비율": 75,
+            "유동부채비율": 75,
+            "비유동부채비율": 75,
+            "이자보상배율": 75,
+            "순이자보상배율": 75,
+            "비유동비율": 75,
+            "금융비용부담률": 75,
+            "유보액대비율": 75,
+            "비유동적합률": 75,
+            "비유동자산구성비율": 75,
+            "유동자산구성비율": 75,
+            "재고자산구성비율": 75,
+            "유동자산/비유동자산비율": 75,
+            "재고자산/유동자산비율": 75,
+            "매출채권/매입채무비율": 75,
+            "매입채무/재고자산비율": 75
+        },
+        "idxValFormat": {
+            "decimal": 2131,
+            "absent": 740,
+            "other": 9
+        },
+        "year2022": {
+            "status": "013",
+            "rows": 0
+        }
+    },
+    "correction": {
+        "listCall": {
+            "tag": "correction-lgchem-annual",
+            "phase": "correction",
+            "endpoint": "list.json",
+            "params": {
+                "corp_code": "00356361",
+                "bgn_de": "20190101",
+                "end_de": "20261215",
+                "pblntf_detail_ty": "A001",
+                "last_reprt_at": "N",
+                "page_count": "100"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 11,
+            "bytes": 2422,
+            "durationMs": 35
+        },
+        "items": [
+            {
+                "report_nm": "사업보고서 (2025.12)",
+                "rcept_no": "20260313001195",
+                "rcept_dt": "20260313",
+                "rm": "연"
+            },
+            {
+                "report_nm": "[기재정정]사업보고서 (2024.12)",
+                "rcept_no": "20250731000339",
+                "rcept_dt": "20250731",
+                "rm": "연"
+            },
+            {
+                "report_nm": "사업보고서 (2024.12)",
+                "rcept_no": "20250314000996",
+                "rcept_dt": "20250314",
+                "rm": "정연"
+            },
+            {
+                "report_nm": "사업보고서 (2023.12)",
+                "rcept_no": "20240315000957",
+                "rcept_dt": "20240315",
+                "rm": "연"
+            },
+            {
+                "report_nm": "[기재정정]사업보고서 (2022.12)",
+                "rcept_no": "20230324001178",
+                "rcept_dt": "20230324",
+                "rm": "연"
+            },
+            {
+                "report_nm": "사업보고서 (2022.12)",
+                "rcept_no": "20230320000692",
+                "rcept_dt": "20230320",
+                "rm": "정연"
+            },
+            {
+                "report_nm": "사업보고서 (2021.12)",
+                "rcept_no": "20220315001036",
+                "rcept_dt": "20220315",
+                "rm": "연"
+            },
+            {
+                "report_nm": "사업보고서 (2020.12)",
+                "rcept_no": "20210317001094",
+                "rcept_dt": "20210317",
+                "rm": "연"
+            },
+            {
+                "report_nm": "[기재정정]사업보고서 (2019.12)",
+                "rcept_no": "20200330004537",
+                "rcept_dt": "20200330",
+                "rm": "연"
+            },
+            {
+                "report_nm": "사업보고서 (2019.12)",
+                "rcept_no": "20200330003606",
+                "rcept_dt": "20200330",
+                "rm": "정연"
+            },
+            {
+                "report_nm": "사업보고서 (2018.12)",
+                "rcept_no": "20190401003134",
+                "rcept_dt": "20190401",
+                "rm": "연"
+            }
+        ],
+        "fnlttRceptNo": [
+            {
+                "source": "fnlttMultiAcnt",
+                "tag": "multi-b16",
+                "bsns_year": "2025",
+                "rceptNo": [
+                    "20260313001195"
+                ]
+            },
+            {
+                "source": "fnlttMultiAcnt",
+                "tag": "years-b16-2020",
+                "bsns_year": "2020",
+                "rceptNo": [
+                    "20210317001094"
+                ]
+            },
+            {
+                "source": "fnlttMultiAcnt",
+                "tag": "years-b16-2021",
+                "bsns_year": "2021",
+                "rceptNo": [
+                    "20220315001036"
+                ]
+            },
+            {
+                "source": "fnlttMultiAcnt",
+                "tag": "years-b16-2022",
+                "bsns_year": "2022",
+                "rceptNo": [
+                    "20230324001178"
+                ]
+            },
+            {
+                "source": "fnlttMultiAcnt",
+                "tag": "years-b16-2023",
+                "bsns_year": "2023",
+                "rceptNo": [
+                    "20240315000957"
+                ]
+            },
+            {
+                "source": "fnlttMultiAcnt",
+                "tag": "years-b16-2024",
+                "bsns_year": "2024",
+                "rceptNo": [
+                    "20250731000339"
+                ]
+            },
+            {
+                "source": "fnlttSinglAcntAll",
+                "tag": "single-lgchem-2024-CFS",
+                "bsns_year": "2024",
+                "rceptNo": [
+                    "20250731000339"
+                ]
+            }
+        ]
+    },
+    "listedDefinition": {
+        "note": "corpCode.xml 에는 corp_cls 가 없다. corp_cls IN (Y,K) 로 상장을 정의하려면 회사마다 company.json (약 4,000회) 또는 list.json 수집이 필요하다.",
+        "uncoveredByStratum": {
+            "spac": 172,
+            "reit": 9,
+            "alnum-stock": 21,
+            "stock-9": 20,
+            "other": 1088
+        },
+        "uncoveredMeasuredByStratum": {
+            "spac": 165,
+            "reit": 9,
+            "alnum-stock": 21,
+            "stock-9": 19,
+            "other": 996
+        },
+        "uncoveredNote": "uncoveredByStratum 은 실패 배치 회사를 포함한다. uncoveredMeasuredByStratum 은 실제로 측정된 회사만 센다.",
+        "cls1": [
+            {
+                "stratum": "spac",
+                "requestedCorpCode": "00318538",
+                "corpName": "아스팩오일",
+                "status": "000",
+                "corp_code": "00318538",
+                "corp_name": "아스팩오일(주)",
+                "stock_code": "232360",
+                "corp_cls": "E",
+                "acc_mt": "12",
+                "induty_code": "192"
+            },
+            {
+                "stratum": "spac",
+                "requestedCorpCode": "00797674",
+                "corpName": "대우증권그린코리아기업인수목적회사",
+                "status": "000",
+                "corp_code": "00797674",
+                "corp_name": "(주)대우증권그린코리아기업인수목적회사",
+                "stock_code": "121910",
+                "corp_cls": "E",
+                "acc_mt": "03",
+                "induty_code": "64999"
+            },
+            {
+                "stratum": "reit",
+                "requestedCorpCode": "00161639",
+                "corpName": "메리츠종합금융",
+                "status": "000",
+                "corp_code": "00161639",
+                "corp_name": "메리츠종합금융(주)",
+                "stock_code": "012420",
+                "corp_cls": "E",
+                "acc_mt": "03",
+                "induty_code": "64919"
+            },
+            {
+                "stratum": "reit",
+                "requestedCorpCode": "00386876",
+                "corpName": "교보메리츠퍼스트기업구조조정부동산투자회사",
+                "status": "000",
+                "corp_code": "00386876",
+                "corp_name": "교보메리츠퍼스트기업구조조정부동산투자회사",
+                "stock_code": "064900",
+                "corp_cls": "E",
+                "acc_mt": "12",
+                "induty_code": "68119"
+            },
+            {
+                "stratum": "alnum-stock",
+                "requestedCorpCode": "00534729",
+                "corpName": "디티에스",
+                "status": "000",
+                "corp_code": "00534729",
+                "corp_name": "(주)디티에스",
+                "stock_code": "0015M0",
+                "corp_cls": "K",
+                "acc_mt": "12",
+                "induty_code": "292"
+            },
+            {
+                "stratum": "alnum-stock",
+                "requestedCorpCode": "00624244",
+                "corpName": "에이치엘지노믹스",
+                "status": "000",
+                "corp_code": "00624244",
+                "corp_name": "에이치엘지노믹스(주)",
+                "stock_code": "0156T0",
+                "corp_cls": "K",
+                "acc_mt": "12",
+                "induty_code": "211"
+            },
+            {
+                "stratum": "stock-9",
+                "requestedCorpCode": "00599230",
+                "corpName": "평산차업집단유한공사",
+                "status": "000",
+                "corp_code": "00599230",
+                "corp_name": "평산차업집단유한공사",
+                "stock_code": "950010",
+                "corp_cls": "E",
+                "acc_mt": "12",
+                "induty_code": "64992"
+            },
+            {
+                "stratum": "stock-9",
+                "requestedCorpCode": "00630111",
+                "corpName": "3노드디지탈그룹유한공사",
+                "status": "000",
+                "corp_code": "00630111",
+                "corp_name": "3노드디지탈그룹유한공사",
+                "stock_code": "900010",
+                "corp_cls": "E",
+                "acc_mt": "12",
+                "induty_code": "64992"
+            },
+            {
+                "stratum": "other",
+                "requestedCorpCode": "00100258",
+                "corpName": "에스마크",
+                "status": "000",
+                "corp_code": "00100258",
+                "corp_name": "(주)에스마크",
+                "stock_code": "030270",
+                "corp_cls": "E",
+                "acc_mt": "12",
+                "induty_code": "13101"
+            },
+            {
+                "stratum": "other",
+                "requestedCorpCode": "00100717",
+                "corpName": "아이이",
+                "status": "000",
+                "corp_code": "00100717",
+                "corp_name": "아이이(주)",
+                "stock_code": "023430",
+                "corp_cls": "E",
+                "acc_mt": "12",
+                "induty_code": "467"
+            }
+        ]
+    },
+    "calls": [
+        {
+            "tag": "multi-b0",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "9acba2ab",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1930,
+            "bytes": 1048381,
+            "durationMs": 473
+        },
+        {
+            "tag": "multi-b1",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "49eef595",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2223,
+            "bytes": 1208363,
+            "durationMs": 474
+        },
+        {
+            "tag": "multi-b2",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "a601c626",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2039,
+            "bytes": 1109371,
+            "durationMs": 2835
+        },
+        {
+            "tag": "multi-b3",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "e9a1b2f1",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2275,
+            "bytes": 1236150,
+            "durationMs": 443
+        },
+        {
+            "tag": "multi-b4",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "576c5b4e",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2048,
+            "bytes": 1109978,
+            "durationMs": 363
+        },
+        {
+            "tag": "multi-b5",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "28ab1e86",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2272,
+            "bytes": 1232570,
+            "durationMs": 398
+        },
+        {
+            "tag": "multi-b6",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "faf1fb17",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2264,
+            "bytes": 1228039,
+            "durationMs": 2713
+        },
+        {
+            "tag": "multi-b7",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "04654f11",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2168,
+            "bytes": 1177488,
+            "durationMs": 353
+        },
+        {
+            "tag": "multi-b8",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "ec00e78c",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2188,
+            "bytes": 1190109,
+            "durationMs": 405
+        },
+        {
+            "tag": "multi-b9",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "b6eecd4f",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2104,
+            "bytes": 1142335,
+            "durationMs": 362
+        },
+        {
+            "tag": "multi-b10",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "54ec56d8",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1970,
+            "bytes": 1066391,
+            "durationMs": 306
+        },
+        {
+            "tag": "multi-b11",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "94872e76",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2056,
+            "bytes": 1114211,
+            "durationMs": 2943
+        },
+        {
+            "tag": "multi-b12",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "0488a814",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1360,
+            "bytes": 736679,
+            "durationMs": 286
+        },
+        {
+            "tag": "multi-b13",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "f43a15d6",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1416,
+            "bytes": 766950,
+            "durationMs": 285
+        },
+        {
+            "tag": "multi-b14",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "e8891075",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1295,
+            "bytes": 701392,
+            "durationMs": 266
+        },
+        {
+            "tag": "multi-b15",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "0ba57b4f",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1727,
+            "bytes": 935262,
+            "durationMs": 322
+        },
+        {
+            "tag": "multi-b16",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "b2f2b2d1",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1367,
+            "bytes": 739901,
+            "durationMs": 2712
+        },
+        {
+            "tag": "multi-b17",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "e30902a4",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1973,
+            "bytes": 1067566,
+            "durationMs": 343
+        },
+        {
+            "tag": "multi-b18",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "8b0179a9",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2049,
+            "bytes": 1109656,
+            "durationMs": 431
+        },
+        {
+            "tag": "multi-b19",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "c02f8550",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2138,
+            "bytes": 1156407,
+            "durationMs": 371
+        },
+        {
+            "tag": "multi-b20",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "f69e5e7e",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1951,
+            "bytes": 1055416,
+            "durationMs": 298
+        },
+        {
+            "tag": "multi-b21",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "05542207",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1836,
+            "bytes": 993344,
+            "durationMs": 3231
+        },
+        {
+            "tag": "multi-b22",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "2d33d9d6",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1714,
+            "bytes": 927985,
+            "durationMs": 286
+        },
+        {
+            "tag": "multi-b23",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "1ab91cfb",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1977,
+            "bytes": 1069442,
+            "durationMs": 309
+        },
+        {
+            "tag": "multi-b24",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "05b82192",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1985,
+            "bytes": 1073539,
+            "durationMs": 316
+        },
+        {
+            "tag": "multi-b25",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "bfcbc1b3",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1892,
+            "bytes": 1023921,
+            "durationMs": 309
+        },
+        {
+            "tag": "multi-b26",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "60f844d1",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1611,
+            "bytes": 870460,
+            "durationMs": 4075
+        },
+        {
+            "tag": "multi-b27",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "13787872",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2054,
+            "bytes": 1111958,
+            "durationMs": 374
+        },
+        {
+            "tag": "multi-b28",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "353ad38d",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2056,
+            "bytes": 1111459,
+            "durationMs": 311
+        },
+        {
+            "tag": "multi-b29",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "a28c4aff",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "text/html",
+            "bodyKind": "text",
+            "status": null,
+            "message": null,
+            "rows": 0,
+            "bytes": 4694,
+            "durationMs": 131
+        },
+        {
+            "tag": "multi-b30",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "24c5b3ca",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1724,
+            "bytes": 930817,
+            "durationMs": 3973
+        },
+        {
+            "tag": "multi-b31",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "7ace3050",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1769,
+            "bytes": 954645,
+            "durationMs": 526
+        },
+        {
+            "tag": "multi-b32",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "07cda940",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1867,
+            "bytes": 1006683,
+            "durationMs": 539
+        },
+        {
+            "tag": "multi-b33",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "75532dd7",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2195,
+            "bytes": 1183639,
+            "durationMs": 420
+        },
+        {
+            "tag": "multi-b34",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "5bb34855",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2074,
+            "bytes": 1118459,
+            "durationMs": 3755
+        },
+        {
+            "tag": "multi-b35",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "e9e62367",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2005,
+            "bytes": 1079324,
+            "durationMs": 655
+        },
+        {
+            "tag": "multi-b36",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "d263562f",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2144,
+            "bytes": 1153490,
+            "durationMs": 594
+        },
+        {
+            "tag": "multi-b37",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "93451f1f",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1422,
+            "bytes": 765050,
+            "durationMs": 355
+        },
+        {
+            "tag": "multi-b38",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "2cd08e72",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1280,
+            "bytes": 685345,
+            "durationMs": 1577
+        },
+        {
+            "tag": "multi-b39",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "c643125c",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1402,
+            "bytes": 663833,
+            "durationMs": 289
+        },
+        {
+            "tag": "multi-b40",
+            "phase": "multi",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 25,
+                "corp_code_sha8": "b7d533e2",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 103,
+            "bytes": 39748,
+            "durationMs": 40
+        },
+        {
+            "tag": "years-b3-2020",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "e9a1b2f1",
+                "bsns_year": "2020",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1884,
+            "bytes": 1015979,
+            "durationMs": 3022
+        },
+        {
+            "tag": "years-b3-2021",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "e9a1b2f1",
+                "bsns_year": "2021",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1897,
+            "bytes": 1025035,
+            "durationMs": 398
+        },
+        {
+            "tag": "years-b3-2022",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "e9a1b2f1",
+                "bsns_year": "2022",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1920,
+            "bytes": 1040319,
+            "durationMs": 380
+        },
+        {
+            "tag": "years-b3-2023",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "e9a1b2f1",
+                "bsns_year": "2023",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2274,
+            "bytes": 1234986,
+            "durationMs": 471
+        },
+        {
+            "tag": "years-b3-2024",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "e9a1b2f1",
+                "bsns_year": "2024",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 2274,
+            "bytes": 1235198,
+            "durationMs": 432
+        },
+        {
+            "tag": "years-b16-2020",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "b2f2b2d1",
+                "bsns_year": "2020",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1301,
+            "bytes": 702776,
+            "durationMs": 2750
+        },
+        {
+            "tag": "years-b16-2021",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "b2f2b2d1",
+                "bsns_year": "2021",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1254,
+            "bytes": 677529,
+            "durationMs": 290
+        },
+        {
+            "tag": "years-b16-2022",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "b2f2b2d1",
+                "bsns_year": "2022",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1227,
+            "bytes": 663035,
+            "durationMs": 255
+        },
+        {
+            "tag": "years-b16-2023",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "b2f2b2d1",
+                "bsns_year": "2023",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1467,
+            "bytes": 793760,
+            "durationMs": 504
+        },
+        {
+            "tag": "years-b16-2024",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "b2f2b2d1",
+                "bsns_year": "2024",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1398,
+            "bytes": 756684,
+            "durationMs": 341
+        },
+        {
+            "tag": "years-b10-2020",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "54ec56d8",
+                "bsns_year": "2020",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1764,
+            "bytes": 952794,
+            "durationMs": 363
+        },
+        {
+            "tag": "years-b10-2021",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "54ec56d8",
+                "bsns_year": "2021",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1710,
+            "bytes": 923736,
+            "durationMs": 1719
+        },
+        {
+            "tag": "years-b10-2022",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "54ec56d8",
+                "bsns_year": "2022",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1711,
+            "bytes": 925159,
+            "durationMs": 345
+        },
+        {
+            "tag": "years-b10-2023",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "54ec56d8",
+                "bsns_year": "2023",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1847,
+            "bytes": 999509,
+            "durationMs": 370
+        },
+        {
+            "tag": "years-b10-2024",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "54ec56d8",
+                "bsns_year": "2024",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1860,
+            "bytes": 1006692,
+            "durationMs": 520
+        },
+        {
+            "tag": "years-b21-2020",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "05542207",
+                "bsns_year": "2020",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1571,
+            "bytes": 848065,
+            "durationMs": 305
+        },
+        {
+            "tag": "years-b21-2021",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "05542207",
+                "bsns_year": "2021",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1599,
+            "bytes": 863363,
+            "durationMs": 2255
+        },
+        {
+            "tag": "years-b21-2022",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "05542207",
+                "bsns_year": "2022",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1604,
+            "bytes": 866137,
+            "durationMs": 311
+        },
+        {
+            "tag": "years-b21-2023",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "05542207",
+                "bsns_year": "2023",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1810,
+            "bytes": 978925,
+            "durationMs": 333
+        },
+        {
+            "tag": "years-b21-2024",
+            "phase": "years",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "05542207",
+                "bsns_year": "2024",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1841,
+            "bytes": 995873,
+            "durationMs": 350
+        },
+        {
+            "tag": "probe-a-101codes",
+            "phase": "probes",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 101,
+                "corp_code_sha8": "f3219fe5",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "021",
+            "message": "조회 가능한 회사 개수가 초과하였습니다.(최대 100건)",
+            "rows": 0,
+            "bytes": 100,
+            "durationMs": 29
+        },
+        {
+            "tag": "probe-b-2026",
+            "phase": "probes",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "9acba2ab",
+                "bsns_year": "2026",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 30,
+            "bytes": 16261,
+            "durationMs": 47
+        },
+        {
+            "tag": "probe-c-2014",
+            "phase": "probes",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "9acba2ab",
+                "bsns_year": "2014",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "013",
+            "message": "조회된 데이타가 없습니다.",
+            "rows": 0,
+            "bytes": 65,
+            "durationMs": 2197
+        },
+        {
+            "tag": "probe-d-unlisted",
+            "phase": "probes",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "65608051",
+                "bsns_year": "2025",
+                "reprt_code": "11011"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 30,
+            "bytes": 13211,
+            "durationMs": 49
+        },
+        {
+            "tag": "probe-e-q3",
+            "phase": "probes",
+            "endpoint": "fnlttMultiAcnt.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "9acba2ab",
+                "bsns_year": "2025",
+                "reprt_code": "11014"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1936,
+            "bytes": 936351,
+            "durationMs": 332
+        },
+        {
+            "tag": "single-samsung-2025-CFS",
+            "phase": "single",
+            "endpoint": "fnlttSinglAcntAll.json",
+            "params": {
+                "corp_code": "00126380",
+                "bsns_year": "2025",
+                "reprt_code": "11011",
+                "fs_div": "CFS"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 229,
+            "bytes": 114947,
+            "durationMs": 67
+        },
+        {
+            "tag": "single-samsung-2025-OFS",
+            "phase": "single",
+            "endpoint": "fnlttSinglAcntAll.json",
+            "params": {
+                "corp_code": "00126380",
+                "bsns_year": "2025",
+                "reprt_code": "11011",
+                "fs_div": "OFS"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 141,
+            "bytes": 66255,
+            "durationMs": 47
+        },
+        {
+            "tag": "single-lgchem-2024-CFS",
+            "phase": "single",
+            "endpoint": "fnlttSinglAcntAll.json",
+            "params": {
+                "corp_code": "00356361",
+                "bsns_year": "2024",
+                "reprt_code": "11011",
+                "fs_div": "CFS"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 213,
+            "bytes": 104834,
+            "durationMs": 179
+        },
+        {
+            "tag": "single-ofsonly-2025-CFS",
+            "phase": "single",
+            "endpoint": "fnlttSinglAcntAll.json",
+            "params": {
+                "corp_code": "00101257",
+                "bsns_year": "2025",
+                "reprt_code": "11011",
+                "fs_div": "CFS"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "013",
+            "message": "조회된 데이타가 없습니다.",
+            "rows": 0,
+            "bytes": 65,
+            "durationMs": 11010
+        },
+        {
+            "tag": "single-ofsonly-2025-OFS",
+            "phase": "single",
+            "endpoint": "fnlttSinglAcntAll.json",
+            "params": {
+                "corp_code": "00101257",
+                "bsns_year": "2025",
+                "reprt_code": "11011",
+                "fs_div": "OFS"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 140,
+            "bytes": 63169,
+            "durationMs": 97
+        },
+        {
+            "tag": "single-special-non-December-2025-CFS",
+            "phase": "single",
+            "endpoint": "fnlttSinglAcntAll.json",
+            "params": {
+                "corp_code": "00106614",
+                "bsns_year": "2025",
+                "reprt_code": "11011",
+                "fs_div": "CFS"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 121,
+            "bytes": 57237,
+            "durationMs": 56
+        },
+        {
+            "tag": "single-samsung-2020-CFS",
+            "phase": "single",
+            "endpoint": "fnlttSinglAcntAll.json",
+            "params": {
+                "corp_code": "00126380",
+                "bsns_year": "2020",
+                "reprt_code": "11011",
+                "fs_div": "CFS"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 209,
+            "bytes": 99187,
+            "durationMs": 67
+        },
+        {
+            "tag": "indx-cmpny-2025-M210000",
+            "phase": "indx",
+            "endpoint": "fnlttCmpnyIndx.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "e9a1b2f1",
+                "bsns_year": "2025",
+                "reprt_code": "11011",
+                "idx_cl_code": "M210000"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1190,
+            "bytes": 278148,
+            "durationMs": 256
+        },
+        {
+            "tag": "indx-cmpny-2025-M220000",
+            "phase": "indx",
+            "endpoint": "fnlttCmpnyIndx.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "e9a1b2f1",
+                "bsns_year": "2025",
+                "reprt_code": "11011",
+                "idx_cl_code": "M220000"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 1675,
+            "bytes": 388263,
+            "durationMs": 237
+        },
+        {
+            "tag": "indx-cmpny-2022-M210000",
+            "phase": "indx",
+            "endpoint": "fnlttCmpnyIndx.json",
+            "params": {
+                "corp_code_count": 100,
+                "corp_code_sha8": "e9a1b2f1",
+                "bsns_year": "2022",
+                "reprt_code": "11011",
+                "idx_cl_code": "M210000"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "013",
+            "message": "조회된 데이타가 없습니다.",
+            "rows": 0,
+            "bytes": 65,
+            "durationMs": 54
+        },
+        {
+            "tag": "indx-singl-samsung-2025-M210000",
+            "phase": "indx",
+            "endpoint": "fnlttSinglIndx.json",
+            "params": {
+                "corp_code": "00126380",
+                "bsns_year": "2025",
+                "reprt_code": "11011",
+                "idx_cl_code": "M210000"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 15,
+            "bytes": 3541,
+            "durationMs": 1565
+        },
+        {
+            "tag": "correction-lgchem-annual",
+            "phase": "correction",
+            "endpoint": "list.json",
+            "params": {
+                "corp_code": "00356361",
+                "bgn_de": "20190101",
+                "end_de": "20261215",
+                "pblntf_detail_ty": "A001",
+                "last_reprt_at": "N",
+                "page_count": "100"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 11,
+            "bytes": 2422,
+            "durationMs": 35
+        },
+        {
+            "tag": "cls1-spac-00318538",
+            "phase": "cls1",
+            "endpoint": "company.json",
+            "params": {
+                "corp_code": "00318538"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 0,
+            "bytes": 471,
+            "durationMs": 29
+        },
+        {
+            "tag": "cls1-spac-00797674",
+            "phase": "cls1",
+            "endpoint": "company.json",
+            "params": {
+                "corp_code": "00797674"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 0,
+            "bytes": 568,
+            "durationMs": 20
+        },
+        {
+            "tag": "cls1-reit-00161639",
+            "phase": "cls1",
+            "endpoint": "company.json",
+            "params": {
+                "corp_code": "00161639"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 0,
+            "bytes": 517,
+            "durationMs": 27
+        },
+        {
+            "tag": "cls1-reit-00386876",
+            "phase": "cls1",
+            "endpoint": "company.json",
+            "params": {
+                "corp_code": "00386876"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 0,
+            "bytes": 600,
+            "durationMs": 19
+        },
+        {
+            "tag": "cls1-alnum-stock-00534729",
+            "phase": "cls1",
+            "endpoint": "company.json",
+            "params": {
+                "corp_code": "00534729"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 0,
+            "bytes": 453,
+            "durationMs": 28
+        },
+        {
+            "tag": "cls1-alnum-stock-00624244",
+            "phase": "cls1",
+            "endpoint": "company.json",
+            "params": {
+                "corp_code": "00624244"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 0,
+            "bytes": 501,
+            "durationMs": 41
+        },
+        {
+            "tag": "cls1-stock-9-00599230",
+            "phase": "cls1",
+            "endpoint": "company.json",
+            "params": {
+                "corp_code": "00599230"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 0,
+            "bytes": 527,
+            "durationMs": 63
+        },
+        {
+            "tag": "cls1-stock-9-00630111",
+            "phase": "cls1",
+            "endpoint": "company.json",
+            "params": {
+                "corp_code": "00630111"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 0,
+            "bytes": 551,
+            "durationMs": 28
+        },
+        {
+            "tag": "cls1-other-00100258",
+            "phase": "cls1",
+            "endpoint": "company.json",
+            "params": {
+                "corp_code": "00100258"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 0,
+            "bytes": 457,
+            "durationMs": 993
+        },
+        {
+            "tag": "cls1-other-00100717",
+            "phase": "cls1",
+            "endpoint": "company.json",
+            "params": {
+                "corp_code": "00100717"
+            },
+            "httpStatus": 200,
+            "contentType": "application/json;charset=UTF-8",
+            "bodyKind": "json",
+            "status": "000",
+            "message": "정상",
+            "rows": 0,
+            "bytes": 484,
+            "durationMs": 33
+        }
+    ],
+    "nonDecember": [
+        {
+            "corpCode": "00106614",
+            "corpName": "기신정기",
+            "periodEnd": "2025.03.31"
+        },
+        {
+            "corpCode": "00110875",
+            "corpName": "대신정보통신",
+            "periodEnd": "2025.03.31"
+        },
+        {
+            "corpCode": "00118008",
+            "corpName": "동원모빌리티",
+            "periodEnd": "2025.03.31"
+        },
+        {
+            "corpCode": "00120872",
+            "corpName": "MH머트리얼즈",
+            "periodEnd": "2025.06.30"
+        },
+        {
+            "corpCode": "00122348",
+            "corpName": "방림",
+            "periodEnd": "2025.09.30"
+        },
+        {
+            "corpCode": "00134316",
+            "corpName": "세원정공",
+            "periodEnd": "2025.06.30"
+        },
+        {
+            "corpCode": "00136101",
+            "corpName": "메이슨캐피탈",
+            "periodEnd": "2025.03.31"
+        },
+        {
+            "corpCode": "00136341",
+            "corpName": "신성통상",
+            "periodEnd": "2025.06.30"
+        },
+        {
+            "corpCode": "00136721",
+            "corpName": "신영증권",
+            "periodEnd": "2025.03.31"
+        },
+        {
+            "corpCode": "00138747",
+            "corpName": "아세아텍",
+            "periodEnd": "2025.06.30"
+        },
+        {
+            "corpCode": "00139685",
+            "corpName": "양지사",
+            "periodEnd": "2025.06.30"
+        },
+        {
+            "corpCode": "00141626",
+            "corpName": "오리엔트바이오",
+            "periodEnd": "2025.03.31"
+        },
+        {
+            "corpCode": "00145914",
+            "corpName": "인터엠",
+            "periodEnd": "2025.09.30"
+        },
+        {
+            "corpCode": "00155373",
+            "corpName": "풍강",
+            "periodEnd": "2025.08.31"
+        },
+        {
+            "corpCode": "00157104",
+            "corpName": "대동전자",
+            "periodEnd": "2025.03.31"
+        },
+        {
+            "corpCode": "00164706",
+            "corpName": "현대약품",
+            "periodEnd": "2025.11.30"
+        },
+        {
+            "corpCode": "00168401",
+            "corpName": "금비",
+            "periodEnd": "2025.09.30"
+        },
+        {
+            "corpCode": "00231691",
+            "corpName": "판타지오",
+            "periodEnd": "2025.06.30"
+        },
+        {
+            "corpCode": "00241209",
+            "corpName": "모아텍",
+            "periodEnd": "2025.03.31"
+        },
+        {
+            "corpCode": "00304915",
+            "corpName": "코리아에셋투자증권",
+            "periodEnd": "2025.03.31"
+        },
+        {
+            "corpCode": "00349060",
+            "corpName": "한스바이오메드",
+            "periodEnd": "2025.09.30"
+        },
+        {
+            "corpCode": "00367385",
+            "corpName": "효성오앤비",
+            "periodEnd": "2025.06.30"
+        },
+        {
+            "corpCode": "00378363",
+            "corpName": "3S",
+            "periodEnd": "2025.03.31"
+        },
+        {
+            "corpCode": "00400060",
+            "corpName": "이씨에스",
+            "periodEnd": "2025.03.31"
+        },
+        {
+            "corpCode": "00441243",
+            "corpName": "형지엘리트",
+            "periodEnd": "2025.06.30"
+        },
+        {
+            "corpCode": "00490090",
+            "corpName": "이지케어텍",
+            "periodEnd": "2025.03.31"
+        },
+        {
+            "corpCode": "00531078",
+            "corpName": "유비온",
+            "periodEnd": "2025.09.30"
+        },
+        {
+            "corpCode": "00599151",
+            "corpName": "SV인베스트먼트",
+            "periodEnd": "2025.03.31"
+        },
+        {
+            "corpCode": "00800084",
+            "corpName": "씨엑스아이",
+            "periodEnd": "2025.06.30"
+        },
+        {
+            "corpCode": "00877174",
+            "corpName": "엠브레인",
+            "periodEnd": "2025.06.30"
+        }
+    ],
+    "nonKrw": [
+        {
+            "corpCode": "00138516",
+            "corpName": "아남전자",
+            "currency": [
+                "USD"
+            ]
+        },
+        {
+            "corpCode": "00781202",
+            "corpName": "파이온엑스",
+            "currency": [
+                "USD"
+            ]
+        },
+        {
+            "corpCode": "00783246",
+            "corpName": "글로벌에스엠",
+            "currency": [
+                "USD"
+            ]
+        },
+        {
+            "corpCode": "00799070",
+            "corpName": "딥커머스",
+            "currency": [
+                "CNY"
+            ]
+        },
+        {
+            "corpCode": "00800084",
+            "corpName": "씨엑스아이",
+            "currency": [
+                "CNY"
+            ]
+        },
+        {
+            "corpCode": "00838500",
+            "corpName": "엘브이엠씨",
+            "currency": [
+                "USD"
+            ]
+        },
+        {
+            "corpCode": "00938688",
+            "corpName": "SBI핀테크솔루션즈",
+            "currency": [
+                "JPY"
+            ]
+        },
+        {
+            "corpCode": "00956028",
+            "corpName": "엑세스바이오",
+            "currency": [
+                "USD"
+            ]
+        },
+        {
+            "corpCode": "01107665",
+            "corpName": "크리스탈신소재",
+            "currency": [
+                "CNY"
+            ]
+        },
+        {
+            "corpCode": "01139266",
+            "corpName": "로스웰",
+            "currency": [
+                "CNY"
+            ]
+        },
+        {
+            "corpCode": "01160512",
+            "corpName": "헝셩그룹",
+            "currency": [
+                "CNY"
+            ]
+        },
+        {
+            "corpCode": "01165739",
+            "corpName": "잉글우드랩",
+            "currency": [
+                "USD"
+            ]
+        },
+        {
+            "corpCode": "01169434",
+            "corpName": "오가닉티코스메틱",
+            "currency": [
+                "CNY"
+            ]
+        },
+        {
+            "corpCode": "01170962",
+            "corpName": "GRT",
+            "currency": [
+                "CNY"
+            ]
+        },
+        {
+            "corpCode": "01236286",
+            "corpName": "컬러레이",
+            "currency": [
+                "CNY"
+            ]
+        },
+        {
+            "corpCode": "01245062",
+            "corpName": "코오롱티슈진",
+            "currency": [
+                "USD"
+            ]
+        },
+        {
+            "corpCode": "01328639",
+            "corpName": "윙입푸드",
+            "currency": [
+                "CNY"
+            ]
+        },
+        {
+            "corpCode": "01416235",
+            "corpName": "고스트스튜디오",
+            "currency": [
+                "USD"
+            ]
+        },
+        {
+            "corpCode": "01442115",
+            "corpName": "소마젠",
+            "currency": [
+                "USD"
+            ]
+        },
+        {
+            "corpCode": "01510489",
+            "corpName": "프레스티지바이오파마",
+            "currency": [
+                "USD"
+            ]
+        },
+        {
+            "corpCode": "01511558",
+            "corpName": "네오이뮨텍",
+            "currency": [
+                "USD"
+            ]
+        }
+    ],
+    "listCap": 30
+}
