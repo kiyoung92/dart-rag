@@ -12,7 +12,6 @@ import {
   boolean,
   char,
   check,
-  index,
   integer,
   pgTable,
   primaryKey,
@@ -146,8 +145,7 @@ export const reportChunk = pgTable(
   (t) => [
     // 보고서 범위 정확 검색용 B-tree (ADR-054)
     primaryKey({ columns: [t.reportId, t.chunkNo] }),
-    // P2-M3 하이브리드 검색의 키워드 경로
-    index('report_chunk_body_trgm_idx').using('gin', t.body.op('gin_trgm_ops')),
+    // 키워드 레그는 GIN 을 쓰지 않는다(ADR-076). 미사용 trgm GIN 은 0010 에서 삭제했다(ADR-082)
     check('report_chunk_no_chk', sql`${t.chunkNo} >= 0`),
     check('report_chunk_seq_chk', sql`${t.startSeq} >= 0 AND ${t.endSeq} >= ${t.startSeq}`),
     check('report_chunk_body_chk', sql`length(${t.body}) > 0`),

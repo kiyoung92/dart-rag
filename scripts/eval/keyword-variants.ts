@@ -8,6 +8,10 @@
 //       C1 에서 제품 키워드 다리로 채택됐다 (ADR-076). 사본이 아니라 제품 keywordLegQuery 를 그대로 쓴다
 // 모든 변형은 키워드 값을 sql.param(text[]) 하나로 바인드하고 (K0 는 P2-M3 제품과 같은 ARRAY[$1, …]),
 // 같은 보고서 범위(현재·ready 조인)와 ORDER BY s DESC, chunk_no LIMIT 50 을 쓴다. 키워드가 없으면 쿼리 없이 [] 다.
+// 마이그레이션 0010 부터 report_chunk 본문 trgm GIN 인덱스가 없다 (ADR-082). K0(<%)·K4(<<%)는 GIN 사전 거르기 없이
+// 보고서 범위 행을 필터로 평가하므로 순위·hit 은 같지만, 지연 시간은 P2-M5 에 기록한 K0(인덱스 계획)와 비교할 수 없다.
+// 인덱스 계획의 K0 를 다시 재려면 0009 상태 DB 를 복원하거나, 버리는 dart_api_eval DB 에서 0010 롤백 블록
+// (docs/DATA_MODEL.md)을 실행한다.
 
 import { sql, type SQL } from 'drizzle-orm';
 import type { DbOrTx } from '../../src/db/client';

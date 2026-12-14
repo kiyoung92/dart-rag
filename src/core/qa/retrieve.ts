@@ -7,7 +7,7 @@
 //     포함하는 청크 수, tf_k 는 청크 본문 안 출현 횟수다. 키워드를 하나도 포함하지 않는 청크·df=0 키워드는 점수에 없다.
 //     키워드·본문 모두 lower() 로 대소문자를 접어 비교한다 (영문 약어 HBM·DRAM 등).
 //     트라이그램 계산이 없어 P2-M3 의 pg_trgm(<% · word_similarity) 다리보다 빠르다 (pooled p95 265 → 25 ms).
-//     pg_trgm GIN 인덱스는 Q&A 키워드 다리에서 더 이상 쓰지 않지만 그대로 둔다 (마이그레이션 없음)
+//     쓰이지 않던 report_chunk 본문 pg_trgm GIN 인덱스는 마이그레이션 0010 에서 삭제했다 (ADR-082)
 // - RRF(k=60) 결합 후 상위 QA_RESOLVE_CANDIDATES 개 청크의 문단을 PK((rcept_no, file_name, para_id))로 다시 읽는다.
 //   para_id = paraIdOf(seq) 이므로 seq 범위를 TS 에서 para_id 목록으로 바꾼다 (seq 인덱스·문자열 범위 불필요).
 //   키는 file_name[]·para_id[] 두 배열로 묶어 unnest 로 조인한다 (문단 수와 무관하게 바인드 매개변수 수가 일정).

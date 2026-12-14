@@ -170,8 +170,9 @@ describe('M3-1: 0008 상태 + 기존 데이터 → 0009 적용', () => {
   });
 
   it('0009 적용: 기존 report·llm_call·citation·jobs·감사 기록·공시 행이 한 글자도 바뀌지 않는다', async () => {
+    // P2-M5 이월: 전체 폴더에는 0010(trgm 인덱스 삭제)도 들어 있어 이력이 11건이 된다
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    expect(await migrationCount()).toBe(10);
+    expect(await migrationCount()).toBe(11);
     expect(await snapshotRows()).toEqual(before);
   });
 
@@ -309,27 +310,30 @@ describe('M3-1: 0008 상태 + 기존 데이터 → 0009 적용', () => {
 
   it('마이그레이션을 다시 실행해도 변화가 없다 (멱등)', async () => {
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    expect(await migrationCount()).toBe(10);
+    expect(await migrationCount()).toBe(11);
     expect(await snapshotRows()).toEqual(before);
     expect(await constraintsOf('qa_question')).toHaveLength(8); // PK + CHECK 5 + FK 2
   });
 
-  it('이력의 마지막 행 created_at 이 저널 0009 when 이고 0008 when 보다 크다', async () => {
+  it('이력에서 0009 행의 created_at 이 저널 0009 when 이고 0008 when 보다 크며, 마지막 행은 0010 이다', async () => {
     const journal = JSON.parse(
       await readFile(path.join(MIGRATIONS_FOLDER, 'meta', '_journal.json'), 'utf8'),
     ) as { entries: Array<{ tag: string; when: number }> };
+    const when10 = journal.entries.find((e) => e.tag === '0010_p2_drop_chunk_trgm')!.when;
     const when9 = journal.entries.find((e) => e.tag === '0009_p2_qa')!.when;
     const when8 = journal.entries.find((e) => e.tag === '0008_p2_chunks')!.when;
+    expect(when10).toBeGreaterThan(when9);
     expect(when9).toBeGreaterThan(when8);
+    // P2-M5 이월: 전체 폴더 적용 후 마지막 행은 0010, 그 바로 앞 행이 0009 다
     const last = await q<{ created_at: string }>(
-      `SELECT created_at FROM drizzle.__drizzle_migrations ORDER BY id DESC LIMIT 1`,
+      `SELECT created_at FROM drizzle.__drizzle_migrations ORDER BY id DESC LIMIT 2`,
     );
-    expect(Number(last[0]!.created_at)).toBe(when9);
+    expect(last.map((r) => Number(r.created_at))).toEqual([when10, when9]);
   });
 });
 
 describe('M3-1: 새(빈) DB 에 전체 마이그레이션', () => {
-  it('0000~0009 가 적용되고 Q&A 테이블이 있으며 기존 테이블 구조가 0008 경유와 같다', async () => {
+  it('0000~0010 이 적용되고 Q&A 테이블이 있으며 기존 테이블 구조가 0008 경유와 같다', async () => {
     // 0008 경유 결과(위 describe 의 일회용 DB)와 비교하기 위해 먼저 구조를 읽는다
     const viaUpgrade = {
       qaQuestion: await columnsOf('qa_question'),
@@ -338,7 +342,7 @@ describe('M3-1: 새(빈) DB 에 전체 마이그레이션', () => {
     };
     await recreateDb();
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    expect(await migrationCount()).toBe(10);
+    expect(await migrationCount()).toBe(11);
     expect(await hasTable('qa_question')).toBe(true);
     expect(await hasTable('qa_answer')).toBe(true);
     expect(await columnsOf('qa_question')).toEqual(viaUpgrade.qaQuestion);

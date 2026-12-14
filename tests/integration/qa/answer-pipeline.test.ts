@@ -222,6 +222,24 @@ describe('정상 경로 (ready)', () => {
     expect(q.outputRaw).toMatchObject({ v: 1, validation: { numberWarnings: 1, failure: null } });
   });
 
+  it('D7(ADR-083): 보고서 사업기간(2025.12)이 answer.ts 에서 전달돼 날짜 없는 인용의 "12월 31일" 은 경고가 없고 "12월 30일" 은 경고다', async () => {
+    const out = qaJson([
+      { text: '2025년 12월 31일 기준 매출액 항목은 1,234이다', quotes: [Q_TABLE] },
+      { text: '2025년 12월 30일 기준 매출액 항목은 1,234이다', quotes: [Q_TABLE] },
+    ]);
+    const h = createQaHarness({ db, clock, generate: generateSpy(genResult(out)).fn });
+    const id = await runOne(h);
+    const answers = await answersOf(db, id);
+    expect(answers.map((a) => a.text)).toEqual([
+      '2025년 12월 31일 기준 매출액 항목은 1,234이다',
+      '2025년 12월 30일 기준 매출액 항목은 1,234이다',
+    ]);
+    expect(answers.map((a) => a.numberWarning)).toEqual([false, true]);
+    expect((await questionOf(db, id))!.outputRaw).toMatchObject({
+      validation: { numberWarnings: 1, failure: null },
+    });
+  });
+
   it('output_raw 봉투: 원문 텍스트(65,536자 이내)·검증 요약·검색 통계가 들어 있다 (관리자 진단용)', async () => {
     const out = validQaOutput();
     const h = createQaHarness({ db, clock, generate: generateSpy(genResult(out)).fn });

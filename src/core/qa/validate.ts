@@ -10,7 +10,7 @@
 //    먼저 찾아보고, 없으면 일반 규칙(입력 순서상 처음 포함하는 문단)으로 돌아간다
 // 5) 남은 문장이 없으면 no_evidence/no_valid_citations, 있으면 ready (버린 인용·문장 수와 함께).
 //    남은 문장마다 D7 숫자 검사(numberWarning)를 한다 — 경고만 달고 버리지 않는다.
-//    numberContext(질문·사업연도)는 연도 숫자 판정에만 쓴다 (numbers.ts)
+//    numberContext(질문·사업연도·사업기간)는 연도와 월·일 숫자 판정에만 쓴다 (numbers.ts, ADR-083)
 
 import { z } from 'zod';
 import { MAX_STATEMENT_CHARS, MAX_STATEMENTS } from '../../db/schema/qa';
