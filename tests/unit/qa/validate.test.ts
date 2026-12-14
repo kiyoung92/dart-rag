@@ -312,6 +312,29 @@ describe('D7 숫자 맥락 전달 (validateQaOutput 의 numberContext)', () => {
     if (r.kind === 'ready') expect(r.statements[0]!.numberWarning).toBe(true);
   });
 
+  it('fiscalPeriod 가 월·일 검사에 전달된다 (b04: 인용에 날짜 없는 "12월 31일")', () => {
+    const j = out([st('2025년 12월 31일 기준 직원 수는 1,234명이다', ['매출액 | 1,234 | 1,100'])]);
+    const paras: SourceParagraph[] = [
+      { fileName: 'a.xml', paraId: 'p00000', text: '매출액 | 1,234 | 1,100' },
+    ];
+    const withPeriod = validateQaOutput(j, 'stop', paras, {
+      fiscalYear: '2025',
+      fiscalPeriod: '2025.12',
+    });
+    expect(withPeriod.kind).toBe('ready');
+    if (withPeriod.kind === 'ready') {
+      expect(withPeriod.statements[0]!.numberWarning).toBe(false);
+      expect(withPeriod.numberWarnings).toBe(0);
+    }
+    // fiscalPeriod 가 없으면 같은 문장이 경고다
+    const without = validateQaOutput(j, 'stop', paras, { fiscalYear: '2025' });
+    expect(without.kind).toBe('ready');
+    if (without.kind === 'ready') {
+      expect(without.statements[0]!.numberWarning).toBe(true);
+      expect(without.numberWarnings).toBe(1);
+    }
+  });
+
   it('조·억 합성 수 문장도 맥락을 넘겨 경고 없이 통과한다', () => {
     const paras: SourceParagraph[] = [
       { fileName: 'a.xml', paraId: 'p00000', text: 'DS 부문 | 반도체 | 1,301,282 | 39.0%' },

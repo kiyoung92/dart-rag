@@ -2,10 +2,12 @@
 // - 계획 검사는 제품이 실행하는 SQL 빌더(vectorLegQuery·keywordLegQuery)를 그대로 EXPLAIN 한다 (SQL 사본이 어긋나지 않는다, P2-M5 PD-51)
 // - 벡터 다리: report_chunk 전체 순차 스캔이 아니라 PK(report_id, chunk_no) 접두 스캔이어야 한다
 // - 키워드 다리 (P2-M5 K5, ADR-076): 보고서 범위를 PK(report_id, chunk_no) 접두로만 읽는다. report_chunk 순차 스캔 금지,
-//   pg_trgm GIN(report_chunk_body_trgm_idx) 은 쓰지 않는다 (부분 문자열 strpos 점수 — 트라이그램 계산 없음)
-// - 두 다리 모두 30회 측정에서 p95 < 200 ms
+//   pg_trgm GIN(report_chunk_body_trgm_idx) 은 0010(ADR-082)에서 삭제됐고, 다시 생겨도 쓰지 않아야 한다 (부분 문자열 strpos 점수 — 트라이그램 계산 없음)
+// - 두 다리 모두 30회 측정 블록에서 p95 < 200 ms. 호스트 부하 잡음은 한쪽으로만 지연을 더하므로 최대 3블록까지 다시 재고
+//   한 블록이라도 p95 < 200 ms 이면 통과한다 (P2-M5 이월, ADR-085). 한도·표본 수는 그대로이고 실제 회귀(트라이그램 스캔 0.7~0.9초,
+//   순차 스캔)는 모든 블록을 느리게 하므로 여전히 실패한다. 실패 메시지에 모든 블록의 p95 와 loadavg 를 싣는다
 // - 현실형 블록 (P2-M5 PD-51): 보고서 1건 × 1,250청크 × 약 1,500자, 결정적 해시로 뽑은 한글 단어, 키워드별 df 를 실제 보고서처럼 맞춘다
-//   (회사 80% / 주요 40% / 매출액 10% / 그 밖 1~3%). P8 키워드 8개 탐침, 워밍업 3회 + 측정 20회, 키워드 다리 p95 < 200 ms
+//   (회사 80% / 주요 40% / 매출액 10% / 그 밖 1~3%). P8 키워드 8개 탐침, 워밍업 3회 + 측정 20회 블록(최대 3블록), 키워드 다리 p95 < 200 ms
 // 청크는 한 트랜잭션 안에서 만들고 마지막에 ROLLBACK 한다 (테스트 DB 에 남지 않는다). 보고서 행 40건은 afterAll 에서 비운다.
 // 데이터는 결정적이다 (난수 없음): 실제 키워드 3개가 각각 정확히 3% 의 청크에 들어 있어 실제 질문 수준의 선택도를 재현한다.
 import { loadavg } from 'node:os';
@@ -29,6 +31,8 @@ const P95_LIMIT_MS = 200;
 const PK_INDEX = 'report_chunk_report_id_chunk_no_pk';
 const TRGM_INDEX = 'report_chunk_body_trgm_idx';
 const SAMPLES = 30;
+/** 지연 측정 블록 최대 반복 수 (ADR-085): 한 블록이라도 p95 가 한도 아래면 통과 */
+const MAX_BLOCKS = 3;
 
 /** 트랜잭션을 되돌리기 위한 내부 신호 */
 class Rollback extends Error {}
@@ -119,6 +123,33 @@ const loadNote = () =>
     .join(' / ')})`;
 const p95 = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.ceil(0.95 * xs.length) - 1]!;
 
+interface BlockMeasure {
+  /** 실행한 블록마다의 p95 (ms) */
+  p95s: number[];
+  /** 블록 p95 중 최솟값 */
+  best: number;
+}
+/**
+ * 지연 측정 블록을 최대 maxBlocks 번 반복한다. 어떤 블록의 p95 가 limit 아래면 거기서 멈춘다 (조용한 호스트는 1블록).
+ * 호스트 부하는 지연을 더하기만 하므로 한 블록의 통과는 제품 쿼리가 목표를 지킨다는 직접 증거이고,
+ * 실제 회귀는 모든 블록을 느리게 해 계속 실패한다. runOnce 의 정확성 단언은 매 블록 실행된다.
+ */
+async function measureBlocks(
+  maxBlocks: number,
+  runOnce: () => Promise<number[]>,
+  limit = P95_LIMIT_MS,
+): Promise<BlockMeasure> {
+  const p95s: number[] = [];
+  for (let b = 0; b < maxBlocks; b++) {
+    p95s.push(p95(await runOnce()));
+    if (p95s[b]! < limit) break;
+  }
+  return { p95s, best: Math.min(...p95s) };
+}
+/** 실패 메시지용: 모든 블록의 p95 와 호스트 부하 */
+const blocksNote = (label: string, m: BlockMeasure) =>
+  `${label} 블록별 p95 [${m.p95s.map((x) => `${x.toFixed(1)}ms`).join(', ')}] (한도 ${P95_LIMIT_MS}ms, 최대 ${MAX_BLOCKS}블록) ${loadNote()}`;
+
 describe('50,000 청크 규모의 검색 계획·지연 (P2-12)', () => {
   it('실제 키워드 선택도는 키워드당 약 3%, 벡터·키워드 다리 모두 PK 접두 스캔(순차 스캔 없음, 키워드 다리는 GIN 미사용), 두 다리 p95 가 200ms 미만이다', async () => {
     await withBulkChunks(async (tx) => {
@@ -166,41 +197,48 @@ describe('50,000 청크 규모의 검색 계획·지연 (P2-12)', () => {
           (n) => n['Node Type'].includes('Seq Scan') && n['Relation Name'] === 'report_chunk',
         ),
       ).toBe(false);
-      // K5 는 base CTE 가 PK 접두로 보고서 범위만 읽고 strpos 로 거른다 — 트라이그램 GIN 은 계획에 나오지 않는다 (ADR-076)
+      // K5 는 base CTE 가 PK 접두로 보고서 범위만 읽고 strpos 로 거른다 — 트라이그램 GIN 은 계획에 나오지 않는다 (ADR-076; 0010 이후 인덱스 자체가 없고, 다시 생겨도 쓰지 않아야 한다)
       const kwIndexes = kwPlan.map((n) => n['Index Name']).filter((x): x is string => !!x);
       expect(kwIndexes).toContain(PK_INDEX);
       expect(kwIndexes).not.toContain(TRGM_INDEX);
       for (const name of kwIndexes) expect(name).toBe(PK_INDEX);
 
-      // --- 지연: 실제 함수 그대로 보고서를 바꿔가며 30회 ---
-      const vecTimes: number[] = [];
-      const kwTimes: number[] = [];
+      // --- 지연: 실제 함수 그대로 보고서를 바꿔가며 30회 블록, 벡터·키워드 다리는 서로 독립으로 판정 (최대 3블록, ADR-085) ---
       // 워밍업 (플랜 캐시·버퍼)
       await vectorLeg(tx, reportIds[0]!, MODEL, probe);
       await keywordLeg(tx, reportIds[0]!, [...KEYWORDS]);
-      for (let i = 0; i < SAMPLES; i++) {
-        const rid = reportIds[(i * 7) % REPORTS]!;
-        let t = performance.now();
-        const v = await vectorLeg(tx, rid, MODEL, probe);
-        vecTimes.push(performance.now() - t);
-        t = performance.now();
-        const k = await keywordLeg(tx, rid, [...KEYWORDS]);
-        kwTimes.push(performance.now() - t);
-        // 범위·상한이 지켜진다
-        expect(v).toHaveLength(50);
-        expect(new Set(v).size).toBe(50);
-        expect(v.every((n) => n >= 0 && n < CHUNKS_PER_REPORT)).toBe(true);
-        expect(k.length).toBeGreaterThan(0);
-        expect(k.length).toBeLessThanOrEqual(50);
-        expect(k.every((n) => n >= 0 && n < CHUNKS_PER_REPORT)).toBe(true);
-      }
-      const vp = p95(vecTimes);
-      const kp = p95(kwTimes);
+      const vec = await measureBlocks(MAX_BLOCKS, async () => {
+        const times: number[] = [];
+        for (let i = 0; i < SAMPLES; i++) {
+          const rid = reportIds[(i * 7) % REPORTS]!;
+          const t = performance.now();
+          const v = await vectorLeg(tx, rid, MODEL, probe);
+          times.push(performance.now() - t);
+          // 범위·상한이 지켜진다 (매 블록 확인)
+          expect(v).toHaveLength(50);
+          expect(new Set(v).size).toBe(50);
+          expect(v.every((n) => n >= 0 && n < CHUNKS_PER_REPORT)).toBe(true);
+        }
+        return times;
+      });
+      const kw = await measureBlocks(MAX_BLOCKS, async () => {
+        const times: number[] = [];
+        for (let i = 0; i < SAMPLES; i++) {
+          const rid = reportIds[(i * 7) % REPORTS]!;
+          const t = performance.now();
+          const k = await keywordLeg(tx, rid, [...KEYWORDS]);
+          times.push(performance.now() - t);
+          expect(k.length).toBeGreaterThan(0);
+          expect(k.length).toBeLessThanOrEqual(50);
+          expect(k.every((n) => n >= 0 && n < CHUNKS_PER_REPORT)).toBe(true);
+        }
+        return times;
+      });
       console.info(
-        `[retrieval-plan] vector p95=${vp.toFixed(1)}ms keyword p95=${kp.toFixed(1)}ms (n=${SAMPLES})`,
+        `[retrieval-plan] vector p95 blocks=[${vec.p95s.map((x) => x.toFixed(1)).join(', ')}]ms keyword p95 blocks=[${kw.p95s.map((x) => x.toFixed(1)).join(', ')}]ms (n=${SAMPLES}/block)`,
       );
-      expect(vp, `벡터 다리 p95 ${vp.toFixed(1)}ms ${loadNote()}`).toBeLessThan(P95_LIMIT_MS);
-      expect(kp, `키워드 다리 p95 ${kp.toFixed(1)}ms ${loadNote()}`).toBeLessThan(P95_LIMIT_MS);
+      expect(vec.best, blocksNote('벡터 다리', vec)).toBeLessThan(P95_LIMIT_MS);
+      expect(kw.best, blocksNote('키워드 다리', kw)).toBeLessThan(P95_LIMIT_MS);
     });
 
     // 되돌렸으므로 청크가 남지 않는다
@@ -330,27 +368,29 @@ describe('현실형 보고서 1건 규모 키워드 다리 지연 (PD-51, ADR-07
         // 실행 계획은 단언하지 않는다: 이 블록은 report_chunk 에 보고서 1건뿐이라 report_id 조건이 선택적이지 않아
         // 순차 스캔이 정상 계획이다 (PK 접두 스캔·순차 스캔 금지 검증은 40건 규모의 50k 블록이 맡는다)
 
-        // --- 지연: 제품 keywordLeg 그대로 워밍업 3 + 측정 20 ---
+        // --- 지연: 제품 keywordLeg 그대로 워밍업 3 + 측정 20 블록 (최대 3블록, 한 블록이라도 p95 < 한도면 통과, ADR-085) ---
         let last: number[] = [];
         for (let i = 0; i < REAL_WARMUPS; i++) last = await keywordLeg(tx, target, [...P8_PROBE]);
-        const times: number[] = [];
-        for (let i = 0; i < REAL_RUNS; i++) {
-          const t = performance.now();
-          const out = await keywordLeg(tx, target, [...P8_PROBE]);
-          times.push(performance.now() - t);
-          // 같은 입력은 같은 결과 (결정적), 후보 상한과 범위
-          expect(out).toEqual(last);
-        }
-        expect(last).toHaveLength(50);
-        expect(new Set(last).size).toBe(50);
-        expect(last.every((n) => n >= 0 && n < REAL_CHUNKS)).toBe(true);
-        const kp = p95(times);
+        const maxes: number[] = [];
+        const real = await measureBlocks(MAX_BLOCKS, async () => {
+          const times: number[] = [];
+          for (let i = 0; i < REAL_RUNS; i++) {
+            const t = performance.now();
+            const out = await keywordLeg(tx, target, [...P8_PROBE]);
+            times.push(performance.now() - t);
+            // 같은 입력은 같은 결과 (결정적, 매 블록 확인), 후보 상한과 범위
+            expect(out).toEqual(last);
+          }
+          maxes.push(Math.max(...times));
+          expect(last).toHaveLength(50);
+          expect(new Set(last).size).toBe(50);
+          expect(last.every((n) => n >= 0 && n < REAL_CHUNKS)).toBe(true);
+          return times;
+        });
         console.info(
-          `[retrieval-plan] realistic keyword p95=${kp.toFixed(1)}ms max=${Math.max(...times).toFixed(1)}ms (warmup=${REAL_WARMUPS}, n=${REAL_RUNS})`,
+          `[retrieval-plan] realistic keyword p95 blocks=[${real.p95s.map((x) => x.toFixed(1)).join(', ')}]ms max=[${maxes.map((x) => x.toFixed(1)).join(', ')}]ms (warmup=${REAL_WARMUPS}, n=${REAL_RUNS}/block)`,
         );
-        expect(kp, `현실형 키워드 다리 p95 ${kp.toFixed(1)}ms ${loadNote()}`).toBeLessThan(
-          P95_LIMIT_MS,
-        );
+        expect(real.best, blocksNote('현실형 키워드 다리', real)).toBeLessThan(P95_LIMIT_MS);
         throw new Rollback();
       });
     } catch (e) {

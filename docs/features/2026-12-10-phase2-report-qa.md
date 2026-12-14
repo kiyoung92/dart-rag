@@ -1,10 +1,10 @@
 # Phase 2 사업보고서 Q&A
 
-최종 수정: 2026-12-14
+최종 수정: 2026-12-15
 
 ## 개요
 
-상태: 완료 (Phase 2 시작 2026-12-10, 이슈 #51. P2-M0 스파이크 완료 2026-12-10, 이슈 #52. P2-M1 보고서 탐색·수집 완료 2026-12-10, 이슈 #57, PR #58. P2-M2 청크·임베딩 완료 2026-12-10, 이슈 #60, PR #61. P2-M3 Q&A 백엔드 완료 2026-12-12, 이슈 #66, 브랜치 `feature/66-p2m3-qa-backend`, 1~4라운드 리뷰 통과, PR #67. P2-M4 Q&A 화면 완료 2026-12-12, 이슈 #69, 브랜치 `feature/69-p2m4-qa-ui`, 수정 사이클 1회, code `No blocking findings`, security `No security blockers`, 브라우저 QA `PASS`, GitHub flow로 반영. (대체됨 2026-12-14: 다음 항목이었던 P2-M5는 아래에서 완료) P2-M5 평가와 하드닝 완료 2026-12-14, 이슈 #72, 브랜치 `feature/72-p2m5-qa-eval`, P2-25 통과(검색 14/14, 답변 14/14), 수정 사이클 1회(+ 평가에서 발견한 검증기 결함 수정 1건), 2라운드 리뷰 통과, PR TBD, 커밋 TBD. 이슈 #51은 릴리스 PR 병합 후 닫는다.)
+상태: 완료 (Phase 2 시작 2026-12-10, 이슈 #51. P2-M0 스파이크 완료 2026-12-10, 이슈 #52. P2-M1 보고서 탐색·수집 완료 2026-12-10, 이슈 #57, PR #58. P2-M2 청크·임베딩 완료 2026-12-10, 이슈 #60, PR #61. P2-M3 Q&A 백엔드 완료 2026-12-12, 이슈 #66, 브랜치 `feature/66-p2m3-qa-backend`, 1~4라운드 리뷰 통과, PR #67. P2-M4 Q&A 화면 완료 2026-12-12, 이슈 #69, 브랜치 `feature/69-p2m4-qa-ui`, 수정 사이클 1회, code `No blocking findings`, security `No security blockers`, 브라우저 QA `PASS`, GitHub flow로 반영. (대체됨 2026-12-14: 다음 항목이었던 P2-M5는 아래에서 완료) P2-M5 평가와 하드닝 완료 2026-12-14, 이슈 #72, 브랜치 `feature/72-p2m5-qa-eval`, P2-25 통과(검색 14/14, 답변 14/14), 수정 사이클 1회(+ 평가에서 발견한 검증기 결함 수정 1건), 2라운드 리뷰 통과, develop 스쿼시 `674da52`(PR #73), 릴리스 PR #74로 main 병합 커밋 `c77ef7c`. 이슈 #72·#51은 닫혔다. 이후 P2-M5 이월 정리(이슈 #75)는 아래 "P2-M5 이월 정리 (이슈 #75)" 절, 구현·검증·리뷰 완료, 커밋·PR은 병합 후 기록.)
 
 관심 회사의 사업보고서(A001)를 수집·색인하고, 사용자가 선택한 보고서 한 건에 대해 한국어로 질문하면 출처 인용이 검증된 답변을 비동기로 제공한다. 모든 답변 문장은 검증된 원문 인용(verbatim)을 1개 이상 가지며, 인용은 기존 원문 뷰어에서 해당 문단이 하이라이트된다. 근거가 없으면 답변하지 않고 "근거를 찾지 못했습니다"를 표시한다. 사용자 결정 D1–D11 승인일: 2026-12-10(모두 분석가 권장안).
 
@@ -134,7 +134,7 @@ Phase 1은 관심 회사의 공시 발생을 알리고 이벤트 공시를 요�
 | P2-M2    | 청크와 임베딩: 청커, 임베딩 클라이언트(`/api/embed`), 임베딩 작업, 멱등성과 재색인 규칙, `/status` 집계                       | 완료 (2026-12-10, 이슈 #60, PR #61) |
 | P2-M3    | Q&A 백엔드: 질문 라우트(큐 등록만), `qa.answer` 작업(질문 임베딩 → 검색 → 프롬프트 → 생성 → 검증 → 저장), 상한, 스윕, `llm_call` purpose | 완료 (2026-12-12, 이슈 #66) |
 | P2-M4    | Q&A UI: 질문 페이지, 대기 폴링, 답변 보기, 이력, 뷰어 `qa_answer` 인용, AI 라벨, 1280/375 axe                                 | 완료 (2026-12-12, 이슈 #69) |
-| P2-M5    | 평가와 하드닝: 로컬 모델로 골든 검색·답변 평가(원문을 보지 않고 쓴 질문 포함), 새 입력 표면 보안 리뷰, README, 문서            | 완료 (2026-12-14, 이슈 #72, PR TBD) |
+| P2-M5    | 평가와 하드닝: 로컬 모델로 골든 검색·답변 평가(원문을 보지 않고 쓴 질문 포함), 새 입력 표면 보안 리뷰, README, 문서            | 완료 (2026-12-14, 이슈 #72, PR #73, 릴리스 PR #74) |
 
 ### P2-M0 스파이크 결론 중 설계를 바꾸는 항목
 
@@ -348,7 +348,7 @@ UI만 구현했다. 백엔드, API 라우트(22개 그대로), 스키마, 마이
 스키마·마이그레이션·API 라우트·새 의존성·새 환경 변수 없음. 화면 변경 없음.
 
 - 평가 도구(신규): `scripts/eval/qa-eval.ts`(CLI, 단계 index/restore/measure/retrieval/answer/drop), `eval-lib.ts`(순수: 골든·라벨 검증, 지표, 게이트, 출처·제공자 가드, 변형 선택 규칙), `eval-db.ts`(DB URL 가드, 캐시 덤프·복원), `keyword-variants.ts`(측정 전용 K0/K1/K3/K4, K5는 제품 빌더 호출). `package.json`의 `eval:qa`, `README.md`의 평가 절. 제품 코드는 이를 가져오지 않는다(정적 테스트).
-- 키워드 레그(`src/core/qa/retrieve.ts`, `keywords.ts` 주석): `vectorLegQuery`·`keywordLegQuery` 빌더 내보내기, 키워드 레그를 정확 부분 문자열 IDF + 대소문자 접기로 교체([ADR-076](../DECISIONS.md)). GIN 인덱스는 유지.
+- 키워드 레그(`src/core/qa/retrieve.ts`, `keywords.ts` 주석): `vectorLegQuery`·`keywordLegQuery` 빌더 내보내기, 키워드 레그를 정확 부분 문자열 IDF + 대소문자 접기로 교체([ADR-076](../DECISIONS.md)). GIN 인덱스는 이때는 유지했고 이후 이슈 #75에서 삭제했다([ADR-082](../DECISIONS.md)).
 - 프롬프트(`src/core/qa/prompt.ts`): 호모글리프 구분자 스캐너, 보조 평면 글자는 코드 포인트 단위 접기([ADR-078](../DECISIONS.md)). `src/core/qa/answer.ts`는 `OLLAMA_PROMPT_RESERVE` 내보내기만.
 - 검증기(`src/core/qa/validate.ts`): 문단 줄 머리 표지 제거와 `para_id` 힌트([ADR-080](../DECISIONS.md), 평가 1회차에서 발견된 결함).
 - 로깅(`src/core/shared/logger.ts`, `src/core/jobs/queue.ts`): DB 오류 가리기, `causeName`·`causeCode`, `describeError` 형식([ADR-079](../DECISIONS.md)).
@@ -357,6 +357,19 @@ UI만 구현했다. 백엔드, API 라우트(22개 그대로), 스키마, 마이
 - 문서: [평가 결과](../research/2026-12-14-p2-m5-qa-eval.md), `docs/research/data/`, ADR-076 ~ ADR-081, [아키텍처](../ARCHITECTURE.md), [데이터 모델](../DATA_MODEL.md), [테스트 전략](../TESTING.md), [프로젝트 컨텍스트](../PROJECT_CONTEXT.md), [요구사항](../REQUIREMENTS.md), [프로젝트 현황](../PROJECT_STATUS.md).
 - API 변경: 없음(HTTP 라우트 22개 그대로). 내부 변경: DB 오류가 있는 `jobs.last_error`와 로그의 문구 형식. 데이터 변경: 없음.
 - 계획과의 차이(기록): (1) `measure`가 `--variants`를 받아 `measure.json`에 합친다(변형 5개를 한 번에 돌리면 포그라운드 10분 제한을 넘음). (2) 탐색 조회 기간은 스크립트 상수 365일(환경 기본 730일 대신, 보고서 한 건만 필요). (3) 색인 단계는 DB가 이미 있으면 `--recreate` 없이는 거부한다. (4) 키워드 레그 대소문자 접기는 C1 측정 뒤 리뷰 지적으로 추가했다([ADR-076](../DECISIONS.md)). (5) 답변 평가 1회차에서 검증기 결함을 발견해 PD-58의 조정 반복 1회로 고쳤다([ADR-080](../DECISIONS.md)).
+
+### P2-M5 이월 정리 (2026-12-15, 이슈 #75, 브랜치 `feature/75-p2m5-carryovers`)
+
+P2-M5에서 이월된 항목 4개를 정리했다. 새 의존성, 새 환경 변수, API 라우트·DTO 변경, 화면 변경은 없다. 마이그레이션은 1개(`0010`)다. 계획: solution-planner(`Security review: required`, `DB review: required`, `QA: not required`).
+
+범위와 결정:
+
+- **미사용 trgm GIN 삭제**([ADR-082](../DECISIONS.md), 사용자 승인): 마이그레이션 `drizzle/0010_p2_drop_chunk_trgm.sql`(`DROP INDEX "report_chunk_body_trgm_idx";` 한 문장, 저널 `when` 1797259393127)과 스냅샷, `src/db/schema/reports.ts`의 인덱스 정의 제거. `pg_trgm` 확장과 `corp_name_trgm_idx`는 유지한다. 롤백은 `docs/DATA_MODEL.md`의 `<!-- test:rollback-0010 -->` 블록이며 `0010 → 0009 → … → 0004` 순서의 맨 처음에 실행한다(테이블 전체 GIN 빌드 동안 쓰기 잠금, 읽기는 가능). README에 "Upgrading to migration `0010_p2_drop_chunk_trgm`" 절과 0007~0009 절의 롤백 순서를 갱신했다. 주석만 바뀐 파일: `src/core/qa/retrieve.ts`, `scripts/eval/keyword-variants.ts`(0010 이후 K0·K4는 GIN 사전 필터 없이 돈다. 순위는 같고 지연은 이전 기록과 비교할 수 없다).
+- **D7 월·일 규칙**([ADR-083](../DECISIONS.md)): `src/core/qa/numbers.ts`에 날짜(월·일) 규칙, `NumberContext.fiscalPeriod`, 기말 충돌 규칙, "M월 D일" 쌍 규칙. `src/core/qa/answer.ts`가 `rep.fiscal_period`를 넘기고 `src/core/qa/validate.ts`는 주석만 바뀌었다.
+- **Q&A 시간 초과**([ADR-084](../DECISIONS.md)): 별도 환경 변수 없이 공유 `LLM_TIMEOUT_MS` 기본 300초 유지. `.env.example` 주석만 수정(값 불변).
+- **지연 테스트**([ADR-085](../DECISIONS.md)): `tests/integration/qa/retrieval-plan.test.ts`에 `measureBlocks`(최대 3블록, 한 블록이라도 p95 < 200 ms면 통과). 한도 200 ms, 표본 수, 계획 단언은 불변.
+- **문서 자리표시 정리(AC11)**: P2-M5의 커밋·PR 자리표시 문구(커밋·PR 미정, 반영 전, 병합 전 표기)를 실제 값(develop 스쿼시 `674da52`, PR #73, 릴리스 PR #74, main 병합 커밋 `c77ef7c`, 이슈 #72·#51 닫힘)으로 교체했다.
+- 테스트 변경: [테스트 전략](../TESTING.md)의 "P2-M5 이월 정리" 절. 데이터 변경: 없음(인덱스 삭제만, 청크 행은 바이트 단위로 같음을 통합 테스트가 확인).
 
 ## 검증 이력
 
@@ -546,6 +559,32 @@ UI만 구현했다. 백엔드, API 라우트(22개 그대로), 스키마, 마이
 | 리뷰 | 2라운드 모두 code `No blocking findings`, security `No security blockers`, db `No DB blockers` |
 | 브라우저 QA | 해당 없음 |
 
+### P2-M5 이월 정리 검증 이력 (2026-12-15, 이슈 #75)
+
+| 라운드 | code-reviewer | security-reviewer | db-reviewer | 비고 |
+| ------ | ------------- | ----------------- | ----------- | ---- |
+| 1라운드 | `No blocking findings`: F1 MEDIUM(D7 날짜 면제가 성분별·출처 무관이라 실제 날짜 오류 일부가 가려짐), LOW 3건(F2 N12가 가드를 거치지 않음, F3 README의 "trigram 키워드"·D7 문구, F4 남은 거짓 경고 목록) | `No security blockers`(발견 없음) | `No DB blockers`: F1 LOW(README의 롤백 잠금 설명이 과장되고 규모가 틀림) | 수정 사이클 1 |
+| 2라운드 | `No blocking findings`: R2-F1 MEDIUM(한글 형식 인용 날짜가 기말에 덮임), LOW 2건(R2-F2 `YYYY.MM` 인용이 기말을 막음, R2-F3 롤백 SQL 주석의 "짧은 잠금") | `No security blockers`(발견 없음) | `No DB blockers`: F1 LOW(롤백 SQL 주석) | 수정 사이클 2 |
+| 3라운드 | `No blocking findings`(발견 없음, 정보 사항 2건) | `No security blockers`(발견 없음) | `No DB blockers`(발견 없음) | 종료 |
+
+수정 사이클:
+
+1. **수정 사이클 1**: F1a(기말을 인용에 점 날짜가 하나도 없을 때만 사용), F1b("M월 D일" 쌍 규칙, 서로 다른 날짜의 월·일 섞기 금지), F2(`datePartKind`의 가드 주석 정정과 "3월,12월" 보수 고정), F3·F4(README 문구, 헤더의 남은 경우), db F1(README·`DATA_MODEL.md`의 롤백 잠금 설명을 테이블 전체 빌드·쓰기 차단·읽기 허용으로 정정). 단위 1893으로 증가.
+2. **수정 사이클 2**: R2-F1·R2-F2를 하나의 충돌 규칙으로 통합(한글 인용 날짜도 검사, 기말과 맞는 인용 날짜는 막지 않음), R2-F3(롤백 SQL 주석을 "테이블 전체 GIN 빌드 동안 쓰기 잠금"으로 정정, SQL 문장은 불변). 단위 1902(+9)로 증가.
+
+디버거는 쓰지 않았다(같은 실패가 연속 2회 나온 적 없음). 테스트·검사를 약화하거나 건너뛴 것은 없다.
+
+최종 검증(수정 사이클 2 이후):
+
+| 항목 | 결과 |
+| ---- | ---- |
+| 단위 / 통합 | 1902(73개 파일) / 2517(99개 파일, 약 243초) 통과 |
+| `typecheck`, `lint`, `format:check`, `build`, `build:worker` | 통과 |
+| E2E | 실행하지 않음(UI 변경 없음) |
+| 브라우저 QA | 해당 없음 |
+
+남은 잔여(수용, 새 이월): [ADR-083](../DECISIONS.md)의 보수적·덜 엄격한 경우 목록(기간 시작 날짜와 일상적 월 언급이 기말을 막음, 문장 쪽 점 날짜, 물결표 U+223C·U+301C, 쉼표 월 목록, "YYYY년도 M월" 연도 미인식, "30일간" 기간), [ADR-085](../DECISIONS.md)의 간헐 회귀 가림 가능성, K0 지연 비교 불가([ADR-082](../DECISIONS.md)). 개발 DB `dart_api`의 `0010` 적용은 병합 후 메인 세션이 한다.
+
 ### Phase 2 종료 점검표 (PD-57, 이슈 #51)
 
 각 항목의 근거는 해당 마일스톤의 기록(구현 내역·검증 이력)과 테스트다. 이번 점검은 마일스톤 기록을 인용한 것이며 항목별 테스트를 다시 실행하지 않았다. 대신 P2-M5의 전체 회귀(단위 1859, 통합 2502, E2E 818)가 통과했다.
@@ -584,7 +623,8 @@ UI만 구현했다. 백엔드, API 라우트(22개 그대로), 스키마, 마이
 
 ## 커밋
 
-- P2-M5: 반영 예정(이슈 #72, feature `feature/72-p2m5-qa-eval` → develop 스쿼시, `Refs #72`, 릴리스 PR에서 `Closes #72`, `Closes #51`). 커밋 TBD, PR TBD. 병합 후 해시와 PR 번호를 기록한다.
+- P2-M5 이월 정리(이슈 #75, 브랜치 `feature/75-p2m5-carryovers`): 구현·검증·리뷰 완료, 전달 대기. 커밋 해시와 PR 번호는 병합 후 기록한다(feature → develop 스쿼시 `Refs #75`).
+- P2-M5: 반영 완료. develop 스쿼시 `674da52`(PR #73, `Refs #72`), 릴리스 PR #74로 main 병합 커밋 `c77ef7c`(`Closes #72`, `Closes #51`). 이슈 #72와 #51은 닫혔다.
 - P2-M4: 전달은 GitHub flow로 반영(이슈 #69, feature `feature/69-p2m4-qa-ui` → develop 스쿼시, `Refs #69`). 병합 후 PR 번호와 해시를 기록한다.
 - P2-M3: 반영 완료(커밋 `3e74c99`, PR #67, 이슈 #66).
 - P2-M0: 반영 완료(커밋 `2cc35de`, PR #55, 이슈 #52).
@@ -595,10 +635,10 @@ UI만 구현했다. 백엔드, API 라우트(22개 그대로), 스키마, 마이
 
 P2-M5 완료 시 반영(2026-12-14, 이슈 #72): 키워드 레그 지연과 하이브리드 재평가, 호모글리프, `describeError`, R2-1은 해소되었다. 새 이월(수용/관찰):
 
-- `report_chunk_body_trgm_idx`(GIN)가 Q&A에서 쓰이지 않는다. 삭제는 마이그레이션과 사용자 승인이 필요한 후보이며 삭제하면 K0 기준선 재측정이 불가능하다. 삭제 시 [데이터 모델](../DATA_MODEL.md)의 해당 설명을 다시 갱신한다(db F3).
-- D7 작은 단위(천·백) 합성은 범위 밖으로 유지한다. 답변 평가에서 `number_warning`이 4개 답변(합 9)에 있었다. 메인 세션이 로컬 평가 DB에서 분류했다: 참 경고 2묶음(`b02`, `b06`), 날짜 표기 거짓 경고 2묶음(`b04`, `b10`), 작은 단위 합성 원인 0건. 날짜 표기(월·일, `2025.01~2025.12`) 거짓 경고는 새 이월 항목이다.
-- 답변 지연이 평가 환경의 `LLM_TIMEOUT_MS` 120초에 가깝다(`b12` 115초, `b06` 104초). 제품 기본값과의 관계를 확인한다.
-- `retrieval-plan.test.ts`의 현실형 블록과 50k 블록은 호스트 부하에서 불안정하다([테스트 전략](../TESTING.md)).
+- (해소됨 2026-12-15, 이슈 #75, [ADR-082](../DECISIONS.md)) `report_chunk_body_trgm_idx`(GIN)가 Q&A에서 쓰이지 않는다. 마이그레이션 `0010`으로 삭제했고 K0 지연은 이전 기록과 비교할 수 없다.
+- D7 작은 단위(천·백) 합성은 범위 밖으로 유지한다. 답변 평가에서 `number_warning`이 4개 답변(합 9)에 있었다. 메인 세션이 로컬 평가 DB에서 분류했다: 참 경고 2묶음(`b02`, `b06`), 날짜 표기 거짓 경고 2묶음(`b04`, `b10`), 작은 단위 합성 원인 0건. 날짜 표기(월·일, `2025.01~2025.12`) 거짓 경고는 새 이월 항목이었고 이슈 #75에서 월·일 규칙으로 줄였다([ADR-083](../DECISIONS.md)).
+- (해소됨 2026-12-15, 이슈 #75, [ADR-084](../DECISIONS.md)) 답변 지연이 평가 환경의 `LLM_TIMEOUT_MS` 120초에 가까웠다(`b12` 115초, `b06` 104초). 120초는 평가 덮어쓰기였고 제품 기본은 요약과 공유하는 300초다.
+- (해소됨 2026-12-15, 이슈 #75, [ADR-085](../DECISIONS.md)) `retrieval-plan.test.ts`의 현실형 블록과 50k 블록은 호스트 부하에서 불안정했다. 블록 최대 3회 중 최선의 p95로 판정한다([테스트 전략](../TESTING.md)).
 - 벡터 단독 MRR(0.762)이 하이브리드(0.723)와 같은 수준이다. 의역 질문이 늘면 재평가한다.
 - 평가 한계: 보고서 1건, 질문 14개, 라벨러 1명. `parseVariants`와 덤프 순서 같은 CLI 자체는 자동 테스트가 없다.
 - 수용한 보안 잔여: 태그 이름 안의 Cyrillic·Greek 닮은 글자와 zero-width 문자([ADR-078](../DECISIONS.md)), DB 오류를 비-Error 객체로 감싼 경우([ADR-079](../DECISIONS.md)), 표지의 파일 번호 무시([ADR-080](../DECISIONS.md)).

@@ -693,18 +693,16 @@ describe('report_chunk (0008): 제약·FK·인덱스·벡터 (M2-1)', () => {
     expect(left[0]!.reportId).toBe(b);
   });
 
-  it('인덱스는 기본 키와 body 의 gin_trgm_ops GIN 인덱스뿐이다 (HNSW·IVFFlat 없음, ADR-054)', async () => {
+  it('인덱스는 기본 키뿐이다 (본문 trgm GIN 은 0010 에서 삭제, HNSW·IVFFlat 없음, ADR-054·ADR-082)', async () => {
     const rows = (
       await db.execute(
         sql`SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'report_chunk' ORDER BY indexname`,
       )
     ).rows as Array<{ indexname: string; indexdef: string }>;
-    expect(rows.map((r) => r.indexname)).toEqual([
-      'report_chunk_body_trgm_idx',
-      'report_chunk_report_id_chunk_no_pk',
-    ]);
-    const trgm = rows.find((r) => r.indexname === 'report_chunk_body_trgm_idx')!;
-    expect(trgm.indexdef).toMatch(/USING gin \(body gin_trgm_ops\)/);
+    expect(rows.map((r) => r.indexname)).toEqual(['report_chunk_report_id_chunk_no_pk']);
+    expect(rows.some((r) => /gin_trgm_ops|report_chunk_body_trgm_idx/.test(r.indexdef))).toBe(
+      false,
+    );
     const pk = rows.find((r) => r.indexname === 'report_chunk_report_id_chunk_no_pk')!;
     expect(pk.indexdef).toMatch(/UNIQUE INDEX .* USING btree \(report_id, chunk_no\)/);
     expect(rows.some((r) => /hnsw|ivfflat/i.test(r.indexdef))).toBe(false);
