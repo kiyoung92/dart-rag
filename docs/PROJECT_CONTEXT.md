@@ -9,7 +9,7 @@
 1. 이 문서 (`docs/PROJECT_CONTEXT.md`)
 2. `docs/PROJECT_STATUS.md` — 현재 마일스톤과 미해결 항목
 3. `docs/DECISIONS.md` — 확정된 의사결정(ADR)
-4. 활성 기능 기록: [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
+4. 활성 기능 기록: [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(계획, 이슈 #78), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 5. 2026-12-03 모델 변경(우리 회사/경쟁사 → 관심 회사)은 [ADR-033](DECISIONS.md)와 기능 기록의 "관심 회사 전환" 절 참고
 6. 2026-12-03 하드닝 배치(감사 로그, DB 요청 제한, catch-up 백필 등)는 [ADR-034~039](DECISIONS.md)와 기능 기록의 "하드닝 배치" 절 참고
 7. 2026-12-05 M4(알림함, Slack 전송, 공시 상세, 읽음 처리)는 [ADR-040~041](DECISIONS.md)과 기능 기록의 "M4" 절 참고
@@ -28,7 +28,7 @@
 - 단계별 로드맵:
   1. Phase 1 — 공시 모니터링 및 알림 (출처 인용이 있는 LLM 요약 포함)
   2. Phase 2 — 사업보고서 Q&A (인용 포함) — 완료(2026-12-10 시작, P2-M0~M5 완료, P2-25 평가 통과, 이슈 #72의 PR 병합과 릴리스 PR 후 #51 닫음)
-  3. Phase 3 — 회사 간 재무 비교 (계정과목 정규화)
+  3. Phase 3 — 회사 간 재무 비교 (계정과목 정규화) — 계획 확정(2026-12-15, 이슈 #78, 제품 결정 D1–D12는 [ADR-086](DECISIONS.md), 기록은 [기능 기록](features/2026-12-15-phase3-peer-comparison.md)), 다음은 P3-M0 스파이크. D4에 따라 Python 없음
   4. Phase 4 — 지분/주주 변동 추적
 - 핵심 설계 원칙: 로컬 우선(Docker Compose Postgres), 웹과 워커는 별도 프로세스, 외부 호출은 워커만 수행(신뢰 경계), LLM은 제공자 중립 인터페이스 + 우리 코드에서 인용문 검증.
 
@@ -59,7 +59,7 @@
 운영 의존성(승인됨): `next`, `react`, `react-dom`, `drizzle-orm`, `pg`, `zod`, `fflate`, `htmlparser2`, `@anthropic-ai/sdk`, `openai`, `server-only`.
 개발 의존성: `typescript`, `@types/node`, `@types/react`, `@types/react-dom`, `@types/pg`, `drizzle-kit`, `tsx`, `tsup`, `tailwindcss`, `@tailwindcss/postcss`, `eslint`, `eslint-config-next`, `typescript-eslint`, `prettier`, `vitest`, `@playwright/test`, `@axe-core/playwright`.
 
-Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001/ADR-007 참고).
+Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001/ADR-007 참고). 단 Phase 3 결정 D4(ADR-086)는 Python 없이 TS 매핑을 쓰며, P3-M0에서 비표준 계정 비중이 크면 재검토한다.
 
 ## 명령어
 
