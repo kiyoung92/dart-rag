@@ -164,8 +164,9 @@ describe('P2-M5 이월: 0009 상태 + 청크 데이터 → 0010 적용', () => {
   });
 
   it('0010 적용: report_chunk 인덱스는 PK 뿐이고 trgm GIN 인덱스는 사라진다', async () => {
+    // P3-M1: 전체 폴더에는 0011(재무 테이블 추가)도 들어 있어 이력이 10 → 12건이다 (0010 의 효과 검증은 그대로)
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    expect(await migrationCount()).toBe(11);
+    expect(await migrationCount()).toBe(12);
     const idx = await indexesOf('report_chunk');
     expect(idx.map((i) => i.indexname)).toEqual([PK_INDEX]);
     expect(idx[0]!.indexdef).toMatch(/UNIQUE INDEX .* USING btree \(report_id, chunk_no\)/);
@@ -224,25 +225,27 @@ describe('P2-M5 이월: 0009 상태 + 청크 데이터 → 0010 적용', () => {
 
   it('마이그레이션을 다시 실행해도 변화가 없다 (멱등)', async () => {
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    expect(await migrationCount()).toBe(11);
+    expect(await migrationCount()).toBe(12);
     expect(await chunkRows()).toEqual(chunksBefore);
     expect((await indexesOf('report_chunk')).map((i) => i.indexname)).toEqual([PK_INDEX]);
   });
 
-  it('이력의 마지막 행 created_at 이 저널 0010 when 이고 0009 when 보다 크다', async () => {
+  it('이력의 마지막 행은 0011, 그 앞 행 created_at 이 저널 0010 when 이고 0009 when 보다 크다', async () => {
     const journal = await readJournal();
     const when10 = journal.entries.find((e) => e.tag === '0010_p2_drop_chunk_trgm')!.when;
     const when9 = journal.entries.find((e) => e.tag === '0009_p2_qa')!.when;
+    const when11 = journal.entries.find((e) => e.tag === '0011_p3_fin_key_account')!.when;
     expect(when10).toBeGreaterThan(when9);
+    expect(when11).toBeGreaterThan(when10);
     const last = await q<{ created_at: string }>(
-      `SELECT created_at FROM drizzle.__drizzle_migrations ORDER BY id DESC LIMIT 2`,
+      `SELECT created_at FROM drizzle.__drizzle_migrations ORDER BY id DESC LIMIT 3`,
     );
-    expect(last.map((r) => Number(r.created_at))).toEqual([when10, when9]);
+    expect(last.map((r) => Number(r.created_at))).toEqual([when11, when10, when9]);
   });
 });
 
 describe('P2-M5 이월: 새(빈) DB 에 전체 마이그레이션', () => {
-  it('0000~0010 이 적용되고 report_chunk 인덱스 집합이 0009 경유 결과와 같다', async () => {
+  it('0000~0011 이 적용되고 report_chunk 인덱스 집합이 0009 경유 결과와 같다', async () => {
     // 0009 경유 결과(위 describe 의 일회용 DB)와 비교하기 위해 먼저 구조를 읽는다
     const viaUpgrade = {
       chunkIndexes: await indexesOf('report_chunk'),
@@ -251,7 +254,7 @@ describe('P2-M5 이월: 새(빈) DB 에 전체 마이그레이션', () => {
     };
     await recreateDb();
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    expect(await migrationCount()).toBe(11);
+    expect(await migrationCount()).toBe(12);
     expect(await indexesOf('report_chunk')).toEqual(viaUpgrade.chunkIndexes);
     expect((await indexesOf('report_chunk')).map((i) => i.indexname)).toEqual([PK_INDEX]);
     expect(await constraintsOf('report_chunk')).toEqual(viaUpgrade.chunkConstraints);

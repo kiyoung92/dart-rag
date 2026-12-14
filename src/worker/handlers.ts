@@ -14,6 +14,8 @@
 //   deps.summary 만 있고 deps.llm 이 없으면 createHandlers 가 오류를 던진다 (M6, 기동 시 실패)
 // - qa.answer (llm 레인, P2-M3): deps.qa 와 deps.llm 이 모두 있을 때 등록한다.
 //   deps.qa 만 있고 deps.llm 이 없으면 createHandlers 가 오류를 던진다 (summary 와 같은 규칙)
+// - fin.bulk_load (dart 레인, P3-M1): 항상 등록한다 (FIN_BULK_ENABLED 는 스케줄러 자동 등록만 끈다.
+//   관리자의 수동 갱신은 항상 처리한다). 설정은 deps.finBulk, 없으면 기본값(5개 연도, 7일)
 // - 새 알림 아웃박스 훅(onAlertCreated): 지정하지 않으면 Slack 아웃박스 훅(deps.slack 이 있을 때)과
 //   요약 아웃박스 훅(deps.summary 와 deps.documents 가 있을 때, Slack 과 무관)을 이 순서로 묶어
 //   poll.run 에만 연결한다 (같은 트랜잭션. 백필은 알림을 만들지 않는다)
@@ -23,10 +25,11 @@ import { runPoll, type PollConfig } from '../core/ingestion/poll';
 import { markCompanyFailure } from '../core/ingestion/run-state';
 import type { AlertCreatedHook } from '../core/ingestion/persist';
 import type { HandlerRegistry, JobHandler } from '../core/jobs/runner';
-import { NonRetryableJobError } from '../core/jobs/runner';
+import { NonRetryableJobError, YIELD_JOB } from '../core/jobs/runner';
 import { enqueueJob } from '../core/jobs/queues';
 import { runMarketSync, type MarketSyncConfig } from '../core/master/market-sync';
 import { runMasterSync } from '../core/master/sync';
+import { runFinBulkLoad } from '../core/financials/bulk-load';
 import { runConnectionTestJob, runModelsRefreshJob } from '../core/llm/jobs';
 import type { LlmWorkerDeps } from '../core/llm/types';
 import {
@@ -99,6 +102,14 @@ export interface HandlerDeps {
    * embed·unitChunks 는 테스트용 주입 (생략 시 실제 Ollama /api/embed, 64청크 단위)
    */
   reportIndex?: ReportIndexConfig;
+  /** 재무 주요계정 일괄 적재 설정 (P3-M1, FIN_BULK_YEARS·FIN_BULK_REFRESH_DAYS). 생략하면 기본값 */
+  finBulk?: FinBulkWorkerConfig;
+}
+
+/** 재무 주요계정 일괄 적재 설정 */
+export interface FinBulkWorkerConfig {
+  years: number;
+  refreshDays: number;
 }
 
 /** 사업보고서 탐색 설정 (REPORT_DISCOVERY_LOOKBACK_DAYS, LIST_PAGE_COUNT) */
@@ -144,6 +155,23 @@ export function createMarketSyncHandler(deps: HandlerDeps): JobHandler<'master.m
       { db: deps.db, client: deps.client, clock, logger, signal },
       config.marketSync,
     );
+  };
+}
+
+export function createFinBulkLoadHandler(deps: HandlerDeps): JobHandler<'fin.bulk_load'> {
+  return async ({ payload, clock, logger, signal }) => {
+    // 중단(halt·소프트 상한·취소)은 fin_load_period 에 paused 로 남기고 작업은 정상 종료한다.
+    // 스케줄러가 해제 후 커서부터 다시 등록한다. 정기 폴링에 양보하면 같은 작업이 이어서 실행된다 (YIELD_JOB)
+    const result = await runFinBulkLoad(
+      { db: deps.db, client: deps.client, clock, logger, signal },
+      {
+        years: deps.finBulk?.years,
+        refreshDays: deps.finBulk?.refreshDays,
+        reason: payload.reason,
+        requestedAt: payload.requestedAt ? new Date(payload.requestedAt) : undefined,
+      },
+    );
+    if (result.stopReason === 'yielded') return YIELD_JOB;
   };
 }
 
@@ -354,6 +382,7 @@ export function createHandlers(deps: HandlerDeps): HandlerRegistry {
     'poll.run': createPollHandler(deps),
     'backfill.company': createBackfillHandler(deps),
     'notify.slack': createNotifySlackHandler(deps),
+    'fin.bulk_load': createFinBulkLoadHandler(deps),
   };
   if (deps.llm) {
     const llmDeps = { ...deps, llm: deps.llm };

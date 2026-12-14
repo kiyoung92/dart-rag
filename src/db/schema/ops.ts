@@ -28,7 +28,7 @@ export const jobs = pgTable(
   'jobs',
   {
     id: bigserial('id', { mode: 'number' }).primaryKey(),
-    /** 큐 이름 (예: 'poll.run'). Phase 3 Python 워커는 'fin.*' 큐만 클레임한다. */
+    /** 큐 이름 (예: 'poll.run'). TS 워커는 핸들러가 등록된 큐만 클레임한다 (ADR-090: Python 워커 없음) */
     queue: text('queue').notNull(),
     payload: jsonb('payload')
       .$type<unknown>()
@@ -90,6 +90,7 @@ export type JobRow = typeof jobs.$inferSelect;
 // 대신 TS 유니언과 기록 시점의 런타임 검증(src/core/opendart/ledger.ts)으로 강제한다.
 // market_sync: 시장 구분(corp_cls) 일괄 갱신 (M2, master.market_sync 작업)
 // report_discovery: 사업보고서(A001) 탐색 목록 조회 (P2-M1, report.discover 작업). 보고서 원문 다운로드는 document 로 기록한다
+// fin_bulk: 다중회사 주요계정(fnlttMultiAcnt.json) 일괄 적재 (P3-M1, fin.bulk_load 작업). 소프트 상한 대상이다
 export const DART_CALL_PURPOSES = [
   'poll',
   'backfill',
@@ -98,6 +99,7 @@ export const DART_CALL_PURPOSES = [
   'market_sync',
   'spike',
   'report_discovery',
+  'fin_bulk',
 ] as const;
 export type DartCallPurpose = (typeof DART_CALL_PURPOSES)[number];
 

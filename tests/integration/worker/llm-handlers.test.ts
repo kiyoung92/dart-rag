@@ -64,6 +64,7 @@ describe('핸들러 등록', () => {
     const handlers = createHandlers({ db, client });
     expect(Object.keys(handlers).sort()).toEqual([
       'backfill.company',
+      'fin.bulk_load',
       'master.market_sync',
       'master.sync',
       'notify.slack',
@@ -83,6 +84,7 @@ describe('핸들러 등록', () => {
     ]);
     expect(queuesForLane('dart', handlers).sort()).toEqual([
       'backfill.company',
+      'fin.bulk_load',
       'master.market_sync',
       'master.sync',
       'poll.run',
@@ -165,6 +167,7 @@ describe('P2-M3: qa.answer 핸들러 등록', () => {
     ]);
     expect(queuesForLane('dart', handlers).sort()).toEqual([
       'backfill.company',
+      'fin.bulk_load',
       'master.market_sync',
       'master.sync',
       'poll.run',

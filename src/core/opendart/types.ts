@@ -6,7 +6,13 @@ import type { DartCallPurpose } from '../../db/schema/ops';
 export type { DartCallPurpose };
 
 /** 사용하는 OpenDART 엔드포인트 (base URL 뒤 경로) */
-export type DartEndpoint = 'list.json' | 'document.xml' | 'corpCode.xml' | 'company.json';
+export type DartEndpoint =
+  | 'list.json'
+  | 'document.xml'
+  | 'corpCode.xml'
+  | 'company.json'
+  // 다중회사 주요계정 (P3-M1, 회사 최대 100개를 쉼표로 묶어 한 번에 조회)
+  | 'fnlttMultiAcnt.json';
 
 /** 호출 1회의 맥락 (원장 기록과 가드 판단에 사용) */
 export interface DartCallContext {
@@ -67,6 +73,40 @@ export interface DartCompanyInfo {
   corpCls: string;
   stockCode: string;
 }
+
+/** 정기보고서 코드 (11011 사업보고서, 11012 반기, 11013 1분기, 11014 3분기) */
+export type DartReprtCode = '11011' | '11012' | '11013' | '11014';
+
+export interface MultiAcntParams {
+  /** 8자리 corp_code 1~100개 (중복 없음) */
+  corpCodes: readonly string[];
+  /** 사업연도 (4자리) */
+  bsnsYear: number;
+  reprtCode: DartReprtCode;
+}
+
+/** fnlttMultiAcnt.json 항목 중 사용하는 필드 (원문 문자열 그대로, 해석은 적재 단계에서 한다) */
+export interface DartMultiAcntRow {
+  rcept_no: string;
+  bsns_year: string;
+  corp_code: string;
+  /** 'CFS' 연결 / 'OFS' 별도 */
+  fs_div: string;
+  /** 'BS' 재무상태표 / 'IS' 손익계산서 */
+  sj_div: string;
+  account_nm: string;
+  /** 'YYYY.MM.DD 현재' 또는 'YYYY.MM.DD ~ YYYY.MM.DD' */
+  thstrm_dt: string;
+  /** 콤마 숫자, 숫자, '-'(없음), 앞에 '-' 가 붙은 음수 */
+  thstrm_amount: string;
+  ord: string;
+  currency: string;
+  reprt_code: string;
+  [key: string]: unknown;
+}
+
+/** 다중회사 주요계정 조회 결과. 013(데이터 없음)은 no_data (실패가 아님, P3-4) */
+export type MultiAcntResult = { kind: 'ok'; rows: DartMultiAcntRow[] } | { kind: 'no_data' };
 
 /** HTTP 시도 1회의 원시 결과 */
 export type DartRawResult =
@@ -162,6 +202,16 @@ export class DartInvalidResponseError extends DartError {
   readonly errorClass: string = 'invalid_response';
   constructor(message: string) {
     super(message, false);
+  }
+}
+
+/**
+ * HTTP 200 이지만 본문이 JSON(3자리 status)도 XML(<status>)도 아님 (예: HTML 오류 페이지, ADR-087).
+ * 메시지와 errorClass 는 부모와 같다 (원장 어휘 유지). 크기 초과·스키마 오류와 구분하려고 클래스만 나눈다
+ */
+export class DartUnparseableResponseError extends DartInvalidResponseError {
+  constructor() {
+    super('OpenDART 응답 형식을 해석할 수 없습니다.');
   }
 }
 

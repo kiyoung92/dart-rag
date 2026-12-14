@@ -15,6 +15,7 @@ import type {
   OllamaExcludedReason,
 } from '@/lib/llm-settings';
 import type { MarketSyncErrorCode } from '@/lib/market-sync-errors';
+import type { FinLoadStatus, FinStopReason } from '@/lib/fin-bulk';
 
 // ---------------------------------------------------------------------------
 // 공통
@@ -215,6 +216,15 @@ export {
   MARKET_SYNC_ERROR_LABELS,
   isMarketSyncErrorCode,
 } from '@/lib/market-sync-errors';
+export type { FinLoadStatus, FinStopReason } from '@/lib/fin-bulk';
+export {
+  FIN_LOAD_STATUSES,
+  FIN_LOAD_STATUS_LABELS,
+  FIN_STOP_REASONS,
+  FIN_STOP_REASON_LABELS,
+  isFinLoadStatus,
+  isFinStopReason,
+} from '@/lib/fin-bulk';
 
 export interface FeedItemDTO {
   rceptNo: string;
@@ -852,6 +862,56 @@ export interface ReportIndexFailureDTO {
   retryable: boolean;
 }
 
+// ---------------------------------------------------------------------------
+// 재무 주요계정 일괄 적재 (P3-M1, /status "재무 데이터 적재 (주요계정)")
+// ---------------------------------------------------------------------------
+
+/** 배치 실패 1건 (관리자 전용 진단). 메시지·응답 본문은 담지 않는다 */
+export interface FinBulkFailureDTO {
+  /** 배치의 첫 corp_code */
+  firstCorpCode: string;
+  /** 배치의 마지막 corp_code */
+  lastCorpCode: string;
+  /** 배치 회사 수 */
+  size: number;
+  /** 오류 분류 코드 (예: invalid_response, dart_021, http_5xx) */
+  errorClass: string;
+  /** OpenDART status 코드 (없으면 null) */
+  dartStatus: string | null;
+  /** pollErrorLabel(errorClass) */
+  errorLabel: string;
+  /** 실패 시각 (ISO) */
+  failedAt: string;
+}
+
+/** 기간(사업연도 × 보고서)별 적재 상태 */
+export interface FinBulkPeriodDTO {
+  bsnsYear: number;
+  /** 보고서 코드 (P3-M1 은 '11011' 사업보고서) */
+  reprtCode: string;
+  /** 화면 표시는 FIN_LOAD_STATUS_LABELS */
+  status: FinLoadStatus;
+  /** 중단 사유 (공개 코드, 화면 표시는 FIN_STOP_REASON_LABELS). 없으면 null */
+  stopReason: FinStopReason | null;
+  /** 데이터 있는 회사 수 (공개 집계) */
+  corpCount: number;
+  /** 마지막으로 패스를 끝까지 마친 시각 (ISO, 화면은 KST). 없으면 null */
+  lastCompletedAt: string | null;
+  /** 마지막 시도 시각 (ISO) */
+  lastAttemptAt: string;
+  /** 이번 패스의 실패 배치 수 (공개 집계, 수만) */
+  batchesFailed: number;
+  /** 관리자 전용 배치별 실패 진단 (최근 순). 방문자에게는 null (쿼리에서 jsonb 열을 선택하지 않는다, ADR-047) */
+  failures: FinBulkFailureDTO[] | null;
+}
+
+export interface FinBulkStatusDTO {
+  /** 활성 fin.bulk_load 작업 상태 (없으면 null) — 공개 */
+  job: 'queued' | 'running' | null;
+  /** 사업연도 내림차순 */
+  periods: FinBulkPeriodDTO[];
+}
+
 /** 방문자 화면에서 관리자 전용 진단 정보를 감췄을 때의 안내 */
 export const ADMIN_DETAILS_HIDDEN_NOTICE = '상세 진단 정보는 관리자에게만 표시됩니다.';
 
@@ -901,6 +961,8 @@ export interface StatusDTO {
    * 색인 실패한 현재 사업보고서 (P2-M2, 최근 실패 순 최대 50건). 관리자에게만 채우고 방문자에게는 null (빈 배열 아님)
    */
   reportIndexFailures: ReportIndexFailureDTO[] | null;
+  /** 재무 주요계정 일괄 적재 현황 (P3-M1). 배치별 실패 목록(periods[].failures)은 관리자에게만 채운다 */
+  finBulk: FinBulkStatusDTO;
   isConfigured: boolean;
   /** 공개 범위(BANNER_AUDIENCE)를 적용한 배너 */
   banners: Banner[];
@@ -928,10 +990,25 @@ export interface StatusDTO {
 //        400 invalid_input (questionId 가 양의 정수가 아님) → 404 not_found → 409 question_pending (generating)
 //        질문·답변 문장·인용을 지우고 llm_call 원장은 남긴다. 감사 기록 action 'qa.question_delete' (target = rcept_no)
 
+//   POST /api/admin/financials/refresh (본문 없음, P3-M1) → 202 JobAcceptedResponse
+//        412 master_empty (상장사가 있는 회사 마스터 없음) → 409 already_running (fin.bulk_load 대기/실행 중)
+//        작업 페이로드 { reason: 'manual', requestedAt }: 최근 2개 회계연도와 실패 배치가 남은 연도를 경과 일수와 무관하게
+//        다시 실행하고 미완료·미적재 연도도 처리한다. requestedAt 이후에 완료한 기간은 다시 하지 않는다.
+//        halt 중에도 등록한다(423 없음, 작업이 paused 로 기록). 감사 기록 없음 (시장 구분 갱신과 같은 방식)
+
 /** 즉시 폴링 성공 안내 (202) */
 export const RUN_NOW_SUCCESS_MESSAGE = '폴링 작업을 등록했습니다. 워커가 곧 실행합니다.';
 /** 재색인 등록 성공 안내 (202) */
 export const REINDEX_SUCCESS_MESSAGE = '재색인 작업을 등록했습니다. 워커가 곧 실행합니다.';
+/** 재무 데이터 갱신 등록 성공 안내 (202, P3-M1) */
+export const FIN_REFRESH_SUCCESS_MESSAGE =
+  '재무 데이터 갱신 작업을 등록했습니다. 워커가 곧 실행합니다.';
+/** 재무 데이터 갱신 412 master_empty 문구 (P3-M1) */
+export const FIN_REFRESH_MASTER_EMPTY_MESSAGE =
+  '회사 마스터가 비어 있습니다. 마스터 동기화 후 다시 시도하세요.';
+/** 재무 데이터 갱신 409 already_running 문구 (P3-M1) */
+export const FIN_REFRESH_ALREADY_RUNNING_MESSAGE =
+  '재무 데이터 적재가 이미 대기 중이거나 실행 중입니다.';
 /** 중단 해제 성공 안내 (204) */
 export const CLEAR_HALT_SUCCESS_MESSAGE =
   '중단을 해제했습니다. 워커가 다음 호출 때 인증키를 다시 확인합니다.';

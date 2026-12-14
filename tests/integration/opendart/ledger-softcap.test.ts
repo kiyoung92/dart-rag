@@ -186,9 +186,11 @@ describe('소프트 상한 (AC18)', () => {
   it('상한 판정은 guard 단위에서도 용도별로 일관된다', async () => {
     const now = new Date('2026-03-02T00:00:00.000Z');
     // M2: 시장 구분 갱신(market_sync)도 소프트 상한에서 막히는 용도, P2-M1: 사업보고서 탐색(report_discovery)도 막힌다
+    // P3-M1: 재무 주요계정 일괄 적재(fin_bulk)도 막힌다
     expect([...SOFT_CAP_PURPOSES].sort()).toEqual([
       'backfill',
       'document',
+      'fin_bulk',
       'market_sync',
       'report_discovery',
     ]);
@@ -200,7 +202,7 @@ describe('소프트 상한 (AC18)', () => {
         assertDartCallAllowed(db, { now, purpose, softCap: 1 }),
       ).resolves.toBeUndefined();
     }
-    for (const purpose of ['backfill', 'document', 'report_discovery'] as const) {
+    for (const purpose of ['backfill', 'document', 'report_discovery', 'fin_bulk'] as const) {
       await expect(assertDartCallAllowed(db, { now, purpose, softCap: 2 })).rejects.toBeInstanceOf(
         DartSoftCapError,
       );

@@ -508,12 +508,29 @@ describe('레인 분리', () => {
     expect((await getJob(db, dartJob.id!))!.status).toBe('queued');
   });
 
-  it("'fin.' 큐(Phase 3 Python 워커 전용)는 TS 레인이 가져가지 않는다", async () => {
+  it('핸들러가 없는 큐(정의되지 않은 fin.normalize)는 TS 레인이 가져가지 않는다 (ADR-090: Python 워커 없음)', async () => {
     const { id } = await enqueue(db, 'fin.normalize', {}, { now: T0 });
     for (const lane of ['dart', 'side'] as const) {
       expect(await processNextJob(deps(all), queuesForLane(lane, all))).toBe('idle');
     }
     expect((await getJob(db, id!))!.status).toBe('queued');
+  });
+
+  it('P3-M1: 핸들러가 등록된 fin.bulk_load 는 dart 레인이 가져가고 side 레인은 가져가지 않는다', async () => {
+    const { id } = await enqueueJob(db, 'fin.bulk_load', { reason: 'manual' }, { now: T0 });
+    const seen: unknown[] = [];
+    const handlers: HandlerRegistry = {
+      'fin.bulk_load': async (ctx) => {
+        seen.push(ctx.payload);
+      },
+    };
+    expect(queuesForLane('dart', handlers)).toEqual(['fin.bulk_load']);
+    expect(queuesForLane('side', handlers)).toEqual([]);
+    expect(await processNextJob(deps(handlers), queuesForLane('side', handlers))).toBe('idle');
+    expect((await getJob(db, id!))!.status).toBe('queued');
+    expect(await processNextJob(deps(handlers), queuesForLane('dart', handlers))).toBe('processed');
+    expect(seen).toEqual([{ reason: 'manual' }]);
+    expect((await getJob(db, id!))!.status).toBe('succeeded');
   });
 });
 

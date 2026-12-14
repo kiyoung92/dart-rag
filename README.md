@@ -164,6 +164,20 @@ The scheduler tick (`WORKER_TICK_SEC`) enqueues, unless a DART halt is active:
   backfills) and are paused by the daily soft cap and by halts, then resume automatically. Failed discoveries back off
   15 min → 1 h → 6 h → 24 h. `/status` shows the report counts under "사업보고서 색인"; the document counts and ZIP
   total there include report documents.
+- `fin.bulk_load` (Phase 3 P3-M1, when `FIN_BULK_ENABLED=true`, the default) once a successful company-master sync
+  exists and at least one listed company (`stock_code`) is known. It loads the key accounts (주요계정: assets,
+  liabilities, equity, revenue, operating income, net income, …) of every listed company from the multi-company API
+  `fnlttMultiAcnt.json`, 100 companies per call (ledger purpose `fin_bulk`), for the 사업보고서 (`11011`) of the
+  latest `FIN_BULK_YEARS` fiscal years (default 5; the latest is the previous KST calendar year). Values are stored as
+  exact integers in `fin_key_account`; a correction overwrites the value and its `rcept_no`. The latest two years are
+  refreshed every `FIN_BULK_REFRESH_DAYS` days (default 7). Cost: about 41 calls per year for ~4,000 listed companies,
+  so roughly 205 calls for the first load and about 82 per weekly refresh. The calls count against the shared daily
+  soft cap (`DART_DAILY_SOFT_CAP`) and are paused by it and by halts; the job resumes from its saved cursor on the next
+  KST day or after the halt clears, without re-calling finished batches. A batch whose response is an HTML page is
+  split in half (down to 25 companies) and retried; a batch that still fails is recorded for admins on `/status`, and a
+  fiscal year with failed batches (any year in the window, not only the latest two) is re-run in full on the next
+  weekly refresh, `FIN_BULK_REFRESH_DAYS` days after its last completion, or right away by the admin refresh button. The job runs at priority -10 in the DART lane and yields to polling. `/status` shows the
+  progress per fiscal year under "재무 데이터 적재 (주요계정)".
 
 Annual-report indexing (Phase 2 P2-M2, when `REPORT_INDEX_ENABLED=true`, the default) runs regardless of DART halts and
 of `LLM_PROVIDER` (embeddings always use local Ollama `OLLAMA_EMBED_MODEL` at `OLLAMA_BASE_URL`):
@@ -284,6 +298,7 @@ as 423 / 409). GET routes are not limited.
 | `POST /api/admin/workspace/seed-demo`                                   | 200 `{workspace, resolved, unresolved}` | 409 `workspace_not_empty`, 412 `master_empty`                                                          |
 | `POST /api/admin/master/sync`                                           | 202 `{jobId}`                           | 409 `already_running`                                                                                  |
 | `POST /api/admin/master/market-sync`                                    | 202 `{jobId}`                           | 409 `already_running`                                                                                  |
+| `POST /api/admin/financials/refresh`                                    | 202 `{jobId}`                           | 412 `master_empty`, 409 `already_running`, 429                                                         |
 | `GET /api/admin/llm/settings`                                           | 200 LLM settings                        | 401, 403                                                                                               |
 | `PUT /api/admin/llm/settings`                                           | 200 LLM settings                        | 400 `invalid_input` (incl. `mock`)                                                                     |
 | `PUT /api/admin/llm/providers/{provider}`                               | 200 LLM settings                        | 400, 404 `not_found`, 409 `model_not_available`                                                        |
@@ -322,6 +337,11 @@ The admin-only **관리 작업** section of `/status` offers the two actions bel
     halt, the API answers 204 (no halt) or 409 `not_config_error`.
 - **Stale-poll banner** (`poll_stale`): shown when the last successful poll is older than two polling intervals plus a
   grace period. Check that the worker is running, the halt state, and the latest poll errors on `/status`.
+- **Refresh financial data now** ("재무 데이터 지금 갱신", `POST /api/admin/financials/refresh`): enqueues one
+  `fin.bulk_load` job that refreshes the latest two fiscal years at once (plus any unfinished or missing year). 412 if no
+  listed company is known yet (sync the company master first), 409 if a load is already queued or running. It is not
+  recorded in `admin_audit_log` and does not check halts (the job records a halt or the soft cap as "일시 중단" and
+  resumes later). Each run costs about 41 OpenDART calls per year it loads, from the shared daily soft cap.
 - **Login lockout**: `pnpm auth:clear-throttle` (see [Login throttling and proxies](#login-throttling-and-proxies)).
 - **Request-limit lockout**: `DELETE FROM rate_limit_bucket;` (see [Request limits](#request-limits)).
 
@@ -413,8 +433,8 @@ After the first start every active watched company is due for discovery at once:
 
 To roll back, restore the backup and check out the previous commit. A tested manual SQL is in `docs/DATA_MODEL.md`;
 it is lossy (discovered hidden filings, report documents and discovery state are deleted, and can be rebuilt by
-rediscovery after migrating forward again). If `0010`, `0009` or `0008` is applied, run those rollbacks first (order
-0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004).
+rediscovery after migrating forward again). If `0011`, `0010`, `0009` or `0008` is applied, run those rollbacks first (order
+0011 → 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004).
 
 ### Upgrading to migration `0008_p2_chunks`
 
@@ -440,8 +460,8 @@ before the upgrade keep priority 0 until they run; new ones use 10.
 
 To roll back, restore the backup and check out the previous commit. A tested manual SQL is in `docs/DATA_MODEL.md`;
 it is lossy (chunks and embeddings are deleted and indexed or index-failed reports return to "색인 대기"; everything
-is rebuilt by indexing again after migrating forward). Run it right after the `0010` and `0009` rollbacks (if
-applied) and before any older rollback (order 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004).
+is rebuilt by indexing again after migrating forward). Run it right after the `0011`, `0010` and `0009` rollbacks
+(if applied) and before any older rollback (order 0011 → 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004).
 
 ### Upgrading to migration `0009_p2_qa`
 
@@ -461,8 +481,8 @@ P2-M2. Only current reports that finished indexing can be asked about.
 
 To roll back, restore the backup and check out the previous commit. A tested manual SQL is in `docs/DATA_MODEL.md`;
 it is lossy (questions and answers are deleted; Q&A `llm_call` ledger rows and audit rows are kept). Run it right
-after the `0010` rollback (if applied) and before every other rollback (order 0010 → 0009 → 0008 → 0007 → 0006 → 0005
-→ 0004).
+after the `0011` and `0010` rollbacks (if applied) and before every other rollback (order 0011 → 0010 → 0009 → 0008 → 0007 → 0006 →
+0005 → 0004).
 
 ### Upgrading to migration `0010_p2_drop_chunk_trgm`
 
@@ -480,7 +500,30 @@ stop the processes first:
 To roll back, restore the backup and check out the previous commit. A tested manual SQL is in `docs/DATA_MODEL.md`;
 it is lossless. It rebuilds the index in one build over the whole `report_chunk` table (current and superseded
 reports), which blocks writes to `report_chunk` until the build finishes (seconds per indexed report, so longer with
-many reports); reads continue. Stop the web app and the worker while rolling back. Run it before every other rollback (order 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004).
+many reports); reads continue. Stop the web app and the worker while rolling back. Run it right after the `0011` rollback (if applied) and before every other rollback (order 0011 → 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004).
+
+### Upgrading to migration `0011_p3_fin_key_account`
+
+Migration `0011` (Phase 3 P3-M1) adds two tables: `fin_key_account` (key-account values, one row per company, fiscal
+year, report, consolidated/separate basis and account) and `fin_load_period` (load state and resume cursor per fiscal
+year). It is purely additive: no existing table changes, no locks on existing tables, no backfill. Old code works on the
+new schema (it ignores the tables; a leftover `fin.bulk_load` job is not claimed), but the new code **requires** it,
+so migrate first:
+
+1. Stop the web app and the worker.
+2. Back up the database outside the repository (e.g. `"$HOME/dart-api-backup-before-0011.sql"`, `chmod 600`).
+3. `pnpm db:migrate` (applies `0011`)
+4. Optionally set `FIN_BULK_ENABLED`, `FIN_BULK_YEARS` and `FIN_BULK_REFRESH_DAYS` in `.env` (see `.env.example`).
+5. Start the new build (web and worker).
+
+After the first start the worker loads five fiscal years of key accounts for every listed company: about 205
+OpenDART calls in a few minutes, counted against the daily soft cap. The tables grow to about 85 MB for five years
+(about 17 MB per added year). Set `FIN_BULK_ENABLED=false` to postpone this (the admin button still works).
+
+To roll back, restore the backup and check out the previous commit. A manual SQL is in `docs/DATA_MODEL.md`; it is
+lossy (the loaded values and load state are deleted and are rebuilt by loading again after migrating forward;
+`fin_bulk` ledger rows are kept). Run it before every other rollback (order 0011 → 0010 → 0009 → 0008 → 0007 → 0006 →
+0005 → 0004).
 
 ## Scripts
 

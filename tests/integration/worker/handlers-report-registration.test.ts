@@ -40,6 +40,7 @@ describe('report.discover 핸들러 등록', () => {
     const handlers = createHandlers({ db, client: client() });
     expect(Object.keys(handlers).sort()).toEqual([
       'backfill.company',
+      'fin.bulk_load',
       'master.market_sync',
       'master.sync',
       'notify.slack',

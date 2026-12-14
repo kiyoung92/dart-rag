@@ -9,7 +9,7 @@ import { resetAlertData } from './support/alerts-data';
 import { becomeVisitor, loginAsAdminApi } from './support/audit';
 import { E2E_SENTINEL_FRAGMENTS, E2E_SENTINELS } from './support/env';
 import { seedMatrix, type MatrixData } from './support/matrix';
-import { resetStatusData } from './support/status-data';
+import { FIN_ADMIN_ONLY_STRINGS, resetStatusData } from './support/status-data';
 
 const { db, close } = createTestDb({ max: 2 });
 let data: MatrixData;
@@ -113,4 +113,31 @@ test('상태 화면 HTML 의 RSC 페이로드(관리자)에도 sentinel 키가 �
   const html = await (await page.context().request.get('/status')).text();
   expect(html).toContain('__next_f');
   expect(findLeaks(html)).toEqual([]);
+});
+
+// P3-M1 (P3-18): 재무 적재 실패 배치(corp_code 범위·오류 분류)와 갱신 버튼은 관리자 전용이다.
+// seedMatrix 가 재무 적재 기간과 실패 배치 2건을 시드한다 (공개 집계는 방문자에게도 보인다).
+test('재무 적재: 방문자 /status 의 HTML·RSC 응답에는 실패 배치 값과 갱신 버튼이 없고 관리자에게는 있다', async ({
+  page,
+}) => {
+  await becomeVisitor(page);
+  const visitorHtml = await (await page.context().request.get('/status')).text();
+  expect(visitorHtml).toContain('__next_f');
+  expect(visitorHtml).toContain('재무 데이터 적재 (주요계정)');
+  expect(visitorHtml).toContain('3,912'); // 공개 집계
+  for (const needle of FIN_ADMIN_ONLY_STRINGS) {
+    expect(visitorHtml, `방문자 HTML: ${needle}`).not.toContain(needle);
+  }
+  // RSC 응답(클라이언트 탐색)도 같다
+  const rsc = await page.context().request.get('/status', { headers: { RSC: '1' } });
+  const rscText = await rsc.text();
+  expect(rscText.length).toBeGreaterThan(0);
+  for (const needle of FIN_ADMIN_ONLY_STRINGS.filter((n) => n !== 'fin-failure')) {
+    expect(rscText, `방문자 RSC: ${needle}`).not.toContain(needle);
+  }
+  await loginAsAdminApi(page);
+  const adminHtml = await (await page.context().request.get('/status')).text();
+  expect(adminHtml).toContain('재무 데이터 지금 갱신');
+  expect(adminHtml).toContain('00555001');
+  expect(findLeaks(adminHtml)).toEqual([]); // 관리자에게도 워커 전용 키는 없다
 });
