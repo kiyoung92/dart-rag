@@ -3,6 +3,7 @@
 // 주 메뉴 링크. 현재 위치는 aria-current 와 굵은 밑줄(색 외 표시)로 나타낸다.
 // 관리자에게만 "알림함" 옆에 읽지 않은 알림 배지를 표시한다 (방문자에게는 읽음 상태를 공개하지 않음, M4 D4).
 // "사업보고서 Q&A" 는 질문·답변이 공개 읽기 전용이므로 모두에게 보인다 (P2-M4 PD-38, D1). /qa/{id} 에서도 현재 위치로 표시한다.
+// "재무 비교" 는 공개 화면이므로 모두에게 보인다 (P3-M2).
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { UnreadBadge } from './UnreadBadge';
@@ -11,6 +12,7 @@ const NAV_ITEMS = [
   { href: '/', label: '알림함' },
   { href: '/feed', label: '공시 피드' },
   { href: '/qa', label: '사업보고서 Q&A' },
+  { href: '/compare', label: '재무 비교' },
   { href: '/settings', label: '설정' },
   { href: '/status', label: '상태' },
 ] as const;

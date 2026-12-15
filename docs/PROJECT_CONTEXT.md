@@ -9,7 +9,7 @@
 1. 이 문서 (`docs/PROJECT_CONTEXT.md`)
 2. `docs/PROJECT_STATUS.md` — 현재 마일스톤과 미해결 항목
 3. `docs/DECISIONS.md` — 확정된 의사결정(ADR)
-4. 활성 기능 기록: [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(진행 중, 이슈 #78, P3-M0 결과는 [스파이크 문서](research/2026-12-15-p3-m0-spike.md), P3-M1 주요계정 일괄 적재는 이슈 #84로 완료·병합 대기), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
+4. 활성 기능 기록: [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(진행 중, 이슈 #78, P3-M0 결과는 [스파이크 문서](research/2026-12-15-p3-m0-spike.md), P3-M1 주요계정 일괄 적재는 이슈 #84로 완료·병합, P3-M2 비교 읽기 모델과 UI는 이슈 #87로 구현·검증·리뷰 완료·병합 대기, 결정은 [ADR-096](DECISIONS.md)~[ADR-102](DECISIONS.md)), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 5. 2026-12-03 모델 변경(우리 회사/경쟁사 → 관심 회사)은 [ADR-033](DECISIONS.md)와 기능 기록의 "관심 회사 전환" 절 참고
 6. 2026-12-03 하드닝 배치(감사 로그, DB 요청 제한, catch-up 백필 등)는 [ADR-034~039](DECISIONS.md)와 기능 기록의 "하드닝 배치" 절 참고
 7. 2026-12-05 M4(알림함, Slack 전송, 공시 상세, 읽음 처리)는 [ADR-040~041](DECISIONS.md)과 기능 기록의 "M4" 절 참고
@@ -115,6 +115,8 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | `docker/initdb/`                             | 테스트 DB 생성 SQL                                                                                                                                                                      |
 | `spikes-output/`                             | 스파이크 결과물(git 제외, 키 마스킹)                                                                                                                                                    |
 
+(P3-M2, 이슈 #87: 공개 비교 화면. `src/lib/compare-query.ts`(URL 상태), `src/lib/compare-format.ts`(BigInt 포맷), `src/lib/compare-metrics.ts`(순수 엔진·DTO·뷰 모델), `src/server/queries/compare.ts`(`getCompare` 스냅샷 읽기), `src/app/compare/page.tsx`, `src/components/compare/{CompareSelector,CompareOptions,CompareTable}.tsx`, 공개 라우트 `src/app/api/compare/companies/search/route.ts`, `src/core/master/search.ts`의 `requireFinancials` 옵션. 테스트 지원은 `tests/support/{compare-seed,measure}.ts`, `tests/e2e/support/compare-data.ts`. 마이그레이션·새 의존성 없음.)
+
 모듈 경계는 ESLint `no-restricted-imports`로 강제할 계획이다. 상세 규칙은 [아키텍처](ARCHITECTURE.md) 참고.
 
 ## 환경 변수
@@ -207,6 +209,9 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | 대량보유          | 주식등의대량보유상황보고서(5% 보고). 회사의 대량보유 알림 설정이 켜져 있을 때만 알림 |
 | halt              | OpenDART 호출 중단 상태(`rate_limited`, `config_error`, `maintenance`) |
 | soft cap          | 일일 호출 소프트 상한(`DART_DAILY_SOFT_CAP`). 백필/문서/`market_sync` 호출만 차단 |
+| `basis`(비교 기준) | `/compare`의 URL 파라미터 `auto`(회사·연도 열마다 연결 우선, 없으면 별도)·`cfs`·`ofs`(엄격). P3-M2, [ADR-098](DECISIONS.md) |
+| 차이 열           | `/compare`의 "차이 (A − B)" 열. 가장 최근 연도의 두 회사 열 뒤에만 있다. P3-M2 |
+| `requireFinancials` | `searchCompanies`의 옵션. `reprt_code='11011'` 재무 행이 있는 회사만 검색한다(공개 비교 검색, [ADR-100](DECISIONS.md)) |
 | `corp_cls`        | 시장 구분 Y(유가) K(코스닥) N(코넥스) E(기타). 일괄 갱신 배치로 채움   |
 | `market_sync`     | 시장 구분 일괄 갱신 작업(`master.market_sync`)과 원장 purpose (ADR-025) |
 | ResultDialog      | 작업 결과를 알리는 모달 컴포넌트(`<dialog>`, ADR-029)                  |

@@ -3,6 +3,8 @@
 // - 종목코드: 검색어가 영숫자 6자이면 대문자화해 stock_code 정확 일치도 함께 찾는다 (예: 0001A0)
 // - 정렬: 종목코드 정확 일치 > 상장사 우선 > 이름 정확 일치 > 접두 일치 > 포함 > 이름 길이 > 이름 > 코드
 // - 결과 최대 20건
+// - requireFinancials: 사업보고서(11011) 재무 주요계정 행이 있는 회사만 (공개 재무 비교 선택기, ADR-088).
+//   fin_key_account_pk 의 선두 열(corp_code)로 EXISTS 를 확인한다. 기본값(false)은 기존 관리자 검색과 같다
 
 import { sql } from 'drizzle-orm';
 import type { DbOrTx } from '../../db/client';
@@ -34,10 +36,16 @@ export function escapeLike(value: string): string {
 
 const STOCK_QUERY_RE = /^[0-9A-Za-z]{6}$/;
 
+export interface SearchCompaniesOptions {
+  /** true 면 사업보고서 재무 데이터(fin_key_account, reprt_code '11011')가 있는 회사만 */
+  requireFinancials?: boolean;
+}
+
 export async function searchCompanies(
   db: DbOrTx,
   query: string,
   limit: number = SEARCH_MAX_LIMIT,
+  options: SearchCompaniesOptions = {},
 ): Promise<CompanySearchHit[]> {
   const q = normalizeSearchQuery(query);
   if (!q) return [];
@@ -52,7 +60,13 @@ export async function searchCompanies(
   // - 종목코드 형식이 아니면 이름 ILIKE 만 (corp_name_trgm_idx)
   // - 종목코드 형식이면 이름 ILIKE OR stock_code 정확 일치 (트라이그램 + corp_stock_code_idx BitmapOr)
   const nameMatch = sql`c.corp_name ILIKE ${contains} ESCAPE '\\'`;
-  const where = stock === null ? nameMatch : sql`(${nameMatch} OR c.stock_code = ${stock})`;
+  const match = stock === null ? nameMatch : sql`(${nameMatch} OR c.stock_code = ${stock})`;
+  const where = options.requireFinancials
+    ? sql`${match} AND EXISTS (
+        SELECT 1 FROM fin_key_account k
+        WHERE k.corp_code = c.corp_code AND k.reprt_code = '11011'
+      )`
+    : match;
   // 종목코드 정확 일치를 맨 앞에 두는 정렬 키. 종목코드 검색이 아니면 생략한다
   // (ORDER BY 에 상수 false 를 쓰면 Postgres 가 "non-integer constant in ORDER BY" 로 거부한다).
   // stock_code 가 NULL 인 행은 IS TRUE 로 false 가 되어 뒤로 간다

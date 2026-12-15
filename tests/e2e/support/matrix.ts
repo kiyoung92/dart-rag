@@ -1,10 +1,11 @@
 // 전 화면 교차 스펙(a11y / responsive / auth-mutations / key-leak / xss)이 공유하는 화면 목록과 시드 (M6, T2).
 // 화면: 알림함(/), 피드, 공시 상세(요약 포함), 원문 뷰어(인용), 설정, 상태, 로그인, 404,
-// 사업보고서 Q&A 5개(이력, 답변 완료, 근거 없음, 실패, 생성 중 — P2-M4).
+// 사업보고서 Q&A 5개(이력, 답변 완료, 근거 없음, 실패, 생성 중 — P2-M4), 재무 비교 5개(빈 선택, 두 회사, 기준 혼합·외화, 금융업·자본잠식, 잘못된 입력 — P3-M2).
 // 모든 화면을 방문자와 관리자로 점검한다 (/login 은 방문자만 — 관리자는 이미 로그인 상태라 이동한다).
 import { sql } from 'drizzle-orm';
 import type { Db } from '../../../src/db/client';
 import { addAlert, addDelivery, setSlackReport } from './alerts-data';
+import { C, seedCompareData } from './compare-data';
 import { ECO_BM, LNF, POSCO, addMember, rno } from './feed-data';
 import { resetStatusData, seedFinPeriods, setHalt, setPollState } from './status-data';
 import { LONG_TOKEN, QA_ADMIN_INPUT_TOKENS, seedQaQuestion, seedQaReport } from './qa-data';
@@ -131,6 +132,8 @@ export async function seedMatrix(
   }
   // P3-M1: 재무 적재 현황 (/status 재무 섹션 — 완료·일시 중단 기간과 관리자 전용 실패 배치 2건)
   await seedFinPeriods(db);
+  // P3-M2: 재무 비교 화면용 주요계정 값 (2021·2022 기간만 보태고 /status 용 기간은 그대로 둔다)
+  await seedCompareData(db);
   if (opts.halt) {
     await setHalt(db, {
       reason: 'config_error',
@@ -232,6 +235,37 @@ export async function seedMatrix(
       {
         name: 'Q&A 생성 중',
         path: `/qa/${pending.questionId}`,
+        audiences: ['visitor', 'admin'],
+        ready: 'main h1',
+      },
+      // P3-M2: 재무 비교 — 빈 선택, 깨끗한 두 회사(연결·원화), 기준 혼합 + 외화, 잘못된 입력
+      {
+        name: '재무 비교 (빈 선택)',
+        path: '/compare',
+        audiences: ['visitor', 'admin'],
+        ready: 'main h1',
+      },
+      {
+        name: '재무 비교 (두 회사)',
+        path: `/compare?a=${C.LNF.code}&b=${C.POSCO.code}`,
+        audiences: ['visitor', 'admin'],
+        ready: '[data-testid="compare-table"]',
+      },
+      {
+        name: '재무 비교 (기준 혼합·외화·금융업)',
+        path: `/compare?a=${C.ECO_BM.code}&b=${C.USD.code}&unit=won`,
+        audiences: ['visitor', 'admin'],
+        ready: '[data-testid="compare-table"]',
+      },
+      {
+        name: '재무 비교 (금융업·자본잠식·전환)',
+        path: `/compare?a=${C.FIN.code}&b=${C.NEG.code}&unit=mil`,
+        audiences: ['visitor', 'admin'],
+        ready: '[data-testid="compare-table"]',
+      },
+      {
+        name: '재무 비교 (잘못된 입력)',
+        path: `/compare?a=abc&b=99999999&unit=zz&basis=zz`,
         audiences: ['visitor', 'admin'],
         ready: 'main h1',
       },
