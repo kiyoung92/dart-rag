@@ -31,6 +31,11 @@
 //   - fin.bulk_load (P3-M1, schedule.finBulk 가 있을 때 = FIN_BULK_ENABLED): 마스터 동기화 성공 기록과 상장사가 있고
 //     대상 기간 중 할 일(미완료 재개 — 마지막 시도 후 30분, 첫 적재, 주간 갱신, 실패 배치가 남은 연도 재실행)이 있으면
 //     (소프트 상한 도달 시 보류 → 다음 KST 날 커서부터 재개, halt 해제 후 재개)
+//   - fin.fetch_full (P3-M3, schedule.finFull 이 있을 때 = FIN_FULL_ENABLED): 마스터 동기화 성공 기록이 있고,
+//     활성 관심 회사 중 상장사이며 활성 작업이 없고 최근 15분 안에 실패로 끝난 작업이 없는 회사마다,
+//     전체 재무제표 항목(연도 창 × CFS/OFS) 중 할 일(첫 조회, 실패 항목의 재시도 간격 경과, 최근 2개 연도의 주간 갱신)이
+//     있으면 1건씩 (소프트 상한 도달 시 보류 → 다음 KST 날 재개, halt 해제 후 재개). 관심 회사에서 빼면 갱신을 멈춘다
+//     (저장된 값은 그대로 둔다)
 // 모든 등록은 큐의 dedupe 키로 중복이 막힌다.
 
 import { and, eq, isNull, max, sql } from 'drizzle-orm';
@@ -44,8 +49,10 @@ import { enqueueJob } from '../core/jobs/queues';
 import { sweepStaleSlackDeliveries } from '../core/notifications/slack-delivery';
 import { purgeExpiredRateLimits } from '../core/rate-limit/bucket';
 import { readMarketSyncState } from '../core/master/market-state';
+import { listFullSweepCorps, readFullStates } from '../core/financials/full-persist';
+import { planFullItems } from '../core/financials/full-plan';
 import { hasListedCorp, readFinPeriods } from '../core/financials/persist';
-import { planFinPeriods } from '../core/financials/plan';
+import { planFinPeriods, targetFinPeriods } from '../core/financials/plan';
 import { clearExpiredDartHalt, getDartHalt } from '../core/opendart/guard';
 import { countDartCalls } from '../core/opendart/ledger';
 import type { Clock } from '../core/shared/clock';
@@ -97,6 +104,11 @@ export interface SchedulerConfig {
    * 생략하면(FIN_BULK_ENABLED=false) 자동 등록하지 않는다 (관리자 수동 갱신은 그대로 동작)
    */
   finBulk?: { years: number; refreshDays: number };
+  /**
+   * 관심 회사 전체 재무제표 자동 조회 설정 (P3-M3, 연도 창·갱신 주기는 FIN_BULK_YEARS·FIN_BULK_REFRESH_DAYS).
+   * 생략하면(FIN_FULL_ENABLED=false) 자동 등록하지 않는다 (관리자 버튼은 그대로 동작)
+   */
+  finFull?: { years: number; refreshDays: number };
 }
 
 export interface TickDeps {
@@ -206,6 +218,7 @@ export async function scheduleJobs(deps: TickDeps, cfg: SchedulerConfig): Promis
   if (!softCapReached) {
     await enqueueDueMarketSync(deps, cfg, now);
     if (cfg.finBulk) await enqueueDueFinBulkLoad(deps, cfg.finBulk, now);
+    if (cfg.finFull) await enqueueDueFinFullFetches(deps, cfg.finFull, now);
     await resumeStalledBackfills(deps, now);
     if (cfg.documents) await requeueDocuments(deps.db, now, cfg.documents, deps.logger);
     if (cfg.reports) await enqueueDueReportDiscoveries(deps.db, now, deps.logger);
@@ -311,6 +324,49 @@ export async function enqueueDueFinBulkLoad(
     periods: due.map((p) => `${p.bsnsYear}/${p.reprtCode}:${p.kind}`),
   });
   return res.id;
+}
+
+/** 관심 회사 전체 재무제표 조회 등록 (P3-M3). 반환: 등록한 작업 수 */
+export async function enqueueDueFinFullFetches(
+  deps: TickDeps,
+  cfg: { years: number; refreshDays: number },
+  now: Date,
+): Promise<number> {
+  // 마스터 동기화 성공 기록이 있어야 상장 여부를 알 수 있다
+  const [master] = await deps.db
+    .select({ id: corpMasterSync.id })
+    .from(corpMasterSync)
+    .where(sql`${corpMasterSync.status} in ('success', 'skipped')`)
+    .limit(1);
+  if (!master) return 0;
+  const corps = await listFullSweepCorps(deps.db, now);
+  if (corps.length === 0) return 0;
+  const years = targetFinPeriods(now, cfg.years).map((p) => p.bsnsYear);
+  const states = await readFullStates(deps.db, corps, years);
+  let enqueued = 0;
+  for (const corpCode of corps) {
+    const due = planFullItems(
+      states.filter((s) => s.corpCode === corpCode),
+      now,
+      cfg,
+      { reason: 'scheduled' },
+    );
+    if (due.length === 0) continue;
+    const res = await enqueueJob(
+      deps.db,
+      'fin.fetch_full',
+      { corpCode, reason: 'scheduled' },
+      { now },
+    );
+    if (res.deduped) continue;
+    enqueued++;
+    deps.logger.info('scheduler.fin_full_enqueued', {
+      jobId: res.id,
+      corpCode,
+      items: due.map((d) => `${d.bsnsYear}/${d.fsDiv}:${d.kind}`),
+    });
+  }
+  return enqueued;
 }
 
 /**

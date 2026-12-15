@@ -12,7 +12,9 @@ export type DartEndpoint =
   | 'corpCode.xml'
   | 'company.json'
   // 다중회사 주요계정 (P3-M1, 회사 최대 100개를 쉼표로 묶어 한 번에 조회)
-  | 'fnlttMultiAcnt.json';
+  | 'fnlttMultiAcnt.json'
+  // 단일회사 전체 재무제표 (P3-M3, 회사·연도·보고서·기준(CFS/OFS)당 1회)
+  | 'fnlttSinglAcntAll.json';
 
 /** 호출 1회의 맥락 (원장 기록과 가드 판단에 사용) */
 export interface DartCallContext {
@@ -107,6 +109,47 @@ export interface DartMultiAcntRow {
 
 /** 다중회사 주요계정 조회 결과. 013(데이터 없음)은 no_data (실패가 아님, P3-4) */
 export type MultiAcntResult = { kind: 'ok'; rows: DartMultiAcntRow[] } | { kind: 'no_data' };
+
+export interface FullStatementParams {
+  /** 8자리 corp_code */
+  corpCode: string;
+  /** 사업연도 (4자리) */
+  bsnsYear: number;
+  reprtCode: DartReprtCode;
+  /** 'CFS' 연결 / 'OFS' 별도 (요청에 반드시 보낸다) */
+  fsDiv: 'CFS' | 'OFS';
+}
+
+/**
+ * fnlttSinglAcntAll.json 항목 중 사용하는 필드 (원문 문자열 그대로, 해석은 적재 단계에서 한다).
+ * 응답에는 fs_div·thstrm_dt 가 없다 (P3-M0 스파이크 §7)
+ */
+export interface DartFullStatementRow {
+  rcept_no: string;
+  reprt_code: string;
+  bsns_year: string;
+  corp_code: string;
+  /** 'BS' | 'IS' | 'CIS' | 'CF' | 'SCE' */
+  sj_div: string;
+  sj_nm: string;
+  /** 표준 계정 ID (ifrs-full_* / dart_*) 또는 '-표준계정코드 미사용-' */
+  account_id: string;
+  account_nm: string;
+  /** 자본변동표의 구성요소. 그 밖의 재무제표는 '-' */
+  account_detail: string;
+  /** 콤마 숫자, 숫자, '-' 또는 빈 값(없음), 앞에 '-' 가 붙은 음수 */
+  thstrm_amount: string;
+  ord: string;
+  currency: string;
+  [key: string]: unknown;
+}
+
+/**
+ * 단일회사 전체 재무제표 조회 결과. 013(데이터 없음)은 no_data (실패가 아님).
+ * body 는 파싱된 응답 객체 전체 (원본 보관용, fin_raw_statement)
+ */
+export type FullStatementResult =
+  { kind: 'ok'; rows: DartFullStatementRow[]; body: Record<string, unknown> } | { kind: 'no_data' };
 
 /** HTTP 시도 1회의 원시 결과 */
 export type DartRawResult =

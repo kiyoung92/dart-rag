@@ -1,11 +1,12 @@
 // 전 화면 교차 스펙(a11y / responsive / auth-mutations / key-leak / xss)이 공유하는 화면 목록과 시드 (M6, T2).
 // 화면: 알림함(/), 피드, 공시 상세(요약 포함), 원문 뷰어(인용), 설정, 상태, 로그인, 404,
-// 사업보고서 Q&A 5개(이력, 답변 완료, 근거 없음, 실패, 생성 중 — P2-M4), 재무 비교 5개(빈 선택, 두 회사, 기준 혼합·외화, 금융업·자본잠식, 잘못된 입력 — P3-M2).
+// 사업보고서 Q&A 5개(이력, 답변 완료, 근거 없음, 실패, 생성 중 — P2-M4), 재무 비교 5개(빈 선택, 두 회사, 기준 혼합·외화, 금융업·자본잠식, 잘못된 입력 — P3-M2). 전체 재무제표 6개(빈 선택, 두 회사, 손익계산서·기준 혼합, 외화·현금흐름표, 자료 없음·조회 실패, 잘못된 입력 — P3-M3).
 // 모든 화면을 방문자와 관리자로 점검한다 (/login 은 방문자만 — 관리자는 이미 로그인 상태라 이동한다).
 import { sql } from 'drizzle-orm';
 import type { Db } from '../../../src/db/client';
 import { addAlert, addDelivery, setSlackReport } from './alerts-data';
 import { C, seedCompareData } from './compare-data';
+import { F, seedFullStatements } from './full-statement-data';
 import { ECO_BM, LNF, POSCO, addMember, rno } from './feed-data';
 import { resetStatusData, seedFinPeriods, setHalt, setPollState } from './status-data';
 import { LONG_TOKEN, QA_ADMIN_INPUT_TOKENS, seedQaQuestion, seedQaReport } from './qa-data';
@@ -134,6 +135,8 @@ export async function seedMatrix(
   await seedFinPeriods(db);
   // P3-M2: 재무 비교 화면용 주요계정 값 (2021·2022 기간만 보태고 /status 용 기간은 그대로 둔다)
   await seedCompareData(db);
+  // P3-M3: 전체 재무제표 스냅숏 (엘앤에프·포스코퓨처엠 연결, 에코프로비엠 별도, USD, 자료 없음, 조회 실패). 공시는 위에서 이미 넣었다
+  await seedFullStatements(db, { filing: false });
   if (opts.halt) {
     await setHalt(db, {
       reason: 'config_error',
@@ -266,6 +269,43 @@ export async function seedMatrix(
       {
         name: '재무 비교 (잘못된 입력)',
         path: `/compare?a=abc&b=99999999&unit=zz&basis=zz`,
+        audiences: ['visitor', 'admin'],
+        ready: 'main h1',
+      },
+      // P3-M3: 전체 재무제표 비교 — 빈 선택, 두 회사(재무상태표), 손익계산서 + 기준 혼합, 외화·원 단위, 자료 없음·조회 실패, 잘못된 입력
+      {
+        name: '전체 재무제표 (빈 선택)',
+        path: '/compare/statements',
+        audiences: ['visitor', 'admin'],
+        ready: 'main h1',
+      },
+      {
+        name: '전체 재무제표 (두 회사)',
+        path: `/compare/statements?a=${F.A.code}&b=${F.B.code}`,
+        audiences: ['visitor', 'admin'],
+        ready: '[data-testid="full-table"]',
+      },
+      {
+        name: '전체 재무제표 (손익계산서·기준 혼합)',
+        path: `/compare/statements?a=${F.ECO.code}&b=${F.A.code}&sj=pl&unit=won`,
+        audiences: ['visitor', 'admin'],
+        ready: '[data-testid="full-table"]',
+      },
+      {
+        name: '전체 재무제표 (외화·현금흐름표)',
+        path: `/compare/statements?a=${F.A.code}&b=${F.USD.code}&sj=cf&unit=mil`,
+        audiences: ['visitor', 'admin'],
+        ready: 'main h1',
+      },
+      {
+        name: '전체 재무제표 (자료 없음·조회 실패)',
+        path: `/compare/statements?a=${F.NODATA.code}&b=${F.FAILED.code}`,
+        audiences: ['visitor', 'admin'],
+        ready: '[data-testid="full-no-table"]',
+      },
+      {
+        name: '전체 재무제표 (잘못된 입력)',
+        path: '/compare/statements?a=abc&b=99999999&year=zz&sj=zz&unit=zz&basis=zz',
         audiences: ['visitor', 'admin'],
         ready: 'main h1',
       },

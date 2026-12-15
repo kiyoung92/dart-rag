@@ -8,6 +8,7 @@ import { createTestDb } from '../support/db';
 import { resetAlertData } from './support/alerts-data';
 import { becomeVisitor, loginAsAdminApi } from './support/audit';
 import { E2E_SENTINEL_FRAGMENTS, E2E_SENTINELS } from './support/env';
+import { F } from './support/full-statement-data';
 import { seedMatrix, type MatrixData } from './support/matrix';
 import { FIN_ADMIN_ONLY_STRINGS, resetStatusData } from './support/status-data';
 
@@ -88,6 +89,8 @@ for (const audience of ['visitor', 'admin'] as const) {
       '/settings',
       '/status',
       '/login',
+      '/compare',
+      `/compare/statements?a=${F.A.code}&b=${F.B.code}`,
     ];
     for (const p of paths) {
       await page.goto(p);

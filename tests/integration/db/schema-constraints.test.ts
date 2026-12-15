@@ -2007,3 +2007,264 @@ describe('fin_load_period (P3-M1)', () => {
     expect(idx).toEqual(['fin_load_period_pk']);
   });
 });
+
+// P3-M3 (P3-25 analog): 0012 의 fin_full_statement / fin_raw_statement — 서비스 코드를 우회한 직접 쓰기에도 DB 가 막는다
+describe('fin_full_statement (P3-M3)', () => {
+  const T = '2026-12-15T00:00:00.000Z';
+  const ROWS =
+    '[{"sj":"BS","id":"ifrs-full_Assets","nm":"자산총계","detail":"-","ord":1,"amt":"9007199254740993"}]';
+  const valid = (over: Record<string, unknown> = {}) => ({
+    corp_code: '00126380',
+    bsns_year: 2025,
+    reprt_code: '11011',
+    fs_div: 'CFS',
+    status: 'ok',
+    rcept_no: '20260315000123' as string | null,
+    currency: 'KRW' as string | null,
+    rows: ROWS,
+    row_count: 1,
+    main_row_count: 1,
+    nonstandard_count: 0,
+    rejected_count: 0,
+    consecutive_failures: 0,
+    ...over,
+  });
+  const ins = (over: Record<string, unknown> = {}) => {
+    const v = valid(over);
+    return db.execute(sql`
+      INSERT INTO fin_full_statement (corp_code, bsns_year, reprt_code, fs_div, status, rcept_no, currency, rows,
+                                      row_count, main_row_count, nonstandard_count, rejected_count,
+                                      attempted_at, consecutive_failures, updated_at)
+      VALUES (${v.corp_code}, ${v.bsns_year}, ${v.reprt_code}, ${v.fs_div}, ${v.status}, ${v.rcept_no},
+              ${v.currency}, ${v.rows}::jsonb, ${v.row_count}, ${v.main_row_count}, ${v.nonstandard_count},
+              ${v.rejected_count}, ${T}, ${v.consecutive_failures}, ${T})
+    `);
+  };
+  const count = async () =>
+    Number((await db.execute(sql`SELECT count(*)::int AS n FROM fin_full_statement`)).rows[0]!.n);
+
+  it('유효한 행은 들어가고 금액 문자열은 jsonb 안에서 정확히 보존된다 (2^53 초과)', async () => {
+    await ins();
+    const r = (
+      await db.execute(
+        sql`SELECT rows->0->>'amt' AS amt, jsonb_typeof(rows->0->'amt') AS t FROM fin_full_statement`,
+      )
+    ).rows[0] as { amt: string; t: string };
+    expect(r).toEqual({ amt: '9007199254740993', t: 'string' });
+  });
+
+  it('조회 결과 없음(no_data)은 rcept_no·currency 가 NULL 이고 빈 배열이어도 들어간다. 실패(failed)도 마찬가지다', async () => {
+    await ins({
+      fs_div: 'OFS',
+      status: 'no_data',
+      rcept_no: null,
+      currency: null,
+      rows: '[]',
+      row_count: 0,
+      main_row_count: 0,
+    });
+    await ins({
+      bsns_year: 2024,
+      status: 'failed',
+      rcept_no: null,
+      currency: null,
+      rows: '[]',
+      row_count: 0,
+      main_row_count: 0,
+      consecutive_failures: 3,
+    });
+    expect(await count()).toBe(2);
+  });
+
+  it('열 기본값: 행 배열은 [] 이고 건수·연속 실패는 0 이다', async () => {
+    await db.execute(sql`
+      INSERT INTO fin_full_statement (corp_code, bsns_year, reprt_code, fs_div, status, attempted_at, updated_at)
+      VALUES ('00126380', 2025, '11011', 'OFS', 'no_data', ${T}, ${T})
+    `);
+    expect(
+      (
+        await db.execute(
+          sql`SELECT rows::text AS rows, row_count, main_row_count, nonstandard_count, rejected_count, consecutive_failures FROM fin_full_statement`,
+        )
+      ).rows[0],
+    ).toEqual({
+      rows: '[]',
+      row_count: 0,
+      main_row_count: 0,
+      nonstandard_count: 0,
+      rejected_count: 0,
+      consecutive_failures: 0,
+    });
+  });
+
+  it('기본 키(회사·연도·보고서·기준)가 같으면 거부된다 (23505). 기준이나 연도가 다르면 다른 행이다', async () => {
+    await ins();
+    await expectPg(ins({ rcept_no: '20260316000999' }), '23505', 'fin_full_statement_pk');
+    await ins({ fs_div: 'OFS' });
+    await ins({ bsns_year: 2024 });
+    await ins({ corp_code: '00164779' });
+    expect(await count()).toBe(4);
+  });
+
+  it.each([
+    ['corp_code 형식', { corp_code: '1234567a' }, 'fin_full_statement_corp_code_chk'],
+    ['corp_code 7자리', { corp_code: '1234567' }, 'fin_full_statement_corp_code_chk'],
+    ['bsns_year 범위 아래', { bsns_year: 1999 }, 'fin_full_statement_bsns_year_chk'],
+    ['bsns_year 범위 위', { bsns_year: 2101 }, 'fin_full_statement_bsns_year_chk'],
+    ['reprt_code 집합', { reprt_code: '99999' }, 'fin_full_statement_reprt_code_chk'],
+    ['fs_div 집합', { fs_div: 'XXX' }, 'fin_full_statement_fs_div_chk'],
+    ['status 집합', { status: 'done' }, 'fin_full_statement_status_chk'],
+    ['rcept_no 13자리', { rcept_no: '2026031500012' }, 'fin_full_statement_rcept_no_chk'],
+    ['rcept_no 숫자 아님', { rcept_no: '2026031500012a' }, 'fin_full_statement_rcept_no_chk'],
+    ['ok 인데 rcept_no 없음', { status: 'ok', rcept_no: null }, 'fin_full_statement_ok_rcept_chk'],
+    ['currency 소문자', { currency: 'krw' }, 'fin_full_statement_currency_chk'],
+    ['rows 가 객체', { rows: '{"a":1}' }, 'fin_full_statement_rows_chk'],
+    ['rows 가 문자열', { rows: '"x"' }, 'fin_full_statement_rows_chk'],
+    ['rows 가 null 값', { rows: 'null' }, 'fin_full_statement_rows_chk'],
+    ['row_count 음수', { row_count: -1 }, 'fin_full_statement_counts_chk'],
+    ['main_row_count 음수', { main_row_count: -1 }, 'fin_full_statement_counts_chk'],
+    ['nonstandard_count 음수', { nonstandard_count: -1 }, 'fin_full_statement_counts_chk'],
+    ['rejected_count 음수', { rejected_count: -1 }, 'fin_full_statement_counts_chk'],
+    ['consecutive_failures 음수', { consecutive_failures: -1 }, 'fin_full_statement_counts_chk'],
+  ])('CHECK: %s 위반은 23514 로 거부된다', async (_name, over, constraint) => {
+    await expectPg(ins(over), '23514', constraint);
+    expect(await count()).toBe(0);
+  });
+
+  it('고정 길이 char 열은 길이 초과를 CHECK 보다 먼저 거부한다 (22001): currency 4자, fs_div 4자', async () => {
+    await expectPg(ins({ currency: 'KRWW' }), '22001');
+    await expectPg(ins({ fs_div: 'CFSS' }), '22001');
+    expect(await count()).toBe(0);
+  });
+
+  it('필수 열이 NULL 이면 거부된다 (23502): status, rows, attempted_at', async () => {
+    await expectPg(
+      db.execute(sql`
+        INSERT INTO fin_full_statement (corp_code, bsns_year, reprt_code, fs_div, status, attempted_at, updated_at)
+        VALUES ('00126380', 2025, '11011', 'CFS', NULL, ${T}, ${T})`),
+      '23502',
+    );
+    await expectPg(
+      db.execute(sql`
+        INSERT INTO fin_full_statement (corp_code, bsns_year, reprt_code, fs_div, status, rows, attempted_at, updated_at)
+        VALUES ('00126380', 2025, '11011', 'CFS', 'no_data', NULL, ${T}, ${T})`),
+      '23502',
+    );
+    await expectPg(
+      db.execute(sql`
+        INSERT INTO fin_full_statement (corp_code, bsns_year, reprt_code, fs_div, status, attempted_at, updated_at)
+        VALUES ('00126380', 2025, '11011', 'CFS', 'no_data', NULL, ${T})`),
+      '23502',
+    );
+    expect(await count()).toBe(0);
+  });
+
+  it('제약 이름이 계획한 대로 존재하고 보조 인덱스는 기본 키 하나뿐이며 FK 가 없다', async () => {
+    const cons = (
+      await db.execute(
+        sql`SELECT conname, contype FROM pg_constraint WHERE conrelid = 'fin_full_statement'::regclass`,
+      )
+    ).rows as Array<{ conname: string; contype: string }>;
+    expect(cons.map((c) => c.conname).sort()).toEqual(
+      [
+        'fin_full_statement_pk',
+        'fin_full_statement_corp_code_chk',
+        'fin_full_statement_bsns_year_chk',
+        'fin_full_statement_reprt_code_chk',
+        'fin_full_statement_fs_div_chk',
+        'fin_full_statement_status_chk',
+        'fin_full_statement_rcept_no_chk',
+        'fin_full_statement_ok_rcept_chk',
+        'fin_full_statement_currency_chk',
+        'fin_full_statement_rows_chk',
+        'fin_full_statement_counts_chk',
+      ].sort(),
+    );
+    expect(cons.some((c) => c.contype === 'f')).toBe(false);
+    const idx = (
+      await db.execute(sql`SELECT indexname FROM pg_indexes WHERE tablename = 'fin_full_statement'`)
+    ).rows.map((r) => (r as { indexname: string }).indexname);
+    expect(idx).toEqual(['fin_full_statement_pk']);
+  });
+});
+
+describe('fin_raw_statement (P3-M3)', () => {
+  const T = '2026-12-15T00:00:00.000Z';
+  const valid = (over: Record<string, unknown> = {}) => ({
+    corp_code: '00126380',
+    bsns_year: 2025,
+    reprt_code: '11011',
+    fs_div: 'CFS',
+    rcept_no: '20260315000123',
+    body: '{"status":"000","list":[]}',
+    body_bytes: 25,
+    ...over,
+  });
+  const ins = (over: Record<string, unknown> = {}) => {
+    const v = valid(over);
+    return db.execute(sql`
+      INSERT INTO fin_raw_statement (corp_code, bsns_year, reprt_code, fs_div, rcept_no, body, body_bytes, first_seen_at, last_seen_at)
+      VALUES (${v.corp_code}, ${v.bsns_year}, ${v.reprt_code}, ${v.fs_div}, ${v.rcept_no}, ${v.body}::jsonb,
+              ${v.body_bytes}, ${T}, ${T})
+    `);
+  };
+  const count = async () =>
+    Number((await db.execute(sql`SELECT count(*)::int AS n FROM fin_raw_statement`)).rows[0]!.n);
+
+  it('유효한 행이 들어간다. 정정공시(다른 rcept_no)는 같은 회사·연도·기준에서도 별도 버전으로 쌓인다', async () => {
+    await ins();
+    await ins({ rcept_no: '20260401000777' });
+    expect(await count()).toBe(2);
+  });
+
+  it('기본 키(회사·연도·보고서·기준·접수번호)가 같으면 거부된다 (23505)', async () => {
+    await ins();
+    await expectPg(ins(), '23505', 'fin_raw_statement_pk');
+    expect(await count()).toBe(1);
+  });
+
+  it.each([
+    ['corp_code 형식', { corp_code: 'abc' }, 'fin_raw_statement_corp_code_chk'],
+    ['bsns_year 범위', { bsns_year: 1999 }, 'fin_raw_statement_bsns_year_chk'],
+    ['bsns_year 범위 위', { bsns_year: 2101 }, 'fin_raw_statement_bsns_year_chk'],
+    ['reprt_code 집합', { reprt_code: '99999' }, 'fin_raw_statement_reprt_code_chk'],
+    ['fs_div 집합', { fs_div: 'XXX' }, 'fin_raw_statement_fs_div_chk'],
+    ['rcept_no 형식', { rcept_no: '2026031500012a' }, 'fin_raw_statement_rcept_no_chk'],
+    ['body 가 배열', { body: '[]' }, 'fin_raw_statement_body_chk'],
+    ['body 가 문자열', { body: '"x"' }, 'fin_raw_statement_body_chk'],
+    ['body_bytes 음수', { body_bytes: -1 }, 'fin_raw_statement_body_bytes_chk'],
+  ])('CHECK: %s 위반은 23514 로 거부된다', async (_name, over, constraint) => {
+    await expectPg(ins(over), '23514', constraint);
+    expect(await count()).toBe(0);
+  });
+
+  it('rcept_no 가 NULL 이면 거부된다 (기본 키 열, 23502). 원본은 접수번호가 있는 응답만 보관한다', async () => {
+    await expectPg(ins({ rcept_no: null }), '23502');
+    expect(await count()).toBe(0);
+  });
+
+  it('제약 이름이 계획한 대로 존재하고 보조 인덱스는 기본 키 하나뿐이며 FK 가 없다', async () => {
+    const cons = (
+      await db.execute(
+        sql`SELECT conname, contype FROM pg_constraint WHERE conrelid = 'fin_raw_statement'::regclass`,
+      )
+    ).rows as Array<{ conname: string; contype: string }>;
+    expect(cons.map((c) => c.conname).sort()).toEqual(
+      [
+        'fin_raw_statement_pk',
+        'fin_raw_statement_corp_code_chk',
+        'fin_raw_statement_bsns_year_chk',
+        'fin_raw_statement_reprt_code_chk',
+        'fin_raw_statement_fs_div_chk',
+        'fin_raw_statement_rcept_no_chk',
+        'fin_raw_statement_body_chk',
+        'fin_raw_statement_body_bytes_chk',
+      ].sort(),
+    );
+    expect(cons.some((c) => c.contype === 'f')).toBe(false);
+    const idx = (
+      await db.execute(sql`SELECT indexname FROM pg_indexes WHERE tablename = 'fin_raw_statement'`)
+    ).rows.map((r) => (r as { indexname: string }).indexname);
+    expect(idx).toEqual(['fin_raw_statement_pk']);
+  });
+});

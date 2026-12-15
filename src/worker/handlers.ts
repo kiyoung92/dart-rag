@@ -16,6 +16,8 @@
 //   deps.qa 만 있고 deps.llm 이 없으면 createHandlers 가 오류를 던진다 (summary 와 같은 규칙)
 // - fin.bulk_load (dart 레인, P3-M1): 항상 등록한다 (FIN_BULK_ENABLED 는 스케줄러 자동 등록만 끈다.
 //   관리자의 수동 갱신은 항상 처리한다). 설정은 deps.finBulk, 없으면 기본값(5개 연도, 7일)
+// - fin.fetch_full (dart 레인, P3-M3): 항상 등록한다 (FIN_FULL_ENABLED 는 스케줄러 자동 등록만 끈다.
+//   관리자의 전체 재무제표 불러오기는 항상 처리한다). 연도 창·갱신 주기는 deps.finBulk 와 같다 (없으면 기본값)
 // - 새 알림 아웃박스 훅(onAlertCreated): 지정하지 않으면 Slack 아웃박스 훅(deps.slack 이 있을 때)과
 //   요약 아웃박스 훅(deps.summary 와 deps.documents 가 있을 때, Slack 과 무관)을 이 순서로 묶어
 //   poll.run 에만 연결한다 (같은 트랜잭션. 백필은 알림을 만들지 않는다)
@@ -30,6 +32,7 @@ import { enqueueJob } from '../core/jobs/queues';
 import { runMarketSync, type MarketSyncConfig } from '../core/master/market-sync';
 import { runMasterSync } from '../core/master/sync';
 import { runFinBulkLoad } from '../core/financials/bulk-load';
+import { runFinFetchFull } from '../core/financials/fetch-full';
 import { runConnectionTestJob, runModelsRefreshJob } from '../core/llm/jobs';
 import type { LlmWorkerDeps } from '../core/llm/types';
 import {
@@ -102,7 +105,10 @@ export interface HandlerDeps {
    * embed·unitChunks 는 테스트용 주입 (생략 시 실제 Ollama /api/embed, 64청크 단위)
    */
   reportIndex?: ReportIndexConfig;
-  /** 재무 주요계정 일괄 적재 설정 (P3-M1, FIN_BULK_YEARS·FIN_BULK_REFRESH_DAYS). 생략하면 기본값 */
+  /**
+   * 재무 주요계정 일괄 적재 설정 (P3-M1, FIN_BULK_YEARS·FIN_BULK_REFRESH_DAYS). 생략하면 기본값.
+   * 전체 재무제표 조회(fin.fetch_full, P3-M3)도 같은 연도 창·갱신 주기를 쓴다
+   */
   finBulk?: FinBulkWorkerConfig;
 }
 
@@ -165,6 +171,24 @@ export function createFinBulkLoadHandler(deps: HandlerDeps): JobHandler<'fin.bul
     const result = await runFinBulkLoad(
       { db: deps.db, client: deps.client, clock, logger, signal },
       {
+        years: deps.finBulk?.years,
+        refreshDays: deps.finBulk?.refreshDays,
+        reason: payload.reason,
+        requestedAt: payload.requestedAt ? new Date(payload.requestedAt) : undefined,
+      },
+    );
+    if (result.stopReason === 'yielded') return YIELD_JOB;
+  };
+}
+
+export function createFinFetchFullHandler(deps: HandlerDeps): JobHandler<'fin.fetch_full'> {
+  return async ({ payload, clock, logger, signal }) => {
+    // 항목 실패는 fin_full_statement 에 남기고 계속한다. 중단(halt·소프트 상한·취소)은 정상 종료하며
+    // 스케줄러 스윕이 해제 후 남은 항목을 다시 등록한다. 정기 폴링에 양보하면 같은 작업이 이어서 실행된다 (YIELD_JOB)
+    const result = await runFinFetchFull(
+      { db: deps.db, client: deps.client, clock, logger, signal },
+      {
+        corpCode: payload.corpCode,
         years: deps.finBulk?.years,
         refreshDays: deps.finBulk?.refreshDays,
         reason: payload.reason,
@@ -383,6 +407,7 @@ export function createHandlers(deps: HandlerDeps): HandlerRegistry {
     'backfill.company': createBackfillHandler(deps),
     'notify.slack': createNotifySlackHandler(deps),
     'fin.bulk_load': createFinBulkLoadHandler(deps),
+    'fin.fetch_full': createFinFetchFullHandler(deps),
   };
   if (deps.llm) {
     const llmDeps = { ...deps, llm: deps.llm };

@@ -41,6 +41,7 @@ describe('report.discover 핸들러 등록', () => {
     expect(Object.keys(handlers).sort()).toEqual([
       'backfill.company',
       'fin.bulk_load',
+      'fin.fetch_full',
       'master.market_sync',
       'master.sync',
       'notify.slack',

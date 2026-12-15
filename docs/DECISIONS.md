@@ -72,6 +72,7 @@
 - 검토한 대안: Python이 OpenDART를 직접 호출(가드/원장/halt 규칙을 재구현해야 함).
 - 선택 이유: 키/원장/예산/halt의 단일 소유자.
 - 영향: TS 러너는 명시적 큐 목록만 claim.
+- 대체됨 (2026-12-16, [ADR-103](DECISIONS.md)): ~~`fin_raw_statement` 저장 후 `fin.normalize`를 enqueue하고 Python 워커가 정규화~~ Python 없음([ADR-090](DECISIONS.md))이 확정되어 TS 워커가 같은 트랜잭션에서 정규화하고 `fin_raw_statement`는 보관용이다. 키·원장·예산·중단의 단일 소유자는 그대로 유효하다.
 
 ## ADR-008: 운영 의존성 승인 목록과 Drizzle 선택
 
@@ -1181,6 +1182,7 @@
 - 검토한 대안: 배치 응답 전체 저장(저장 비용 약 200 MB, 현재 쓰는 곳 없음), 압축 저장(복잡도).
 - 선택 이유: 값과 `rcept_no`로 출처를 이미 추적할 수 있고, 정정 이력은 `list.json`으로 복원할 수 있다([ADR-089](DECISIONS.md)).
 - 영향: 정정 시점의 원본 값은 어디에도 남지 않는다(ADR-089의 "저장 응답에만 남는다"는 P3-M3 이후에 적용된다).
+- 해소 (2026-12-16, [ADR-103](DECISIONS.md)): P3-M3에서 `fin_raw_statement`를 `rcept_no`별 jsonb로 무기한 저장하기로 결정했다. 주요계정 일괄 적재(`fin_bulk`) 응답은 여전히 저장하지 않는다.
 
 ## ADR-095: 관리자 재무 갱신 라우트는 423과 감사 행이 없다 (이슈 #84, P3-M1)
 
@@ -1277,3 +1279,84 @@
 - 검토한 대안: 선제적 인덱스(쓰기 비용과 저장만 늘어남), 1~2자 검색용 별도 인덱스(앞쪽 와일드카드 `ILIKE`에는 도움이 되지 않음).
 - 선택 이유: 측정값이 한도(200 ms)보다 훨씬 작고 [ADR-093](DECISIONS.md)의 "필요할 때 추가" 원칙과 맞는다.
 - 영향: 롤백은 코드 되돌리기뿐이며 업그레이드에 DB 작업이 없다. 데이터가 크게 늘면(분기 보고서 추가 등) P3-22 측정을 다시 한다.
+
+## ADR-103: 전체 재무제표는 스냅숏 행 + jsonb로, 원본 응답은 `fin_raw_statement`에 무기한 저장한다 (이슈 #90, P3-M3)
+
+- 날짜: 2026-12-16
+- 상태: 유효
+- 배경: `fnlttSinglAcntAll` 응답은 회사·연도·보고서·기준당 120–230행이다. 실측 캐시에서 `ord`는 BS/IS/CIS/CF에서는 `sj_div`별로 유일하지만 SCE에서는 재사용되고, `(sj_div, account_id, account_detail)`도 비표준 행과 SCE에서 중복된다. 그래서 행 단위 기본키를 안전하게 정할 수 없다. [ADR-094](DECISIONS.md)는 원본 저장을 P3-M3로 미뤘고, [ADR-089](DECISIONS.md)는 정정 시점의 원본이 저장 응답에만 남는다고 했다.
+- 결정(사용자 결정 U1–U3, 모두 권장안):
+  - 마이그레이션 `0012_p3_fin_full_statement`(create-only, 사용자 승인, 개발 DB는 `pg_dump` 뒤 적용)가 테이블 2개를 만든다. FK와 보조 인덱스는 없다(PK만, [ADR-093](DECISIONS.md)·[ADR-102](DECISIONS.md) 관례).
+  - `fin_full_statement`: `(corp_code, bsns_year, reprt_code, fs_div)`당 스냅숏 한 행. `status`(`ok`/`no_data`/`failed`), `rcept_no`, `currency`, 정규화한 행 배열 `rows`(jsonb), 개수 열(`row_count`, `main_row_count`, `nonstandard_count`, `rejected_count`), 시도·실패 메타(`fetched_at`, `attempted_at`, `consecutive_failures`, `last_error_class`, `last_dart_status`)를 가진다.
+  - 저장 행 모양은 `{ sj, id, nm, detail, ord, amt, cur? }`이며 `amt`는 십진 정수 **문자열** 또는 `null`이다(JSON 숫자 금지: `pg` 드라이버의 `JSON.parse`가 2^53 초과 값을 잃는다). `thstrm`만 저장한다([ADR-093](DECISIONS.md)). 자본변동표(SCE)도 저장하되 화면에는 보이지 않는다(U8).
+  - 같은 `(회사, 연도, 기준)`에 새 `rcept_no`가 오면 스냅숏을 덮어쓴다([ADR-089](DECISIONS.md)). 쓰기는 내용 열에 대한 `IS DISTINCT FROM` upsert와 별도 시도 시각 UPDATE라서, 같은 응답을 다시 받아도 `rows`·`rcept_no`·`updated_at`은 바뀌지 않는다.
+  - `fin_raw_statement`: 파싱한 응답 객체 전체(`body` jsonb, `body_bytes`)를 `rcept_no`별로 한 버전씩 저장하며 정정은 새 버전을 더한다. **무기한 보존**하고 어떤 라우트·화면도 읽지 않는다(웹 코드는 이 테이블을 선택하지 않으며 정적 테스트가 고정한다). 앱 수준 gzip은 하지 않는다(jsonb는 TOAST가 압축한다). 유효 행이 하나도 없는 응답은 `rcept_no`를 정할 수 없어 원본을 저장하지 않는다.
+  - 롤백은 코드 되돌리기와 [DATA_MODEL.md](DATA_MODEL.md)의 `rollback-0012` 블록(`jobs`의 `fin.fetch_full` 행과 두 테이블 삭제, 원장 `fin_full` 행은 유지)이다.
+- 검토한 대안: 원본 저장 없음(ADR-094 유지, 정정 시점 원본 소실), 최신 버전만 저장(정정 이력 없음), `bytea` gzip + `fflate`(읽기 코드 필요, 질의 불가, TOAST가 이미 압축), 정규화한 행 단위 테이블(합성 `line_no` 키와 stale delete가 필요하고 현재 행 단위 SQL 소비자가 없음).
+- 선택 이유: 스냅숏 한 행은 SCE `ord` 재사용 같은 키 위험이 없고 교체가 원자적이며 읽기가 기본키 조회뿐이다. 원본은 정정 시점 값을 되살릴 유일한 출처이고 크기가 작다(관심 회사 11곳 기준 약 11 MB 비압축 추정).
+- 영향:
+  - **[ADR-007](DECISIONS.md)의 "`fin_raw_statement` 저장 후 `fin.normalize`를 enqueue하고 Python 워커가 정규화" 부분은 [ADR-090](DECISIONS.md)(Python 없음)에 이어 이 결정으로 대체된다.** TS 워커가 같은 트랜잭션에서 정규화하고 `fin_raw_statement`는 보관용이다. 키·원장·예산·중단의 단일 소유자라는 ADR-007의 나머지는 유효하다.
+  - [ADR-094](DECISIONS.md)의 "원본 저장은 P3-M3에서 다시 결정"은 이 결정으로 해소되었다. 원본 증가는 병합 후 첫 적재 뒤 크기를 측정해 기록하고(`fin_raw_statement` 크기 점검 쿼리, 후속 작업), 보존 작업은 지금 두지 않는다.
+
+## ADR-104: `fin.fetch_full` 조회 범위와 D7 트리거 (이슈 #90, P3-M3)
+
+- 날짜: 2026-12-16
+- 상태: 유효
+- 배경: D7(관심 회사는 전체 재무제표 자동 선적재, 그 외는 관리자 버튼, 방문자는 외부 호출 없음)을 구체화해야 했다. 사용자 결정 U4·U5.
+- 결정:
+  - 범위: 회사당 최근 5개 회계연도(`targetFinPeriods`, `FIN_BULK_YEARS`와 같은 창 정의 `L…L−4`) × 보고서 `11011` 한 종류 × 기준 `CFS`·`OFS` 두 가지, 즉 최대 **10개 항목**이다. 항목마다 HTTP 시도 1회이고(클라이언트 내부 5xx·네트워크 재시도는 원장 행을 더한다) 응답에 데이터가 없으면 `013`을 `no_data`로 기록한다. 원장 목적은 새 `fin_full`이며 `SOFT_CAP_PURPOSES`에 있다(DDL 없음, [ADR-010](DECISIONS.md)·[ADR-019](DECISIONS.md)). 최초 적재는 관심 회사 11곳 기준 최대 110회, 주간 갱신은 최대 44회로 소프트 상한 10,000에 비해 작다.
+  - 큐 `fin.fetch_full`: dart 레인, `maxAttempts` 1, 임대 10분, 우선순위 −10, 디듀프 키 `fin.fetch_full:<corpCode>`, payload `{corpCode, reason: 'scheduled'|'manual', requestedAt?}`. 핸들러는 항상 등록되어 `FIN_FULL_ENABLED=false`에서도 관리자 버튼이 동작한다. 폴링 작업이 대기 중이면 항목 사이에서 `YIELD_JOB`으로 양보한다.
+  - 트리거는 **스케줄러 스윕 하나**다: `enqueueDueFinFullFetches`가 중단·소프트 상한 게이트 안에서 `enqueueDueFinBulkLoad` 뒤에 돌며, 활성 관심 회사 중 상장사(`stock_code IS NOT NULL`)로 처리 대상 항목이 있는 곳마다 `scheduled` 작업을 등록한다(새 관심 회사는 한 tick, 약 30초 안). 관심 회사 추가 트랜잭션에는 훅을 넣지 않는다. 스윕은 마스터 동기화 성공 뒤에만 돌고, 마지막 `fin.fetch_full` 작업이 15분 안에 `failed`/`dead`로 끝난 회사는 건너뛴다. `FIN_FULL_ENABLED`(기본 true)는 자동 등록만 끈다.
+  - 대상 항목 규칙(`full-plan.ts`, 순수): 행이 없는 항목, 갱신 집합 `{L, L−1}`에서 `fetched_at`이 `FIN_BULK_REFRESH_DAYS`(7일)보다 오래된 항목, `consecutive_failures > 0`이고 쿨다운이 지난 항목. 실패 쿨다운은 연속 실패 1회 15분 → 2회 1시간 → 3회 6시간 → 4회 이상 24시간이다. 실패가 있는 항목은 주간 갱신 규칙 대신 쿨다운만 적용한다. `{L, L−1}` 밖의 `ok`/`no_data` 항목은 자동으로 다시 받지 않는다([ADR-091](DECISIONS.md)). `manual` 작업은 열 항목 모두를 대상으로 하되 `attempted_at >= requestedAt`인 항목은 건너뛴다(양보 후 재획득해도 같은 항목을 되풀이하지 않음).
+  - 소프트 상한·중단(가드 오류)은 실패를 기록하지 않고 작업을 정상 종료하며 게이트가 풀린 뒤 스윕이 다시 등록한다. 관심 회사가 아닌 회사의 수동 조회는 같은 상황에서 자동 재등록되지 않는다(수용, 버튼은 계속 사용 가능).
+  - 관심 회사에서 제거하면 갱신만 멈추고 저장 데이터는 유지된다(D12 "저장 값은 무기한 유지"). 화면은 5개 연도 창(`L…L−4`)을 항상 보이므로 `FIN_BULK_YEARS`가 5보다 크면 더 오래된 연도는 저장되지만 보이지 않는다(README·`.env.example`에 문서화).
+- 검토한 대안: 관심 회사 추가 트랜잭션 안에서 즉시 등록(중단·소프트 상한 중에도 등록되고 워크스페이스 서비스를 건드림), 제거 시 데이터 삭제(이력 소실), `fin_key_account`로 없는 기준을 건너뛰기(약 90회, 적재 시점에 결합), CFS 우선·OFS 대체(엄격 `ofs` 보기가 비게 됨), 연도 수 축소(3년 66회).
+- 선택 이유: 스윕은 중단·소프트 상한 게이트를 이미 따르고 기존 `fin.bulk_load`·백필 재개 패턴과 같다. 항상 두 기준을 받아야 엄격 `cfs`/`ofs` 토글이 모든 회사에서 의미를 가진다.
+- 영향: 개발 DB의 관심 회사가 0곳이라 개발에서는 관리자 버튼 없이는 자동 적재가 관찰되지 않는다. 병합 후 실호출 재측정(U12)은 사용자가 승인했다(약 20회, 병합 후 예정).
+
+## ADR-105: 관리자 전체 재무제표 조회 라우트는 회사별이며 423과 감사 행이 없다 (이슈 #90, P3-M3)
+
+- 날짜: 2026-12-16
+- 상태: 유효
+- 배경: D7의 "그 외 회사는 관리자 버튼"을 라우트로 만들어야 했다. 사용자 결정 U6.
+- 결정:
+  - `POST /api/admin/financials/full-statements`, 본문 `{ "corpCode": "<8자리>" }`(엄격 `corpCodeBodySchema`). 판정 순서는 401 → 403 → 429(`requireAdmin`) → 400 `invalid_input` → 404 `corp_not_found`(`corp`에 해당 코드가 없거나 `stock_code`가 없음) → 409 `already_running`(디듀프 키 `fin.fetch_full:<corpCode>` 적중) → 202 `{ jobId }`.
+  - payload는 `{ corpCode, reason: 'manual', requestedAt }`이고 그 회사의 5년 창 전체(최대 10회)를 다시 받는다. 관심 회사 여부와 무관하다. 423과 `admin_audit_log` 행은 만들지 않는다([ADR-095](DECISIONS.md)와 같은 이유: 큐 등록만 하고 멱등이며 부분 유니크 인덱스가 활성 작업 하나를 보장).
+  - 버튼은 `/compare/statements`의 회사별 카드에 있고 서버 세션이 관리자일 때만 렌더된다(방문자 HTML·RSC에 컨트롤·경로 문자열·`full-fetch` 테스트 id가 없다). 대기 중이면 버튼은 "불러오는 중"으로 비활성화되고 클라이언트 폴러가 5초마다 `router.refresh()`로 갱신한다([ADR-072](DECISIONS.md)).
+- 검토한 대안: 표시 연도만 조회(2회, 연도마다 다시 눌러야 함), 두 회사를 한 요청으로(작업 두 개라 409 의미가 복잡), `/status`에 버튼(맥락과 멀다).
+- 선택 이유: 회사당 디듀프 키 하나로 409 의미가 단순하고 P3-M1 갱신 버튼과 같은 계약이다.
+- 영향: 라우트 파일 수 24 → 25. README 라우트 표와 `no-outbound-static.test.ts`가 함께 갱신되었다. 실패 상세(`last_error_class`, `last_dart_status`)는 관리자에게만 보인다([ADR-047](DECISIONS.md)).
+
+## ADR-106: `/compare/statements` 보기의 URL 상태와 정렬 규칙 (이슈 #90, P3-M3)
+
+- 날짜: 2026-12-16
+- 상태: 유효
+- 배경: 인수 기준 P3-16(재무제표 유형별 묶음, 같은 표준 `account_id`만 정렬, 비표준 행은 회사별 비정렬)을 구현하며 IS와 CIS 표시가 회사마다 다르다는 실측(삼성전자·LG화학은 IS+CIS, 일부 회사는 CIS만)을 반영해야 했다. 사용자 결정 U7–U11.
+- 결정:
+  - 새 공개 페이지 `GET /compare/statements?a&b&year&sj&unit&basis`(방문자 허용). `/compare`에 "전체 재무제표 보기" 링크를 두고 새 내비게이션 항목은 없다. 입력 해석은 던지지 않으며(`parseFullStatementQuery`) 잘못된 `a`/`b`·같은 회사·없는 회사는 인라인 안내이고 `year`·`sj`·`unit`·`basis` 오류는 조용히 기본값으로 돌아간다. 항상 200이고 리다이렉트는 없다([ADR-096](DECISIONS.md) 관례).
+  - 탭 `sj` = `bs`(재무상태표) / `pl`(BS가 아닌 IS 다음 CIS를 **합친** 손익계산서(포괄손익 포함)) / `cf`(현금흐름표). SCE는 화면에서 숨긴다. 기본 연도는 선택한 회사 중 하나라도 유효 기준에서 `ok` 스냅숏이 있는 가장 최근 창 연도, 없으면 `L`이다. 기준(`basis`)은 [ADR-098](DECISIONS.md)과 같은 `auto`/`cfs`/`ofs` 규칙을 한 연도에 적용한다.
+  - 정렬: 한 그룹에서 `id`가 `ifrs-full_`·`dart_`로 시작하면 표준이고, 회사별로 첫 번째 출현만 정렬 기준(앵커)이 된다. 중복(예: IS와 CIS에 모두 있는 `ProfitLoss`)과 비표준 행은 그 회사의 비정렬 행이라 값이 숨겨지지 않는다. 정렬 본문은 A의 앵커 순서로 시작해 B에만 있는 앵커를 "앵커 병합"(B의 앞선 앵커 중 이미 병합된 가장 가까운 위치 바로 뒤, 없으면 맨 위)으로 끼워 넣어 두 회사의 상대 순서를 유지한다. 그다음 회사별 "표준 계정 코드 없음" 본문(A, B 순)이 온다. 행 라벨은 A의 계정명이고 B의 이름이 다르면 둘째 줄에 "(B 회사명: B 계정명)"을 보인다.
+  - 값만 보인다: 차이 열과 비율이 없다(100–230행 상세 계정에는 가치가 작음). 회사마다 자기 통화·단위 라벨("억 USD")을 쓰고 통화가 다르면 "통화가 달라 값을 그대로 비교할 수 없습니다" 안내를 보인다. 금액 포맷은 `compare-format`의 BigInt 규칙을 재사용한다. 결산일은 `fin_key_account.period_end`에서 가져오며(전체 응답에는 날짜가 없음) 없으면 "결산일 정보 없음"이다. 열마다 출처 링크(저장된 공시는 `/filings/{rceptNo}`, 아니면 DART 뷰어 새 창)와 "출처: 금융감독원 DART"를 둔다.
+  - 읽기 모델 `getFullStatements`는 `REPEATABLE READ READ ONLY` 스냅숏 한 번에서 선택한 연도·기준의 `rows`만 읽고(최대 4행), 관리자 전용 열(`last_error_class` 등)은 방문자에게는 SQL에서 NULL로 만든다. 웹은 `fin_raw_statement`를 읽지 않고 `core/financials`·`opendart`를 임포트하지 않는다. 한 보기 안에서는 스냅숏 교체가 일관되게 보인다.
+  - 화면 구성: 회사별 상태 카드(`ok`/`none`/`no_data`/`failed`/`other_basis_only`와 대기 표시, 방문자에게는 관리자 오류 라벨 없음), 단위·기준 GET 폼, 탭·연도 링크(JS 없이 동작), 라벨 있는 포커스 가능한 스크롤 영역 안의 표 하나(`<caption>`, `<th scope>`). 관심 회사이면서 `none`이면 "관심 회사는 자동으로 불러옵니다", 아니면 "관심 회사로 추가하면 자동으로 불러옵니다"를 보인다.
+- 검토한 대안: `/compare` 안의 탭(한 페이지가 무거워지고 P3-M2 테스트와 얽힘), IS와 CIS를 별도 탭(회사 간 매출 정렬이 거의 안 됨), SCE 표시(구성 요소 행렬이라 정렬 기준이 불안정), 차이 열(통화·기준 차단 규칙이 필요한데 상세 항목에는 가치가 작음), 교차 분류 매핑(범위 밖, [ADR-090](DECISIONS.md)).
+- 선택 이유: 첫 출현 앵커 규칙은 결정적이고 값을 숨기지 않으며 단위 테스트 픽스처로 고정된다.
+- 영향: 이 페이지에는 회사 선택기가 없고(`CompareSelector`가 `/compare`로만 이동) 옵션 폼은 `/compare`의 것과 중복이다. 프런트엔드 소유 범위 밖이라 이월했다.
+
+## ADR-107: 전체 재무제표 항목 실패 분류와 기존 행 보존 (이슈 #90, P3-M3)
+
+- 날짜: 2026-12-16
+- 상태: 유효
+- 배경: DB 리뷰 1라운드 MEDIUM(`000`이지만 모든 행이 거부되면 기존 `ok` 스냅숏을 `no_data`로 덮어씀)과 코드 리뷰 F2(응답 안의 `\u0000`이 `jsonb` 저장에서 데이터 예외를 일으켜 같은 호출이 15분마다 반복됨)를 수정 사이클 1에서 처리했다.
+- 결정:
+  - `013`과 `000` + 빈 `list`(키 없음 포함)는 `no_data`로 기록한다(실패 아님, `fetched_at` 갱신, `rows` 비움).
+  - `000`이고 행이 있으나 저장 가능한 행이 없거나 `rcept_no`를 정할 수 없으면 `all_rows_rejected` 항목 실패다. 5,000행 초과는 `too_many_rows`다.
+  - 저장 중 SQLSTATE `22P05`·`22P02`·`22021`은 `unstorable_response` 항목 실패로 분류하고 작업은 다음 항목으로 계속한다(트랜잭션이 롤백되어 부분 쓰기 없음). 그 밖의 DB·프로그래밍 오류는 작업을 실패시킨다([ADR-092](DECISIONS.md) 방침).
+  - 항목 실패는 기존 `status`·`rows`·`rcept_no`·`fetched_at`·`updated_at`을 건드리지 않고 `consecutive_failures`, `last_error_class`(`^[a-z0-9_]{1,40}$`), `last_dart_status`(`^[0-9]{3}$`), `attempted_at`만 갱신한다. 처음부터 행이 없는 항목은 `failed`가 된다. 항목 쿨다운은 [ADR-104](DECISIONS.md)를 따른다. 응답 본문·계정명은 로그와 `jobs.last_error`에 남기지 않는다. `all_rows_rejected`는 `rcept_no`가 없어 원본도 저장하지 않는다(진단은 경고 로그의 개수와 `last_error_class`).
+  - 관리자 화면에서만 라벨로 보인다: "응답 행을 모두 해석하지 못함 (형식 변경 가능성)", "응답을 저장할 수 없음 (허용되지 않는 문자)".
+- 검토한 대안: 모든 행 거부를 `no_data`로 유지(기존 데이터 소실), 작업 전체 실패(재시도가 15분 주기 호출을 반복), `\u0000` 제거 후 저장(원본 변조).
+- 선택 이유: 한 번의 이상 응답이 정상 데이터를 지우지 않고, 호출 비용이 항목당 하루 1회 이하로 제한된다.
+- 영향(수용한 한계):
+  - DB 2라운드 LOW 1: `000`이지만 `list` 키가 없는 응답은 클라이언트가 `[]`로 파싱해 `no_data`가 되어 기존 `ok` 스냅숏을 덮어쓸 수 있다.
+  - DB 2라운드 LOW 2: 행이 아닌 본문 필드(예: `message`)의 `\u0000`도 항목 전체를 `unstorable_response`로 실패시킨다(유효 행은 저장하지 못함).
+  - `22P02`를 `saveFullOk` 전체에서 넓게 잡는다. 입력은 모두 정규화·검증되어 있어 응답 내용만이 원인일 수 있다고 판단했다.

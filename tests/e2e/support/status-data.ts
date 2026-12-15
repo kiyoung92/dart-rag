@@ -17,6 +17,8 @@ export async function resetStatusData(db: Db): Promise<void> {
   );
   // P3-M1: 재무 적재 상태와 값 (다른 스펙이 남긴 행이 /status 재무 섹션을 흔들지 않게 한다)
   await db.execute(sql`TRUNCATE TABLE fin_load_period, fin_key_account`);
+  // P3-M3: 전체 재무제표 스냅숏·응답 원본도 비운다 (다른 스펙이 남긴 행이 /compare/statements 를 흔들지 않게 한다)
+  await db.execute(sql`TRUNCATE TABLE fin_full_statement, fin_raw_statement`);
   await db.execute(sql`DELETE FROM system_state WHERE key IN ('dart_halt', 'slack_notify')`);
 }
 
