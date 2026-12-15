@@ -15,7 +15,16 @@ describe('parseFullStatementQuery', () => {
   it('빈 입력은 기본값이고 문제가 없다 (null/undefined/객체 포함)', () => {
     for (const input of [sp(''), null, undefined, {}]) {
       expect(parseFullStatementQuery(input)).toEqual({
-        query: { a: null, b: null, unit: 'eok', basis: 'auto', year: null, sj: 'bs' },
+        // P3-M4: CompareQueryShape 를 상속하므로 metric 기본값이 함께 들어 있다 (직렬화는 무시한다)
+        query: {
+          a: null,
+          b: null,
+          unit: 'eok',
+          basis: 'auto',
+          metric: 'revenue',
+          year: null,
+          sj: 'bs',
+        },
         problems: [],
       });
     }
@@ -32,6 +41,7 @@ describe('parseFullStatementQuery', () => {
       sj: 'pl',
       unit: 'won',
       basis: 'ofs',
+      metric: 'revenue',
     });
     expect(r.problems).toEqual([]);
   });
@@ -145,6 +155,19 @@ describe('serializeFullStatementQuery / fullStatementsHref', () => {
   it('파싱 → 직렬화 왕복이 정규형으로 돌아온다', () => {
     const qs = 'a=00126380&b=00164779&year=2023&sj=pl&unit=mil&basis=ofs';
     expect(serializeFullStatementQuery(parseFullStatementQuery(sp(qs)).query)).toBe(qs);
+  });
+
+  it('metric 은 파싱되지만(상속) 직렬화하지 않는다: 전체 재무제표로 갈 때 사라진다 (P3-M4 ADR)', () => {
+    const r = parseFullStatementQuery(sp('a=00126380&metric=roe&sj=pl'));
+    expect(r.query.metric).toBe('roe');
+    expect(serializeFullStatementQuery(r.query)).toBe('a=00126380&sj=pl');
+    expect(fullStatementsHref({ ...r.query })).toBe('/compare/statements?a=00126380&sj=pl');
+  });
+
+  it('알 수 없는 metric 은 조용히 기본값이다 (상속)', () => {
+    const r = parseFullStatementQuery(sp('metric=nope'));
+    expect(r.query.metric).toBe('revenue');
+    expect(r.problems).toEqual([]);
   });
 
   it('직렬화 결과에 사용자 입력이 그대로 새지 않는다 (잘못된 입력은 사라진다)', () => {

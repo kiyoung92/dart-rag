@@ -642,6 +642,85 @@ describe('P3-3 analog: HTML-200·DART 오류는 그 항목만 실패이고 계�
     expect(after.updatedAt).toEqual(before.updatedAt);
   });
 
+  // H3 (P3-M4): 000 이지만 list 키가 없는 응답은 '데이터 없음' 이 아니라 형식 오류다.
+  // 예전에는 빈 목록으로 읽어 이미 저장된 ok 스냅숏을 no_data 로 덮어썼다
+  const noListResponse = () =>
+    new Response(JSON.stringify({ status: '000', message: '정상' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+
+  it('H3: 000 인데 list 가 없는 항목은 failed/invalid_response 이고 이미 저장된 ok 스냅숏(rows·rcept_no·fetched_at)을 지우지 않는다', async () => {
+    const h = createFullHarness({ db });
+    await run(h);
+    const before = await stateOf(2025, 'CFS');
+    const rawBefore = await rawStatements(db);
+    expect(before.status).toBe('ok');
+    expect((before.rows as unknown[]).length).toBeGreaterThan(0);
+
+    h.clock.advance(7 * DAY);
+    h.onCall((q) => (q.bsnsYear === 2025 && q.fsDiv === 'CFS' ? noListResponse() : undefined));
+    const res = await run(h);
+    expect(res.items.filter((i) => i.outcome === 'failed')).toEqual([
+      expect.objectContaining({ bsnsYear: 2025, fsDiv: 'CFS', errorClass: 'invalid_response' }),
+    ]);
+    expect(res.items.filter((i) => i.outcome === 'no_data')).toEqual([]);
+
+    const after = await stateOf(2025, 'CFS');
+    expect(after.status).toBe('ok'); // no_data 로 바뀌지 않는다
+    expect(after.rows).toEqual(before.rows);
+    expect(after.rceptNo).toBe(before.rceptNo);
+    expect(after.currency).toBe(before.currency);
+    expect(after.rowCount).toBe(before.rowCount);
+    expect(after.fetchedAt).toEqual(before.fetchedAt);
+    expect(after.updatedAt).toEqual(before.updatedAt);
+    expect(after.consecutiveFailures).toBe(1);
+    expect(after.lastErrorClass).toBe('invalid_response');
+    // 원본(fin_raw_statement)도 그대로다
+    expect((await rawStatements(db)).map((r) => r.rceptNo).sort()).toEqual(
+      rawBefore.map((r) => r.rceptNo).sort(),
+    );
+  });
+
+  it('H3: list 가 없는 응답이 첫 조회에 오면 no_data 가 아니라 failed 이다 (쿨다운 대상)', async () => {
+    const h = createFullHarness({ db });
+    h.onCall(() => noListResponse());
+    const res = await run(h);
+    expect(res.items).toHaveLength(10);
+    expect(
+      res.items.every((i) => i.outcome === 'failed' && i.errorClass === 'invalid_response'),
+    ).toBe(true);
+    const snaps = await fullStatements(db);
+    expect(snaps.every((s) => s.status === 'failed' && s.consecutiveFailures === 1)).toBe(true);
+    expect(snaps.some((s) => s.status === 'no_data')).toBe(false);
+    expect(await rawStatements(db)).toHaveLength(0);
+  });
+
+  it('H3: list 가 빈 배열(list: [])이면 ok 였던 항목도 정상적으로 no_data 가 된다 (실제 빈 응답은 그대로 반영)', async () => {
+    const h = createFullHarness({ db });
+    await run(h);
+    h.clock.advance(60 * MIN);
+    h.onCall((q) =>
+      q.bsnsYear === 2025 && q.fsDiv === 'CFS'
+        ? new Response(JSON.stringify({ status: '000', message: '정상', list: [] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        : undefined,
+    );
+    const res = await run(h, { reason: 'manual', requestedAt: h.clock.now() });
+    expect(res.items.find((i) => i.bsnsYear === 2025 && i.fsDiv === 'CFS')).toMatchObject({
+      outcome: 'no_data',
+    });
+    expect(await stateOf(2025, 'CFS')).toMatchObject({
+      status: 'no_data',
+      rows: [],
+      rceptNo: null,
+      consecutiveFailures: 0,
+      lastErrorClass: null,
+    });
+  });
+
   it('5xx 재시도가 소진되면(클라이언트 내부 재시도는 원장에 각각 남는다) 그 항목만 실패이다', async () => {
     const h = createFullHarness({ db });
     h.onCall((q) =>

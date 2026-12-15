@@ -245,7 +245,9 @@ function assertMultiAcntParams(params: MultiAcntParams): void {
   }
 }
 
-// fnlttSinglAcntAll.json 응답 검증 (필요한 필드는 문자열 필수, 나머지는 통과). 000 인데 list 가 없으면 빈 목록.
+// fnlttSinglAcntAll.json 응답 검증 (필요한 필드는 문자열 필수, 나머지는 통과).
+// 000 인데 list 키가 없거나 배열이 아니면 형식 오류(DartInvalidResponseError)로 본다 (H3, P3-M4).
+// 빈 목록으로 해석하면 수집 작업이 기존 ok 스냅숏을 no_data 로 덮어쓰기 때문이다. list: [] 는 그대로 빈 목록(no_data)
 // account_detail·currency 는 방어적으로 빈 문자열 기본값 (스파이크 응답에는 항상 있었다)
 const fullStatementRowSchema = z
   .object({
@@ -266,7 +268,7 @@ const fullStatementRowSchema = z
 const fullStatementResponseSchema = z
   .object({
     status: z.string(),
-    list: z.array(fullStatementRowSchema).optional().default([]),
+    list: z.array(fullStatementRowSchema),
   })
   .passthrough();
 

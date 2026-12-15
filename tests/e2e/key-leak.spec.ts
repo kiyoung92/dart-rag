@@ -8,6 +8,7 @@ import { createTestDb } from '../support/db';
 import { resetAlertData } from './support/alerts-data';
 import { becomeVisitor, loginAsAdminApi } from './support/audit';
 import { E2E_SENTINEL_FRAGMENTS, E2E_SENTINELS } from './support/env';
+import { C } from './support/compare-data';
 import { F } from './support/full-statement-data';
 import { seedMatrix, type MatrixData } from './support/matrix';
 import { FIN_ADMIN_ONLY_STRINGS, resetStatusData } from './support/status-data';
@@ -90,6 +91,10 @@ for (const audience of ['visitor', 'admin'] as const) {
       '/status',
       '/login',
       '/compare',
+      // P3-M4: 추세 차트 화면 (금액·비율·통화 혼합 안내)
+      `/compare?a=${C.LNF.code}&b=${C.POSCO.code}`,
+      `/compare?a=${C.LNF.code}&b=${C.POSCO.code}&metric=debt_ratio`,
+      `/compare?a=${C.ECO_BM.code}&b=${C.USD.code}`,
       `/compare/statements?a=${F.A.code}&b=${F.B.code}`,
     ];
     for (const p of paths) {
@@ -101,6 +106,9 @@ for (const audience of ['visitor', 'admin'] as const) {
       '/api/auth/session',
       '/api/admin/alerts/unread-count',
       '/api/admin/llm/settings',
+      // P3-M4: CSV 내보내기 (본문·헤더)
+      `/api/compare/export?a=${C.LNF.code}&b=${C.POSCO.code}`,
+      `/api/compare/export?a=${C.ECO_BM.code}&b=${C.USD.code}&basis=cfs`,
     ]) {
       const r = await page.context().request.get(api);
       for (const l of findLeaks(JSON.stringify(r.headers()) + (await r.text())))

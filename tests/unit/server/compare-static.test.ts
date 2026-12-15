@@ -27,6 +27,9 @@ const FILES = [
   path.join(ROOT, 'src/lib/compare-query.ts'),
   path.join(ROOT, 'src/lib/compare-metrics.ts'),
   path.join(ROOT, 'src/lib/compare-format.ts'),
+  // P3-M4: CSV 작성기와 차트 뷰 모델 (둘 다 순수 isomorphic, Number 변환 금지)
+  path.join(ROOT, 'src/lib/compare-csv.ts'),
+  path.join(ROOT, 'src/lib/compare-chart.ts'),
   path.join(ROOT, 'src/server/queries/compare.ts'),
 ];
 
@@ -40,6 +43,11 @@ describe('재무 비교 모듈 정적 가드 (P3-14)', () => {
         'src/components/compare/CompareTable.tsx',
         'src/components/compare/CompareSelector.tsx',
         'src/components/compare/CompareOptions.tsx',
+        // P3-M4
+        'src/app/api/compare/export/route.ts',
+        'src/components/compare/CompareChart.tsx',
+        'src/lib/compare-csv.ts',
+        'src/lib/compare-chart.ts',
         'src/lib/compare-query.ts',
         'src/lib/compare-metrics.ts',
         'src/lib/compare-format.ts',
@@ -96,7 +104,13 @@ describe('재무 비교 모듈 정적 가드 (P3-14)', () => {
   });
 
   it('엔진·URL 파서·포매터(src/lib/compare-*)는 서버 모듈과 Node 전용 API 를 import 하지 않는다 (isomorphic)', () => {
-    for (const name of ['compare-query', 'compare-metrics', 'compare-format']) {
+    for (const name of [
+      'compare-query',
+      'compare-metrics',
+      'compare-format',
+      'compare-csv',
+      'compare-chart',
+    ]) {
       const code = read(path.join(ROOT, `src/lib/${name}.ts`));
       expect(code, name).not.toMatch(
         /from\s+['"](?:@\/server|@\/db|@\/core|\.\.\/server|server-only|node:|pg|drizzle-orm)/,
@@ -106,7 +120,7 @@ describe('재무 비교 모듈 정적 가드 (P3-14)', () => {
   });
 
   it('엔진은 금액을 Number 로 변환하지 않는다 (2^53 초과 값, parseFloat/Number()/parseInt 금지)', () => {
-    for (const name of ['compare-metrics', 'compare-format']) {
+    for (const name of ['compare-metrics', 'compare-format', 'compare-csv', 'compare-chart']) {
       const code = read(path.join(ROOT, `src/lib/${name}.ts`));
       expect(code, name).not.toMatch(/\bparseFloat\s*\(/);
       expect(code, name).not.toMatch(/\bparseInt\s*\(/);
@@ -114,6 +128,64 @@ describe('재무 비교 모듈 정적 가드 (P3-14)', () => {
       expect(code, name).not.toMatch(/\.toFixed\s*\(/);
       expect(code, name).not.toMatch(/Math\.(round|floor|ceil|trunc)\s*\(/);
     }
+  });
+
+  // P3-M4 (D8, P3-21): CSP style-src 가 nonce 만 허용하므로 인라인 style 속성은 막힌다
+  it('재무 비교 UI(src/app/compare, src/components/compare)에 인라인 style 속성·<style> 태그가 없다 (CSP)', () => {
+    const ui = FILES.filter(
+      (f) => rel(f).startsWith('src/app/compare') || rel(f).startsWith('src/components/compare'),
+    );
+    expect(ui.map(rel)).toContain('src/components/compare/CompareChart.tsx');
+    const offenders = ui.filter((f) => /\bstyle\s*=|<style\b|\bstyle\s*:\s*\{/.test(read(f)));
+    expect(offenders.map(rel)).toEqual([]);
+  });
+
+  it('차트 컴포넌트는 서버 컴포넌트다 (use client·이벤트 핸들러·훅 없음)', () => {
+    const raw = readFileSync(path.join(ROOT, 'src/components/compare/CompareChart.tsx'), 'utf8');
+    const code = strip(raw);
+    expect(raw).not.toMatch(/['"]use client['"]/);
+    expect(code).not.toMatch(/\buse(State|Effect|Ref|Memo|Callback|Reducer)\s*\(/);
+    expect(code).not.toMatch(/\bon[A-Z][A-Za-z]*\s*=\s*\{/);
+  });
+
+  it('차트 색은 AA 대비 토큰만 쓴다 (A: brand-700, B: amber-700, 글자: slate-700, 눈금: slate-300) — 색에만 의존하지 않는 점선·사각형 표식 포함', () => {
+    const code = read(path.join(ROOT, 'src/components/compare/CompareChart.tsx'));
+    const tokens = new Set(
+      [...code.matchAll(/\b(?:stroke|fill)-([a-z]+-\d{2,3}|white|none)\b/g)].map((m) => m[1]),
+    );
+    expect([...tokens].sort()).toEqual(
+      ['amber-700', 'brand-700', 'slate-300', 'slate-700', 'white'].sort(),
+    );
+    expect(code).toContain('strokeDasharray');
+    expect(code).toMatch(/<rect/);
+    expect(code).toMatch(/<circle/);
+    const css = readFileSync(path.join(ROOT, 'src/app/globals.css'), 'utf8');
+    expect(css).toContain('--color-brand-700');
+  });
+
+  it('차트 SVG 는 role=img 와 title·desc(aria-labelledby), 표가 정확한 대안이라는 figcaption 을 가진다', () => {
+    const code = read(path.join(ROOT, 'src/components/compare/CompareChart.tsx'));
+    expect(code).toContain('role="img"');
+    expect(code).toMatch(/aria-labelledby=\{`\$\{titleId\} \$\{descId\}`\}/);
+    expect(code).toMatch(/<title id=\{titleId\}>/);
+    expect(code).toMatch(/<desc id=\{descId\}>/);
+    expect(code).toContain('<figcaption');
+    expect(code).toContain('<figure');
+  });
+
+  it('CSV 라우트는 GET 만, 동일 출처 검사, 관리자 가드 없음, 쓰기·fetch 없음, 응답 헤더 4개를 직접 설정한다', () => {
+    const code = read(path.join(ROOT, 'src/app/api/compare/export/route.ts'));
+    expect(code).toContain('export async function GET');
+    expect(code).not.toMatch(/export\s+async\s+function\s+(POST|PUT|PATCH|DELETE)\b/);
+    expect(code).toContain('assertSameOrigin(req)');
+    expect(code).not.toContain('requireAdmin');
+    expect(code).toContain("'text/csv; charset=utf-8'");
+    expect(code).toContain("'Cache-Control': 'no-store'");
+    expect(code).toContain("'X-Content-Type-Options': 'nosniff'");
+    expect(code).toContain('attachment; filename=');
+    // 파일 이름은 사용자 입력 문자열이 아니라 검증된 코드로만 만든다
+    expect(code).toContain('compareCsvFilename(query)');
+    expect(code).not.toMatch(/\bfetch\s*\(/);
   });
 
   it('실제 파일이 웹 경계 ESLint 규칙(no-restricted-imports 등)을 통과한다', async () => {

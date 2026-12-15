@@ -1,0 +1,509 @@
+{
+  "v": 1,
+  "labeledAt": "2026-12-16",
+  "method": "blind transcription from 사업보고서 document.xml extraction; labeler had no DB access",
+  "entries": [
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2024,
+      "fsDiv": "CFS",
+      "account": "revenue",
+      "status": "present",
+      "value": "300,870,903",
+      "unit": "백만원",
+      "source": "2. 연결재무제표 > 2-2. 연결 손익계산서 > 매출액 (주29) (0:p00936, 당기 첫 번째 열)",
+      "note": "행 라벨에 주석 참조 \"(주29/주30)\"가 붙어 있음."
+    },
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2024,
+      "fsDiv": "CFS",
+      "account": "operating_income",
+      "status": "present",
+      "value": "32,725,961",
+      "unit": "백만원",
+      "source": "2. 연결재무제표 > 2-2. 연결 손익계산서 > 영업이익 (주29) (0:p00940, 당기 첫 번째 열)",
+      "note": "행 라벨에 주석 참조 \"(주29/주30)\"가 붙어 있음."
+    },
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2024,
+      "fsDiv": "CFS",
+      "account": "net_income",
+      "status": "present",
+      "value": "34,451,351",
+      "unit": "백만원",
+      "source": "2. 연결재무제표 > 2-2. 연결 손익계산서 > 당기순이익 (0:p00948, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2024,
+      "fsDiv": "CFS",
+      "account": "total_assets",
+      "status": "present",
+      "value": "514,531,948",
+      "unit": "백만원",
+      "source": "2. 연결재무제표 > 2-1. 연결 재무상태표 > 자산총계 (0:p00895, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2024,
+      "fsDiv": "CFS",
+      "account": "total_liabilities",
+      "status": "present",
+      "value": "112,339,878",
+      "unit": "백만원",
+      "source": "2. 연결재무제표 > 2-1. 연결 재무상태표 > 부채총계 (0:p00917, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2024,
+      "fsDiv": "CFS",
+      "account": "total_equity",
+      "status": "present",
+      "value": "402,192,070",
+      "unit": "백만원",
+      "source": "2. 연결재무제표 > 2-1. 연결 재무상태표 > 자본총계 (0:p00927, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2025,
+      "fsDiv": "CFS",
+      "account": "revenue",
+      "status": "present",
+      "value": "333,605,938",
+      "unit": "백만원",
+      "source": "2. 연결재무제표 > 2-2. 연결 손익계산서 > 매출액 (주30) (0:p01094, 당기 첫 번째 열)",
+      "note": "행 라벨에 주석 참조 \"(주29/주30)\"가 붙어 있음."
+    },
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2025,
+      "fsDiv": "CFS",
+      "account": "operating_income",
+      "status": "present",
+      "value": "43,601,051",
+      "unit": "백만원",
+      "source": "2. 연결재무제표 > 2-2. 연결 손익계산서 > 영업이익 (주30) (0:p01098, 당기 첫 번째 열)",
+      "note": "행 라벨에 주석 참조 \"(주29/주30)\"가 붙어 있음."
+    },
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2025,
+      "fsDiv": "CFS",
+      "account": "net_income",
+      "status": "present",
+      "value": "45,206,805",
+      "unit": "백만원",
+      "source": "2. 연결재무제표 > 2-2. 연결 손익계산서 > 당기순이익 (0:p01106, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2025,
+      "fsDiv": "CFS",
+      "account": "total_assets",
+      "status": "present",
+      "value": "566,942,110",
+      "unit": "백만원",
+      "source": "2. 연결재무제표 > 2-1. 연결 재무상태표 > 자산총계 (0:p01053, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2025,
+      "fsDiv": "CFS",
+      "account": "total_liabilities",
+      "status": "present",
+      "value": "130,621,773",
+      "unit": "백만원",
+      "source": "2. 연결재무제표 > 2-1. 연결 재무상태표 > 부채총계 (0:p01075, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2025,
+      "fsDiv": "CFS",
+      "account": "total_equity",
+      "status": "present",
+      "value": "436,320,337",
+      "unit": "백만원",
+      "source": "2. 연결재무제표 > 2-1. 연결 재무상태표 > 자본총계 (0:p01085, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00164973",
+      "bsnsYear": 2024,
+      "fsDiv": "CFS",
+      "account": "revenue",
+      "status": "absent",
+      "note": "보험사 연결 포괄손익계산서에 매출액 행이 없음 (보험영업수익·보험수익 등 보험 고유 계정만 있음). 임의로 다른 행으로 대체하지 않음."
+    },
+    {
+      "corpCode": "00164973",
+      "bsnsYear": 2024,
+      "fsDiv": "CFS",
+      "account": "operating_income",
+      "status": "present",
+      "value": "1,244,069,529,604",
+      "unit": "원",
+      "source": "2. 연결재무제표 > 2-2. 연결 포괄손익계산서 > 영업이익(손실) (0:p00803, 당기 첫 번째 열)",
+      "note": "행 라벨은 영업이익(손실)."
+    },
+    {
+      "corpCode": "00164973",
+      "bsnsYear": 2024,
+      "fsDiv": "CFS",
+      "account": "net_income",
+      "status": "present",
+      "value": "850,533,055,882",
+      "unit": "원",
+      "source": "2. 연결재무제표 > 2-2. 연결 포괄손익계산서 > 당기순이익(손실) (0:p00810, 당기 첫 번째 열)",
+      "note": "당기순이익(손실) 합계 행. 지배기업 귀속 행과 값이 같음."
+    },
+    {
+      "corpCode": "00164973",
+      "bsnsYear": 2024,
+      "fsDiv": "CFS",
+      "account": "total_assets",
+      "status": "present",
+      "value": "48,523,790,593,883",
+      "unit": "원",
+      "source": "2. 연결재무제표 > 2-1. 연결 재무상태표 > 자산총계 (0:p00715, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00164973",
+      "bsnsYear": 2024,
+      "fsDiv": "CFS",
+      "account": "total_liabilities",
+      "status": "present",
+      "value": "43,780,411,936,254",
+      "unit": "원",
+      "source": "2. 연결재무제표 > 2-1. 연결 재무상태표 > 부채총계 (0:p00735, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00164973",
+      "bsnsYear": 2024,
+      "fsDiv": "CFS",
+      "account": "total_equity",
+      "status": "present",
+      "value": "4,743,378,657,629",
+      "unit": "원",
+      "source": "2. 연결재무제표 > 2-1. 연결 재무상태표 > 자본총계 (0:p00751, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00164973",
+      "bsnsYear": 2025,
+      "fsDiv": "CFS",
+      "account": "revenue",
+      "status": "absent",
+      "note": "보험사 연결 포괄손익계산서에 매출액 행이 없음 (보험영업수익·보험수익 등 보험 고유 계정만 있음). 임의로 다른 행으로 대체하지 않음."
+    },
+    {
+      "corpCode": "00164973",
+      "bsnsYear": 2025,
+      "fsDiv": "CFS",
+      "account": "operating_income",
+      "status": "present",
+      "value": "1,260,994,493,599",
+      "unit": "원",
+      "source": "2. 연결재무제표 > 2-2. 연결 포괄손익계산서 > 영업이익(손실) (0:p00778, 당기 첫 번째 열)",
+      "note": "행 라벨은 영업이익(손실)."
+    },
+    {
+      "corpCode": "00164973",
+      "bsnsYear": 2025,
+      "fsDiv": "CFS",
+      "account": "net_income",
+      "status": "present",
+      "value": "1,019,820,047,983",
+      "unit": "원",
+      "source": "2. 연결재무제표 > 2-2. 연결 포괄손익계산서 > 당기순이익(손실) (0:p00785, 당기 첫 번째 열)",
+      "note": "당기순이익(손실) 합계 행. 지배기업 귀속 행과 값이 같음."
+    },
+    {
+      "corpCode": "00164973",
+      "bsnsYear": 2025,
+      "fsDiv": "CFS",
+      "account": "total_assets",
+      "status": "present",
+      "value": "50,429,646,840,633",
+      "unit": "원",
+      "source": "2. 연결재무제표 > 2-1. 연결 재무상태표 > 자산총계 (0:p00699, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00164973",
+      "bsnsYear": 2025,
+      "fsDiv": "CFS",
+      "account": "total_liabilities",
+      "status": "present",
+      "value": "45,272,134,078,160",
+      "unit": "원",
+      "source": "2. 연결재무제표 > 2-1. 연결 재무상태표 > 부채총계 (0:p00717, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00164973",
+      "bsnsYear": 2025,
+      "fsDiv": "CFS",
+      "account": "total_equity",
+      "status": "present",
+      "value": "5,157,512,762,473",
+      "unit": "원",
+      "source": "2. 연결재무제표 > 2-1. 연결 재무상태표 > 자본총계 (0:p00732, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00138057",
+      "bsnsYear": 2024,
+      "fsDiv": "OFS",
+      "account": "revenue",
+      "status": "present",
+      "value": "12,809,512,519",
+      "unit": "원",
+      "source": "4. 재무제표 > 4-2. 포괄손익계산서 > 수익(매출액) (0:p00445, 당기 첫 번째 열)",
+      "note": "행 라벨은 \"수익(매출액)\"."
+    },
+    {
+      "corpCode": "00138057",
+      "bsnsYear": 2024,
+      "fsDiv": "OFS",
+      "account": "operating_income",
+      "status": "present",
+      "value": "2,576,381,536",
+      "unit": "원",
+      "source": "4. 재무제표 > 4-2. 포괄손익계산서 > 영업이익(손실) (0:p00449, 당기 첫 번째 열)",
+      "note": "행 라벨은 영업이익(손실)."
+    },
+    {
+      "corpCode": "00138057",
+      "bsnsYear": 2024,
+      "fsDiv": "OFS",
+      "account": "net_income",
+      "status": "present",
+      "value": "4,397,579,372",
+      "unit": "원",
+      "source": "4. 재무제표 > 4-2. 포괄손익계산서 > 당기순이익(손실) (0:p00459, 당기 첫 번째 열)",
+      "note": "행 라벨은 당기순이익(손실)."
+    },
+    {
+      "corpCode": "00138057",
+      "bsnsYear": 2024,
+      "fsDiv": "OFS",
+      "account": "total_assets",
+      "status": "present",
+      "value": "85,143,471,743",
+      "unit": "원",
+      "source": "4. 재무제표 > 4-1. 재무상태표 > 자산총계 (0:p00420, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00138057",
+      "bsnsYear": 2024,
+      "fsDiv": "OFS",
+      "account": "total_liabilities",
+      "status": "present",
+      "value": "1,936,772,265",
+      "unit": "원",
+      "source": "4. 재무제표 > 4-1. 재무상태표 > 부채총계 (0:p00430, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00138057",
+      "bsnsYear": 2024,
+      "fsDiv": "OFS",
+      "account": "total_equity",
+      "status": "present",
+      "value": "83,206,699,478",
+      "unit": "원",
+      "source": "4. 재무제표 > 4-1. 재무상태표 > 자본총계 (0:p00436, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00138057",
+      "bsnsYear": 2025,
+      "fsDiv": "OFS",
+      "account": "revenue",
+      "status": "present",
+      "value": "12,360,625,475",
+      "unit": "원",
+      "source": "4. 재무제표 > 4-2. 포괄손익계산서 > 수익(매출액) (0:p00553, 당기 첫 번째 열)",
+      "note": "행 라벨은 \"수익(매출액)\"."
+    },
+    {
+      "corpCode": "00138057",
+      "bsnsYear": 2025,
+      "fsDiv": "OFS",
+      "account": "operating_income",
+      "status": "present",
+      "value": "2,200,952,273",
+      "unit": "원",
+      "source": "4. 재무제표 > 4-2. 포괄손익계산서 > 영업이익(손실) (0:p00557, 당기 첫 번째 열)",
+      "note": "행 라벨은 영업이익(손실)."
+    },
+    {
+      "corpCode": "00138057",
+      "bsnsYear": 2025,
+      "fsDiv": "OFS",
+      "account": "net_income",
+      "status": "present",
+      "value": "3,627,600,280",
+      "unit": "원",
+      "source": "4. 재무제표 > 4-2. 포괄손익계산서 > 당기순이익(손실) (0:p00565, 당기 첫 번째 열)",
+      "note": "행 라벨은 당기순이익(손실)."
+    },
+    {
+      "corpCode": "00138057",
+      "bsnsYear": 2025,
+      "fsDiv": "OFS",
+      "account": "total_assets",
+      "status": "present",
+      "value": "86,017,322,502",
+      "unit": "원",
+      "source": "4. 재무제표 > 4-1. 재무상태표 > 자산총계 (0:p00528, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00138057",
+      "bsnsYear": 2025,
+      "fsDiv": "OFS",
+      "account": "total_liabilities",
+      "status": "present",
+      "value": "1,229,960,555",
+      "unit": "원",
+      "source": "4. 재무제표 > 4-1. 재무상태표 > 부채총계 (0:p00538, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "00138057",
+      "bsnsYear": 2025,
+      "fsDiv": "OFS",
+      "account": "total_equity",
+      "status": "present",
+      "value": "84,787,361,947",
+      "unit": "원",
+      "source": "4. 재무제표 > 4-1. 재무상태표 > 자본총계 (0:p00544, 당기 첫 번째 열)"
+    },
+    {
+      "corpCode": "01245062",
+      "bsnsYear": 2024,
+      "fsDiv": "OFS",
+      "account": "revenue",
+      "status": "present",
+      "value": "3,719,583",
+      "unit": "USD",
+      "source": "4. 재무제표 > 4-2. 포괄손익계산서 > 매출액 (0:p00923, 당기 첫 번째 열)",
+      "note": "USD 표(첫 번째 표)를 사용. 같은 절에 원화(원) 환산 표가 병기되나 보고통화 USD 표를 정답으로 둠."
+    },
+    {
+      "corpCode": "01245062",
+      "bsnsYear": 2024,
+      "fsDiv": "OFS",
+      "account": "operating_income",
+      "status": "present",
+      "value": "(16,127,329)",
+      "unit": "USD",
+      "source": "4. 재무제표 > 4-2. 포괄손익계산서 > 영업이익(손실) (0:p00927, 당기 첫 번째 열)",
+      "note": "USD 표(첫 번째 표)를 사용. 같은 절에 원화(원) 환산 표가 병기되나 보고통화 USD 표를 정답으로 둠. 행 라벨은 영업이익(손실)."
+    },
+    {
+      "corpCode": "01245062",
+      "bsnsYear": 2024,
+      "fsDiv": "OFS",
+      "account": "net_income",
+      "status": "present",
+      "value": "(24,779,552)",
+      "unit": "USD",
+      "source": "4. 재무제표 > 4-2. 포괄손익계산서 > 당기순이익(손실) (0:p00934, 당기 첫 번째 열)",
+      "note": "USD 표(첫 번째 표)를 사용. 같은 절에 원화(원) 환산 표가 병기되나 보고통화 USD 표를 정답으로 둠. 행 라벨은 당기순이익(손실)."
+    },
+    {
+      "corpCode": "01245062",
+      "bsnsYear": 2024,
+      "fsDiv": "OFS",
+      "account": "total_assets",
+      "status": "present",
+      "value": "151,216,411",
+      "unit": "USD",
+      "source": "4. 재무제표 > 4-1. 재무상태표 > 자산총계 (0:p00854, 당기 첫 번째 열)",
+      "note": "USD 표(첫 번째 표)를 사용. 같은 절에 원화(원) 환산 표가 병기되나 보고통화 USD 표를 정답으로 둠."
+    },
+    {
+      "corpCode": "01245062",
+      "bsnsYear": 2024,
+      "fsDiv": "OFS",
+      "account": "total_liabilities",
+      "status": "present",
+      "value": "51,962,208",
+      "unit": "USD",
+      "source": "4. 재무제표 > 4-1. 재무상태표 > 부채총계 (0:p00867, 당기 첫 번째 열)",
+      "note": "USD 표(첫 번째 표)를 사용. 같은 절에 원화(원) 환산 표가 병기되나 보고통화 USD 표를 정답으로 둠."
+    },
+    {
+      "corpCode": "01245062",
+      "bsnsYear": 2024,
+      "fsDiv": "OFS",
+      "account": "total_equity",
+      "status": "present",
+      "value": "99,254,203",
+      "unit": "USD",
+      "source": "4. 재무제표 > 4-1. 재무상태표 > 자본총계 (0:p00873, 당기 첫 번째 열)",
+      "note": "USD 표(첫 번째 표)를 사용. 같은 절에 원화(원) 환산 표가 병기되나 보고통화 USD 표를 정답으로 둠."
+    },
+    {
+      "corpCode": "01245062",
+      "bsnsYear": 2025,
+      "fsDiv": "OFS",
+      "account": "revenue",
+      "status": "present",
+      "value": "3,627,220",
+      "unit": "USD",
+      "source": "4. 재무제표 > 4-2. 포괄손익계산서 > 매출액 (0:p00914, 당기 첫 번째 열)",
+      "note": "USD 표(첫 번째 표)를 사용. 같은 절에 원화(원) 환산 표가 병기되나 보고통화 USD 표를 정답으로 둠."
+    },
+    {
+      "corpCode": "01245062",
+      "bsnsYear": 2025,
+      "fsDiv": "OFS",
+      "account": "operating_income",
+      "status": "present",
+      "value": "(15,695,998)",
+      "unit": "USD",
+      "source": "4. 재무제표 > 4-2. 포괄손익계산서 > 영업이익(손실) (0:p00918, 당기 첫 번째 열)",
+      "note": "USD 표(첫 번째 표)를 사용. 같은 절에 원화(원) 환산 표가 병기되나 보고통화 USD 표를 정답으로 둠. 행 라벨은 영업이익(손실)."
+    },
+    {
+      "corpCode": "01245062",
+      "bsnsYear": 2025,
+      "fsDiv": "OFS",
+      "account": "net_income",
+      "status": "present",
+      "value": "(135,413,281)",
+      "unit": "USD",
+      "source": "4. 재무제표 > 4-2. 포괄손익계산서 > 당기순이익(손실) (0:p00925, 당기 첫 번째 열)",
+      "note": "USD 표(첫 번째 표)를 사용. 같은 절에 원화(원) 환산 표가 병기되나 보고통화 USD 표를 정답으로 둠. 행 라벨은 당기순이익(손실)."
+    },
+    {
+      "corpCode": "01245062",
+      "bsnsYear": 2025,
+      "fsDiv": "OFS",
+      "account": "total_assets",
+      "status": "present",
+      "value": "295,484,173",
+      "unit": "USD",
+      "source": "4. 재무제표 > 4-1. 재무상태표 > 자산총계 (0:p00845, 당기 첫 번째 열)",
+      "note": "USD 표(첫 번째 표)를 사용. 같은 절에 원화(원) 환산 표가 병기되나 보고통화 USD 표를 정답으로 둠."
+    },
+    {
+      "corpCode": "01245062",
+      "bsnsYear": 2025,
+      "fsDiv": "OFS",
+      "account": "total_liabilities",
+      "status": "present",
+      "value": "250,825,311",
+      "unit": "USD",
+      "source": "4. 재무제표 > 4-1. 재무상태표 > 부채총계 (0:p00858, 당기 첫 번째 열)",
+      "note": "USD 표(첫 번째 표)를 사용. 같은 절에 원화(원) 환산 표가 병기되나 보고통화 USD 표를 정답으로 둠."
+    },
+    {
+      "corpCode": "01245062",
+      "bsnsYear": 2025,
+      "fsDiv": "OFS",
+      "account": "total_equity",
+      "status": "present",
+      "value": "44,658,862",
+      "unit": "USD",
+      "source": "4. 재무제표 > 4-1. 재무상태표 > 자본총계 (0:p00864, 당기 첫 번째 열)",
+      "note": "USD 표(첫 번째 표)를 사용. 같은 절에 원화(원) 환산 표가 병기되나 보고통화 USD 표를 정답으로 둠."
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 // 재무 비교 회사 선택기 (P3-13).
 // - 회사 A·B 두 개의 콤보박스로 공개 검색(/api/compare/companies/search, 재무 데이터가 있는 회사만)을 쓴다.
-// - 선택하면 compareHref 로 만든 정규 URL 로 이동한다 (단위·기준 유지). 새로고침하면 URL 에서 상태가 복원된다.
+// - 선택하면 compareHref 로 만든 정규 URL 로 이동한다 (단위·기준·차트 지표 유지). 새로고침하면 URL 에서 상태가 복원된다.
 // - 같은 회사 방지: 다른 슬롯의 회사는 결과에서 빼고, 그래도 고르면 이동하지 않고 오류를 알린다.
 // - RSC 에서 문자열·null 만 받는다 (bigint·뷰 모델 객체 없음).
 // - 슬롯별 입력 문제(형식 오류·없는 회사·데이터 없음)는 해당 선택기 아래에 인라인으로 보여 준다.
@@ -10,7 +10,12 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import type { CompanySearchItem } from '@/server/contracts';
-import { compareHref, type CompareBasis, type CompareUnit } from '@/lib/compare-query';
+import {
+  compareHref,
+  type CompareBasis,
+  type CompareChartMetric,
+  type CompareUnit,
+} from '@/lib/compare-query';
 import { CompanySearch } from '../CompanySearch';
 import { Notice } from '../ui/Notice';
 
@@ -27,6 +32,8 @@ export interface CompareSelectorProps {
   bName: string | null;
   unit: CompareUnit;
   basis: CompareBasis;
+  /** 추세 차트 지표 (P3-M4). 회사를 바꿔도 유지한다 */
+  metric: CompareChartMetric;
   /** 'A·B 바꾸기' 링크 (두 회사가 모두 있을 때만) */
   swapHref: string | null;
   clearAHref: string | null;
@@ -46,7 +53,13 @@ export function CompareSelector(props: CompareSelectorProps) {
   const [pending, startTransition] = useTransition();
   const [guardError, setGuardError] = useState<{ slot: Slot; message: string } | null>(null);
 
-  const current = { a: props.aCode, b: props.bCode, unit: props.unit, basis: props.basis };
+  const current = {
+    a: props.aCode,
+    b: props.bCode,
+    unit: props.unit,
+    basis: props.basis,
+    metric: props.metric,
+  };
 
   function handleSelect(slot: Slot, item: CompanySearchItem) {
     const other = slot === 'a' ? props.bCode : props.aCode;

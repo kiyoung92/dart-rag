@@ -5,6 +5,7 @@ import { expect, test } from '@playwright/test';
 import { createTestDb } from '../support/db';
 import { addAlert, addDelivery, resetAlertData, setSlackReport } from './support/alerts-data';
 import { loginAsAdminApi } from './support/audit';
+import { C, NAMED, seedCompareData, seedNamedCompany } from './support/compare-data';
 import { LNF, addMember, rno } from './support/feed-data';
 import { F, XSS_NAME, seedFullStatementXss } from './support/full-statement-data';
 import { QA_XSS, resetQaData, seedQaQuestion, seedQaReport } from './support/qa-data';
@@ -166,6 +167,45 @@ for (const audience of ['visitor', 'admin'] as const) {
     await page.goto(`/compare/statements?a=${F.XSS.code}&b=${F.A.code}&sj=pl`);
     await page.waitForLoadState('networkidle');
     expect(await evaluateXss()).toBeUndefined();
+    expect(errors).toEqual([]);
+  });
+}
+
+// P3-M4: 회사 이름(비신뢰 텍스트)이 추세 차트의 <title>·<desc>·범례와 CSV 응답에서 마크업으로 해석되지 않는다
+for (const audience of ['visitor', 'admin'] as const) {
+  test(`/compare 차트·CSV(${audience}): 회사 이름의 태그가 글자 그대로 보이고 실행되지 않는다`, async ({
+    page,
+  }) => {
+    await seedCompareData(db);
+    await seedNamedCompany(db, XSS_NAME);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    if (audience === 'admin') await loginAsAdminApi(page);
+    const evaluateXss = () => page.evaluate(() => (window as unknown as { __xss?: number }).__xss);
+    const injected = 'main img[src="x"], main svg[onload], main [onerror], main svg script';
+    for (const metric of ['revenue', 'debt_ratio']) {
+      await page.goto(`/compare?a=${NAMED.code}&b=${C.LNF.code}&metric=${metric}`);
+      await page.waitForLoadState('networkidle');
+      await expect(page.getByTestId('compare-chart-svg')).toBeVisible();
+      // 범례·SVG 설명에는 이름이 글자 그대로 있다
+      await expect(page.getByTestId('compare-chart-legend-a')).toContainText(XSS_NAME);
+      await expect(page.getByTestId('compare-chart-svg').locator('desc')).toContainText(XSS_NAME);
+      expect(await evaluateXss()).toBeUndefined();
+      expect(await page.locator(injected).count()).toBe(0);
+      expect(await page.locator('main script').count()).toBe(0);
+    }
+    // CSV 는 이름을 그대로 담되 text/csv + nosniff + attachment 라 화면으로 해석되지 않는다
+    const res = await page
+      .context()
+      .request.get(`/api/compare/export?a=${NAMED.code}&b=${C.LNF.code}`);
+    expect(res.status()).toBe(200);
+    expect(res.headers()['content-type']).toBe('text/csv; charset=utf-8');
+    expect(res.headers()['x-content-type-options']).toBe('nosniff');
+    expect(res.headers()['content-disposition']).toMatch(
+      /^attachment; filename="compare-[0-9a-z-]+\.csv"$/,
+    );
+    const body = await res.text();
+    expect(body).toContain('<script>window.__xss=1</script>');
     expect(errors).toEqual([]);
   });
 }

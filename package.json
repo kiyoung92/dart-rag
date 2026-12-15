@@ -31,6 +31,7 @@
     "spike:report-qa": "tsx --env-file-if-exists=.env scripts/spikes/s6-report-qa.ts",
     "spike:fin": "tsx --env-file-if-exists=.env scripts/spikes/s7-fin.ts",
     "eval:qa": "tsx --conditions=react-server --env-file-if-exists=.env scripts/eval/qa-eval.ts",
+    "eval:fin": "tsx --env-file-if-exists=.env scripts/eval/fin-golden.ts",
     "hash-password": "tsx scripts/hash-password.ts",
     "auth:clear-throttle": "tsx --env-file-if-exists=.env scripts/clear-login-throttle.ts"
   },

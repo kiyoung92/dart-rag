@@ -5,6 +5,7 @@
 ## 현재 목표
 
 - 커밋 해시 안내: M0–M4와 하드닝 배치 등 2026-12-09 이전 항목의 커밋 해시(`9d828f0` ~ `42d53d4`)는 공개 전 로컬 이력 기준이다. 공개 저장소 `kiyoung92/dart-rag`에서는 같은 변경이 PR #1–#38(커밋마다 feature → develop squash, develop → main 병합 커밋)로 다시 올라가 해시가 다르다. 이후 작업은 이슈와 PR 번호로 기록한다(작업 전 이슈 등록, feature PR은 `Refs #N`, release PR은 `Closes #N`).
+- **2026-12-16: P3-M4 내보내기·차트·골든 평가·하드닝 구현·검증·리뷰 완료, 병합 대기(이슈 #96, 브랜치 `feature/96-p3m4-export-chart-eval`, 커밋·PR은 병합 후 기록). 이것으로 Phase 3(P3-M0~M4) 구현이 끝난다.** 설명: 공개 `GET /api/compare/export`(CSV: 긴 형식 12열, UTF-8 BOM, CRLF, 정확한 금액, 수식 접두 방어, [ADR-108](DECISIONS.md)), `/compare`의 `metric` URL 상태와 서버 렌더 SVG 추세 차트(18개 지표, [ADR-109](DECISIONS.md)), P3-24 골든 평가 `pnpm eval:fin`(48쌍 중 비교 가능 46쌍 모두 PASS, OpenDART 8회, [연구 문서](research/2026-12-16-p3-m4-fin-golden.md), [ADR-110](DECISIONS.md)), 하드닝 H1·H3·H7·H17·H19([ADR-111](DECISIONS.md)~[ADR-113](DECISIONS.md)). 마이그레이션 없음, 새 의존성 없음. 기록은 [기능 기록](features/2026-12-15-phase3-peer-comparison.md)의 P3-M4 절. 대체됨 (2026-12-16): ~~다음은 P3-M4 계획~~ P3-M4 구현 완료. 최종 델타(수정 1회차) 재검토: security `No security blockers`(발견 없음, 1차 LOW 해소 확인), code `No blocking findings`(발견 없음, 테스트 약화 없음).
 - **2026-12-16: P3-M3 전체 재무제표 조회 완료·병합(이슈 #90, 브랜치 `feature/90-p3m3-full-statements`): feature `dc07b9c` → develop 스쿼시 `732d045`(PR #91) → 릴리스 PR #92로 main `ffb1186`, 이슈 #90 종료.** 병합 후 개발 DB `0012` 적용과 실호출 재측정(U12)을 마쳤다(아래 "병합 후 결과", 이슈 #93). 마이그레이션 `0012_p3_fin_full_statement`(`fin_full_statement` 스냅숏 jsonb, `fin_raw_statement` 원본 `rcept_no`별 무기한 보존), `fnlttSinglAcntAll` 클라이언트와 원장 목적 `fin_full`, 큐 `fin.fetch_full`(dart 레인, 회사당 항목 최대 10개 = 5년 × CFS·OFS), 스케줄러 스윕(활성 관심 상장사, `FIN_FULL_ENABLED`), 관리자 `POST /api/admin/financials/full-statements`(202/400/404/409), 공개 `/compare/statements`(표준 `account_id` 정렬, IS+CIS 합침, 값만, 회사별 통화, 관리자 버튼과 5초 폴링). 사용자 결정 U1–U12 모두 권장안. 검증 2회차: 단위 2361, 통합 2972, E2E 994, QA `PASS`(2회), code·security·db 모두 차단 없음(수정 사이클 1회). 결정은 [ADR-103](DECISIONS.md)~[ADR-107](DECISIONS.md), 기록은 [기능 기록](features/2026-12-15-phase3-peer-comparison.md). **병합 후 결과(2026-12-16, 이슈 #93): 개발 DB `0012` 적용(`pg_dump` 백업 `dart_api-pre0012.dump`, 저장소 밖, 이력 13행, `fin_key_account` 339,931행 유지). U12 재측정: 소형주 6곳·금융업 4곳, 호출 14회(오류 0, `013` 4회), 주요 재무제표 비표준 집계 77/1,123 = 6.9%(스파이크 10.8%)로 ADR-090 기준 20% 미만, 회사별 최대 아센디오 21.3%는 기록만([연구 문서](research/2026-12-16-p3-m3-full-statement-remeasure.md), [ADR-090 보완](DECISIONS.md)). 다음은 P3-M4 계획.**
 - 2026-12-15: (이전 목표, P3-M2 병합 완료) P3-M2 비교 읽기 모델과 UI(이슈 #87, 브랜치 `feature/87-p3m2-compare`): feature `dc0b278` → develop 스쿼시 `d2ecb28`(PR #88) → 릴리스 PR #89로 main `5cdc556`. 설명: 공개 `/compare`(URL 상태 `a`·`b`·`unit`·`basis`, 핵심 21행, 연도 우선 열, 연결 우선 `auto` 기준과 엄격 토글, "차이 (A − B)" 열, 열별 출처 링크, 재무 비교 내비게이션)와 공개 `GET /api/compare/companies/search`(재무 데이터가 있는 회사만, 동일 출처 검사만). 순수 BigInt 엔진 `src/lib/compare-*`, 스냅샷 읽기 `src/server/queries/compare.ts`. 마이그레이션·새 의존성·새 인덱스 없음. 결정은 [ADR-096](DECISIONS.md)~[ADR-102](DECISIONS.md), 기록은 [기능 기록](features/2026-12-15-phase3-peer-comparison.md). 대체됨 (2026-12-16): ~~다음은 P3-M3(전체 재무제표 조회) 계획~~ P3-M3 구현 완료.
 - 2026-12-15: (이전 목표, 반영 완료) P3-M1 주요계정 일괄 적재(이슈 #84): feature `dee8d10` → develop 스쿼시 `5df517e`(PR #85) → 릴리스 PR #86으로 main `b62f867`. 개발 DB `dart_api`에 마이그레이션 `0011`을 `pg_dump` 백업(`dart_api-pre0011.dump`, 저장소 밖) 뒤 적용했고 라이브 적재를 마쳤다(2021–2025 모두 `completed`, 실패 배치 0, 행 339,931개 약 78 MB). 대체됨 (2026-12-15, [기능 기록](features/2026-12-15-phase3-peer-comparison.md)): ~~다음은 P3-M2 계획~~ P3-M2 완료.
@@ -47,11 +48,12 @@ Phase 1(M0–M6)은 모두 완료되었다(2026-12-10).
 | Phase   | 내용                                                                                                      | 상태 |
 | ------- | --------------------------------------------------------------------------------------------------------- | ---- |
 | Phase 2 | 사업보고서 Q&A (인용 포함, pgvector 활성화)                                                               | 완료 (P2-M0~M5, 2026-12-14, 이슈 #72·#51 닫힘, 릴리스 PR #74, main `c77ef7c`) |
-| Phase 3 | 회사 간 재무 비교: 전체 상장사 주요계정 `fnlttMultiAcnt` 일괄 적재 + 전체 재무제표 필요 시 조회, 2사 클릭 비교 UI ([ADR-028](DECISIONS.md), [ADR-086](DECISIONS.md)) | 진행 중(이슈 #78, [기록](features/2026-12-15-phase3-peer-comparison.md)), P3-M0 완료·병합(이슈 #81), P3-M1 완료·병합(이슈 #84), P3-M2 완료·병합(이슈 #87, PR #88·#89), P3-M3 완료·병합(이슈 #90, PR #91·#92), 다음 P3-M4 계획 |
+| Phase 3 | 회사 간 재무 비교: 전체 상장사 주요계정 `fnlttMultiAcnt` 일괄 적재 + 전체 재무제표 필요 시 조회, 2사 클릭 비교 UI ([ADR-028](DECISIONS.md), [ADR-086](DECISIONS.md)) | 진행 중(이슈 #78, [기록](features/2026-12-15-phase3-peer-comparison.md)), P3-M0 완료·병합(이슈 #81), P3-M1 완료·병합(이슈 #84), P3-M2 완료·병합(이슈 #87, PR #88·#89), P3-M3 완료·병합(이슈 #90, PR #91·#92), P3-M4 구현·검증 완료(이슈 #96, 병합 대기). Phase 3 구현 완료(병합 후 확정) |
 | Phase 4 | 지분/주주 변동 추적                                                                                       | 계획 |
 
 ## 최근 완료
 
+- 2026-12-16: Phase 3 P3-M4 완료(이슈 #96, 병합 대기, 커밋·PR은 병합 후 기록). CSV 내보내기, 추세 차트, 골든 평가, 하드닝 H1·H3·H7·H17·H19([ADR-108](DECISIONS.md)~[ADR-113](DECISIONS.md)). 검증: 단위 2838, 통합 3023, E2E 전체 1134(수정 후 영향 스펙 240), QA `PASS`, code `No blocking findings`, security `No security blockers`, db `No DB blockers`. 골든 평가 게이트 통과(46/46, 크로스체크 92/92). 상세는 [기능 기록](features/2026-12-15-phase3-peer-comparison.md).
 - 2026-12-16: Phase 3 P3-M3 전체 재무제표 조회 완료·병합(이슈 #90, feature `dc07b9c` → develop `732d045` PR #91 → main `ffb1186` PR #92). 마이그레이션 `0012`(개발 DB 적용 완료), `fin.fetch_full`, `/compare/statements`, 관리자 `POST /api/admin/financials/full-statements`([ADR-103](DECISIONS.md)~[ADR-107](DECISIONS.md)). 검증: 1회차 단위 2356, 통합 2968, E2E 992, QA `PASS`(시나리오 25개), 리뷰 모두 차단 없음(code LOW 4, db MEDIUM 1 + LOW 1). 수정 1회차(모든 행 거부 시 기존 스냅숏 보존, 저장 불가 응답 분류, 관심 회사별 안내, 5개 연도 문서화) 뒤 2회차 단위 2361, 통합 2972, E2E 994, QA `PASS`(12개), code·security·db 모두 `No blocking findings`/`No security blockers`/`No DB blockers`(db LOW 2 이월). 상세는 [기능 기록](features/2026-12-15-phase3-peer-comparison.md).
 - 2026-12-16: Phase 3 P3-M2 병합 완료(이슈 #87, feature `dc0b278` → develop 스쿼시 `d2ecb28` PR #88 → 릴리스 PR #89로 main `5cdc556`).
 - 2026-12-15: Phase 3 P3-M2 비교 읽기 모델과 UI 완료(이슈 #87, 병합 대기, 커밋·PR은 병합 후 기록). 공개 `/compare`와 공개 검색 라우트, 순수 BigInt 엔진, 스냅샷 읽기, 마이그레이션 없음([ADR-096](DECISIONS.md)~[ADR-102](DECISIONS.md)). 검증: 단위 2195, 통합 2755, E2E 918, QA `PASS`(23개 시나리오). 1회차 테스트는 결함 D1~D3 + README 고정으로 `FAIL`, 수정 1회차 후 `Sufficient automated evidence`. 리뷰: code `No blocking findings`(LOW 4), security `No security blockers`(LOW 1), db `No DB blockers`(LOW 2). 상세는 [기능 기록](features/2026-12-15-phase3-peer-comparison.md).
@@ -85,6 +87,7 @@ Phase 1(M0–M6)은 모두 완료되었다(2026-12-10).
 
 (2026-12-14 갱신, P2-M5 완료 이후)
 
+000. **다음 작업(2026-12-16 재갱신)**: P3-M4(이슈 #96)는 구현·검증·리뷰를 마쳤고 push 전 보안 검사(security-reviewer + 비밀 검사)와 최종 델타 재검토 뒤 GitHub flow로 병합한다(feature → develop 스쿼시 `Refs #96`, 릴리스 PR `Closes #96`). 마이그레이션이 없어 개발 DB 작업은 없다. 병합 후 정리: 평가용 DB `dart_api_eval`이 로컬에 남아 있으면 `pnpm eval:fin --phase=drop`, 캐시(저장소 밖)는 필요 없으면 삭제한다. 공개 `GET /api/compare/export`가 새로 열리므로 배포 점검표의 프록시/WAF 요청 제한을 확인한다([ADR-100](DECISIONS.md), [ADR-108](DECISIONS.md)). 다음 단계는 Phase 4(지분/주주 변동 추적) 계획이다. 대체됨 (2026-12-16): ~~남은 다음 작업은 P3-M4 계획이다~~.
 00. **다음 작업(2026-12-16 재갱신)**: P3-M3(이슈 #90)은 병합과 병합 후 작업(개발 DB `0012` 적용, U12 재측정, `EXPLAIN ANALYZE`와 크기 측정)을 모두 마쳤다. 남은 다음 작업은 P3-M4(내보내기·차트·평가·하드닝) 계획이다. 대체됨 (2026-12-16): ~~아래 "push 전 보안 검사 ... 병합한다" 및 병합 후 ①~④~~: 이미 수행됨. 이전 문구: P3-M3(이슈 #90)은 구현·검증·리뷰를 마쳤고 push 전 보안 검사(security-reviewer + 비밀 검사) 뒤 GitHub flow로 병합한다(feature → develop 스쿼시 `Refs #90`, 릴리스 PR `Closes #90`). 병합 후: ① 개발 DB `dart_api`에 `pg_dump` 백업 뒤 웹/워커 중지 → `pnpm db:migrate`(`0012`) → 시작 ② 사용자가 승인한 실호출 재측정(약 20회, 소형주·금융업 포함 약 10곳 최신 연도, 관리자 버튼 또는 관심 회사 추가)으로 비표준 `account_id` 비중을 `docs/research/`에 기록(20% 초과 시 새 ADR) ③ 개발 DB `EXPLAIN ANALYZE`와 `fin_raw_statement` 크기 측정 ④ 다음은 P3-M4(내보내기·차트·평가·하드닝) 계획. 대체됨 (2026-12-16): 아래 항목 0의 "다음은 P3-M3 계획".
 0. **(이전 작업, 2026-12-15 갱신)**: P3-M2(이슈 #87)는 구현·검증·리뷰를 마쳤고 병합을 기다린다(마이그레이션이 없어 개발 DB 작업은 없다. 공개 검색 라우트가 새로 열리므로 배포 점검표의 프록시/WAF 요청 제한을 확인한다). 대체됨 (2026-12-16): ~~다음은 P3-M3(전체 재무제표 조회) 계획이다.~~ P3-M3 구현 완료. P3-M2 병합됨(PR #88·#89). ~~P3-M2 계획~~ 완료. ~~P3-M1 계획·개발 DB `0011` 적용~~ 완료(PR #85·#86). 상세: [기능 기록](features/2026-12-15-phase3-peer-comparison.md).
 0-1. 완료 (2026-12-15, 이슈 #75): ~~P2-M5 이월 정리 전달과 `0010` 적용~~ feature `1188da3` → develop 스쿼시 `25cf491`(PR #76, `Refs #75`) → 릴리스 PR #77로 main 병합 커밋 `6e0e072`(`Closes #75`). 개발 DB `dart_api`에 `pg_dump` 백업(`dart_api-pre0010.dump`, 저장소 밖) 후 `0010`을 적용했고 마이그레이션 기록 11행, `report_chunk_body_trgm_idx` 없음, `corp_name_trgm_idx`와 `pg_trgm` 있음을 확인했다.
@@ -126,29 +129,44 @@ M5 이전 항목(대체됨, 단 항목 0의 업그레이드 절차 자체는 여
 
 ## 이월 항목
 
+### P3-M4에서 이월 (수용/관찰, 2026-12-16, 이슈 #96)
+
+- QA(LOW): 차트 y 눈금 중복 제거(14 SVG 단위 안의 눈금 버림)가 0 근처의 최소·최대 라벨을 숨길 수 있다(예: 자본 −50억 대 3,000억이면 `3,000.0 / 0.0`만 보임). `<desc>`와 표에는 모든 값이 있다([ADR-109](DECISIONS.md)).
+- 옵션 폼(`unit`/`basis`)과 차트 지표 폼 같은 GET 폼은 기본값도 `metric=revenue`, `unit=eok&basis=auto`로 제출하고 `compareHref`와 다른 파라미터 순서를 만든다(정규형이 아닌 URL, 서버·화면은 같음). 정규형이 인수 기준이면 프런트엔드 변경이 필요하다.
+- `scripts/eval/fin-golden-lib.ts`의 `assertSelectOnly`가 `SELECT ... INTO`와 `set_config(...)`를 거부하지 않는다. 실제 방어는 읽기 전용 세션·`READ ONLY` 트랜잭션·고정 SQL·호스트·포트·DB 이름 가드다([ADR-110](DECISIONS.md)). 필요하면 강화한다.
+- P3-24 추출 휴리스틱(`N. (연결)재무제표` 제목)은 4개 회사·2개 연도에서만 검증됐고, 보험업 매출액은 `n/a`다. 코오롱티슈진은 USD·원화 환산 두 벌이라 USD 표를 정답으로 삼았다.
+- H1 연도 롤오버 깨짐 메커니즘은 재현하지 못했다(`/compare` 연도는 `fin_load_period`에서 옴). 리팩터는 적용했고 시드 시계를 1년 늦춘 실행이 통과한다. 원래 가설은 미확인이다.
+- `pnpm test:integration`의 테스트 수 임계값을 단언하는 테스트가 없다(수동 확인: 3023개, 120개 파일).
+- 메트릭 `<select>`의 ArrowDown 경로는 테스트하지 않았다(플랫폼 의존). Tab과 보기 버튼의 Enter만 검증했다.
+- H7 안내는 `rejected_count` 근사다. 소수 금액 때문인지 버려진 행 때문인지 구분하지 못해 문구가 둘 다 포함한다([ADR-112](DECISIONS.md)).
+- CSV 수식 방어는 P3-24 규칙 그대로(`= + - @` 탭 CR)이며 전각 `＝＋－＠`·선행 LF는 접두하지 않는다(보안 리뷰: 추가 불필요). 엑셀에서 `'`가 그대로 보이고 CSV 링크 문구의 "정확한 금액"은 외화 보고 회사에서는 해당 통화의 정수를 뜻한다.
+- 공개 `GET /api/compare/export`에도 앱 수준 요청 제한이 없다(프록시/WAF, Q5·[ADR-100](DECISIONS.md)·[ADR-108](DECISIONS.md)). 한 요청의 비용은 `/compare` 한 번 렌더와 같다.
+- QA 한계: Chrome 창 500px 고정으로 1280px 실관찰과 실제 파일 저장·엑셀 열기는 하지 못했다(바이트·헤더 수준과 자동 스펙으로 대체).
+- 보류한 하드닝: H4, H5, H6(raw PK에 `rcept_no` 필요, 스키마 변경), H10–H16, H18, H20–H23([ADR-113](DECISIONS.md)). 수용: H8, H9.
+
 ### P3-M3에서 이월 (수용/관찰, 2026-12-16, 이슈 #90)
 
-- DB 2라운드 LOW 1: `000`이지만 `list` 키가 없는 응답은 `[]`로 파싱되어 `no_data`가 되고 기존 `ok` 스냅숏을 덮어쓸 수 있다([ADR-107](DECISIONS.md)).
+- 해결됨 (2026-12-16, P3-M4 H3, [ADR-111](DECISIONS.md)): ~~DB 2라운드 LOW 1: `000`이지만 `list` 키가 없는 응답은 `[]`로 파싱되어 `no_data`가 되고 기존 `ok` 스냅숏을 덮어쓸 수 있다.~~
 - DB 2라운드 LOW 2: 행이 아닌 본문 필드의 `\u0000`도 항목 전체를 `unstorable_response`로 실패시킨다(유효 행은 저장되지 않음).
 - CR 2라운드 메모: 관심 회사 힌트는 활성 `workspace_member`만으로 정해져 상장폐지된 관심 회사나 `FIN_FULL_ENABLED=false`에서도 "자동으로 불러옵니다"로 보인다.
 - `22P02`를 `saveFullOk` 전체에서 넓게 잡는다(입력이 정규화되어 있어 응답 내용만이 원인이라는 판단).
 - `all_rows_rejected`는 원본 본문을 저장하지 않는다(`rcept_no` 없음). 진단은 경고 로그와 `last_error_class`.
-- QA N1: `/compare/statements`의 잘못된 `year`·`sj`·`unit`은 안내 없이 기본값으로 돌아간다. 계획의 "인라인 안내"를 이 세 파라미터에도 적용할지는 결정이 필요하다.
+- 결정됨 (2026-12-16, P3-M4 H8, [ADR-113](DECISIONS.md)): ~~QA N1: `/compare/statements`의 잘못된 `year`·`sj`·`unit`은 안내 없이 기본값으로 돌아간다~~ 현재 동작을 수용한다(ADR-096과 일관).
 - QA N3: 아주 작은 금액은 억원 단위에서 `0.0`으로 보인다(원 단위로 전환하면 보임).
 - `fin.fetch_full`을 실제 워커 루프로 도는 스모크 테스트가 없다.
-- `/compare` E2E 스펙이 2021–2025를 하드코딩해 2027-01-01(KST)에 깨진다(P3-M3 이전부터 있던 문제).
+- 해결됨 (2026-12-16, P3-M4 H1, [ADR-113](DECISIONS.md)): ~~`/compare` E2E 스펙이 2021–2025를 하드코딩해 2027-01-01(KST)에 깨진다~~ 연도 하드코딩을 제거했다(원래 가설의 깨짐 메커니즘은 재현되지 않음).
 - 프런트엔드 편차: `/compare/statements`에 회사 선택기가 없고 단위·기준 폼이 `CompareOptions`와 중복이다.
 - `fin_raw_statement` 증가 모니터링: 2026-12-16 10곳 적재 뒤 216 kB(항목당 약 20~40 KB 어림), 전체 규모 증가는 계속 관찰한다. 보존 작업은 지금 없다([ADR-103](DECISIONS.md)).
-- 외화(USD) 보고 회사의 EPS는 소수 금액이라 `amt = null`로 저장되고 `rejected_count`에 세어진다(코오롱티슈진 CIS 2행). 화면에는 값 없음으로 보인다. 규칙대로의 동작이며 표시 방식 개선 여부는 P3-M4에서 결정한다.
+- 외화(USD) 보고 회사의 EPS는 소수 금액이라 `amt = null`로 저장되고 `rejected_count`에 세어진다(코오롱티슈진 CIS 2행). 화면에는 값 없음으로 보인다. 해결됨 (2026-12-16, P3-M4 H7, [ADR-112](DECISIONS.md)): `rejectedCount > 0`인 원화가 아닌 열에 안내를 보인다(소수 금액 저장은 하지 않음).
 - 소프트 상한·중단 중 관심 회사가 아닌 회사의 수동 조회는 자동으로 다시 등록되지 않는다([ADR-104](DECISIONS.md)).
 - 관리자 429는 통합 테스트만 커버하고, QA는 404/429 대화상자를 브라우저에서 확인하지 못했다(UI 경로 없음).
 
 ### P3-M2에서 이월 (수용/관찰, 2026-12-15, 이슈 #87)
 
 - CR F1(LOW): 안내·각주가 `corpName` 기준이라 이름이 같은 서로 다른 회사는 같은 줄로 합쳐진다(표시만, 숫자는 정확).
-- CR F2(LOW): `retrieval-plan.test.ts`의 `measureBlocks` 호출이 `P95_LIMIT_MS`를 명시해서 넘기지 않는다(현재 둘 다 200 ms, 한쪽만 바뀌면 어긋남).
+- 해결됨 (2026-12-16, P3-M4 H17): ~~CR F2(LOW): `retrieval-plan.test.ts`의 `measureBlocks` 호출이 `P95_LIMIT_MS`를 명시해서 넘기지 않는다~~ 3곳 모두 명시하고 정적 테스트로 고정했다.
 - CR F3(LOW): 다른 슬롯에서 이미 고른 회사만 검색되면 "재무 데이터가 있는 회사만 검색됩니다"로 오해를 부른다.
-- CR F4(LOW): 통화 안내 문구가 더 좁게 구현된 차이 열 규칙(가장 최근 연도의 A·B 열 기준, [ADR-101](DECISIONS.md))과 어긋난다.
+- 해결됨 (2026-12-16, P3-M4 H19, [ADR-112](DECISIONS.md)): ~~CR F4(LOW): 통화 안내 문구가 더 좁게 구현된 차이 열 규칙([ADR-101](DECISIONS.md))과 어긋난다.~~
 - SEC F1 / DB F1(LOW): 공개 검색 라우트에 요청 제한이 없고 1~2자 검색은 `corp` 순차 스캔이다. 개발 DB 측정(회사 120,288곳 / 재무 행 339,931개, 2회씩): `전` 50.2 / 33.9 ms, `삼성` 83.9 / 47.4 ms, `삼성전`(트라이그램) 3.0 / 0.26 ms. 요청 제한은 프록시/WAF에 맡기는 기존 Q5.
 - DB F2(LOW): 한 `(회사, 연도, fs_div)` 묶음에 `rcept_no`가 섞이면 출처 링크가 다른 공시를 가리킬 수 있다.
 - 클라이언트 같은 회사 선택 방어는 간접적으로만 테스트된다. QA는 실제 375/1280px 상호작용 세션을 하지 못했다(`srcdoc` iframe으로 레이아웃만 측정).
@@ -330,6 +348,9 @@ M5 이전 항목(대체됨, 단 항목 0의 업그레이드 절차 자체는 여
 
 | 날짜       | 명령                                                 | 결과                                                                                 |
 | ---------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 2026-12-16 | 이슈 #96 P3-M4: `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm build`, `pnpm test`, `pnpm test:integration`, `pnpm test:e2e` | 통과(수정 1회차 이후). 단위 2838(92개 파일), 통합 3023(120개 파일), E2E 전체 1134(데스크톱·모바일·`no-encryption-key`, 불안정·건너뜀 0)이고 수정 1회차 뒤 영향 스펙 240개 통과. 시드 시계 `E2E_FAKE_NOW=2027-01-05T00:00:00Z`로 `compare.spec.ts` 63개 통과 |
+| 2026-12-16 | 이슈 #96: QA, 리뷰 | QA `PASS`(시나리오 C1–C14, X1–X10, H1, R1–R7, 결함 없음, 창 500px 고정으로 375는 에뮬레이션·1280은 미관찰). code `No blocking findings`(LOW 2), security `No security blockers`(LOW 1), db `No DB blockers`(LOW 3). 수정 1회차에서 LOW 4건(평가 URL 쿼리 매개변수 허용 목록, H7 문구, README, `fetch-full` 주석) 처리. 최종 델타(수정 1회차) 재검토: security `No security blockers`(발견 없음, 1차 LOW 해소 확인), code `No blocking findings`(발견 없음, 테스트 약화 없음) |
+| 2026-12-16 | 이슈 #96 P3-24: `pnpm eval:fin --phase=fetch` / `extract` / `compare` / `crosscheck` | 통과. OpenDART `document.xml` 8회(상한 10), 정답 파일 sha256 `437f8e37…fe4f4` 고정, 비교 가능 46쌍 모두 PASS(불일치 0, 차이 0), `n/a` 2(현대해상 매출액), 4개 회사 모두 두 연도 통과, 크로스체크 92/92(골든 28/28), 게이트 통과([연구 문서](research/2026-12-16-p3-m4-fin-golden.md)) |
 | 2026-12-16 | 이슈 #90 병합 후: `pnpm db:migrate`(`0012`, `pg_dump` 백업 뒤), U12 실호출 재측정 14회(`fnlttSinglAcntAll`, 목적 `fin_full`), 읽기 전용 크기·`EXPLAIN ANALYZE` | 통과. 마이그레이션 이력 13행, `fin_key_account` 339,931행 유지. 호출 오류 0, `013` 4회, 주요 재무제표 비표준 집계 6.9%(기준 20% 미만), 회사별 최대 21.3%. 테이블 크기 160 kB·216 kB, 읽기 모델 쿼리 < 1 ms |
 | 2026-12-16 | 이슈 #90 P3-M3: `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test`, `pnpm test:integration`, `pnpm test:e2e` | 통과(수정 1회차 이후 2회차). 단위 2361(86개 파일), 통합 2972(119개 파일, 약 298초 단독), E2E 994(20개 파일, 데스크톱·모바일·`no-encryption-key`). 1회차는 단위 2356, 통합 2968, E2E 992 통과 |
 | 2026-12-16 | 이슈 #90: QA, 리뷰 | QA `PASS`(1회차 25개, 2회차 12개 시나리오, 결함 없음, 창 500px 고정으로 375/1280px은 `srcdoc` 측정). 1라운드 code `No blocking findings`(LOW 4), security `No security blockers`, db `No DB blockers`(MEDIUM 1 + LOW 1) → 수정 사이클 1. 2라운드 세 리뷰 모두 차단 없음(db LOW 2 이월). 성능: 테스트 `getFullStatements` p95 약 11.9 ms(한도 200 ms, 스냅숏 2,000개), `Seq Scan` 없음 |

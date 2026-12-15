@@ -266,6 +266,25 @@ export async function seedMatrix(
         audiences: ['visitor', 'admin'],
         ready: '[data-testid="compare-table"]',
       },
+      // P3-M4: 추세 차트 상태 — 비율 지표, 통화 혼합 안내, 음수 지표, 값 없음
+      {
+        name: '재무 비교 (차트: 부채비율)',
+        path: `/compare?a=${C.LNF.code}&b=${C.POSCO.code}&metric=debt_ratio`,
+        audiences: ['visitor', 'admin'],
+        ready: '[data-testid="compare-chart-svg"]',
+      },
+      {
+        name: '재무 비교 (차트: 통화 혼합 안내)',
+        path: `/compare?a=${C.ECO_BM.code}&b=${C.USD.code}`,
+        audiences: ['visitor', 'admin'],
+        ready: '[data-testid="compare-chart"][data-state="currency_mixed"]',
+      },
+      {
+        name: '재무 비교 (차트: 음수·값 없음)',
+        path: `/compare?a=${C.NEG.code}&b=${C.FIN.code}&metric=total_equity`,
+        audiences: ['visitor', 'admin'],
+        ready: '[data-testid="compare-chart-svg"]',
+      },
       {
         name: '재무 비교 (잘못된 입력)',
         path: `/compare?a=abc&b=99999999&unit=zz&basis=zz`,

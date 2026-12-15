@@ -1,0 +1,144 @@
+{
+  "v": 1,
+  "source": "금융감독원 DART (OpenDART)",
+  "runDate": "2026-12-16",
+  "truthSha256": "437f8e375a7b7a49f80a67fc27383e33b4b1c2141ba0ff1567271eea124fe4f4",
+  "openDartCalls": {
+    "fetch": 8,
+    "cap": 10,
+    "compare": 0,
+    "crosscheck": 0
+  },
+  "tolerance": "2|stored − value × m| ≤ m (m = 표 단위 배수)",
+  "counts": {
+    "pairs": 48,
+    "comparable": 46,
+    "pass": 46,
+    "fail": 0,
+    "na": 2,
+    "withinOneUnit": 46,
+    "companiesPassingBothYears": 4
+  },
+  "gate": true,
+  "companyYears": [
+    {
+      "corpCode": "00126380",
+      "company": "삼성전자",
+      "bsnsYear": 2024,
+      "fsDiv": "CFS",
+      "unit": "백만원",
+      "pass": 6,
+      "fail": 0,
+      "na": 0,
+      "maxAbsDiff": "0"
+    },
+    {
+      "corpCode": "00126380",
+      "company": "삼성전자",
+      "bsnsYear": 2025,
+      "fsDiv": "CFS",
+      "unit": "백만원",
+      "pass": 6,
+      "fail": 0,
+      "na": 0,
+      "maxAbsDiff": "0"
+    },
+    {
+      "corpCode": "00164973",
+      "company": "현대해상",
+      "bsnsYear": 2024,
+      "fsDiv": "CFS",
+      "unit": "원",
+      "pass": 5,
+      "fail": 0,
+      "na": 1,
+      "maxAbsDiff": "0"
+    },
+    {
+      "corpCode": "00164973",
+      "company": "현대해상",
+      "bsnsYear": 2025,
+      "fsDiv": "CFS",
+      "unit": "원",
+      "pass": 5,
+      "fail": 0,
+      "na": 1,
+      "maxAbsDiff": "0"
+    },
+    {
+      "corpCode": "00138057",
+      "company": "써니전자",
+      "bsnsYear": 2024,
+      "fsDiv": "OFS",
+      "unit": "원",
+      "pass": 6,
+      "fail": 0,
+      "na": 0,
+      "maxAbsDiff": "0"
+    },
+    {
+      "corpCode": "00138057",
+      "company": "써니전자",
+      "bsnsYear": 2025,
+      "fsDiv": "OFS",
+      "unit": "원",
+      "pass": 6,
+      "fail": 0,
+      "na": 0,
+      "maxAbsDiff": "0"
+    },
+    {
+      "corpCode": "01245062",
+      "company": "코오롱티슈진",
+      "bsnsYear": 2024,
+      "fsDiv": "OFS",
+      "unit": "USD",
+      "pass": 6,
+      "fail": 0,
+      "na": 0,
+      "maxAbsDiff": "0"
+    },
+    {
+      "corpCode": "01245062",
+      "company": "코오롱티슈진",
+      "bsnsYear": 2025,
+      "fsDiv": "OFS",
+      "unit": "USD",
+      "pass": 6,
+      "fail": 0,
+      "na": 0,
+      "maxAbsDiff": "0"
+    }
+  ],
+  "absent": [
+    {
+      "corpCode": "00164973",
+      "bsnsYear": 2024,
+      "account": "revenue",
+      "reason": "보험업 보고서에 매출액 행 없음"
+    },
+    {
+      "corpCode": "00164973",
+      "bsnsYear": 2025,
+      "account": "revenue",
+      "reason": "보험업 보고서에 매출액 행 없음"
+    }
+  ],
+  "crosscheck": {
+    "note": "같은 DART 데이터 계열(fnlttSinglAcntAll)과의 비교 — 독립 출처가 아니다",
+    "openDartCalls": 0,
+    "counts": {
+      "rawBodies": 10,
+      "companies": 10,
+      "pairs": 100,
+      "comparable": 92,
+      "match": 92,
+      "mismatch": 0,
+      "na": 8
+    },
+    "goldenCompanies": {
+      "comparable": 28,
+      "match": 28
+    }
+  }
+}

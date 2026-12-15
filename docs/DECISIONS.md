@@ -1358,6 +1358,108 @@
 - 검토한 대안: 모든 행 거부를 `no_data`로 유지(기존 데이터 소실), 작업 전체 실패(재시도가 15분 주기 호출을 반복), `\u0000` 제거 후 저장(원본 변조).
 - 선택 이유: 한 번의 이상 응답이 정상 데이터를 지우지 않고, 호출 비용이 항목당 하루 1회 이하로 제한된다.
 - 영향(수용한 한계):
-  - DB 2라운드 LOW 1: `000`이지만 `list` 키가 없는 응답은 클라이언트가 `[]`로 파싱해 `no_data`가 되어 기존 `ok` 스냅숏을 덮어쓸 수 있다.
+  - 대체됨 (2026-12-16, [ADR-111](DECISIONS.md)): ~~DB 2라운드 LOW 1: `000`이지만 `list` 키가 없는 응답은 클라이언트가 `[]`로 파싱해 `no_data`가 되어 기존 `ok` 스냅숏을 덮어쓸 수 있다.~~ 이제 `list` 키가 없으면 항목 실패다.
   - DB 2라운드 LOW 2: 행이 아닌 본문 필드(예: `message`)의 `\u0000`도 항목 전체를 `unstorable_response`로 실패시킨다(유효 행은 저장하지 못함).
   - `22P02`를 `saveFullOk` 전체에서 넓게 잡는다. 입력은 모두 정규화·검증되어 있어 응답 내용만이 원인일 수 있다고 판단했다.
+
+## ADR-108: 비교 CSV 내보내기는 긴 형식·정확한 값·공개 같은 출처 GET 라우트다 (이슈 #96, P3-M4)
+
+- 날짜: 2026-12-16
+- 상태: 유효
+- 배경: 인수 기준 P3-20(DB만 읽음, UTF-8 BOM, 화면과 같은 정확한 원 단위 값, 수식 접두 문자 방어)과 시나리오 S12(한글이 엑셀에서 깨지지 않음). 사용자 결정 1–5(2026-12-16, 추천안 승인).
+- 결정:
+  - 라우트: `GET /api/compare/export?a=&b=&basis=`. 공개(방문자 허용), GET만, `runRoute` → `assertSameOrigin(req)` → `parseCompareQuery` → `getCompare`([ADR-099](DECISIONS.md)의 `REPEATABLE READ READ ONLY` 스냅샷) → `buildCompareTable` → `buildCompareCsv`. `unit`과 `metric`은 받지만 무시한다. 쓰기·잡·원장·LLM 행과 외부 호출이 없다. 요청 제한은 두지 않고 프록시/WAF에 맡긴다([ADR-100](DECISIONS.md), Q5와 같은 판단: 비용이 `/compare` 한 번 렌더와 같다).
+  - 범위: `/compare`만. `/compare/statements`의 CSV는 하지 않는다.
+  - 형식: 긴 형식(값 하나가 한 줄). 헤더 12열 `사업연도,구분,회사,기준,결산일,통화,지표 그룹,지표,값,단위,비고,출처`. 줄 순서는 `COMPARE_ROWS` 21개 고정 순서, 각 행 안에서는 표의 열 순서(최근 연도부터, 회사 A, 회사 B, 마지막으로 최근 연도의 `차이 (A − B)`). BOM(`EF BB BF`) + UTF-8 + CRLF(마지막 줄 뒤에도) + RFC 4180 따옴표.
+  - 값: 금액은 보고 통화의 정확한 정수(원, 외화는 그 통화 단위)이며 화면의 선택 단위와 무관하다. `formatAmountBig(exact, unit)`이 화면 셀 텍스트와 같다. 비율·증감률은 화면의 반올림된 소수 첫째 자리(`12.3`, `-4.0`, `%`·`+`·천단위 구분 없음)이고 단위 열이 `%`, 차이 열은 `%p`다. 전환(흑자전환 등)과 빈 셀은 값을 비우고 비고에 사유를 쓴다. 출처는 `dartViewerUrl(env.DART_VIEWER_URL_TEMPLATE, rceptNo)`의 절대 URL이다(`/filings/...` 아님). `corp_code`와 `rcept_no` 열은 두지 않는다(엑셀이 앞자리 0을 지우고 14자리 숫자를 지수로 바꿈).
+  - 이를 위해 `CompareCell`의 값 셀에 `exact: string`과 `measure: 'amount' | 'percent' | 'percent_point'`를 추가해 화면·CSV·차트가 같은 `Result`를 쓴다(`text`는 그대로).
+  - 수식 방어(P3-20 그대로): 텍스트 셀의 **첫 글자**가 `=`, `+`, `-`, `@`, U+0009(탭), U+000D(CR)이면 `'`를 앞에 붙인 뒤 RFC 4180 따옴표를 적용한다. 숫자 셀은 `^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`를 만족할 때만 접두 없이 그대로 쓰고(음수 포함), 만족하지 않으면 텍스트로 낮춰 같은 방어를 적용한다. 전각 `＝＋－＠`와 선행 LF·공백은 접두하지 않는다(보안 리뷰: 추가 필요 없음, 회사 이름은 OpenDART 회사 마스터 출처).
+  - 응답: `200` `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="compare-{a}[-{b}]-{basis}.csv"`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`. 파일 이름은 ASCII이며 8자리 코드와 `basis` 열거값으로만 만든다(헤더 주입 불가). `400 invalid_input`: 회사 코드 형식 오류, 같은 회사 두 번, 내려받을 표 없음(`!view.showTable`). 교차 출처는 `403 forbidden`. `Sec-Fetch-Site: none`(주소창 직접 입력·앵커 다운로드)의 GET은 기존 규칙대로 허용된다.
+  - UI: `/compare`의 비교 표 구역 머리글에 `<a href download>` "CSV 내려받기 (정확한 금액)"(`compareExportHref(query)`, `showTable`일 때만).
+- 검토한 대안: 화면과 같은 넓은 표 복사(한 행·열에 단위와 통화가 섞임), 화면 선택 단위로 반올림한 값(정밀도 손실, D10의 "원 단위 그대로"와 충돌), `/compare/statements`까지 포함(S12에 불필요), 한글 파일 이름 + RFC 5987(정제·인코딩 위험), 앱 수준 요청 제한(새 버킷·환경 변수·ADR-100이 피한 인스턴스 간 설계 필요).
+- 선택 이유: 긴 형식은 필터·피벗이 쉽고 단위가 모호하지 않다. 정확한 값은 화면과 테스트로 대조된다. 같은 출처·읽기 전용·비밀 없음이라 기존 공개 검색 라우트와 같은 보호로 충분하다.
+- 영향:
+  - 엑셀에서 수식 방어용 `'`가 그대로 보인다(P3-20의 예상된 부작용). 긴 숫자는 지수로 보일 수 있어 코드 열을 내보내지 않는다.
+  - 외화 보고 회사의 금액은 그 통화 정수이며 `통화` 열과 `단위` 열에 적힌다. 통화가 다르면 차이 열은 계산하지 않는다([ADR-101](DECISIONS.md)).
+  - 공개 라우트가 25개에서 26개가 되었다(`no-outbound-static` 허용 목록과 README "Admin API" 표에 한 행씩).
+
+## ADR-109: 추세 차트는 서버 렌더 SVG이며 `metric` URL 상태와 BigInt 좌표를 쓴다 (이슈 #96, P3-M4)
+
+- 날짜: 2026-12-16
+- 상태: 유효
+- 배경: 제품 결정 D8(추세 차트), 인수 기준 P3-21(접근성·375px·텍스트 대안), 시나리오 S13(키보드). 사용자 결정 6(2026-12-16, 추천안 승인).
+- 결정:
+  - URL 매개변수 `metric`: 허용값 18개(금액 12 + 비율 6, 증감률·전환 행 제외), 기본 `revenue`(직렬화에서 생략), 알 수 없는 값은 조용히 기본값(ADR-096·H8 관례). 직렬화 순서 `a, b, unit, basis, metric`. `compare-query.ts`에 문자열 리터럴로 두어 `compare-metrics`를 임포트하지 않는다. `/compare/statements`로 이동하면 `metric`은 버려진다(`serializeFullStatementQuery`는 무시).
+  - 서버 컴포넌트(`CompareChart.tsx`)와 순수 뷰 모델(`compare-chart.ts`의 `buildCompareChart`). 클라이언트 JS가 없다. 차트는 표와 같은 행(`row.key === query.metric`)의 회사 열만 읽으므로 기준 해석·빈 셀 사유가 표와 같다. 표 구역 뒤, 지표 산식 앞에 놓고 `view.showTable`일 때만 그린다.
+  - 좌표는 전부 BigInt 고정소수(SVG 단위의 10분의 1): `y = 200 − roundDivHalfAwayFromZero((v − min) × 1700, range)`, x는 40~360 사이 균등(연도 하나면 가운데). `Number(`·`parseFloat`·`parseInt`·`toFixed`·`Math.round` 등은 금지(`compare-static` 정적 테스트의 Number 금지 목록에 포함). 2^53을 넘는 금액도 정확하다.
+  - 값 규칙: 빈 셀은 점이 없고 선이 끊긴다(`desc`에 사유). 영역은 항상 0을 포함하고(`[min(0,minV), max(0,maxV)]`) 0선을 강조한다(범위가 0이면 1). y 눈금은 0, 최대, 최소 순으로 고르되 14 SVG 단위 안에 있는 겹치는 눈금은 버린다(0은 항상 유지). 금액 지표에서 그려지는 값의 통화가 둘 이상이면 차트를 그리지 않고 "보고 통화가 달라 금액 추세를 그리지 않습니다 (환산 없음). 비율 지표를 선택하세요."를 안내(`info`)로 보인다. 비율은 통화와 무관하게 그린다. 값이 없으면 "선택한 지표의 값이 없습니다."
+  - 색에만 의존하지 않는다: 회사 A는 실선 + 원형 표식(`brand-700`, #1e40af), 회사 B는 점선(`stroke-dasharray="6 4"`) + 사각형 표식(`amber-700`, #b45309). 둘 다 그래픽 3:1 이상. 범례는 HTML `<ul>`에 글자로 "실선·원형 표식"/"점선·사각형 표식"을 쓴다. `<figure>` + `<svg role="img" aria-labelledby>` + `<title>`(지표·단위) + `<desc>`(모든 값을 글자로) + `<figcaption>`("정확한 값은 위 비교 표에 있습니다"). 표가 정확한 접근 가능 대안이다.
+  - CSP: `style=` 속성을 쓰지 않고 표현 속성과 Tailwind `stroke-*`/`fill-*` 클래스만 쓴다(정적 테스트가 `CompareChart.tsx`의 `style=`을 금지). 회사 이름은 React 텍스트 노드로만 들어간다.
+  - 지표 선택: 차트 구역 안의 JS 없는 GET 폼(`<label>` + `<select name="metric">`, `금액`/`재무비율` `<optgroup>`, "보기" 버튼, 숨은 `a`/`b`와 기본이 아닌 `unit`/`basis`). `CompareOptions`는 기본이 아닌 `metric`을 숨은 입력으로, `CompareSelector`는 `metric` 속성을 `compareHref`에 넘겨 상태를 유지한다.
+- 검토한 대안: 금액만 또는 비율만 선택 가능(비율만이면 통화 문제는 없으나 매출 추세를 못 봄), 기본 영업이익률(금융업 매출 부재엔 유리하나 덜 직관적), 클라이언트 차트 라이브러리(새 의존성·CSP·번들 증가), 통화 환산(환율 출처 없음, [ADR-101](DECISIONS.md)).
+- 선택 이유: 서버 렌더 SVG는 의존성이 없고 CSP와 접근성 규칙을 정적 테스트로 고정할 수 있다. BigInt 좌표는 `compare-metrics`의 정확성 규칙(ADR-097)을 그대로 따른다.
+- 영향:
+  - 눈금 간격 제거 때문에 최소·최대 라벨이 0 눈금 근처에서 생략될 수 있다(`<desc>`와 표에는 모든 값이 있음). QA 관찰 LOW로 이월했다.
+  - 옵션·차트 GET 폼은 기본값도 `metric=revenue`, `unit=eok&basis=auto`처럼 제출해 정규형이 아닌 URL을 만든다(서버 동작·화면은 같음). 이월했다.
+
+## ADR-110: 재무 수치 골든 평가(P3-24)의 방법과 개발 DB 읽기 전용 접근 (이슈 #96, P3-M4)
+
+- 날짜: 2026-12-16
+- 상태: 유효
+- 배경: 인수 기준 P3-24는 3개 이상 회사 × 2개 연도의 저장 수치가 공시 문서와 문서의 반올림 단위 안에서 일치함을 `docs/research/`에 기록하라고 요구한다. 개발 DB의 `filing`·`document_paragraph`·`report_chunk`·`report`는 0행이라 사업보고서 문서가 오프라인에 없다. 사용자 결정 7–9(2026-12-16, 추천안 승인).
+- 결정:
+  - 정답 출처: 실제 사업보고서 `document.xml`. 호출은 **상한 10회**(실제 8회)이고 `fin_key_account`에 저장된 `rcept_no`와 같은 공시 버전을 쓴다. 캐시는 저장소 밖(0700/0600), 재실행은 0회다. 보조로 0회 크로스체크(`fin_key_account` vs `fin_raw_statement`)를 붙이되 같은 DART 데이터 계열이라 독립 출처가 아님을 문서에 명시한다.
+  - 블라인드 라벨링: DB 접근이 없는 별도 호출이 `extract` 결과만 읽고 인쇄된 값·표 단위·부호·`absent`를 `docs/research/data/p3-m4-fin-golden-truth.json`에 옮긴다. 파일 sha256을 `compare` 전에 고정하고 `parseTruth`가 `--expect-sha256`과 다르면 실행을 거부한다(P2-25 선례).
+  - 대상: 삼성전자·현대해상(보험, 매출액 행 없음)·써니전자(별도 전용)·코오롱티슈진(USD) × 2024·2025 × 6계정 = 48쌍.
+  - 허용 오차(실행 전 고정): `2|s − g·m| ≤ m`(m = 표 단위 배수)이면 PASS. 양쪽 부재 `n/a`, 한쪽만 있으면 FAIL, 게이트는 비교 가능한 쌍 100% PASS(FAIL은 원인을 진단해 기록, 조용히 허용하지 않음).
+  - 개발 DB 접근: `compare`·`crosscheck`(와 `fetch`의 대상 조회)는 개발 DB `dart_api`를 읽기 전용으로 읽는다. 새 가드 `finGoldenReadUrl`은 `localhost`/`127.0.0.1`:54339, DB 이름 정확히 `dart_api`, 쿼리 매개변수는 `sslmode`·`application_name`만 허용한다(수정 1회차: `pg-connection-string`이 `host`·`port` 쿼리 매개변수로 URL을 덮어쓰는 우회를 막으려고 `options`만 막던 규칙을 허용 목록으로 바꾸고 기존 `evalDbUrls`에도 같은 규칙을 적용). 세션 `default_transaction_read_only=on`, `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`, 접속 후 `current_database()`·`transaction_read_only` 재확인, `assertSelectOnly`, `ROLLBACK` 종료. `fetch`의 호출·원장은 기존 `evalDbUrls`의 `dart_api_eval`을 쓴다. 연결 문자열은 마스킹한다.
+  - CI 제외: package 스크립트 `eval:fin`은 `eval:qa`와 함께 평가를 부르는 유일한 스크립트이며 `eval-not-in-ci` 테스트가 CI·playwright·연쇄 호출을 금지한다. `eval:fin`은 `server-only`를 쓰지 않아 `--conditions=react-server`가 없다.
+- 검토한 대안: 0회 크로스체크만(이미 일치하나 같은 데이터 계열이라 P3-24를 약하게만 충족), 사용자가 DART 사이트에서 직접 옮겨 적기(시간 소요), `pg_dump`/`pg_restore`로 `dart_api_eval`에 복사 후 비교(P2의 "평가는 `dart_api`를 건드리지 않는다" 규칙 유지, 단계·디스크 증가).
+- 선택 이유: 실제 공시 문서가 독립 출처이고, 블라인드·sha256 고정이 라벨링 편향을 막는다. 읽기 전용 다중 방어로 개발 DB를 안전하게 직접 읽을 수 있다.
+- 영향:
+  - 결과(2026-12-16): 48쌍 중 비교 가능 46쌍 모두 PASS, 차이 0, `n/a` 2(현대해상 `revenue`), 크로스체크 92/92. 자세한 내용은 [연구 문서](research/2026-12-16-p3-m4-fin-golden.md).
+  - `assertSelectOnly`는 보조 장치이며 `SELECT ... INTO`와 `set_config(...)`를 거부하지 않는다(실제 방어는 읽기 전용 세션·트랜잭션). 이월.
+  - 추출 휴리스틱(`N. (연결)재무제표` 제목 기준)은 4개 회사·2개 연도에서만 검증됐다.
+  - 개발 DB `dart_api`에 새로 읽는 경로가 생겼으므로 P2의 "eval은 `dart_api`를 건드리지 않는다" 규칙은 `eval:fin`에 한해 "읽기 전용으로만 읽는다"로 바뀐다.
+
+## ADR-111: `fnlttSinglAcntAll`의 `000` + `list` 키 없음은 항목 실패이며 기존 스냅숏을 덮어쓰지 않는다 (이슈 #96, P3-M4, H3)
+
+- 날짜: 2026-12-16
+- 상태: 유효
+- 배경: [ADR-107](DECISIONS.md)이 수용한 한계(DB 2라운드 LOW 1). 클라이언트의 `fullStatementResponseSchema.list`가 `.optional().default([])`여서 상태 `000`에 `list` 키가 없으면 빈 목록이 되어 `fetch-full`이 `saveFullNoData`로 기존 `ok` 스냅숏을 덮어썼다. 사용자 결정 10(2026-12-16).
+- 결정:
+  - `src/core/opendart/client.ts`: `fnlttSinglAcntAll`에서 상태 `000`인데 `list` 키가 없거나 배열이 아니면 `DartInvalidResponseError`(`fnlttSinglAcntAll.json 응답 형식이 올바르지 않습니다.`)를 던진다. `013`은 스키마 해석 전에 처리되므로 영향이 없다. `list: []`는 그대로 `kind:'ok', rows: []`이고 `no_data`가 된다.
+  - `fetch-full.ts`는 `DartError`를 항목 실패(`invalid_response`, `recordFullFailure`)로 처리한다. 기존 `ok`/`no_data` 스냅숏의 `status`·`rows`·`rcept_no`·`fetched_at`과 `fin_raw_statement`는 바뀌지 않고 `consecutive_failures`·`last_error_class`·`last_dart_status`·`attempted_at`만 갱신되며 쿨다운(15분 → 24시간)이 적용된다.
+  - 벌크 경로(`fnlttMultiAcnt`)는 바꾸지 않는다. `persist.ts`의 오래된 행 삭제는 매핑된 행이 있는 (회사, 기준) 쌍으로 범위가 좁혀져 빈 목록이 아무것도 지우지 않는다(검증됨).
+- 검토한 대안: 현행 유지(데이터 소실), `list` 누락을 `no_data`로 두되 기존 `ok`를 덮어쓰지 않기(상태가 모호해짐).
+- 선택 이유: 형식이 틀린 200 응답은 "데이터 없음"이 아니라 이상 응답이며, 정상 데이터를 지우지 않고 쿨다운이 호출 횟수를 제한한다.
+- 영향: 형식 오류가 반복되면 `consecutive_failures`가 쌓이고 관리자 화면에 `invalid_response`로 보인다. 기존 통합 테스트의 "`000` 인데 `list` 가 없으면 빈 목록이다"는 의도적으로 뒤집혔다.
+
+## ADR-112: 외화 보고 회사의 저장하지 않은 금액 안내는 `rejected_count` 근사이며 H19 문구를 ADR-101에 맞춘다 (이슈 #96, P3-M4, H7·H19)
+
+- 날짜: 2026-12-16
+- 상태: 유효
+- 배경: P3-M3 재측정에서 USD 보고 회사(코오롱티슈진)의 EPS 같은 소수 금액이 `amt = null`로 저장되어 화면에 값 없이 보인다. 스키마를 바꾸려면 마이그레이션·승인·DB 리뷰가 필요하다. 사용자 결정 10(2026-12-16).
+- 결정:
+  - H7(표시만): `fin_full_statement.rejected_count`를 방문자 읽기 쿼리에서도 선택해 `FullStatementSnapshotDTO.rejectedCount`로 노출한다(관리자 전용 열이 아님, [ADR-047](DECISIONS.md)). 표시 중인 `ok` 스냅숏이 **원화가 아니고** `rejectedCount > 0`이면 `fraction_rejected` 안내(`info`, `field: null`)를 보인다: "저장하지 않은 금액·행이 있습니다(예: 소수 단위 주당이익). 해당 값은 표에 없거나 '—'로 표시됩니다 (USD)." 통화는 정렬해 쉼표로 잇는다. `/compare/statements`의 일반 안내 반복문이 그려서 페이지 변경은 없다.
+  - 근사: `rejected_count`는 소수·범위 밖 금액뿐 아니라 다른 회사·알 수 없는 `sj_div`·빈 계정명·형식 오류로 버려진 행도 센다. 그래서 안내가 사유를 과대 보고할 수 있고 문구를 두 경우 모두를 포함하도록 "금액·행"으로 썼다(코드 리뷰 LOW 1, DB 리뷰 LOW 2). 소수 금액을 저장하는 스키마 변경(bigint → numeric)은 하지 않는다.
+  - H19: `non_krw` 안내를 [ADR-101](DECISIONS.md)에 맞춰 다시 썼다. 기본 문장 "원화가 아닌 통화로 보고한 열이 있습니다 (환산 없음)."에 차이 열이 막히면 "가장 최근 연도의 두 회사 중 원화가 아닌 열이 있어 차이 (A − B) 열은 계산하지 않습니다.", 차이 열이 있고 막히지 않으면 "차이 (A − B) 열은 가장 최근 연도의 두 회사가 모두 원화일 때만 계산합니다."를 덧붙인다. `환산 없음`은 유지한다.
+- 검토한 대안: 소수 금액 저장(`bigint` → `numeric`, 마이그레이션·`pg_dump`·승인·DB 리뷰 필요, 지금은 비추천), 안내 없음(화면의 `—`가 설명 없이 남음), 사유별 개수 열 추가(스키마 변경).
+- 선택 이유: 스키마 변경 없이 사용자가 `—`의 이유를 알 수 있다. 과대 보고 위험은 문구로 흡수한다.
+- 영향: 원화 열에는 이 안내가 나오지 않는다. 사유별 개수는 구분할 수 없다(뷰 모델 테스트는 문구만 검증).
+
+## ADR-113: 하드닝 범위 — 수용한 항목과 E2E 연도 도우미 (이슈 #96, P3-M4)
+
+- 날짜: 2026-12-16
+- 상태: 유효
+- 배경: P3-M2·M3 이월 항목 중 P3-M4에서 무엇을 하고 무엇을 수용·보류할지. 사용자 결정 5, 10, 11(2026-12-16).
+- 결정:
+  - H1(E2E 연도 하드코딩): `tests/e2e/support/years.ts`에 `latestFullYear`를 옮기고 `compare-data.ts`의 `YEARS`를 `[L−4..L]`로, `compare.spec.ts`의 2021–2025 리터럴을 `Y0..Y4`로 바꿨다. 단위 테스트 `e2e-years.test.ts`가 하드코딩 재발을 막는다. **`/compare`가 2027-01-01 KST에 깨진다는 원래 가설은 재현되지 않았다**(`/compare`의 연도는 시계가 아니라 `fin_load_period`에서 오고 시드가 이를 고정함). 리팩터는 그대로 적용했고 시드 시계를 1년 늦춘 실행(`E2E_FAKE_NOW=2027-01-05T00:00:00Z`)도 통과했다.
+  - H17: `retrieval-plan.test.ts`의 `measureBlocks` 호출 3곳에 `P95_LIMIT_MS`를 명시적으로 넘기고 정적 테스트(`retrieval-plan-limit.test.ts`)로 고정한다.
+  - H8(수용): `/compare/statements`의 잘못된 `year`·`sj`·`unit`은 조용히 기본값으로 돌아가는 현재 동작을 유지한다([ADR-096](DECISIONS.md)과 일관, 인라인 안내를 추가하지 않음).
+  - H2/Q5(요청 제한): 앱에 두지 않고 프록시/WAF에 맡긴다는 [ADR-100](DECISIONS.md) 판단을 새 `GET /api/compare/export`에도 적용한다([ADR-108](DECISIONS.md)).
+  - H9(수용): [ADR-097](DECISIONS.md) U4 반올림을 유지한다. 정확한 값은 `won` 단위와 CSV에서 본다.
+  - 보류: H4, H5, H6, H10–H16, H18, H20–H23(현재 가치가 낮음. H6은 raw PK에 `rcept_no`가 필요해 스키마 변경). H24는 예상된 동작이다.
+- 검토한 대안: H7을 소수 금액 저장으로 해결([ADR-112](DECISIONS.md)), H8에 인라인 안내 추가(`/compare`와 달라짐), 앱 수준 요청 제한([ADR-108](DECISIONS.md)).
+- 선택 이유: 데이터 소실·시한폭탄성 항목([ADR-111](DECISIONS.md), H1)을 먼저 처리하고 가치가 낮거나 스키마 변경이 필요한 항목은 미룬다.
+- 영향: H8·H9는 알려진 동작으로 남는다. 보류 항목은 [프로젝트 현황](PROJECT_STATUS.md)의 이월 목록에 있다.

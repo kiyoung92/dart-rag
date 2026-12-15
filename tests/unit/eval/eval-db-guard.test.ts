@@ -85,6 +85,48 @@ describe('evalDbUrls — 거부', () => {
     },
   );
 
+  it.each([
+    '?host=evil',
+    '?host=evil&port=5432',
+    '?hostaddr=10.0.0.5',
+    '?hostaddr=',
+    '?port=5432',
+    '?port=',
+    '?dbname=dart_api',
+    '?dbname=',
+    '?db=other',
+    '?db=',
+    '?user=root',
+    '?options=-c%20default_transaction_read_only%3Doff',
+    '?sslmode=disable&host=evil',
+  ])('허용 목록 밖의 쿼리 매개변수 %s 는 EvalGuardError', (q) => {
+    expect(() => evalDbUrls(`${url()}${q}`, false)).toThrow(EvalGuardError);
+  });
+
+  it.each(['?sslmode=disable', '?application_name=x', '?sslmode=disable&application_name=x'])(
+    '허용 목록 안의 쿼리 매개변수 %s 는 허용하고 유지한다',
+    (q) => {
+      const r = evalDbUrls(`${url()}${q}`, false);
+      expect(new URL(r.eval).search).toBe(q);
+      expect(new URL(r.admin).search).toBe(q);
+    },
+  );
+
+  it('쿼리 매개변수 거부 메시지는 비밀번호·값을 담지 않는다', () => {
+    const secret = 'S3cretPw-do-not-leak';
+    try {
+      evalDbUrls(
+        `postgres://dart:${secret}@localhost:54339/dart_api?host=evil-host.example`,
+        false,
+      );
+      expect.unreachable();
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalGuardError);
+      expect((e as Error).message).not.toContain(secret);
+      expect((e as Error).message).not.toContain('evil-host');
+    }
+  });
+
   it('사용자 이름이 식별자 형식이 아니면 거부한다 (pg_dump -U 인자 주입 방어)', () => {
     expect(() => evalDbUrls(url({ auth: '-rf:dart' }), false)).toThrow(EvalGuardError);
     expect(() => evalDbUrls(url({ auth: 'a%20b:dart' }), false)).toThrow(EvalGuardError);
