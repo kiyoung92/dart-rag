@@ -4,6 +4,7 @@
 // - 회사 A·B 두 개의 콤보박스로 공개 검색(/api/compare/companies/search, 재무 데이터가 있는 회사만)을 쓴다.
 // - 선택하면 compareHref 로 만든 정규 URL 로 이동한다 (단위·기준·차트 지표 유지). 새로고침하면 URL 에서 상태가 복원된다.
 // - 같은 회사 방지: 다른 슬롯의 회사는 결과에서 빼고, 그래도 고르면 이동하지 않고 오류를 알린다.
+//   검색 결과가 다른 슬롯의 회사뿐이면 '회사 X에서 이미 고른 회사입니다…' 안내를 보여 준다.
 // - RSC 에서 문자열·null 만 받는다 (bigint·뷰 모델 객체 없음).
 // - 슬롯별 입력 문제(형식 오류·없는 회사·데이터 없음)는 해당 선택기 아래에 인라인으로 보여 준다.
 import Link from 'next/link';
@@ -21,6 +22,10 @@ import { Notice } from '../ui/Notice';
 
 const SEARCH_ENDPOINT = '/api/compare/companies/search';
 const EMPTY_HINT = '검색 결과가 없습니다. 사업보고서 재무 데이터가 있는 회사만 검색됩니다.';
+/** 검색 결과가 다른 슬롯에서 이미 고른 회사뿐일 때의 안내 (otherLabel: '회사 A' 또는 '회사 B') */
+function excludedHintFor(otherLabel: string): string {
+  return `${otherLabel}에서 이미 고른 회사입니다. 다른 회사를 검색하세요.`;
+}
 const SAME_COMPANY_MESSAGE = '같은 회사를 두 번 선택할 수 없습니다.';
 
 type Slot = 'a' | 'b';
@@ -98,6 +103,7 @@ export function CompareSelector(props: CompareSelectorProps) {
           endpoint={SEARCH_ENDPOINT}
           excludeCorpCode={otherCode}
           emptyHint={EMPTY_HINT}
+          excludedHint={excludedHintFor(isA ? '회사 B' : '회사 A')}
           placeholder="회사명 또는 종목코드 6자리"
           initialQuery={name ?? ''}
           onSelect={(item) => handleSelect(slot, item)}

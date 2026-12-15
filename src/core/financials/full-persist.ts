@@ -6,6 +6,9 @@
 //   2. 시도 기록: fetched_at·attempted_at 을 지금으로, 연속 실패와 오류 분류를 비운다 (내용 비교와 별도 문장).
 //   3. 원본 upsert (rcept_no 별 버전). 같은 접수번호는 본문이 달라졌을 때만 body·body_bytes·last_seen_at 을 바꾼다.
 //      정정 공시는 새 행(새 버전)이 되고 이전 버전은 남는다 (U2, 무기한 보관).
+//      원본 본문은 저장 전에 sanitizeFullBodyEnvelope 로 행 밖 필드(status·message 등)만 정리한다
+//      (U+0000 제거, 짝 없는 서로게이트 → U+FFFD). list(행)는 건드리지 않으므로 행 안의 \u0000 은
+//      여전히 jsonb 저장 오류(22P05) → fetch-full.ts 의 unstorable_response 가 된다.
 // - saveFullNoData: 013 또는 000 + 빈 목록 → status no_data, rows [] (같은 방식의 내용 비교 + 시도 기록). 원본은 저장하지 않는다.
 // - recordFullFailure: 항목 실패. 행이 없으면 status failed 로 새로 만들고, 있으면 status·rows 는 그대로 둔 채
 //   연속 실패 수(+1)·오류 분류·OpenDART status·attempted_at 만 바꾼다 (이미 받은 행을 지우지 않는다).
@@ -15,6 +18,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Db, DbOrTx } from '../../db/client';
 import { finFullStatement, type FinFsDiv, type FinFullStatus } from '../../db/schema/financials';
 import { FIN_FETCH_FULL_DEDUPE_PREFIX, type FinFullStoredRow } from '../../lib/fin-full';
+import { sanitizeStoredText } from '../summaries/generate';
 import { FIN_FULL_REPRT } from './full-plan';
 import type { FullRowsResult } from './full-rows';
 
@@ -159,6 +163,54 @@ export interface FullOkSaveResult {
   raw: 'inserted' | 'updated' | 'unchanged';
 }
 
+/** 키·문자열 값을 깊이 상관없이 정리한다. 정리 후 키가 겹치면 원래부터 깨끗한 키가 이긴다 */
+function sanitizeJsonValue(value: unknown): unknown {
+  if (typeof value === 'string') return sanitizeStoredText(value);
+  if (Array.isArray(value)) return value.map((item: unknown) => sanitizeJsonValue(item));
+  if (value !== null && typeof value === 'object') {
+    return sanitizeEntries(Object.entries(value as Record<string, unknown>), null);
+  }
+  return value;
+}
+
+/**
+ * 키를 정리하고 값은 sanitizeJsonValue 로 정리한 새 객체를 만든다.
+ * - passthroughKey 와 같은 (원래) 키의 값은 정리하지 않고 같은 참조로 둔다 (null 이면 모두 정리)
+ * - 값 정리를 콜백으로 받지 않는다: 인자 하나짜리 함수를 (key, value) 자리에 잘못 넘겨
+ *   값 대신 키가 들어가는 실수를 타입 검사가 막지 못하기 때문이다
+ * - 깨끗한 키를 먼저 넣고, 정리해서 바뀐 키는 같은 키가 아직 없을 때만 넣는다
+ * - Object.fromEntries 를 쓰므로 '__proto__' 키도 일반 속성으로 남는다 (프로토타입을 바꾸지 않는다)
+ */
+function sanitizeEntries(
+  entries: ReadonlyArray<readonly [string, unknown]>,
+  passthroughKey: string | null,
+): Record<string, unknown> {
+  const mapValue = (key: string, value: unknown): unknown =>
+    passthroughKey !== null && key === passthroughKey ? value : sanitizeJsonValue(value);
+  const out = new Map<string, unknown>();
+  const dirty: Array<readonly [string, unknown]> = [];
+  for (const [k, v] of entries) {
+    const clean = sanitizeStoredText(k);
+    if (clean === k) out.set(k, mapValue(k, v));
+    else dirty.push([k, v]);
+  }
+  for (const [k, v] of dirty) {
+    const clean = sanitizeStoredText(k);
+    if (!out.has(clean)) out.set(clean, mapValue(k, v));
+  }
+  return Object.fromEntries(out);
+}
+
+/**
+ * 원본 저장용 응답 본문 정리 (입력은 바꾸지 않고 새 객체를 돌려준다).
+ * - 최상위 list 는 같은 참조로 그대로 둔다 (행 원문은 바이트 그대로 보관한다)
+ * - 그 밖의 최상위 키와 그 값(깊이 상관없이 모든 문자열과 키)은 sanitizeStoredText 로 정리한다
+ * - 숫자·불리언·null 은 그대로 둔다
+ */
+export function sanitizeFullBodyEnvelope(body: Record<string, unknown>): Record<string, unknown> {
+  return sanitizeEntries(Object.entries(body), 'list');
+}
+
 /** ok 응답 저장 (스냅숏 + 원본 버전, 한 트랜잭션). normalized.rceptNo 는 null 이 아니어야 한다 */
 export async function saveFullOk(
   db: Db,
@@ -170,7 +222,8 @@ export async function saveFullOk(
   },
 ): Promise<FullOkSaveResult> {
   const { key, normalized, now } = input;
-  const bodyJson = JSON.stringify(input.body);
+  // 행 밖 필드의 저장 불가 문자 때문에 항목 전체가 실패하지 않도록 정리한 본문을 저장한다
+  const bodyJson = JSON.stringify(sanitizeFullBodyEnvelope(input.body));
   const bodyBytes = Buffer.byteLength(bodyJson, 'utf8');
   return db.transaction(async (tx) => {
     const snapshot = await upsertSnapshot(

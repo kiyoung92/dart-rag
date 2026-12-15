@@ -11,7 +11,10 @@
 //   · 000 인데 행을 모두 버림(형식 변경 등) → 항목 실패 all_rows_rejected. 이미 받은 행·상태는 그대로 둔다
 //     (응답 형식이 바뀌었을 때 저장된 재무제표를 '없음'으로 덮지 않기 위해서)
 //   · 행이 FIN_FULL_MAX_ROWS 를 넘음 → 항목 실패 too_many_rows
-//   · 저장 중 PostgreSQL 데이터 예외(22P05·22P02·22021, 예: jsonb 에 넣을 수 없는 \u0000)
+//   · 행 밖 필드(status·message 등)의 저장 불가 문자는 saveFullOk 가 원본 저장 전에 정리한다
+//     (full-persist.ts sanitizeFullBodyEnvelope). 그래서 아래 실패는 행(list) 안의 \u0000 같은 문자나
+//     그 밖의 데이터 예외일 때만 생긴다
+//   · 저장 중 PostgreSQL 데이터 예외(22P05·22P02·22021, 예: 행 안의 jsonb 에 넣을 수 없는 \u0000)
 //     → 항목 실패 unstorable_response. 작업은 계속한다 (같은 응답을 15분마다 다시 부르지 않도록)
 //   · 그 밖의 DART 오류(HTML-200 DartUnparseableResponseError, 크기 초과, 스키마 오류, 021/100, 재시도 소진 5xx·네트워크)
 //     → 그 항목만 실패로 기록하고 다음 항목을 계속한다. 회사 1곳이라 나눠서 다시 요청할 수 없다.

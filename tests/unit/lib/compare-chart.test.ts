@@ -545,7 +545,16 @@ describe('회사 하나와 연도 하나', () => {
 });
 
 describe('눈금 겹침 방지', () => {
-  it('최솟값이 0 에 아주 가까우면 그 라벨은 빼고 0 을 남긴다 (눈금 간격 14 미만)', () => {
+  /** 라벨이 있는 눈금끼리의 간격(SVG 단위)이 모두 14 이상인지 */
+  const expectLabeledGap = (c: CompareChartView): void => {
+    const ys = c
+      .geometry!.yTicks.filter((t) => t.label !== null)
+      .map((t) => Number(t.y))
+      .sort((p, q) => p - q);
+    for (let i = 1; i < ys.length; i += 1) expect(ys[i]! - ys[i - 1]!).toBeGreaterThanOrEqual(14);
+  };
+
+  it('최솟값이 0 에 아주 가까우면 최솟값·최댓값 라벨이 남고 0 라벨만 빠진다 (0 기준선 눈금은 남는다)', () => {
     const c = chart(
       {
         years: [2025, 2024],
@@ -554,13 +563,85 @@ describe('눈금 겹침 방지', () => {
       { b: null, metric: 'net_income', unit: 'won' },
     );
     const ticks = c.geometry!.yTicks;
-    expect(ticks.some((t) => t.zero)).toBe(true);
-    expect(ticks.map((t) => t.label)).toContain('1,000,000');
-    expect(ticks.map((t) => t.label)).not.toContain('-1');
-    // 남은 눈금끼리 14 이상 떨어져 있다
+    const labels = ticks.map((t) => t.label);
+    expect(labels).toContain('1,000,000');
+    expect(labels).toContain('-1');
+    expect(labels).not.toContain('0');
+    // 0 기준선은 라벨 없는 눈금(label null)으로 남고 zeroY 와 같은 y 이다
+    const zero = ticks.filter((t) => t.zero);
+    expect(zero).toHaveLength(1);
+    expect(zero[0]!.label).toBeNull();
+    expect(zero[0]!.y).toBe(c.geometry!.zeroY);
+    expect(ticks).toHaveLength(3);
+    expectLabeledGap(c);
+  });
+
+  it('최댓값이 0 에 아주 가까우면(거울 사례) 최댓값·최솟값 라벨이 남고 0 기준선만 라벨 없이 남는다', () => {
+    const c = chart(
+      {
+        years: [2025, 2024],
+        facts: { [CA]: facts('net_income', { 2025: '1', 2024: '-1000000' }) },
+      },
+      { b: null, metric: 'net_income', unit: 'won' },
+    );
+    const ticks = c.geometry!.yTicks;
+    const labels = ticks.map((t) => t.label);
+    expect(labels).toContain('1');
+    expect(labels).toContain('-1,000,000');
+    expect(labels).not.toContain('0');
+    const zero = ticks.filter((t) => t.zero);
+    expect(zero).toHaveLength(1);
+    expect(zero[0]!.label).toBeNull();
+    expect(zero[0]!.y).toBe(c.geometry!.zeroY);
+    expectLabeledGap(c);
+  });
+
+  it('QA 사례: −50억 대 3,000억 (억원) 은 3,000.0 과 -50.0 라벨이 모두 보이고 0 기준선이 남는다', () => {
+    const c = chart(
+      {
+        years: [2025, 2024],
+        facts: {
+          [CA]: facts('operating_income', { 2025: '300000000000', 2024: '-5000000000' }),
+        },
+      },
+      { b: null, metric: 'operating_income', unit: 'eok' },
+    );
+    const ticks = c.geometry!.yTicks;
+    const labels = ticks.map((t) => t.label);
+    expect(labels).toContain('3,000.0');
+    expect(labels).toContain('-50.0');
+    expect(labels).not.toContain('0.0');
+    const zero = ticks.filter((t) => t.zero);
+    expect(zero).toHaveLength(1);
+    expect(zero[0]!.label).toBeNull();
+    expect(zero[0]!.y).toBe(c.geometry!.zeroY);
+    expectLabeledGap(c);
+  });
+
+  it('0 이 충분히 떨어져 있으면 세 라벨이 모두 남고 y 오름차순(위에서 아래)이다', () => {
+    const c = chart(
+      {
+        years: [2025, 2024],
+        facts: { [CA]: facts('net_income', { 2025: '100', 2024: '-50' }) },
+      },
+      { b: null, metric: 'net_income', unit: 'won' },
+    );
+    const ticks = c.geometry!.yTicks;
+    expect(ticks.map((t) => t.label)).toEqual(['100', '0', '-50']);
     const ys = ticks.map((t) => Number(t.y));
-    for (let i = 1; i < ys.length; i += 1)
-      expect(Math.abs(ys[i]! - ys[i - 1]!)).toBeGreaterThanOrEqual(14);
+    expect([...ys].sort((p, q) => p - q)).toEqual(ys);
+    expectLabeledGap(c);
+  });
+
+  it('최솟값이 0 이면 0 라벨이 그대로 남는다 (라벨 null 눈금 없음)', () => {
+    const c = chart(
+      { years: [2025], facts: { [CA]: facts('revenue', { 2025: '300' }) } },
+      { b: null },
+    );
+    const ticks = c.geometry!.yTicks;
+    expect(ticks.every((t) => t.label !== null)).toBe(true);
+    expect(ticks.filter((t) => t.zero)).toHaveLength(1);
+    expect(ticks.find((t) => t.zero)!.label).toBe('0.0'); // 기본 단위는 억원
   });
 });
 

@@ -302,9 +302,18 @@ describe('개수 열과 거부 행', () => {
     expect(await rawStatements(db)).toHaveLength(0);
   });
 
-  it('저장할 수 없는 응답(\\u0000, 22P05)은 그 항목만 unstorable_response 실패이고 나머지 항목·작업은 정상이다', async () => {
+  it('응답 본문의 행 밖 필드(message)에 \u0000 이 있어도 그 항목은 ok 이고 행·rcept_no·금액이 깨끗한 응답과 같다 (원본은 정리된 본문)', async () => {
+    // 비교 기준: 같은 응답을 \u0000 없이 저장한 결과
+    const clean = createFullHarness({ db });
+    await run(clean);
+    const cleanState = await stateOf(2025, 'CFS');
+    expect(cleanState.status).toBe('ok');
+
+    await truncateAll(db);
+    await seedListed(db, 12);
+
     const h = createFullHarness({ db });
-    // 첫 항목(2025/CFS)의 응답 본문 비행 필드에 NUL 을 넣는다 (행 정규화는 통과하고 ::jsonb 저장에서 22P05)
+    // 첫 항목(2025/CFS)의 응답 본문 행 밖 필드에 NUL 을 넣는다 (예전에는 ::jsonb 저장에서 22P05 로 항목이 실패했다)
     h.onCall((q, i) =>
       i === 0
         ? new Response(
@@ -312,6 +321,104 @@ describe('개수 열과 거부 행', () => {
               status: '000',
               message: '정상\u0000',
               list: fullRowsFor(7, { year: q.bsnsYear }),
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        : undefined,
+    );
+    const res = await run(h);
+    expect(res.outcome).toBe('completed');
+    expect(res.stopReason).toBeNull();
+    expect(res.items).toHaveLength(10);
+    expect(res.items.every((i) => i.outcome === 'ok')).toBe(true);
+    expect(
+      h.captured.records.some(
+        (r) => r.msg === 'fin_full.item_failed' && r.errorClass === 'unstorable_response',
+      ),
+    ).toBe(false);
+
+    const s = await stateOf(2025, 'CFS');
+    expect(s).toMatchObject({
+      status: 'ok',
+      consecutiveFailures: 0,
+      lastErrorClass: null,
+    });
+    // 스냅숏의 행·rcept_no·통화·개수는 깨끗한 응답과 같다
+    expect(s.rows).toEqual(cleanState.rows);
+    expect(s.rceptNo).toBe(cleanState.rceptNo);
+    expect(s.currency).toBe(cleanState.currency);
+    expect(s.rowCount).toBe(cleanState.rowCount);
+
+    // 원본 10건이 모두 저장되고 message 는 정리됐으며 list 는 그대로다
+    const raws = await rawStatements(db);
+    expect(raws).toHaveLength(10);
+    const raw = raws.find((r) => r.bsnsYear === 2025 && r.fsDiv === 'CFS')!;
+    const body = raw.body as { status: string; message: string; list: unknown[] };
+    expect(body.status).toBe('000');
+    expect(body.message).toBe('정상');
+    expect(body.list).toEqual(fullRowsFor(7, { year: 2025 }));
+    expect(raw.bodyBytes).toBe(Buffer.byteLength(JSON.stringify(raw.body), 'utf8'));
+
+    // 같은 응답으로 다시 받아도 원본은 바뀌지 않는다 (정리 결과가 같아 IS DISTINCT FROM 이 거짓)
+    const rawBefore = await rawStatements(db);
+    h.clock.advance(60 * MIN);
+    h.onCall((q) =>
+      q.bsnsYear === 2025 && q.fsDiv === 'CFS'
+        ? new Response(
+            JSON.stringify({
+              status: '000',
+              message: '정상\u0000',
+              list: fullRowsFor(7, { year: q.bsnsYear }),
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        : undefined,
+    );
+    const again = await run(h, { reason: 'manual', requestedAt: h.clock.now() });
+    expect(again.items.every((i) => i.outcome === 'ok')).toBe(true);
+    expect(again.items.find((i) => i.bsnsYear === 2025 && i.fsDiv === 'CFS')).toMatchObject({
+      outcome: 'ok',
+    });
+    // 저장 결과 로그(debug): 다시 받은 2025/CFS 의 원본은 unchanged 이다
+    const itemLogs = h.captured.records.filter(
+      (r) => r.msg === 'fin_full.item' && r.bsnsYear === 2025 && r.fsDiv === 'CFS',
+    );
+    expect(itemLogs.at(-1)).toMatchObject({ outcome: 'ok', raw: 'unchanged' });
+    expect(await rawStatements(db)).toEqual(rawBefore);
+  });
+
+  it('message 의 짝 없는 서로게이트도 정리돼 항목이 ok 이다', async () => {
+    const h = createFullHarness({ db });
+    h.onCall((q, i) =>
+      i === 0
+        ? new Response(
+            JSON.stringify({
+              status: '000',
+              message: '정상\uD800',
+              list: fullRowsFor(7, { year: q.bsnsYear }),
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        : undefined,
+    );
+    const res = await run(h);
+    expect(res.items[0]).toMatchObject({ bsnsYear: 2025, fsDiv: 'CFS', outcome: 'ok' });
+    const raw = (await rawStatements(db)).find((r) => r.bsnsYear === 2025 && r.fsDiv === 'CFS')!;
+    expect((raw.body as { message: string }).message).toBe('정상�');
+  });
+
+  it('저장할 수 없는 응답(행 안의 \\u0000, 22P05)은 그 항목만 unstorable_response 실패이고 나머지 항목·작업은 정상이다', async () => {
+    const h = createFullHarness({ db });
+    // 첫 항목(2025/CFS)의 첫 행 계정명에 NUL 을 넣는다 (행 정규화는 trim 뿐이라 통과하고 ::jsonb 저장에서 22P05)
+    h.onCall((q, i) =>
+      i === 0
+        ? new Response(
+            JSON.stringify({
+              status: '000',
+              message: '정상',
+              list: fullRowsFor(7, { year: q.bsnsYear }).map((r, k) =>
+                k === 0 ? { ...r, account_nm: `${r.account_nm}\u0000` } : r,
+              ),
             }),
             { status: 200, headers: { 'content-type': 'application/json' } },
           )
@@ -349,7 +456,7 @@ describe('개수 열과 거부 행', () => {
     expect(warn).toMatchObject({ sqlState: '22P05' });
   });
 
-  it('저장할 수 없는 응답이 이미 저장된 ok 스냅숏을 지우지 않는다', async () => {
+  it('저장할 수 없는 응답(행 안의 \\u0000)이 이미 저장된 ok 스냅숏을 지우지 않는다', async () => {
     const h = createFullHarness({ db });
     await run(h);
     const before = await stateOf(2025, 'CFS');
@@ -360,8 +467,11 @@ describe('개수 열과 거부 행', () => {
         ? new Response(
             JSON.stringify({
               status: '000',
-              message: '정상\u0000',
-              list: fullRowsFor(7, { year: q.bsnsYear, amounts: { 'ifrs-full_Assets': '777' } }),
+              message: '정상',
+              list: fullRowsFor(7, {
+                year: q.bsnsYear,
+                amounts: { 'ifrs-full_Assets': '777' },
+              }).map((r, k) => (k === 0 ? { ...r, account_nm: `${r.account_nm}\u0000` } : r)),
             }),
             { status: 200, headers: { 'content-type': 'application/json' } },
           )
