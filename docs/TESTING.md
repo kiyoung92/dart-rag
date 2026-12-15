@@ -425,6 +425,29 @@ OpenDART는 모의 `fetch`만 사용한다(실호출 없음). 공용 하네스�
 
 2026-12-15 최종 결과: 단위 2007(77개 파일), 통합 2683(107개 파일), E2E 848.
 
+## 현재 테스트 파일 (P3-M2, 2026-12-15, 이슈 #87)
+
+OpenDART·LLM 호출 없음. 통합·E2E는 테스트 DB `dart_api_test`만 쓴다.
+
+| 파일 | 내용 |
+| ---- | ---- |
+| `tests/unit/lib/compare-query.test.ts`(36) | URL 파싱·문제 코드(`invalid_format` 20자 절삭, `same_company`), `unit`/`basis` 기본값, 직렬화·`compareHref` 왕복 |
+| `tests/unit/lib/compare-metrics.test.ts`(142) | 포맷(2^53 초과 정확성, 0에서 먼 쪽 반올림, `-0`), 고정 21행 순서, `COMPARE_ACCOUNT_KEYS ⊆ FIN_ACCOUNT_KEYS`, 영업이익 우선순위·각주, 비율 6개 × 정상·0·음수·결측(분모 조합 전수), YoY 부호 3×3 × 3지표, 기준·통화 처리, 차이 열 차단, 안내·링크 불변식 |
+| `tests/unit/server/compare-static.test.ts`(10) | `fetch`·워커 임포트·쓰기 SQL·`innerHTML`·`Number` 변환 없음, 실제 파일 ESLint |
+| `tests/unit/server/no-outbound-static.test.ts`(수정) | 라우트 파일 수 23 → 24. `api/compare/**`는 `runRoute`와 `assertSameOrigin(req)`가 필수이고 `requireAdmin`이 없어야 하며 GET만 허용하는 명시적 허용 목록. 나머지 라우트는 계속 `requireAdmin(req)` 필요 |
+| `tests/unit/docs/readme-routes.test.ts`(기존) | README 표에 `GET /api/compare/companies/search` 행이 있어야 통과 |
+| `tests/integration/queries/compare.test.ts`(30) | 연도 창·회사·사실값·출처(`/filings` 대 DART), 일관성(`SHOW transaction_isolation` = `repeatable read`, `read_only` = `on`, 두 문장 사이 커밋 비가시), ADR-047(`failures` 미조회), 2^53 초과 금액 |
+| `tests/integration/compare/search-route.test.ts`(32) | 방문자 200과 데이터 필터, 400 9건, 403 6건, 관리자 검색 불변 |
+| `tests/integration/queries/compare-no-side-effects.test.ts`(3) | 모든 표 행 수 불변, `fetch` 스파이 미호출 |
+| `tests/integration/queries/compare-perf.test.ts`(7) | 약 544k행 시드, 실제 SQL `EXPLAIN`(`fin_key_account`에 `Seq Scan` 없음, `fin_key_account_pk`만, 인덱스 1개), `getCompare` p95 13.4 ms, 검색 p95 8.0 ms |
+| `tests/integration/qa/retrieval-plan.test.ts`(수정) | `measureBlocks`·`loadNote`·`BlockMeasure`를 `tests/support/measure.ts`에서 임포트(이동만, 단언 약화 없음) |
+| `tests/support/compare-seed.ts`, `tests/support/measure.ts`(새) | 통합 시드와 `tableCounts`, 지연 측정 헬퍼(`measureBlocks`, `p95`) |
+| `tests/e2e/compare.spec.ts`(35 × 2 프로젝트), `tests/e2e/support/compare-data.ts`, `tests/e2e/support/matrix.ts`(수정) | 행·열·단위·반올림, 비율·YoY, 기준 토글(URL 유지), 결측·빈 상태, 비KRW·금융업·비12월 결산, 키보드 검색(다른 슬롯 회사 제외), 바꾸기·지우기·칩, 잘못된 URL 4종(200, XSS 텍스트), 부작용 없음, 출처 링크(접근 가능한 이름이 "보기"로 시작, 저장된 공시 링크에 `aria-label` 없음), axe·375px 가로 스크롤 없음. 행렬에 비교 페이지 5개(빈, 정상 쌍, 기준 혼합·USD, 금융업·자본잠식, 잘못된 입력) × 방문자·관리자를 추가해 a11y·responsive·key-leak·auth-mutations가 함께 돈다 |
+
+2026-12-15 최종 결과(2회차): 단위 2195(80개 파일), 통합 2755(111개 파일), E2E 918(데스크톱·모바일·`no-encryption-key`). 1회차는 결함 D1~D3(프런트엔드)과 README 고정 1건으로 `FAIL`이었다.
+
+알려진 한계: 클라이언트 같은 회사 선택 방어(`compare-same-guard`)는 UI가 다른 슬롯 회사를 제외하므로 간접적으로만 검증된다(컴포넌트 테스트 프레임워크 없음). 공개 검색의 요청 제한 테스트는 없다(이월 Q5). P3-24 골든 점검은 P3-M4로 미뤘다. 성능 시드는 계획의 644k행이 아니라 약 544k행이다(OFS 전용 31%와 16개 키를 유지, 실제 약 340k의 1.6배).
+
 ## QA 시나리오
 
 브라우저 QA(Claude in Chrome)는 UI 변경 시 필수. 재사용 시나리오(요구사항 S1–S20 기반):
@@ -450,6 +473,18 @@ OpenDART는 모의 `fetch`만 사용한다(실호출 없음). 공용 하네스�
 - 방문자 HTML과 RSC 페이로드에 corp_code 범위·오류 분류·관리자 버튼이 없다. 관리자에게는 연도별 실패 배치 목록이 보이고 상태 코드가 중복 표시되지 않는다.
 - 관리자 버튼 "재무 데이터 지금 갱신": 키보드로 초점 → Enter → 202 ResultDialog → 작업 줄 "대기 중", 두 번째는 409, 상장사 없음은 412. 표 스크롤 영역은 키보드 초점과 라벨이 있다.
 - 한계: 실제 375px 뷰포트와 429는 검증하지 못했다(iframe 시뮬레이션과 E2E 모바일 프로젝트로 대체).
+
+### P3-M2 QA 시나리오 추가 (2026-12-15)
+
+- 내비게이션 "재무 비교"(방문자도 보임, `aria-current`). 빈 상태: 선택기 2개, 안내, 관심 회사 빠른 선택 칩, 옵션 폼, 산식, "출처: 금융감독원 DART".
+- 키보드 검색: 회사 A 콤보박스에 입력 → 방향키·Enter로 선택 → URL에 `a`. 데이터 없는 회사는 결과에 없다. A만 고르면 "두 번째 회사를 선택하세요"는 "안내"(오류 아님). B 검색 결과에 A는 없다.
+- 바꾸기·지우기·빠른 선택 칩·새로고침·뒤로 가기 후 상태 복원. 옵션 폼(단위·기준 라디오 → 적용)이 URL에 `unit`/`basis`를 싣고 표 캡션이 바뀐다.
+- 표: 21개 핵심 행 + "출처 공시" 행, 연도 우선 열, 열마다 연결/별도 배지·결산일, 차이 열은 최근 연도에만. 값·반올림·증감률을 시드 산술과 대조. 결측은 "—"와 스크린 리더용 "데이터 없음"(0이 아님). 자본잠식·분모 0 사유, YoY 흑자전환/적자전환/적자지속, USD 열(통화 배지·"억 USD"·차이 "—"), 비12월 결산 머리글, 금융업 `영업이익(손실)` 각주.
+- 출처 링크: 저장된 공시는 같은 탭 `/filings/{rceptNo}`, 나머지는 DART 새 창(`noopener noreferrer`). 접근 가능한 이름이 "보기"로 시작한다.
+- 잘못된 입력(`a=bad`, 같은 회사 두 번, 없는 회사, 데이터 없는 회사, `unit`/`basis` 오류, 스크립트 문자열): 모두 200, 인라인 안내, 스크립트는 텍스트로만 보임.
+- 375px(500px 창에서 `srcdoc` iframe으로 측정)과 1280px: 페이지 가로 스크롤 없음, 표 영역만 스크롤(포커스 가능, 라벨 `재무 비교 표 (가로 스크롤)`). Tab 순서: 건너뛰기 링크 → 헤더 → 내비게이션 → 선택기 → 옵션 → 표 영역 → 출처 링크.
+- 관리자 대 방문자: 적재 기간이 없을 때(`no_years`) 관리자에게만 `/status` 링크 안내. 방문 후 `jobs`·`api_call_ledger`·`llm_call`·`admin_audit_log` 행 수 0.
+- 한계: 실제 375/1280px 상호작용 세션, 실제 DART 링크 클릭, 스크린 리더 재생, axe 직접 실행은 하지 않았다(axe는 E2E가 담당).
 
 ### 관심 회사 전환 QA 시나리오 추가 (2026-12-03)
 
@@ -548,6 +583,7 @@ OpenDART는 모의 `fetch`만 사용한다(실호출 없음). 공용 하네스�
 
 ## 브라우저 QA 이력과 한계
 
+- P3-M2(2026-12-15): QA `PASS`, 결함 없음, 권고 `Ready for acceptance`. 시나리오 Q1~Q23(위 "P3-M2 QA 시나리오"). 테스트 DB `dart_api_test`와 빌드한 `next start`(워커 없음), 합성 시드. 한계: Chrome 창이 500px로 고정되어 상호작용은 500px에서 했고 375/1280px은 같은 출처 `srcdoc` iframe으로 레이아웃만 측정했다(실제 상호작용 세션 아님). 관찰: `?a=X&b=X`는 페이지 안내가 아니라 슬롯 B 문제로 표시된다(프런트엔드 보고와 달리 `compare-slot-problem-b`).
 - P2-M4(2026-12-12): QA `PASS`, 결함 없음(Q1~Q20). 테스트 DB `dart_api_test`, 빌드한 `next start`, 워커 없음, 합성 시드. 한계: Chrome 창 viewport가 500px로 고정되어(`resize_window`가 반영되지 않고 앱이 `X-Frame-Options: DENY`를 보내 `window.open`·iframe 모두 막힘) 상호작용은 500px에서만 확인했고 1280/375px 레이아웃은 서버 렌더링 HTML을 스크립트 없는 샌드박스 `srcdoc` iframe에 넣어 측정했다(하이드레이션 없음). 1280/375 상호작용은 E2E가 덮는다. 방문자 키보드 전체 순회와 400/409 질문 오류 대화상자의 브라우저 확인은 하지 않았다.
 - M6(2026-12-10): QA `PASS`, 결함 없음, 권고 `Ready for acceptance`. 시나리오 Q1–Q16(위 "M6 QA 시나리오"). 로컬 테스트 DB와 빌드한 `next start`, 워커 없음(외부 호출 없음). 375px은 실제 세션 쿠키로 가져온 HTML을 375px srcdoc iframe에 스크립트 없이 렌더링해 CSS 레이아웃만 확인했다. 한계: Chrome 확장 창 크기 조정 불가, axe 주입 불가(CSP), "요청 중 비활성"은 직접 관찰 못 함, `/settings` 토글의 접근 가능한 이름은 DOM 검사만.
 - M5(2026-12-10): QA `PASS`, 결함 없음, 권고 `Ready for acceptance`. 시나리오 A1–A14와 실제 실행 B1–B2(위 "M5 QA 시나리오"). 실제 실행: 접수번호 `20260313000741`, OpenDART 호출 1회, 문서 91문단, 요약 114.7초, 글머리표 5개/인용 13개(1개 제외로 부분 안내), 13개 인용 모두 두 너비에서 하이라이트 일치. 한계: Chrome 확장 창 크기 조정이 `innerWidth`를 바꾸지 못하고 CSP `frame-ancestors 'none'`으로 iframe 에뮬레이션도 불가해 **375px 검사는 Playwright 번들 Chromium(뷰포트 375×800, 모바일 에뮬레이션)으로 수행**했다(1280px은 Chrome과 Playwright). Chrome JS 도구가 쿼리 문자열 관련 반환을 거부해 일부 확인은 curl/Playwright로 다시 했다. axe는 QA에서 다시 돌리지 않았고 E2E(`summary.spec.ts` 66/66)가 담당한다. 정리 중 `pkill -f next-server`가 다른 로컬 Next.js 서버를 종료했을 수 있다(관찰되지 않음).

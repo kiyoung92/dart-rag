@@ -4,7 +4,7 @@
 
 ## 개요
 
-상태: 진행 중 (이슈 #78 "Phase 3: 회사 간 재무 비교". 2026-12-15 사용자가 product-analyst 권장안 12개를 모두 채택해 제품 결정 D1–D12가 확정되었다. P3-M0 스파이크(이슈 #81)는 병합을 마쳤다(develop `626fade` PR #82, main `bffa2b9` 릴리스 PR #83). P3-M1 주요계정 일괄 적재(이슈 #84, 브랜치 `feature/84-p3m1-bulk-load`)는 구현·검증·리뷰를 마쳤고 병합을 기다린다(2026-12-15). 다음은 P3-M2 계획이다.)
+상태: 진행 중 (이슈 #78 "Phase 3: 회사 간 재무 비교". 2026-12-15 사용자가 product-analyst 권장안 12개를 모두 채택해 제품 결정 D1–D12가 확정되었다. P3-M0 스파이크(이슈 #81)는 병합을 마쳤다(develop `626fade` PR #82, main `bffa2b9` 릴리스 PR #83). P3-M1 주요계정 일괄 적재(이슈 #84)는 병합을 마쳤다(develop `5df517e` PR #85, main `b62f867` 릴리스 PR #86, 개발 DB 마이그레이션 `0011` 적용). P3-M2 비교 읽기 모델과 UI(이슈 #87, 브랜치 `feature/87-p3m2-compare`)는 구현·검증·리뷰를 마쳤고 병합을 기다린다(2026-12-15). 다음은 P3-M3 계획이다.)
 
 앱을 실행하는 누구나 상장사 두 곳을 골라 최근 회계연도의 주요계정과 몇 가지 파생 비율을 나란히 본다. 모든 숫자는 출처 DART 공시로 추적할 수 있다. 관심 회사에 대해서는 전체 재무제표도 볼 수 있다.
 
@@ -137,8 +137,8 @@
 | 마일스톤 | 내용                                                                                                                                                                       | 상태 |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
 | P3-M0    | 스파이크(제품 코드 없음). 아래 체크리스트의 모든 [SPIKE] 항목. OpenDART 호출 예산 ≤150회(실제 99회). 결과는 [스파이크 문서](../research/2026-12-15-p3-m0-spike.md)와 ADR-087~090 | 완료 (병합됨, 이슈 #81) |
-| P3-M1    | 주요계정 일괄 적재. 마이그레이션(`fin_*` 테이블), `fin.bulk_load` 작업(배치, 상한·중단 시 재개, 정정 처리), 새 원장 목적, 스케줄러 갱신과 관리자 갱신 라우트, `/status` 현황 | 완료 (병합 대기, 이슈 #84) |
-| P3-M2    | 비교 읽기 모델과 UI. 비율·YoY 엔진, `/compare` 페이지, 선택기, URL 상태, 단위, 기준, 누락 데이터, 출처 링크, axe 1280/375, 전체 모집단 데이터 성능 점검                      | 계획 |
+| P3-M1    | 주요계정 일괄 적재. 마이그레이션(`fin_*` 테이블), `fin.bulk_load` 작업(배치, 상한·중단 시 재개, 정정 처리), 새 원장 목적, 스케줄러 갱신과 관리자 갱신 라우트, `/status` 현황 | 완료 (병합됨, 이슈 #84, PR #85·#86) |
+| P3-M2    | 비교 읽기 모델과 UI. 비율·YoY 엔진, `/compare` 페이지, 선택기, URL 상태, 단위, 기준, 누락 데이터, 출처 링크, axe 1280/375, 전체 모집단 데이터 성능 점검                      | 완료 (병합 대기, 이슈 #87) |
 | P3-M3    | 전체 재무제표 조회. `fin.fetch_full` 작업, D7의 트리거(관심 회사 자동 선적재 + 관리자 버튼), `account_id` 정렬 보기, 원본 저장(ADR-007의 `fin_raw_statement`)                | 계획 |
 | P3-M4    | 내보내기·차트·평가·하드닝. CSV와 SVG 차트(D8, D10), 실제 보고서 대비 골든값 평가, 새 표면 보안 리뷰, README와 문서                                                         | 계획 |
 
@@ -148,6 +148,20 @@
 - 사용자 결정(모두 권장안): 마이그레이션 `0011` 승인, 원본 응답 저장 없음([ADR-094](../DECISIONS.md)), 회계연도 창 `L` = KST 연도 − 1 / 첫 적재 `L…L−4` / 주간 갱신 `{L, L−1}`([ADR-091](../DECISIONS.md)), 관리자 갱신 버튼을 P3-M1에 포함([ADR-095](../DECISIONS.md)).
 - 계획 기본값: `thstrm`만 저장, 알 수 없는 계정은 개수만 세고 버림, 금액 `bigint`([ADR-093](../DECISIONS.md)), 최소 분할 25([ADR-092](../DECISIONS.md)), `FIN_BULK_ENABLED` 기본 true, 423·감사 행 없음, 큐 `fin.bulk_load`.
 - 소유: backend-developer(스키마·마이그레이션·`src/core/financials/*`·클라이언트·큐·스케줄러·라우트·`/status` 쿼리), frontend-developer(`FinBulkStatus`, `/status` 섹션, `AdminStatusActions` 버튼).
+
+### P3-M2 구현 계획 (이슈 #87, 2026-12-15)
+
+- 플래그: `보안 리뷰`: 필요(사용자 규칙으로 매 사이클, 새 공개 JSON 라우트). `DB 리뷰`: 필요(읽기 쿼리·검색 필터, 마이그레이션 없음). `QA`: 필요(`/compare` 화면).
+- 사용자 결정 U1–U6(모두 권장안):
+  - U1: 당기순이익은 `net_income`만 쓴다(`net_income_secondary`는 실측 22,952쌍 100% 동일하므로 무시).
+  - U2: 영업이익은 `operating_income_loss`를 먼저 쓰고 해당 행에 금액이 없으면 `operating_income`을 쓴다. 원문 계정 `영업이익(손실)`을 쓴 회사·연도는 각주로 알린다.
+  - U3: 핵심 21행 고정 순서(손익 3, 재무상태 9, 증감률 3, 비율 6).
+  - U4: 억원은 소수 첫째 자리까지, 0에서 먼 쪽으로 반올림(half away from zero), `-0` 없음. 증감률(YoY) %는 이전·당기 값이 모두 양수일 때만 표시한다.
+  - U5: 기준(`basis`)은 `auto`(회사·연도 열마다 연결 우선, 없으면 별도) 또는 엄격 `cfs`/`ofs` 토글이다.
+  - U6: "차이 (A − B)" 열은 가장 최근 연도에만 둔다. 레이아웃은 연도 우선(year-major)이고 내비게이션 라벨은 "재무 비교"다.
+- 마이그레이션 없음, 보조 인덱스 없음, 새 의존성 없음([ADR-102](../DECISIONS.md)).
+- 소유: backend-developer(`src/lib/compare-query.ts`, `compare-format.ts`, `compare-metrics.ts`, `src/server/queries/compare.ts`, `src/server/contracts.ts` 재노출, `src/core/master/search.ts`의 `requireFinancials`, 공개 검색 라우트), frontend-developer(`src/app/compare/page.tsx`, `src/components/compare/*`, `CompanySearch` 선택 props, `NavLinks`), test-engineer(테스트·시드·행렬), documentation-manager(README 라우트 행 포함 문서).
+- 결정 기록: [ADR-096](../DECISIONS.md)~[ADR-102](../DECISIONS.md).
 
 ### P3-M0 스파이크 체크리스트 ([SPIKE] 항목, 호출 ≤150회)
 
@@ -167,13 +181,45 @@
 - 해결: "상장"의 정의 → `stock_code IS NOT NULL` 전체(4,025곳)를 요청하고 선택기는 데이터 있는 회사만 제공한다([ADR-088](../DECISIONS.md)).
 - 해결: 정정 이력 → 최신 `rcept_no`와 값만 유지한다([ADR-089](../DECISIONS.md)).
 - 해결(P3-M1): `당기순이익(손실)` 두 행은 `ord` 순서대로 `net_income`/`net_income_secondary`로 저장한다([ADR-093](../DECISIONS.md)). 원본 응답은 P3-M1에서 저장하지 않는다([ADR-094](../DECISIONS.md)). HTML-200 배치는 분할 재시도로 우회한다([ADR-092](../DECISIONS.md)).
-- 열림: HTML-200 배치 실패의 원인, `영업이익`/`영업이익(손실)` 같은 지표 묶기(P3-M2), 원본 응답 보존(P3-M3에서 재검토).
+- 해결(P3-M2): `영업이익`/`영업이익(손실)` 지표 묶기 → `operating_income_loss`를 먼저 쓰고 금액이 없으면 `operating_income`을 쓰며 각주를 단다([ADR-097](../DECISIONS.md)).
+- 열림: HTML-200 배치 실패의 원인, 원본 응답 보존(P3-M3에서 재검토).
 
 ## 구현 내역
 
+### P3-M2 비교 읽기 모델과 UI (이슈 #87)
+
+마이그레이션·새 의존성·쓰기 경로 없음. 값 변환은 모두 `BigInt`이며 RSC 경계를 넘는 것은 문자열·불리언·`null`뿐이다.
+
+- `src/lib/compare-query.ts`(새): `parseCompareQuery`(`a`, `b`, `unit` `eok|mil|won`, `basis` `auto|cfs|ofs`), `serializeCompareQuery`, `compareHref`. 잘못된 `a`/`b`는 문제 목록(`invalid_format`(원문 20자 절삭), `same_company`)으로 돌려주고 던지지 않는다. 알 수 없는 `unit`/`basis`는 기본값으로 조용히 돌아간다.
+- `src/lib/compare-format.ts`(새): 정확한 BigInt 변환·반올림·포맷(`formatAmount`, `percentTenths`, `formatPeriodEnd` 등).
+- `src/lib/compare-metrics.ts`(새): DTO 타입, `COMPARE_ACCOUNT_KEYS`(13), `COMPARE_ROWS`(21, 고정 순서), `COMPARE_FORMULAS`, `buildCompareTable`(열·행·안내·각주·산식 뷰 모델). 비율 6개, YoY 3개, 차이 열, 기준·통화 처리 규칙은 [ARCHITECTURE.md](../ARCHITECTURE.md)의 "재무 비교" 절과 [ADR-097](../DECISIONS.md)~[ADR-099](../DECISIONS.md).
+- `src/server/queries/compare.ts`(새): `getCompare(query, db?)`. `REPEATABLE READ READ ONLY` 트랜잭션 안에서 SELECT 4개(연도 창, 회사, 사실값, 빠른 선택)만 실행한다([ADR-099](../DECISIONS.md)).
+- `src/server/contracts.ts`: compare DTO·뷰·쿼리 타입 재노출(lib은 server를 임포트하지 않는다).
+- `src/core/master/search.ts`: `searchCompanies`의 4번째 인자 `options: { requireFinancials?: boolean }`. 켜면 `reprt_code='11011'`인 `fin_key_account` 행이 있는 회사만 남기는 `EXISTS`를 더한다. 기본 동작은 변하지 않아 관리자 검색은 그대로다.
+- `src/app/api/compare/companies/search/route.ts`(새): 공개 `GET /api/compare/companies/search`([API.md](../API.md), [ADR-100](../DECISIONS.md)).
+- 화면: `src/app/compare/page.tsx`, `src/components/compare/CompareSelector.tsx`(클라이언트), `CompareOptions.tsx`(JS 없이 동작하는 GET 폼), `CompareTable.tsx`(서버 컴포넌트, 라벨 있는 가로 스크롤 영역), `CompanySearch.tsx`에 선택 props(`endpoint`, `excludeCorpCode`, `emptyHint`, `placeholder`, `initialQuery`, 기본값은 기존 관리자 동작), `NavLinks.tsx`의 "재무 비교".
+- 문서·테스트: `README.md` 공개 라우트 행, 새 테스트 파일은 [TESTING.md](../TESTING.md)의 "현재 테스트 파일 (P3-M2)".
+
+제품 규칙(구현된 대로):
+
+| 항목 | 규칙 |
+| --- | --- |
+| 당기순이익 | `net_income`만 사용 |
+| 영업이익 | 행에 금액이 있으면 `operating_income_loss`, 아니면 `operating_income`(둘 다 없을 때만 손실 행). 손실 행을 쓴 회사·연도는 각주 "※ {회사} {연도들}: 원문 계정 '영업이익(손실)' 사용" |
+| 핵심 행 | 21행: 손익(매출액·영업이익·당기순이익), 재무상태 9, 증감률 3, 비율 6(영업이익률·순이익률·부채비율·유동비율·자기자본비율·ROE(기말 자본)) |
+| 금액 표시 | `eok` 소수 첫째 자리, `mil` 정수, `won` 정확값. 0에서 먼 쪽으로 반올림, `-0` 없음, 음수는 ASCII `-` |
+| YoY | 이전·당기 모두 양수일 때만 %. 영업이익·당기순이익은 부호 변화에 따라 흑자전환/적자전환/적자지속. 0이 끼거나 매출액 부호 변화는 "비교 불가". 통화·기준이 바뀌면 "—" |
+| 비율 분모 | 0이면 "분모 0". 부채비율·ROE에서 자본이 음수이면 "자본잠식". 다른 비율에서 음수 분모는 "분모 음수". 분자·분모 결측은 "데이터 없음" |
+| 기준(`basis`) | `auto`는 회사·연도 열마다 연결 우선·별도 대체와 배지, 열이 섞이면 경고 안내. `cfs`/`ofs`는 엄격 토글이며 없는 열은 "—"와 안내 |
+| 차이 열 | "차이 (A − B)"는 가장 최근 연도의 두 회사 열 뒤에만 둔다. 금액은 정확한 원 단위 차이를 단위로 변환, 비율은 반올림 전 값의 차이를 `%p`로 한 번만 반올림. YoY 행은 해당 없음. 결측·기준 다름·통화 다름이면 "—" |
+| 통화 | 열마다 비KRW 배지와 "억 USD" 같은 단위 라벨. 가장 최근 연도의 A 또는 B 열이 비KRW이면 차이 열을 막는다([ADR-101](../DECISIONS.md)). 같은 회사의 YoY는 통화가 바뀌지 않은 구간에서 계산한다 |
+| 출처 | 열마다 "보기" 링크. 저장된 공시는 `/filings/{rceptNo}`, 아니면 DART 뷰어(새 창, `rel="noopener noreferrer"`). 페이지에 "출처: 금융감독원 DART" |
+
+화면 규칙: 두 선택기는 서로의 회사를 결과에서 제외하고, 선택 시 `router.push`로 URL을 바꾼다(정규화 리다이렉트 없음). 옵션 폼은 JS 없이 GET으로 `unit`/`basis`를 URL에 싣는다(기본값이 URL에 남을 수 있으며 파서는 허용). 잘못된 입력은 HTTP 200과 슬롯별 인라인 안내로 보인다. `select_second`는 오류가 아니라 안내 수준이다. `no_years`일 때만 관리자에게 `/status` 링크 안내가 나온다.
+
 ### P3-M1 주요계정 일괄 적재 (이슈 #84)
 
-- 마이그레이션 `drizzle/0011_p3_fin_key_account.sql`: 새 테이블 `fin_key_account`(값)·`fin_load_period`(기간별 상태)만 생성한다(create-only, FK·보조 인덱스 없음). 상세는 [DATA_MODEL.md](../DATA_MODEL.md), 결정은 [ADR-093](../DECISIONS.md). 개발 DB 적용은 병합 후 `pg_dump` 백업을 거쳐 한다(병합 후 적용 예정).
+- 마이그레이션 `drizzle/0011_p3_fin_key_account.sql`: 새 테이블 `fin_key_account`(값)·`fin_load_period`(기간별 상태)만 생성한다(create-only, FK·보조 인덱스 없음). 상세는 [DATA_MODEL.md](../DATA_MODEL.md), 결정은 [ADR-093](../DECISIONS.md). 개발 DB 적용은 2026-12-15 `pg_dump` 백업(`dart_api-pre0011.dump`, 저장소 밖) 뒤에 완료했다.
 - OpenDART 클라이언트: `getMultiAccounts`(`fnlttMultiAcnt.json`, 1~100개 8자리 `corp_code`, 파라미터 사전 검증, 013 → `no_data`), `DartUnparseableResponseError`, 새 원장 목적 `fin_bulk`(`SOFT_CAP_PURPOSES`에 포함).
 - 워커 전용 모듈 `src/core/financials/`: `accounts.ts`(33개 키와 매핑), `parse.ts`(금액 `bigint`, 기간 날짜), `plan.ts`(`planFinPeriods`), `persist.ts`(upsert·stale delete·기간 상태), `bulk-load.ts`(`runFinBulkLoad`, 분할 재시도, 커서 재개, 5배치마다 양보). 공유 코드·라벨은 `src/lib/fin-bulk.ts`. ESLint 경계 `core/financials`를 웹 코드에서 막는다.
 - 큐 `fin.bulk_load`(dart 레인, `maxAttempts` 1, 임대 10분, 우선순위 −10, 디듀프 키 `fin.bulk_load`), payload `{ reason, requestedAt? }`. 스케줄러 `enqueueDueFinBulkLoad`는 중단·소프트 상한 게이트 안에서 시장 동기화 뒤에 실행한다.
@@ -194,9 +240,63 @@ P3-M0 스파이크(이슈 #81, 브랜치 `feature/81-p3m0-spike`)가 추가한 �
 
 ## 검증 이력
 
+### P3-M2 비교 읽기 모델과 UI (이슈 #87, 2026-12-15)
+
+OpenDART 실호출 없음. 개발 DB `dart_api`는 읽기 전용 스모크와 `EXPLAIN ANALYZE` 측정에만 사용했고 쓰지 않았다. 브라우저 QA와 E2E는 테스트 DB `dart_api_test`만 썼다.
+
+#### 1회차 (구현 직후 → 테스트)
+
+| 검증 | 결과 |
+| --- | --- |
+| 백엔드 자체 확인 | `pnpm typecheck`/`lint`/`format:check` 통과. `pnpm test`는 2건 실패(예상): README 라우트 표 행 누락, `no-outbound-static` 라우트 수·관리자 가드 단언(공개 라우트 허용 목록이 필요) |
+| 테스트(test-engineer) | `FAIL`. 신규 결함 3건(모두 프런트엔드 소유)과 문서 고정 1건. D1: "두 번째 회사를 선택하세요" 안내가 오류 라벨로 표시됨. D2: 표 영역이 위치 기준(containing block)이 아니어서 `sr-only` 스팬이 문서 가로 폭을 키움(375px에서 566px 초과, 1280px에서 `unit=won` 287px 초과). D3: 출처 링크의 `aria-label`이 보이는 글 "보기"를 포함하지 않아 axe `label-content-name-mismatch`(serious). F4: README "관리자 API" 표에 `GET /api/compare/companies/search` 행 없음 |
+| 그 밖 | 통합 2755 통과(111개 파일), 단위 2195 중 2194 통과(README 고정 1건 실패) |
+
+#### 수정 1회차
+
+- D1: `slotProblem`이 `info` 수준을 그대로 전달하고 `CompareSelector`의 수준 타입에 `'info'`를 허용했다.
+- D2: 표 영역 래퍼에 `relative`를 더했다(`sr-only`가 영역 안에 갇힘).
+- D3: 출처 링크의 `aria-label`을 없애고 보이는 글 "보기"로 시작하는 접근 가능한 이름 "보기: {회사} {연도} 사업보고서 출처"(새 창이면 "(새 창)")로 바꿨다. 저장된 공시 링크에는 `aria-label` 속성이 없다.
+- F4: `README.md` 표에 공개 라우트 행을 추가했다.
+- 테스트: P3-17 E2E에 접근 가능한 이름이 "보기"로 시작하는지, 저장된 공시 링크에 `aria-label`이 없는지 단언을 추가했다(약화 없음).
+
+#### 2회차 (재검증)
+
+| 검증 | 결과 |
+| --- | --- |
+| 테스트(test-engineer) | `Sufficient automated evidence`. `typecheck`/`lint`/`format:check` 통과. 단위 2195(80개 파일), 통합 2755(111개 파일), E2E 918(데스크톱·모바일·`no-encryption-key`, 3개 묶음 234 + 278 + 406) 통과. 알림 E2E 교착 불안정은 이번에는 나타나지 않았다. D1~D3, F4 재현 없음 |
+| QA(qa-engineer) | `PASS`, 시나리오 23개(내비게이션, 빈 상태, 키보드 검색, 안내 수준, 슬롯 제외, 바꾸기·지우기·칩·새로고침, 표 구조, 값·반올림, 단위, 기준 전환·혼합, 결측, 비율 사유, YoY 전환, USD, 비12월 결산, 출처 링크, 잘못된 입력, 375/1280 레이아웃, 키보드·포커스, 접근성 구조, 관리자 대 방문자, 부작용 없음). 결함 없음. 브라우저 창이 500px로 고정되어 상호작용은 500px에서 했고 375/1280은 같은 출처 `srcdoc` iframe으로 측정했다 |
+| code-reviewer | `No blocking findings`. LOW 4건(F1 안내·각주가 회사명 기준이라 동명 회사가 합쳐짐, F2 `measureBlocks`의 기본 한도가 호출처와 어긋날 수 있음, F3 다른 슬롯에서 제외된 회사만 검색되면 "재무 데이터가 있는 회사만 검색됩니다" 안내가 오해를 부름, F4 통화 안내 문구가 더 좁게 구현된 차이 열 규칙과 다름) |
+| security-reviewer | `No security blockers`. F1 LOW: 공개 검색 라우트에 요청 제한 없음(수용된 이월 Q5, 프록시/WAF 권장) |
+| db-reviewer | `No DB blockers`. F1 LOW: 1~2자 검색은 `corp` 순차 스캔. F2 LOW: 한 `(회사, 연도, fs_div)` 묶음에 `rcept_no`가 섞이면 출처 링크가 다른 공시를 가리킬 수 있음 |
+
+#### 성능과 측정
+
+- 테스트(`compare-perf.test.ts`): 시드 약 544k행(실제 약 340k의 1.6배), 실제 SQL의 `EXPLAIN`은 `fin_key_account_pk`만 쓰고 `fin_key_account`에 `Seq Scan` 없음, `getCompare` p95 13.4 ms(한도 200 ms), 공개 검색(3자) p95 8.0 ms. 개발 DB 계획: 비교 읽기 약 0.57 ms.
+- DB 리뷰 F1 후속 측정(2026-12-15, 개발 DB, 읽기 전용 `EXPLAIN ANALYZE`, 공개 검색 + `requireFinancials`, 회사 120,288곳 / 재무 행 339,931개, 문자열당 2회): 
+
+| 검색어 | 1회 | 2회 |
+| --- | --- | --- |
+| `전`(1자) | 50.2 ms | 33.9 ms |
+| `삼성`(2자) | 83.9 ms | 47.4 ms |
+| `삼성전`(3자, 트라이그램) | 3.0 ms | 0.26 ms |
+
+  계획 시간은 약 0.8 ms. 1~2자 검색만 순차 스캔이며 3자부터 트라이그램 인덱스를 쓴다. 단건 비용은 100 ms 미만이라 인덱스·최소 길이 변경 없이 수용하고 요청 제한은 Q5로 이월한다.
+
+- 개발 DB 읽기 전용 스모크(`getCompare`): 삼성전자·SK하이닉스 20개 기간·사실 240건에서 값·비율·차이 열이 기대와 일치, 한국씨티은행의 `영업이익(손실)` 각주, 두산밥캣의 KRW→USD 전환 열, 잘못된 코드 안내를 확인했다.
+
+### P3-M1 라이브 적재 (개발 DB, 2026-12-15)
+
+`0011` 적용 뒤 첫 실제 적재(OpenDART 사용, 앱 소프트 상한 안):
+
+- 회계연도 2021–2025 모두 `completed`, 실패 배치 0건.
+- 연도별 데이터 있는 회사 수: 2025년 2,792 / 2024년 2,762 / 2023년 2,671 / 2022년 2,380 / 2021년 2,305.
+- `fin_bulk` 호출 215회, 이 중 HTML-200 5회는 분할 재시도로 모두 복구([ADR-092](../DECISIONS.md)).
+- 저장 행 339,931개, 약 78 MB.
+
 ### P3-M1 주요계정 일괄 적재 (이슈 #84, 2026-12-15)
 
-OpenDART 실호출은 하지 않았다(모의 fetch만 사용). 개발 DB `dart_api`는 건드리지 않았다.
+OpenDART 실호출은 하지 않았다(적재 검증 단계. 병합 후 라이브 적재 결과는 위 절)(모의 fetch만 사용). 개발 DB `dart_api`는 건드리지 않았다.
 
 #### 1회차 (구현 직후 → 테스트 → QA → 리뷰)
 
@@ -259,12 +359,22 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
 
 - 이슈 #78 계획 문서(브랜치 `feature/78-phase3-plan`): 병합됨(`06ee790`, PR #79).
 - 이슈 #81 P3-M0 스파이크(브랜치 `feature/81-p3m0-spike`): 병합됨. feature 커밋 `5d7a670` → develop 스쿼시 `626fade`(PR #82, `Refs #81`) → 릴리스 PR #83으로 main `bffa2b9`(`Closes #81`).
-- 이슈 #84 P3-M1 주요계정 일괄 적재(브랜치 `feature/84-p3m1-bulk-load`): 커밋 해시와 PR 번호는 병합 후 기록한다.
+- 이슈 #84 P3-M1 주요계정 일괄 적재(브랜치 `feature/84-p3m1-bulk-load`): 병합됨. feature 커밋 `dee8d10` → develop 스쿼시 `5df517e`(PR #85, `Refs #84`) → 릴리스 PR #86으로 main `b62f867`(`Closes #84`). 개발 DB `dart_api`에 마이그레이션 `0011`을 `pg_dump` 백업(`dart_api-pre0011.dump`, 저장소 밖) 뒤 적용했다.
+- 이슈 #87 P3-M2 비교 읽기 모델과 UI(브랜치 `feature/87-p3m2-compare`): 병합 후 기록(커밋 해시, PR 번호).
 
 ## 후속 작업
 
-- P3-M2(비교 읽기 모델과 UI) 계획 수립. `fin_key_account` 읽기 쿼리가 정해지면 보조 인덱스를 추가한다([ADR-093](../DECISIONS.md)).
-- 개발 DB `dart_api`의 마이그레이션 `0011`: 병합 후 `pg_dump` 백업 뒤 적용 예정(병합 후 기록).
+- 다음: P3-M3(전체 재무제표 조회) 계획. 보조 인덱스는 P3-M2 측정으로 불필요함이 확인되었다([ADR-102](../DECISIONS.md)).
+- P3-M2 이월 항목(수용·관찰):
+  - CR F1: 안내·각주(`basis_missing`, `영업이익(손실)`, 결산일 각주)가 `corpName` 기준이라 이름이 같은 서로 다른 회사는 합쳐진다(표시만, 숫자는 정확).
+  - CR F2: `retrieval-plan.test.ts`의 `measureBlocks` 호출이 `P95_LIMIT_MS`를 명시해서 넘기지 않아 기본 한도(200 ms)와 어긋날 위험이 있다.
+  - CR F3: 다른 슬롯에서 이미 고른 회사만 검색되면 "재무 데이터가 있는 회사만 검색됩니다"로 오해를 부른다.
+  - CR F4: 통화 안내 문구("통화가 다른 회사는 차이를 계산하지 않습니다")가 더 좁게 구현된 차이 열 규칙([ADR-101](../DECISIONS.md))과 어긋난다.
+  - SEC F1 / DB F1: 공개 검색에 요청 제한이 없고 1~2자 검색은 `corp` 순차 스캔이다(측정 위 표, 1자 34~50 ms, 2자 47~84 ms). 프록시/WAF 제한은 기존 이월 Q5.
+  - DB F2: 한 `(회사, 연도, fs_div)` 묶음에 `rcept_no`가 섞이면(정정 + 형식 오류 행 보존) 출처 링크가 다른 공시를 가리킬 수 있다. 읽기 모델은 묶음의 첫 행 메타데이터를 쓴다.
+  - 클라이언트 같은 회사 선택 방어(`compare-same-guard`)는 UI가 다른 슬롯 회사를 제외하므로 간접적으로만 테스트된다(컴포넌트 테스트 프레임워크 없음).
+  - QA는 실제 375/1280px 상호작용 세션을 하지 못했다(창 500px 고정, `srcdoc` iframe으로 레이아웃만 측정, 실제 DART 링크 클릭·스크린 리더·axe 직접 실행은 하지 않음, axe는 E2E가 커버).
+  - 개발 DB의 가장 오래된 연도(2021)는 전년(2020)이 적재 창 밖이라 증감률이 "—"(데이터 없음)이다(예상된 동작).
 - P3-M1 이월 항목:
   - DB 2라운드 F1(LOW): `당기순이익(손실)` 행 하나가 형식 오류일 때 `net_income`/`net_income_secondary` `ord` 순위 어긋남(수용).
   - 알림 E2E 교착 불안정: `tests/e2e/support/feed-data.ts`의 reset에서 `deadlock detected`가 한 번 났다(재실행 통과, 원인 미특정).

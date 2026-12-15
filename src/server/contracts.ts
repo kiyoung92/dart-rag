@@ -912,6 +912,44 @@ export interface FinBulkStatusDTO {
   periods: FinBulkPeriodDTO[];
 }
 
+// ---------------------------------------------------------------------------
+// 재무 비교 (P3-M2, /compare)
+// ---------------------------------------------------------------------------
+// 읽기 모델 DTO 와 표 뷰 모델은 isomorphic 엔진 src/lib/compare-metrics.ts 에 정의하고 여기서 다시 내보낸다
+// (lib 는 server 를 import 하지 않으므로). 금액은 원 단위 정확 정수 문자열이며 bigint 는 RSC 경계를 넘지 않는다.
+// 공개 회사 검색 GET /api/compare/companies/search 는 CompanySearchResponse 를 그대로 쓴다
+// (사업보고서 재무 데이터가 있는 회사만, ADR-088).
+
+export type {
+  CompareCell,
+  CompareColumn,
+  CompareCompanyColumn,
+  CompareCompanyDTO,
+  CompareDataDTO,
+  CompareDiffColumn,
+  CompareFsDiv,
+  CompareNotice,
+  CompareNoticeCode,
+  CompareNoticeLevel,
+  ComparePeriodDTO,
+  CompareQuickPickDTO,
+  CompareQuickPickView,
+  CompareReason,
+  CompareRowView,
+  CompareSlotView,
+  CompareSourceLink,
+  CompareTableView,
+  CompareValueDTO,
+  CompareYearGroup,
+} from '@/lib/compare-metrics';
+export type {
+  CompareBasis,
+  CompareQueryProblem,
+  CompareQueryShape,
+  CompareSlot,
+  CompareUnit,
+} from '@/lib/compare-query';
+
 /** 방문자 화면에서 관리자 전용 진단 정보를 감췄을 때의 안내 */
 export const ADMIN_DETAILS_HIDDEN_NOTICE = '상세 진단 정보는 관리자에게만 표시됩니다.';
 

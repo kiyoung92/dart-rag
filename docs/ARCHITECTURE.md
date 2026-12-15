@@ -1,6 +1,6 @@
 # 아키텍처
 
-최종 수정: 2026-12-14
+최종 수정: 2026-12-15
 
 상태: Phase 1 완료(M0–M6, 2026-12-10). Phase 1 승인된 설계(2026-12-01). 아래 "M6 구조 변경"과 "읽기 모델" 끝부분이 M6 변경이며 본문 중 "아직 계획" 같은 표현은 이력이다. 2026-12-03 "우리 회사/경쟁사" 모델을 단일 "관심 회사" 목록으로 전환([ADR-033](DECISIONS.md)). M0–M3 구현 완료(2026-12-02; M3은 LLM 설정/연결 테스트와 워커 side 레인 LLM 작업): 작업 큐, OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, 보안 헤더, 설정 UI. 폴링/분류/알림/문서/요약(M2 이후)은 아직 "계획"이다.
 
@@ -196,6 +196,31 @@ flowchart LR
 - 흐름: 스케줄러가 `corp_master_sync` 성공과 상장사 1곳 이상을 확인한 뒤(중단·소프트 상한 게이트 안) 계획에 대상 기간이 있으면 등록한다. 핸들러는 기간별로 keyset으로 상장사 100개씩 `fnlttMultiAcnt`를 호출하고, 응답을 파싱해 한 트랜잭션으로 upsert한다. 커서(`fin_load_period`)로 중단 지점부터 재개하고 5배치마다 폴링 작업이 있으면 `YIELD_JOB`으로 양보한다.
 - 실패 처리: HTML-200은 반으로 나눠 재시도(최소 25, 배치당 ≤7회, [ADR-092](DECISIONS.md)). 가드·중단·소프트 상한·중지는 `paused` + 사유로 기록하고 다음 일정에 이어 한다. 예상 밖 오류는 `failed/internal_error`로 기록하고 다시 던진다.
 - 방문자 요청은 OpenDART·LLM 호출과 작업 생성을 하지 않는다. `/status`는 저장된 상태만 읽고, 관리자만 실패 배치 상세를 본다.
+
+### 재무 비교 (P3-M2, 2026-12-15, [ADR-096](DECISIONS.md) ~ [ADR-102](DECISIONS.md))
+
+```mermaid
+flowchart LR
+  V[방문자 / 관리자 브라우저] -->|GET /compare?a&b&unit&basis| PAGE[app/compare/page.tsx RSC]
+  PAGE --> PQ[lib/compare-query parseCompareQuery]
+  PAGE --> GC[server/queries/compare getCompare]
+  GC -->|REPEATABLE READ READ ONLY SELECT 4개| DB[(fin_key_account, fin_load_period, corp, filing, workspace_member)]
+  PAGE --> BT[lib/compare-metrics buildCompareTable 순수 BigInt]
+  BT --> VIEW[문자열 뷰 모델 CompareTableView]
+  VIEW --> TBL[CompareTable 서버 컴포넌트]
+  VIEW --> SEL[CompareSelector 클라이언트: 문자열만]
+  SEL -->|GET /api/compare/companies/search| RT[공개 검색 라우트 assertSameOrigin]
+  RT -->|requireFinancials EXISTS| DB
+  SEL -->|router.push compareHref| PAGE
+```
+
+- 계층: URL 파서·포맷·엔진(`src/lib/compare-*`)은 서버·워커 모듈을 임포트하지 않는 동형 순수 코드이고, DTO는 lib에 두고 `src/server/contracts.ts`가 재노출한다. 읽기 모델(`src/server/queries/compare.ts`)은 SELECT만 쓰고 `core/financials`를 임포트하지 않는다. 웹은 OpenDART·LLM을 호출하지 않고 작업·원장·`llm_call` 행을 만들지 않는다(정적·통합·E2E 테스트가 고정, 인수 기준 P3-14).
+- 요청 흐름: `await searchParams` → `parseCompareQuery`(문제 목록, 던지지 않음) → `getCompare`(연도 창 → 회사 → 사실값 → 빠른 선택, 한 스냅샷) → `buildCompareTable`(열·행·안내·각주·산식). 리다이렉트와 오류 응답이 없고 잘못된 입력은 슬롯별 인라인 안내로 200이다([ADR-096](DECISIONS.md)).
+- RSC 경계: `CompareSelector`(클라이언트)에는 문자열·`null`·`unit`/`basis` 리터럴만 전달한다. `bigint`나 뷰 모델 객체는 넘기지 않는다. 모든 값은 텍스트 노드로 렌더링하며 `dangerouslySetInnerHTML`은 없다(정적 테스트가 강제).
+- 열 구성: 연도 우선. 연도 묶음(`colgroup`) 아래에 회사·기준·통화·결산일 머리글 열, 가장 최근 연도의 두 회사 열 뒤에 "차이 (A − B)" 열, 마지막 행에 열별 출처 링크([ADR-098](DECISIONS.md)). 차이 열 차단 순서와 통화 규칙은 [ADR-101](DECISIONS.md), 지표·반올림 규칙은 [ADR-097](DECISIONS.md).
+- 공개 검색 라우트: 세션 없이 `GET /api/compare/companies/search`(동일 출처 검사만, 요청 제한 없음)가 `searchCompanies(..., { requireFinancials: true })`로 재무 데이터가 있는 회사만 돌려준다. 관리자 검색 라우트와 SQL은 그대로다([ADR-100](DECISIONS.md)). 이 라우트가 첫 공개 JSON 데이터 API이며 라우트 파일 수는 23 → 24개다.
+- 관리자 안내: `getSession()`은 `no_years` 안내가 있을 때만 호출하며 관리자에게만 `/status` 링크 안내를 보인다. 방문자 HTML·RSC에는 관리자 컨트롤이나 `fin_load_period.failures`가 없다([ADR-047](DECISIONS.md)).
+- 성능: 새 인덱스 없이 `fin_key_account_pk` 앞부분 탐색만 쓴다([ADR-102](DECISIONS.md)). 테스트 `getCompare` p95 13.4 ms, 개발 DB 비교 읽기 약 0.57 ms, 공개 검색은 3자 이상 트라이그램 0.3~3 ms, 1~2자는 `corp` 순차 스캔 34~84 ms.
 
 ### Slack 전송 (최대 1회, M4 구현, [ADR-040](DECISIONS.md))
 
