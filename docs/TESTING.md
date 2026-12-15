@@ -501,7 +501,21 @@ OpenDART·LLM 실호출 없음(골든 평가 `eval:fin`은 테스트가 아니�
 
 2026-12-16 최종 결과: 단위 2838(92개 파일), 통합 3023(120개 파일, 약 298초), E2E 전체 1134(데스크톱·모바일·`no-encryption-key`, 불안정·건너뜀 0)이고 수정 1회차 뒤에는 영향받은 스펙(`compare-statements compare a11y responsive xss key-leak`)의 `desktop`·`mobile` 240개가 통과했다. 시드 시계를 1년 늦춘 `E2E_FAKE_NOW=2027-01-05T00:00:00Z`로 `compare.spec.ts` 데스크톱 63개도 통과했다. 정답 파일 sha256은 테스트 전후 그대로다.
 
-알려진 한계: `pnpm test:integration`의 총 테스트 수 임계값을 단언하는 테스트는 없다(수동 확인). 메트릭 `<select>`의 ArrowDown 경로는 플랫폼 의존(macOS Chromium은 목록을 연다)이라 테스트하지 않았고 Tab과 보기 버튼의 Enter만 실제 키 입력으로 검증한다. `assertSelectOnly`가 `SELECT ... INTO`·`set_config(...)`를 거부하지 않는 것은 명세가 없어 고정하지 않았다. H7 안내는 `rejectedCount`가 소수 금액 때문인지 버려진 행 때문인지 구분하지 못해 문구만 검증한다. H1의 원래 가설(`/compare` E2E가 연말에 깨짐)은 재현되지 않았다.
+알려진 한계: `pnpm test:integration`의 총 테스트 수 임계값을 단언하는 테스트는 없다(수동 확인). 메트릭 `<select>`의 ArrowDown 경로는 플랫폼 의존(macOS Chromium은 목록을 연다)이라 테스트하지 않았고 Tab과 보기 버튼의 Enter만 실제 키 입력으로 검증한다. `assertSelectOnly`가 `SELECT ... INTO`·`set_config(...)`를 거부하지 않는 것은 명세가 없어 고정하지 않았다(대체됨 (2026-12-16, 이슈 #99): ~~고정하지 않았다~~ 이제 거부하고 테스트로 고정한다, 아래 "Phase 3 이월 정리 테스트"). H7 안내는 `rejectedCount`가 소수 금액 때문인지 버려진 행 때문인지 구분하지 못해 문구만 검증한다. H1의 원래 가설(`/compare` E2E가 연말에 깨짐)은 재현되지 않았다.
+
+### Phase 3 이월 정리 테스트 (이슈 #99, 2026-12-16)
+
+| 파일 | 내용 |
+| --- | --- |
+| `tests/unit/financials/full-persist-body.test.ts`(신규, 11개) | `sanitizeFullBodyEnvelope`: `list` 같은 참조 통과, 봉투 문자열·키·중첩 값의 `\u0000` 제거와 외톨이 서로게이트 치환, 키 충돌 시 깨끗한 키 우선, `__proto__` 키 안전, 입력 비변경, 숫자·불리언·null 보존. 중첩 값이 키로 바뀌던 결함(콜백 인자 불일치)의 회귀 포함 |
+| `tests/unit/components/company-search-hint.test.ts`(신규) | `companySearchEmptyText`: 보이는 결과가 있으면 null, 모두 제외되면 `excludedHint`, 정말 없으면 `emptyHint` |
+| `tests/unit/lib/compare-chart.test.ts`(수정), `components/compare-chart-render.test.ts`(수정) | 0 근처에서 최댓값·최솟값 라벨 유지와 0 눈금 `label: null`, 렌더 마크업에서 눈금선 y가 유일하고 0 기준선 y에는 진한 선 하나만 있음(키 중복 회귀. SSR은 React `key` 경고를 검증하지 못해 마크업으로 대신 고정) |
+| `tests/unit/lib/full-statement-view.test.ts`(수정) | `stockCode: null`이면 관심·미관심 안내 모두 `hint === null` |
+| `tests/unit/eval/fin-golden-lib.test.ts`(수정) | `assertSelectOnly`가 `INTO`·`set_config`·`pg_sleep`·`pg_sleep_for`·`PG_SLEEP_UNTIL`을 거부하고 `AS pg_sleep_ms` 별칭은 허용 |
+| `tests/integration/financials/fetch-full.test.ts`(수정) | 봉투(`message`)의 `\u0000`은 `ok`로 저장, `list[0].account_nm`의 `\u0000`은 `unstorable_response` |
+| `tests/e2e/compare.spec.ts`(수정) | 다른 슬롯 회사만 일치하는 검색의 새 안내 문구 |
+
+2026-12-16 최종 결과: 단위 2873(94개 파일), 통합 3025(120개 파일, 약 294초), E2E 전체 1054(1회차 실행)와 `compare-statements compare` 데스크톱·모바일 192(수정 뒤 재실행) 모두 통과, `pnpm typecheck`·`lint`·`format:check`·`build` 통과. 1회차 테스트는 중첩 값 손상 결함으로 `FAIL`이었고 수정 뒤 `Sufficient automated evidence`다. 알려진 한계: React `key` 중복 경고 자체는 SSR로 검증하지 못한다(jsdom 클라이언트 렌더 테스트는 의존성 없이 불가). 근접 0 차트는 시드 매출이 모두 양수라 브라우저 QA 대신 단위·SSR 마크업으로 검증했다. `stockCode`가 비어 있는 시드 회사가 없어 안내 숨김은 단위 테스트로만 고정한다.
 
 ### P3-M4 골든 평가 실행 (로컬 전용, CI 아님)
 
@@ -654,6 +668,7 @@ OpenDART·LLM 실호출 없음(골든 평가 `eval:fin`은 테스트가 아니�
 
 ## 불안정 테스트
 
+- 이슈 #99(2026-12-16): 불안정 테스트 없음. 1회차 테스트 실패는 제품 결함(중첩 값 손상)이었고 수정했다.
 - P3-M4(2026-12-16, 이슈 #96): 불안정 테스트 없음(전체 E2E 1134개 불안정·건너뜀 0). 알림 E2E 교착은 이번 전체 실행에서 나타나지 않았다. 작성 중 실패는 모두 테스트 결함이었다(`getByRole('option')`이 새 메트릭 `<select>`의 옵션까지 셈, 한글 자동 완성·ArrowDown 의존, `TextDecoder`의 BOM 제거 등).
 - P3-M3(2026-12-16, 이슈 #90): 불안정 테스트 없음. 작성 중 실패는 모두 테스트 결함이었다. 알림 E2E 교착(아래)은 두 전체 실행에서 나타나지 않았다. `compare-statements.spec.ts`는 실제 시계로 `L`(KST 연도 − 1)을 계산하므로 연초 경계는 서버와 데이터가 같은 값을 쓴다.
 - **알림 E2E 교착(관찰 중, 2026-12-15, 이슈 #84)**: `tests/e2e/alerts.spec.ts`(모바일)의 시드 단계에서 `deadlock detected`가 `tests/e2e/support/feed-data.ts:26`의 reset(truncate)에서 한 번 발생했다. 같은 spec 단독 54개와 전체 재실행 848개는 통과했다. P3-M1 파일과 무관하며 동시 쓰기 주체는 특정하지 못했다(신뢰도 중간). reset을 재시도에 안전하게 만드는 일은 별도 작업이다.

@@ -108,7 +108,7 @@ export function finGoldenReadUrl(raw: string | undefined): string {
 
 /** 쓰기·세션 변경·잠금·외부 접근 키워드 (주석·문자열 리터럴이 없는 고정 SQL 에만 쓴다) */
 const FORBIDDEN_SQL_RE =
-  /\b(insert|update|delete|merge|upsert|create|alter|drop|truncate|grant|revoke|copy|call|do|lock|vacuum|analyze|set|reset|notify|listen|unlisten|prepare|execute|deallocate|refresh|cluster|reindex|comment|discard|checkpoint|import|nextval|setval|pg_terminate_backend|pg_cancel_backend|pg_advisory_lock|dblink|lo_import|lo_export|pg_read_file|pg_write_file)\b/i;
+  /\b(insert|update|delete|merge|upsert|create|alter|drop|truncate|grant|revoke|copy|call|do|lock|vacuum|analyze|set|reset|notify|listen|unlisten|prepare|execute|deallocate|refresh|cluster|reindex|comment|discard|checkpoint|import|nextval|setval|into|set_config|pg_sleep|pg_sleep_for|pg_sleep_until|pg_terminate_backend|pg_cancel_backend|pg_advisory_lock|dblink|lo_import|lo_export|pg_read_file|pg_write_file)\b/i;
 
 /** 문장 1개가 SELECT(또는 WITH … SELECT)만인지 확인한다. 아니면 던진다 */
 export function assertSelectOnly(text: string): void {

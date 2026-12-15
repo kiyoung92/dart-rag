@@ -4,7 +4,7 @@
 
 ## 개요
 
-상태: 진행 중 (이슈 #78 "Phase 3: 회사 간 재무 비교". 2026-12-15 사용자가 product-analyst 권장안 12개를 모두 채택해 제품 결정 D1–D12가 확정되었다. P3-M0 스파이크(이슈 #81)는 병합을 마쳤다(develop `626fade` PR #82, main `bffa2b9` 릴리스 PR #83). P3-M1 주요계정 일괄 적재(이슈 #84)는 병합을 마쳤다(develop `5df517e` PR #85, main `b62f867` 릴리스 PR #86, 개발 DB 마이그레이션 `0011` 적용). P3-M2 비교 읽기 모델과 UI(이슈 #87)는 병합을 마쳤다(feature `dc0b278` → develop 스쿼시 `d2ecb28` PR #88 → 릴리스 PR #89로 main `5cdc556`). P3-M3 전체 재무제표 조회(이슈 #90, 브랜치 `feature/90-p3m3-full-statements`)는 병합을 마쳤다(feature `dc07b9c` → develop 스쿼시 `732d045` PR #91 → 릴리스 PR #92로 main `ffb1186`, 2026-12-16). 병합 후 개발 DB `0012` 적용과 U12 실호출 재측정도 마쳤다([재측정 문서](../research/2026-12-16-p3-m3-full-statement-remeasure.md), 이슈 #93). 다음은 P3-M4 계획이었다. 대체됨 (2026-12-16): ~~다음은 P3-M4 계획이다~~ P3-M4(이슈 #96, 브랜치 `feature/96-p3m4-export-chart-eval`)는 구현·검증·리뷰를 마쳤고 병합을 기다린다(커밋·PR은 병합 후 기록). **Phase 3(P3-M0~M4) 구현이 완료된다.**)
+상태: 진행 중 (이슈 #78 "Phase 3: 회사 간 재무 비교". 2026-12-15 사용자가 product-analyst 권장안 12개를 모두 채택해 제품 결정 D1–D12가 확정되었다. P3-M0 스파이크(이슈 #81)는 병합을 마쳤다(develop `626fade` PR #82, main `bffa2b9` 릴리스 PR #83). P3-M1 주요계정 일괄 적재(이슈 #84)는 병합을 마쳤다(develop `5df517e` PR #85, main `b62f867` 릴리스 PR #86, 개발 DB 마이그레이션 `0011` 적용). P3-M2 비교 읽기 모델과 UI(이슈 #87)는 병합을 마쳤다(feature `dc0b278` → develop 스쿼시 `d2ecb28` PR #88 → 릴리스 PR #89로 main `5cdc556`). P3-M3 전체 재무제표 조회(이슈 #90, 브랜치 `feature/90-p3m3-full-statements`)는 병합을 마쳤다(feature `dc07b9c` → develop 스쿼시 `732d045` PR #91 → 릴리스 PR #92로 main `ffb1186`, 2026-12-16). 병합 후 개발 DB `0012` 적용과 U12 실호출 재측정도 마쳤다([재측정 문서](../research/2026-12-16-p3-m3-full-statement-remeasure.md), 이슈 #93). 다음은 P3-M4 계획이었다. 대체됨 (2026-12-16): ~~다음은 P3-M4 계획이다~~ P3-M4(이슈 #96, 브랜치 `feature/96-p3m4-export-chart-eval`)는 병합을 마쳤다(feature `9ade1f3` → develop 스쿼시 `34c89fb` PR #97 → 릴리스 PR #98로 main `77d3bcb`, 2026-12-16). **Phase 3(P3-M0~M4) 구현이 완료되었다.** 이월 정리는 이슈 #99(브랜치 `feature/99-p3-carryover`)에서 진행했다(아래 "Phase 3 이월 정리 (#99)").)
 
 앱을 실행하는 누구나 상장사 두 곳을 골라 최근 회계연도의 주요계정과 몇 가지 파생 비율을 나란히 본다. 모든 숫자는 출처 DART 공시로 추적할 수 있다. 관심 회사에 대해서는 전체 재무제표도 볼 수 있다.
 
@@ -140,7 +140,7 @@
 | P3-M1    | 주요계정 일괄 적재. 마이그레이션(`fin_*` 테이블), `fin.bulk_load` 작업(배치, 상한·중단 시 재개, 정정 처리), 새 원장 목적, 스케줄러 갱신과 관리자 갱신 라우트, `/status` 현황 | 완료 (병합됨, 이슈 #84, PR #85·#86) |
 | P3-M2    | 비교 읽기 모델과 UI. 비율·YoY 엔진, `/compare` 페이지, 선택기, URL 상태, 단위, 기준, 누락 데이터, 출처 링크, axe 1280/375, 전체 모집단 데이터 성능 점검                      | 완료 (병합됨, 이슈 #87, PR #88·#89) |
 | P3-M3    | 전체 재무제표 조회. `fin.fetch_full` 작업, D7의 트리거(관심 회사 자동 선적재 + 관리자 버튼), `account_id` 정렬 보기, 원본 저장(ADR-007의 `fin_raw_statement`)                | 완료 (병합됨, 이슈 #90, PR #91·#92) |
-| P3-M4    | 내보내기·차트·평가·하드닝. CSV와 SVG 차트(D8, D10), 실제 보고서 대비 골든값 평가, 새 표면 보안 리뷰, README와 문서                                                         | 구현·검증·리뷰 완료, 병합 대기 (이슈 #96) |
+| P3-M4    | 내보내기·차트·평가·하드닝. CSV와 SVG 차트(D8, D10), 실제 보고서 대비 골든값 평가, 새 표면 보안 리뷰, README와 문서                                                         | 완료·병합 (이슈 #96, PR #97·#98) |
 
 ### P3-M1 구현 계획 (이슈 #84, 2026-12-15)
 
@@ -505,15 +505,16 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
 - 이슈 #84 P3-M1 주요계정 일괄 적재(브랜치 `feature/84-p3m1-bulk-load`): 병합됨. feature 커밋 `dee8d10` → develop 스쿼시 `5df517e`(PR #85, `Refs #84`) → 릴리스 PR #86으로 main `b62f867`(`Closes #84`). 개발 DB `dart_api`에 마이그레이션 `0011`을 `pg_dump` 백업(`dart_api-pre0011.dump`, 저장소 밖) 뒤 적용했다.
 - 이슈 #87 P3-M2 비교 읽기 모델과 UI(브랜치 `feature/87-p3m2-compare`): 병합됨. feature 커밋 `dc0b278` → develop 스쿼시 `d2ecb28`(PR #88, `Refs #87`) → 릴리스 PR #89로 main `5cdc556`(`Closes #87`).
 - 이슈 #90 P3-M3 전체 재무제표 조회(브랜치 `feature/90-p3m3-full-statements`): 병합됨. feature 커밋 `dc07b9c` → develop 스쿼시 `732d045`(PR #91, `Refs #90`) → 릴리스 PR #92로 main `ffb1186`(`Closes #90`, 이슈 종료 2026-12-16). 개발 DB `dart_api`에 마이그레이션 `0012`를 2026-12-16 `pg_dump` 백업(`dart_api-pre0012.dump`, 저장소 밖) 뒤 적용했다(이력 13행, `fin_key_account` 339,931행 유지). U12 실호출 재측정: 2026-12-16 완료(14회, [재측정 문서](../research/2026-12-16-p3-m3-full-statement-remeasure.md)). 병합 후 기록 문서 변경은 이슈 #93.
-- 이슈 #96 P3-M4 내보내기·차트·골든 평가·하드닝(브랜치 `feature/96-p3m4-export-chart-eval`): 병합 후 기록(feature 커밋, develop 스쿼시 PR, 릴리스 PR과 main 해시). 마이그레이션 없음이라 개발 DB 적용 작업과 `pg_dump` 백업이 없다.
+- 이슈 #96 P3-M4 내보내기·차트·골든 평가·하드닝(브랜치 `feature/96-p3m4-export-chart-eval`): 병합됨. feature 커밋 `9ade1f3` → develop 스쿼시 `34c89fb`(PR #97, `Refs #96`) → 릴리스 PR #98로 main `77d3bcb`(`Closes #96`, `Closes #78`). 마이그레이션 없음이라 개발 DB 적용 작업과 `pg_dump` 백업이 없다. 병합 후 평가용 DB `dart_api_eval`은 삭제했고 캐시는 저장소 밖에 남겼다.
+- 이슈 #99 Phase 3 이월 정리(브랜치 `feature/99-p3-carryover`): 병합 후 기록(feature 커밋, develop 스쿼시 PR, 릴리스 PR과 main 해시). 마이그레이션 없음.
 
 ## 후속 작업
 
-- Phase 3 완료 기록(2026-12-16): P3-M0~M4가 모두 구현·검증·리뷰를 마쳤다(P3-M4는 병합 대기). 인수 기준 P3-20·P3-21·P3-24와 시나리오 S12·S13 상태는 아래 "인수 기준 상태 (P3-M4)"를 본다. 다음 Phase는 Phase 4(지분/주주 변동 추적) 계획이다.
+- Phase 3 완료 기록(2026-12-16): P3-M0~M4가 모두 구현·검증·리뷰를 마치고 병합되었다(P3-M4는 PR #97·#98). 인수 기준 P3-20·P3-21·P3-24와 시나리오 S12·S13 상태는 아래 "인수 기준 상태 (P3-M4)"를 본다. 다음 Phase는 Phase 4(지분/주주 변동 추적) 계획이다.
 - P3-M4 이월 항목(수용·관찰, 2026-12-16, 이슈 #96):
-  - QA LOW: 차트 y 눈금 중복 제거가 0 근처 최소·최대 라벨을 숨길 수 있다(`<desc>`·표에는 모든 값).
+  - 해결됨 (2026-12-16, 이슈 #99): ~~QA LOW: 차트 y 눈금 중복 제거가 0 근처 최소·최대 라벨을 숨길 수 있다(`<desc>`·표에는 모든 값).~~ 최솟값·최댓값 라벨을 0 눈금보다 우선한다([ADR-114](../DECISIONS.md)).
   - 옵션 폼·차트 지표 폼이 기본값도 제출해 정규형이 아닌 URL을 만든다(`metric=revenue`, `unit=eok&basis=auto`, 파라미터 순서가 `compareHref`와 다름). 서버·화면은 같다.
-  - `assertSelectOnly`가 `SELECT ... INTO`·`set_config(...)`를 거부하지 않는다(실제 방어는 읽기 전용 세션·트랜잭션과 호스트·포트·DB 이름 가드).
+  - 해결됨 (2026-12-16, 이슈 #99): ~~`assertSelectOnly`가 `SELECT ... INTO`·`set_config(...)`를 거부하지 않는다(실제 방어는 읽기 전용 세션·트랜잭션과 호스트·포트·DB 이름 가드).~~ `into|set_config|pg_sleep|pg_sleep_for|pg_sleep_until`도 거부한다.
   - H1 롤오버 깨짐 메커니즘은 재현하지 못했다(리팩터는 적용). `pnpm test:integration` 테스트 수 임계값 단언 없음. 메트릭 `<select>`의 ArrowDown 미검증(플랫폼 의존).
   - H7 안내는 `rejected_count`(소수 금액 + 버려진 행) 근사다([ADR-112](../DECISIONS.md)).
   - 추출 휴리스틱은 4개 회사·2개 연도에서만 검증됐고 보험업 매출액은 `n/a`다. 코오롱티슈진은 USD·원화 환산 두 벌이다.
@@ -526,8 +527,8 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
   - 재측정 관찰(이슈 #93, 해결됨 2026-12-16 P3-M4 H7 안내): 외화(USD) 보고 회사의 EPS는 소수 금액이라 `amt = null`·`rejected_count`로 저장되어 화면에 값 없음으로 보인다(코오롱티슈진 CIS 2행). 규칙대로의 동작이며 표시 개선 여부는 P3-M4에서 결정한다.
   - 재측정 관찰: 회사별 비표준 비중이 20%를 넘는 회사가 있다(아센디오 21.3%, CF 34.6%). 기준은 집계이므로 새 ADR 없음. 재측정한 10곳의 데이터는 개발 DB에 남고 자동 갱신되지 않는다.
   - 해결됨 (2026-12-16, [ADR-111](../DECISIONS.md)): ~~DB 2라운드 LOW 1: `000`이지만 `list` 키가 없는 응답은 `[]`로 파싱되어 `no_data`가 되고 기존 `ok` 스냅숏을 덮어쓸 수 있다.~~
-  - DB 2라운드 LOW 2: 행이 아닌 본문 필드(예: `message`)의 `\u0000`도 항목 전체를 `unstorable_response`로 실패시킨다(유효 행은 저장되지 않음).
-  - CR 2라운드 메모: 관심 회사 힌트("자동으로 불러옵니다")는 활성 `workspace_member`만으로 정해져서 상장폐지된 관심 회사나 `FIN_FULL_ENABLED=false`에서도 보인다.
+  - 해결됨 (2026-12-16, 이슈 #99): ~~DB 2라운드 LOW 2: 행이 아닌 본문 필드(예: `message`)의 `\u0000`도 항목 전체를 `unstorable_response`로 실패시킨다(유효 행은 저장되지 않음).~~ `list` 밖 필드는 저장 전에 정리한다. 행 안의 `\u0000`은 여전히 `unstorable_response`다.
+  - 일부 해결됨 (2026-12-16, 이슈 #99): CR 2라운드 메모: 관심 회사 힌트("자동으로 불러옵니다")는 활성 `workspace_member`만으로 정해져서 상장폐지된 관심 회사나 `FIN_FULL_ENABLED=false`에서도 보인다. 이제 `stockCode`가 없는 회사에는 힌트를 보이지 않는다. 상장폐지 자체와 `FIN_FULL_ENABLED=false`는 여전히 반영하지 않는다([ADR-114](../DECISIONS.md)).
   - `22P02`를 `saveFullOk` 전체에서 넓게 잡는다(입력이 모두 정규화되어 있어 응답 내용만이 원인이라는 판단).
   - `all_rows_rejected`는 원본 본문을 저장하지 않는다(`rcept_no` 없음). 진단은 경고 로그의 개수와 `last_error_class`뿐이다.
   - QA N1: `/compare/statements`의 잘못된 `year`·`sj`·`unit`은 안내 없이 조용히 기본값으로 돌아간다(백엔드 주석에 의도로 문서화됨). 계획 문구의 "인라인 안내"가 이 세 파라미터에도 필요한지는 결정이 필요하다.
@@ -540,7 +541,7 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
 - P3-M2 이월 항목(수용·관찰):
   - CR F1: 안내·각주(`basis_missing`, `영업이익(손실)`, 결산일 각주)가 `corpName` 기준이라 이름이 같은 서로 다른 회사는 합쳐진다(표시만, 숫자는 정확).
   - 해결됨 (2026-12-16, P3-M4 H17): ~~CR F2: `retrieval-plan.test.ts`의 `measureBlocks` 호출이 `P95_LIMIT_MS`를 명시해서 넘기지 않아 기본 한도(200 ms)와 어긋날 위험이 있다.~~
-  - CR F3: 다른 슬롯에서 이미 고른 회사만 검색되면 "재무 데이터가 있는 회사만 검색됩니다"로 오해를 부른다.
+  - 해결됨 (2026-12-16, 이슈 #99): ~~CR F3: 다른 슬롯에서 이미 고른 회사만 검색되면 "재무 데이터가 있는 회사만 검색됩니다"로 오해를 부른다.~~ 다른 슬롯에서 고른 회사만 일치하면 그 사실을 알리는 안내를 보인다.
   - 해결됨 (2026-12-16, P3-M4 H19, [ADR-112](../DECISIONS.md)): ~~CR F4: 통화 안내 문구가 더 좁게 구현된 차이 열 규칙([ADR-101](../DECISIONS.md))과 어긋난다.~~
   - SEC F1 / DB F1: 공개 검색에 요청 제한이 없고 1~2자 검색은 `corp` 순차 스캔이다(측정 위 표, 1자 34~50 ms, 2자 47~84 ms). 프록시/WAF 제한은 기존 이월 Q5.
   - DB F2: 한 `(회사, 연도, fs_div)` 묶음에 `rcept_no`가 섞이면(정정 + 형식 오류 행 보존) 출처 링크가 다른 공시를 가리킬 수 있다. 읽기 모델은 묶음의 첫 행 메타데이터를 쓴다.
@@ -555,6 +556,38 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
   - `retry`는 실패한 배치만이 아니라 해당 연도 전체(약 41회 호출)를 다시 돈다.
   - 다중 워커의 `fin.bulk_load` 동시 점유 테스트는 없다(잡 레이어 일반 테스트가 커버).
 - 법적 항목 G10(상업적 이용 FAQ)은 사용자 확인이 남아 있다.
+
+### Phase 3 이월 정리 (#99)
+
+이슈 #99(브랜치 `feature/99-p3-carryover`, 2026-12-16). 스키마·마이그레이션·새 의존성·OpenDART 호출 없음. 결정은 [ADR-114](../DECISIONS.md).
+
+변경 내용:
+
+- 차트 y 눈금(`src/lib/compare-chart.ts`, `src/components/compare/CompareChart.tsx`): 눈금 선택 순서를 `[max, min, 0n]`으로 바꿔 최댓값·최솟값 라벨을 우선한다. 0 눈금이 14 SVG 단위 안에서 겹치면 `label: null`인 눈금선으로 남겨 0 기준선(`compare-chart-zero-line`)은 항상 그린다. `CompareChartTick.label`은 `string | null`이다. 코드 리뷰 MEDIUM(같은 y의 gridline `key` 중복)은 0 눈금 키를 `grid-zero`로, 나머지를 `grid-${y}`로 고치고 0 기준선 y와 겹치는 비영 눈금선은 그리지 않는 것으로 해결했다.
+- 회사 검색(`src/components/CompanySearch.tsx`, `src/components/compare/CompareSelector.tsx`): 순수 도우미 `companySearchEmptyText`와 선택 속성 `excludedHint`. 다른 슬롯에서 이미 고른 회사만 일치하면 "회사 B에서 이미 고른 회사입니다. 다른 회사를 검색하세요."(슬롯 B는 "회사 A에서 …")를 시각 안내와 sr-only 상태에 보인다. 결과가 정말 없으면 기존 안내를 유지하고, `excludedHint`를 넘기지 않는 관리자 `WorkspaceEditor`는 그대로다.
+- 원본 본문 정리(`src/core/financials/full-persist.ts`): 순수 함수 `sanitizeFullBodyEnvelope`가 `list`를 제외한 최상위 필드의 모든 깊이 문자열과 키에서 `\u0000`을 지우고 외톨이 서로게이트를 U+FFFD로 바꾼다(`sanitizeStoredText` 재사용). 키가 겹치면 원래 깨끗한 키가 이긴다. `__proto__` 키는 소유 속성으로 남는다. `list`는 같은 참조로 통과하므로 행 안의 `\u0000`은 여전히 `22P05` → `unstorable_response`다. `body_bytes`는 정리된 JSON 기준이다. 테스트가 찾은 결함(콜백 인자 불일치로 중첩 값이 키로 바뀜)은 콜백을 없애는 구조로 고쳤다.
+- 안내 조건(`src/lib/full-statement-view.ts`): "자동으로 불러옵니다" 등 관심·미관심 안내는 `company.stockCode !== null`일 때만 보인다. 상장폐지 판별은 코드로 증명할 수 없어 원래 계획에서 제외했다(대안 B).
+- 평가 스크립트(`scripts/eval/fin-golden-lib.ts`): `FORBIDDEN_SQL_RE`에 `into`, `set_config`, `pg_sleep`, `pg_sleep_for`, `pg_sleep_until`을 추가했다(단어 경계, 대소문자 무시, `AS pg_sleep_ms` 별칭은 허용).
+
+이월 항목 처리:
+
+- 해결됨: 차트 y 눈금 라벨 숨김, CR F3 검색 안내, `\u0000` 본문 필드, `assertSelectOnly` 강화, 상장 코드 없는 관심 회사 안내.
+- 수용 유지: 정규형이 아닌 GET 폼 URL(길어질 뿐 서버·화면 동일), `pnpm test:integration` 수 임계값 단언(깨지기 쉬움), 알림 E2E 교착, `net_income` `ord`(ADR-093), `retry`의 연도 전체 재실행, `FIN_FULL_ENABLED=false`에서의 안내(웹이 값을 읽지 않음), CR F1(같은 `corpName` 병합, 표시만).
+- Phase 4로 이동: `/compare/statements` 회사 선택기와 폼 중복 제거(프런트엔드 리팩터, UX 결정), DB F2 `rcept_no` 혼합(H6 스키마 변경 필요), `fin.fetch_full` 워커 루프 스모크 테스트.
+
+검증(`## 검증 이력`의 별도 회차로 둔다):
+
+| 항목 | 결과 |
+| --- | --- |
+| 테스트 1회차 | `FAIL`(중첩 값 손상 결함 → 수정 후 재실행) |
+| 테스트 최종 | `Sufficient automated evidence`: 단위 2873(94개 파일), 통합 3025(120개 파일), E2E 전체 1054(1회차) + `compare-statements compare` 데스크톱·모바일 192 재실행, 타입 검사·lint·`format:check`·빌드 통과 |
+| QA | `PASS`(375px은 Chrome 창 크기 고정으로 막혀 모바일 E2E가 대체) |
+| code-reviewer | `No blocking findings`(MEDIUM 1: gridline `key` 중복, LOW 1: `pg_sleep_for`/`pg_sleep_until` 누락, 둘 다 수정) |
+| security-reviewer | `No security blockers`(발견 없음) |
+| db-reviewer | `No DB blockers`(발견 없음) |
+| 최종 델타 재검토 | security `No security blockers`(발견 없음), code `No blocking findings`(문서 LOW 1건: 이 기록의 이월 목록 해결 표시 누락 → 반영) |
+
+테스트 변경: 신규 `tests/unit/financials/full-persist-body.test.ts`(11개, 봉투 정리), `tests/unit/components/company-search-hint.test.ts`, 갱신 `tests/unit/lib/compare-chart.test.ts`, `compare-chart-render.test.ts`(근접 0 눈금선 하나, 키 중복 회귀), `full-statement-view.test.ts`(`stockCode: null`), `tests/unit/eval/fin-golden-lib.test.ts`(`INTO`·`set_config`·`pg_sleep*` 거부), `tests/integration/financials/fetch-full.test.ts`(봉투 `\u0000` → `ok`, 행 `\u0000` → `unstorable_response`), `tests/e2e/compare.spec.ts`(새 안내 문구).
 
 ## 미해결 질문
 

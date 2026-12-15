@@ -450,11 +450,13 @@ test.describe('P3-13: 회사 선택, 같은 회사 방지, URL 복원, 잘못된
     const comboB = page.getByRole('combobox', { name: '회사 B' });
     await waitForHydrated(comboB);
     await comboB.fill('엘앤에프');
-    // 이미 A 로 고른 회사는 결과에서 빠지고 빈 안내가 보인다 (같은 회사 선택 불가)
-    await expect(
-      page.getByText('사업보고서 재무 데이터가 있는 회사만 검색됩니다').first(),
-    ).toBeVisible();
+    // 이미 A 로 고른 회사는 결과에서 빠지고, "데이터 없음" 이 아니라 이미 고른 회사라는 안내가 보인다 (같은 회사 선택 불가)
+    const excludedHint = '회사 A에서 이미 고른 회사입니다. 다른 회사를 검색하세요.';
+    await expect(page.getByText(excludedHint).first()).toBeVisible();
+    await expect(page.getByText('사업보고서 재무 데이터가 있는 회사만 검색됩니다')).toHaveCount(0);
     await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(0);
+    // 스크린 리더용 상태 문구도 같은 의미이다
+    await expect(page.getByRole('status').filter({ hasText: excludedHint })).toHaveCount(1);
 
     await comboB.fill('포스코퓨처엠');
     await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(1);
