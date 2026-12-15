@@ -276,6 +276,9 @@ export const workerEnvSchema = commonEnvSchema
     FIN_BULK_YEARS: int(5, 1, 10),
     // 최근 2개 연도({L, L − 1})를 다시 적재하는 주기(일). 정정 공시를 반영한다
     FIN_BULK_REFRESH_DAYS: int(7, 1, 365),
+    // 관심 회사 전체 재무제표 자동 조회 (P3-M3). false 면 스케줄러 자동 등록만 멈춘다
+    // (관리자 "전체 재무제표 불러오기"는 계속 동작). 연도 창·갱신 주기는 FIN_BULK_YEARS·FIN_BULK_REFRESH_DAYS 를 따른다
+    FIN_FULL_ENABLED: bool(true),
 
     // Slack (비어 있으면 비활성)
     SLACK_WEBHOOK_URL: z.preprocess(emptyToUndefined, z.url({ protocol: /^https$/ }).optional()),

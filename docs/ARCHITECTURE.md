@@ -1,6 +1,6 @@
 # 아키텍처
 
-최종 수정: 2026-12-15
+최종 수정: 2026-12-16
 
 상태: Phase 1 완료(M0–M6, 2026-12-10). Phase 1 승인된 설계(2026-12-01). 아래 "M6 구조 변경"과 "읽기 모델" 끝부분이 M6 변경이며 본문 중 "아직 계획" 같은 표현은 이력이다. 2026-12-03 "우리 회사/경쟁사" 모델을 단일 "관심 회사" 목록으로 전환([ADR-033](DECISIONS.md)). M0–M3 구현 완료(2026-12-02; M3은 LLM 설정/연결 테스트와 워커 side 레인 LLM 작업): 작업 큐, OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, 보안 헤더, 설정 UI. 폴링/분류/알림/문서/요약(M2 이후)은 아직 "계획"이다.
 
@@ -222,6 +222,37 @@ flowchart LR
 - 관리자 안내: `getSession()`은 `no_years` 안내가 있을 때만 호출하며 관리자에게만 `/status` 링크 안내를 보인다. 방문자 HTML·RSC에는 관리자 컨트롤이나 `fin_load_period.failures`가 없다([ADR-047](DECISIONS.md)).
 - 성능: 새 인덱스 없이 `fin_key_account_pk` 앞부분 탐색만 쓴다([ADR-102](DECISIONS.md)). 테스트 `getCompare` p95 13.4 ms, 개발 DB 비교 읽기 약 0.57 ms, 공개 검색은 3자 이상 트라이그램 0.3~3 ms, 1~2자는 `corp` 순차 스캔 34~84 ms.
 
+### 전체 재무제표 조회와 비교 (P3-M3, 2026-12-16, [ADR-103](DECISIONS.md) ~ [ADR-107](DECISIONS.md))
+
+```mermaid
+flowchart LR
+  SW[스케줄러 스윕 enqueueDueFinFullFetches] -->|scheduled, 관심 상장사별| Q[(jobs, dedupe fin.fetch_full:corp)]
+  ADM[관리자 버튼 POST /api/admin/financials/full-statements] -->|manual + requestedAt| Q
+  Q --> W[워커 dart 레인 handler]
+  W --> LOOP[runFinFetchFull: 항목 최대 10개]
+  LOOP -->|fnlttSinglAcntAll, 목적 fin_full| DART[OpenDART]
+  LOOP --> NORM[full-rows 정규화 순수]
+  NORM --> TX[항목당 한 트랜잭션]
+  TX --> SNAP[(fin_full_statement 스냅숏 jsonb)]
+  TX --> RAW[(fin_raw_statement rcept_no별 원본)]
+  V[방문자 / 관리자] -->|GET /compare/statements| PAGE[app/compare/statements/page.tsx RSC]
+  PAGE --> GQ[server/queries/full-statements getFullStatements]
+  GQ -->|REPEATABLE READ READ ONLY| SNAP
+  GQ --> FIN[(fin_key_account period_end, jobs 대기, filing)]
+  PAGE --> VIEW[lib/full-statement-view buildFullStatementView 순수 BigInt]
+  VIEW --> TBL[FullStatementTable 서버 컴포넌트]
+  PAGE --> POLL[FullStatementPoller 클라이언트 router.refresh 5초]
+  PAGE -->|관리자 세션일 때만| BTN[FullStatementFetchButton 클라이언트]
+```
+
+- 모듈: 워커 전용 `src/core/financials/`의 `full-rows`(정규화), `full-plan`(대상 항목 계획), `full-persist`(upsert·실패 기록·스윕 대상), `fetch-full`(작업 본문). 공유 코드는 `src/lib/fin-full.ts`(저장 행 zod 스키마, 라벨, 디듀프 키), 웹 코드는 `src/lib/full-statement-{query,view}.ts`와 `src/server/queries/full-statements.ts`만 쓴다. ESLint 경계와 정적 테스트가 웹의 `core/financials`·`opendart` 임포트와 `fin_raw_statement` 참조를 막는다.
+- 조회 흐름: 스케줄러 스윕이 마스터 동기화 성공과 중단·소프트 상한 게이트를 확인한 뒤 활성 관심 상장사 중 처리 대상 항목이 있는 회사마다 `fin.fetch_full`을 등록한다. 핸들러는 항목(연도 × CFS·OFS, 최신 연도 먼저)마다 폴링 양보 여부와 취소를 확인하고 한 번씩 호출한다. 응답은 항목당 한 트랜잭션에서 스냅숏과 원본으로 저장한다. 관리자 버튼은 같은 큐에 `manual` 작업을 등록한다. 대상 규칙과 쿨다운은 [ADR-104](DECISIONS.md).
+- 실패 처리: `013`과 빈 목록은 `no_data`, DART 오류·HTML-200·모든 행 거부·저장 불가 응답은 항목 실패로 기록하고 다음 항목을 계속하며 기존 `ok` 행은 지우지 않는다. 가드 오류(소프트 상한·중단)는 실패를 기록하지 않고 작업을 정상 종료하며 스윕이 다시 등록한다. 그 밖의 DB·프로그래밍 오류는 작업을 실패시킨다([ADR-107](DECISIONS.md)).
+- 읽기 흐름: `await searchParams` → `parseFullStatementQuery`(던지지 않음) → `getSession()`(관리자 여부, 오류는 방문자로 간주) → `getFullStatements`(회사 → 스냅숏 메타데이터 → 선택 연도·기준의 `rows`만 → `period_end` → 대기 작업 → 출처 `filing`, 한 스냅숏, 관리자 전용 열은 방문자에게 SQL에서 NULL) → `buildFullStatementView`(탭 묶음, 앵커 정렬, 값 포맷, 안내) → 서버 컴포넌트가 표 하나를 렌더한다. RSC 경계를 넘는 것은 문자열·불리언·`null`뿐이다.
+- 정렬 규칙: 표준 id(`ifrs-full_`·`dart_`)의 첫 출현만 앵커이고 중복·비표준 행은 회사별 비정렬 본문에 남는다. IS와 CIS는 `pl` 탭에서 합친다. 자본변동표는 저장하되 숨긴다([ADR-106](DECISIONS.md)).
+- 방문자 요청은 OpenDART·LLM 호출과 작업 생성을 하지 않는다(P3-14). 관리자 컨트롤은 서버 세션 게이트로만 렌더되어 방문자 HTML·RSC에 없다([ADR-047](DECISIONS.md), P3-15c).
+- 성능: 모든 읽기는 기본키 조회다(`fin_full_statement_pk`, `fin_key_account_pk` 앞부분, `jobs_dedupe_key_active_uq`). 테스트 시드 스냅숏 2,000개에서 `getFullStatements` p95 약 11.9 ms. 새 보조 인덱스는 없다([ADR-103](DECISIONS.md)).
+
 ### Slack 전송 (최대 1회, M4 구현, [ADR-040](DECISIONS.md))
 
 ```mermaid
@@ -376,7 +407,7 @@ flowchart LR
 
 | 서비스    | 호출 방식                                                                                                                                                            |
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OpenDART  | 워커의 `src/core/opendart` 클라이언트만 사용. 호출 전 가드(halt + soft cap) 통과, 시도마다 `api_call_ledger` 1행(키는 저장하지 않음). P3-M1: `fnlttMultiAcnt.json`(`getMultiAccounts`, 목적 `fin_bulk`, 소프트 상한 대상, 응답 상한 10 MiB, 파라미터는 호출 전 검증) |
+| OpenDART  | 워커의 `src/core/opendart` 클라이언트만 사용. 호출 전 가드(halt + soft cap) 통과, 시도마다 `api_call_ledger` 1행(키는 저장하지 않음). P3-M1: `fnlttMultiAcnt.json`(`getMultiAccounts`, 목적 `fin_bulk`, 소프트 상한 대상, 응답 상한 10 MiB, 파라미터는 호출 전 검증). P3-M3: `fnlttSinglAcntAll.json`(`getFullStatement`, 목적 `fin_full`, 소프트 상한 대상, 단일 회사 호출이라 원장에 `corp_code` 기록, 응답 상한 10 MiB, HTML-200은 `DartUnparseableResponseError`, 호출 전 `fs_div` 등 파라미터 검증) |
 | LLM(M3 설정/연결 테스트) | `src/core/llm/*`(워커 전용): Anthropic/OpenAI는 SDK에 `fetch`, 명시적 `baseURL`, `maxRetries: 0`, 타임아웃 30초를 주입. Ollama는 주입된 `fetch`로 `/api/tags`, `/api/show`, `/api/chat`을 호출(`redirect: 'error'`, 응답 크기 상한). 벤더 오류 본문은 저장하지 않고 고정 코드만 저장 |
 | LLM(요약, M5)       | `src/core/summaries/provider.ts` 인터페이스: `generateSummary(req) → {json, modelUsed, stopReason, usage}`. 어댑터 anthropic/openai/ollama/mock. SDK `maxRetries: 0` |
 | 임베딩(P2-M2) | `src/core/llm/embed-ollama.ts`(워커 전용): 주입된 `fetch`로 `POST {OLLAMA_BASE_URL}/api/embed`(`redirect: 'error'`, 요청당 60초, 응답 2 MiB 상한, 입력 1–16개, `truncate: true`, `keep_alive: '5m'`). 개수·차원(1024)·유한값·float4 범위를 검증하고 위반은 `embedding_invalid_response`. `llm_call`에 기록하지 않는다(ADR-062) |

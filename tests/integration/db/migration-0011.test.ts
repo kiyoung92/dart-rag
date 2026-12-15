@@ -13,6 +13,8 @@ import { assertTestDatabase, getTestDatabaseUrl } from '../../support/db';
 
 const THROWAWAY_DB = 'dart_api_m0011_test';
 const NEW_TABLES = ['fin_key_account', 'fin_load_period'] as const;
+/** 이후 마이그레이션(P3-M3 0012)이 만드는 테이블: 0011 의 "기존 테이블 구조" 비교에서 뺀다 */
+const LATER_TABLES = ['fin_full_statement', 'fin_raw_statement'] as const;
 
 const baseUrl = new URL(getTestDatabaseUrl());
 const adminUrl = new URL(baseUrl);
@@ -23,6 +25,7 @@ throwawayUrl.pathname = `/${THROWAWAY_DB}`;
 let admin: pg.Pool;
 let pool: pg.Pool | undefined;
 let folder0010: string;
+let folder0011: string;
 
 interface JournalEntry {
   idx: number;
@@ -34,14 +37,17 @@ const readJournal = async () =>
     entries: JournalEntry[];
   };
 
-/** 0000~0010 만 담은 임시 마이그레이션 폴더 (실제 파일을 복사하고 저널만 잘라 낸다) */
-async function buildFolderUpTo0010(): Promise<string> {
+/** 0000~maxIdx 만 담은 임시 마이그레이션 폴더 (실제 파일을 복사하고 저널만 잘라 낸다) */
+async function buildFolderUpTo(maxIdx: 10 | 11): Promise<string> {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'dart-api-m0011-'));
   await mkdir(path.join(dir, 'meta'));
   const journal = await readJournal();
-  const kept = journal.entries.filter((e) => e.idx <= 10);
-  expect(kept.at(-1)?.tag).toBe('0010_p2_drop_chunk_trgm');
+  const kept = journal.entries.filter((e) => e.idx <= maxIdx);
+  expect(kept.at(-1)?.tag).toBe(
+    maxIdx === 10 ? '0010_p2_drop_chunk_trgm' : '0011_p3_fin_key_account',
+  );
   expect(journal.entries.find((e) => e.idx === 11)?.tag).toBe('0011_p3_fin_key_account');
+  expect(journal.entries.find((e) => e.idx === 12)?.tag).toBe('0012_p3_fin_full_statement');
   await writeFile(
     path.join(dir, 'meta', '_journal.json'),
     JSON.stringify({ ...journal, entries: kept }, null, 2),
@@ -99,7 +105,9 @@ const indexesOf = async (table: string) =>
 /** 새 테이블을 제외한 기존 테이블의 구조 스냅샷 (열·제약·인덱스) */
 async function legacyStructure() {
   const tables = (await publicTables()).filter(
-    (t) => !(NEW_TABLES as readonly string[]).includes(t),
+    (t) =>
+      !(NEW_TABLES as readonly string[]).includes(t) &&
+      !(LATER_TABLES as readonly string[]).includes(t),
   );
   const out: Record<string, unknown> = {};
   for (const t of tables) {
@@ -115,7 +123,8 @@ async function legacyStructure() {
 beforeAll(async () => {
   assertTestDatabase(throwawayUrl.toString());
   admin = createPool(adminUrl.toString(), { max: 1, applicationName: 'dart-api-m0011-admin' });
-  folder0010 = await buildFolderUpTo0010();
+  folder0010 = await buildFolderUpTo(10);
+  folder0011 = await buildFolderUpTo(11);
   await admin.query(`DROP DATABASE IF EXISTS ${THROWAWAY_DB} WITH (FORCE)`);
 });
 
@@ -124,6 +133,7 @@ afterAll(async () => {
   await admin?.query(`DROP DATABASE IF EXISTS ${THROWAWAY_DB} WITH (FORCE)`).catch(() => undefined);
   await admin?.end();
   if (folder0010) await rm(folder0010, { recursive: true, force: true });
+  if (folder0011) await rm(folder0011, { recursive: true, force: true });
 });
 
 /** 0010 스키마에 기존 데이터를 넣는다: 회사, 마스터 동기화, 작업(여러 큐), 호출 원장 */
@@ -175,7 +185,8 @@ describe('P3-25: 0010 상태 + 기존 데이터 → 0011 적용', () => {
 
   it('0011 적용: 새 테이블 2개만 생기고 이력은 12건이며 마지막 행이 저널 0011 when 이다', async () => {
     const before = await publicTables();
-    await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
+    // 0011 까지만 적용한다 (이후 마이그레이션 0012 는 migration-0012.test.ts 가 검증한다)
+    await runMigrations(throwawayUrl.toString(), folder0011);
     const after = await publicTables();
     expect(after.filter((t) => !before.includes(t))).toEqual([
       'fin_key_account',
@@ -288,7 +299,7 @@ describe('P3-25: 0010 상태 + 기존 데이터 → 0011 적용', () => {
   });
 
   it('마이그레이션을 다시 실행해도 변화가 없다 (멱등)', async () => {
-    await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
+    await runMigrations(throwawayUrl.toString(), folder0011);
     expect(await migrationCount()).toBe(12);
     expect(await legacyRows()).toEqual(rowsBefore);
     expect((await publicTables()).filter((t) => t.startsWith('fin_'))).toEqual([
@@ -299,7 +310,7 @@ describe('P3-25: 0010 상태 + 기존 데이터 → 0011 적용', () => {
 });
 
 describe('P3-25: 새(빈) DB 에 전체 마이그레이션', () => {
-  it('0000~0011 이 적용되고 재무 테이블의 열·제약·인덱스가 0010 경유 결과와 같다', async () => {
+  it('0000~0012 가 적용되고(13건) 0011 재무 테이블의 열·제약·인덱스가 0010 경유 결과와 같다', async () => {
     // 0010 경유 결과(위 describe 의 일회용 DB)와 비교하기 위해 먼저 구조를 읽는다
     const viaUpgrade = {
       accColumns: await columnsOf('fin_key_account'),
@@ -312,7 +323,8 @@ describe('P3-25: 새(빈) DB 에 전체 마이그레이션', () => {
     };
     await recreateDb();
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    expect(await migrationCount()).toBe(12);
+    // P3-M3: 전체 폴더에는 0012(전체 재무제표 테이블)도 들어 있어 이력이 13건이다 (0011 테이블 구조 검증은 그대로)
+    expect(await migrationCount()).toBe(13);
     expect(await columnsOf('fin_key_account')).toEqual(viaUpgrade.accColumns);
     expect(await constraintsOf('fin_key_account')).toEqual(viaUpgrade.accConstraints);
     expect(await indexesOf('fin_key_account')).toEqual(viaUpgrade.accIndexes);

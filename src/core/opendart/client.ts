@@ -35,10 +35,13 @@ import {
   type DartCallContext,
   type DartCompanyInfo,
   type DartEndpoint,
+  type DartFullStatementRow,
   type DartListItem,
   type DartListResponse,
   type DartMultiAcntRow,
   type DartRawResult,
+  type FullStatementParams,
+  type FullStatementResult,
   type ListFilingsParams,
   type MultiAcntParams,
   type MultiAcntResult,
@@ -86,6 +89,12 @@ export interface OpenDartClient {
    * 013(데이터 없음)은 no_data. 잘못된 인자는 원장 기록·네트워크 호출 전에 TypeError 로 거부한다
    */
   getMultiAccounts(params: MultiAcntParams, ctx: DartCallContext): Promise<MultiAcntResult>;
+  /**
+   * 단일회사 전체 재무제표 (fnlttSinglAcntAll.json, P3-M3). 회사·연도·보고서·기준(CFS/OFS)당 1회.
+   * 013(데이터 없음)은 no_data. 잘못된 인자는 원장 기록·네트워크 호출 전에 TypeError 로 거부한다.
+   * 원장의 corp_code 에는 이 회사를 기록한다 (단일 회사 호출)
+   */
+  getFullStatement(params: FullStatementParams, ctx: DartCallContext): Promise<FullStatementResult>;
   /** 저수준 요청 (재시도·가드·원장 포함). 000/013 상태와 ZIP 만 반환한다 */
   request(
     endpoint: DartEndpoint,
@@ -107,6 +116,8 @@ export const DART_RESPONSE_MAX_BYTES: Readonly<Record<DartEndpoint, number>> = {
   'company.json': 10 * MIB,
   // 회사 100개 응답 실측 약 1 MB(최대 1.24 MB, P3-M0). 상한은 올리지 않는다 (ADR-037)
   'fnlttMultiAcnt.json': 10 * MIB,
+  // 회사 1곳·기준 1개 응답 실측 최대 약 115 KB (P3-M0). 상한은 올리지 않는다 (ADR-037)
+  'fnlttSinglAcntAll.json': 10 * MIB,
   'corpCode.xml': 100 * MIB,
   'document.xml': 100 * MIB,
 };
@@ -231,6 +242,49 @@ function assertMultiAcntParams(params: MultiAcntParams): void {
   }
   if (!MULTI_ACNT_REPRT_CODES.includes(params.reprtCode)) {
     throw new TypeError('reprtCode 가 올바르지 않습니다.');
+  }
+}
+
+// fnlttSinglAcntAll.json 응답 검증 (필요한 필드는 문자열 필수, 나머지는 통과). 000 인데 list 가 없으면 빈 목록.
+// account_detail·currency 는 방어적으로 빈 문자열 기본값 (스파이크 응답에는 항상 있었다)
+const fullStatementRowSchema = z
+  .object({
+    rcept_no: z.string(),
+    reprt_code: z.string(),
+    bsns_year: z.string(),
+    corp_code: z.string(),
+    sj_div: z.string(),
+    sj_nm: z.string(),
+    account_id: z.string(),
+    account_nm: z.string(),
+    account_detail: z.string().default(''),
+    thstrm_amount: z.string(),
+    ord: z.string(),
+    currency: z.string().default(''),
+  })
+  .passthrough();
+const fullStatementResponseSchema = z
+  .object({
+    status: z.string(),
+    list: z.array(fullStatementRowSchema).optional().default([]),
+  })
+  .passthrough();
+
+const FULL_STATEMENT_FS_DIVS: readonly string[] = ['CFS', 'OFS'];
+
+/** 전체 재무제표 인자 검증 (위반이면 TypeError). 원장 기록·가드·네트워크 호출 전에 실행한다 */
+function assertFullStatementParams(params: FullStatementParams): void {
+  if (typeof params.corpCode !== 'string' || !CORP_CODE_RE.test(params.corpCode)) {
+    throw new TypeError('corpCode 는 8자리 숫자여야 합니다.');
+  }
+  if (!Number.isInteger(params.bsnsYear) || params.bsnsYear < 2000 || params.bsnsYear > 2100) {
+    throw new TypeError('bsnsYear 는 2000~2100 의 정수여야 합니다.');
+  }
+  if (!MULTI_ACNT_REPRT_CODES.includes(params.reprtCode)) {
+    throw new TypeError('reprtCode 가 올바르지 않습니다.');
+  }
+  if (!FULL_STATEMENT_FS_DIVS.includes(params.fsDiv)) {
+    throw new TypeError('fsDiv 는 CFS 또는 OFS 여야 합니다.');
   }
 }
 
@@ -533,6 +587,35 @@ export function createOpenDartClient(options: OpenDartClientOptions): OpenDartCl
         throw new DartInvalidResponseError('fnlttMultiAcnt.json 응답 형식이 올바르지 않습니다.');
       }
       return { kind: 'ok', rows: parsed.data.list as DartMultiAcntRow[] };
+    },
+
+    async getFullStatement(params, ctx) {
+      assertFullStatementParams(params);
+      const query: Record<string, string> = {
+        corp_code: params.corpCode,
+        bsns_year: String(params.bsnsYear),
+        reprt_code: params.reprtCode,
+        fs_div: params.fsDiv,
+      };
+      // 단일 회사 호출이므로 원장의 corp_code 에 이 회사를 남긴다
+      const raw = await request('fnlttSinglAcntAll.json', query, {
+        ...ctx,
+        corpCode: params.corpCode,
+      });
+      if (raw.kind !== 'status') {
+        throw new DartInvalidResponseError('fnlttSinglAcntAll.json 응답이 JSON 이 아닙니다.');
+      }
+      if (raw.dartStatus === '013') return { kind: 'no_data' };
+      const parsed = fullStatementResponseSchema.safeParse(raw.json);
+      if (!parsed.success) {
+        throw new DartInvalidResponseError('fnlttSinglAcntAll.json 응답 형식이 올바르지 않습니다.');
+      }
+      return {
+        kind: 'ok',
+        rows: parsed.data.list as DartFullStatementRow[],
+        // 원본 보관용: 파싱된 응답 객체 그대로 (검증 기본값이 섞이지 않도록 zod 결과가 아닌 원래 JSON)
+        body: raw.json as Record<string, unknown>,
+      };
     },
 
     async downloadCorpCode(ctx) {

@@ -1,6 +1,6 @@
 # 프로젝트 컨텍스트
 
-최종 수정: 2026-12-15
+최종 수정: 2026-12-16
 
 ## 새 세션 시작 가이드
 
@@ -9,7 +9,7 @@
 1. 이 문서 (`docs/PROJECT_CONTEXT.md`)
 2. `docs/PROJECT_STATUS.md` — 현재 마일스톤과 미해결 항목
 3. `docs/DECISIONS.md` — 확정된 의사결정(ADR)
-4. 활성 기능 기록: [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(진행 중, 이슈 #78, P3-M0 결과는 [스파이크 문서](research/2026-12-15-p3-m0-spike.md), P3-M1 주요계정 일괄 적재는 이슈 #84로 완료·병합, P3-M2 비교 읽기 모델과 UI는 이슈 #87로 구현·검증·리뷰 완료·병합 대기, 결정은 [ADR-096](DECISIONS.md)~[ADR-102](DECISIONS.md)), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
+4. 활성 기능 기록: [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(진행 중, 이슈 #78, P3-M0 결과는 [스파이크 문서](research/2026-12-15-p3-m0-spike.md), P3-M1 주요계정 일괄 적재는 이슈 #84로 완료·병합, P3-M2 비교 읽기 모델과 UI는 이슈 #87로 완료·병합, P3-M3 전체 재무제표 조회는 이슈 #90으로 구현·검증·리뷰 완료·병합 대기, 결정은 [ADR-096](DECISIONS.md)~[ADR-107](DECISIONS.md)), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 5. 2026-12-03 모델 변경(우리 회사/경쟁사 → 관심 회사)은 [ADR-033](DECISIONS.md)와 기능 기록의 "관심 회사 전환" 절 참고
 6. 2026-12-03 하드닝 배치(감사 로그, DB 요청 제한, catch-up 백필 등)는 [ADR-034~039](DECISIONS.md)와 기능 기록의 "하드닝 배치" 절 참고
 7. 2026-12-05 M4(알림함, Slack 전송, 공시 상세, 읽음 처리)는 [ADR-040~041](DECISIONS.md)과 기능 기록의 "M4" 절 참고
@@ -28,7 +28,7 @@
 - 단계별 로드맵:
   1. Phase 1 — 공시 모니터링 및 알림 (출처 인용이 있는 LLM 요약 포함)
   2. Phase 2 — 사업보고서 Q&A (인용 포함) — 완료(2026-12-10 시작, P2-M0~M5 완료, P2-25 평가 통과, 이슈 #72의 PR 병합과 릴리스 PR 후 #51 닫음)
-  3. Phase 3 — 회사 간 재무 비교 (계정과목 정규화) — 진행 중(2026-12-15, 이슈 #78, 제품 결정 D1–D12는 [ADR-086](DECISIONS.md), 기록은 [기능 기록](features/2026-12-15-phase3-peer-comparison.md)). P3-M0 스파이크 완료(이슈 #81, [결과](research/2026-12-15-p3-m0-spike.md), [ADR-087](DECISIONS.md)~[ADR-090](DECISIONS.md)), P3-M1 구현 완료(이슈 #84, 마이그레이션 `0011`, 큐 `fin.bulk_load`, [ADR-091](DECISIONS.md)~[ADR-095](DECISIONS.md), 병합 대기), 다음은 P3-M2. D4 확정(Python 없음)
+  3. Phase 3 — 회사 간 재무 비교 (계정과목 정규화) — 진행 중(2026-12-15, 이슈 #78, 제품 결정 D1–D12는 [ADR-086](DECISIONS.md), 기록은 [기능 기록](features/2026-12-15-phase3-peer-comparison.md)). P3-M0 스파이크 완료(이슈 #81, [결과](research/2026-12-15-p3-m0-spike.md), [ADR-087](DECISIONS.md)~[ADR-090](DECISIONS.md)), P3-M1 완료·병합(이슈 #84, 마이그레이션 `0011`, 큐 `fin.bulk_load`, [ADR-091](DECISIONS.md)~[ADR-095](DECISIONS.md)), P3-M2 완료·병합(이슈 #87, 공개 `/compare`, [ADR-096](DECISIONS.md)~[ADR-102](DECISIONS.md)), P3-M3 구현·검증·리뷰 완료·병합 대기(이슈 #90, 마이그레이션 `0012`, 큐 `fin.fetch_full`, 공개 `/compare/statements`, [ADR-103](DECISIONS.md)~[ADR-107](DECISIONS.md)), 다음은 P3-M4. 대체됨 (2026-12-16): ~~P3-M1 병합 대기, 다음은 P3-M2~~. D4 확정(Python 없음)
   4. Phase 4 — 지분/주주 변동 추적
 - 핵심 설계 원칙: 로컬 우선(Docker Compose Postgres), 웹과 워커는 별도 프로세스, 외부 호출은 워커만 수행(신뢰 경계), LLM은 제공자 중립 인터페이스 + 우리 코드에서 인용문 검증.
 
@@ -101,7 +101,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 
 | 경로                                         | 역할                                                                                                                                                                                    |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/core/**`                                | 도메인 로직(서버 전용). 웹/워커 공용. `config`, `shared`(M6: `poll-schedule.ts` 순수 폴링 일정 헬퍼), `opendart`, `master`, `workspace`, `classification`, `ingestion`, `alerts`, `notifications`, `documents`, `summaries`, `jobs`, `financials`(P3-M1, **워커 전용**: `accounts`, `parse`, `plan`, `persist`, `bulk-load`. 웹 코드는 ESLint로 임포트할 수 없고 웹은 `@/db/schema/financials`, `@/lib/fin-bulk`만 쓴다) |
+| `src/core/**`                                | 도메인 로직(서버 전용). 웹/워커 공용. `config`, `shared`(M6: `poll-schedule.ts` 순수 폴링 일정 헬퍼), `opendart`, `master`, `workspace`, `classification`, `ingestion`, `alerts`, `notifications`, `documents`, `summaries`, `jobs`, `financials`(P3-M1, **워커 전용**: `accounts`, `parse`, `plan`, `persist`, `bulk-load`, P3-M3 추가 `full-rows`, `full-plan`, `full-persist`, `fetch-full`. 웹 코드는 ESLint로 임포트할 수 없고 웹은 `@/db/schema/financials`, `@/lib/fin-bulk`, `@/lib/fin-full`만 쓴다) |
 | `src/db/**`                                  | Drizzle 스키마와 클라이언트                                                                                                                                                             |
 | `drizzle/`                                   | SQL 마이그레이션 `0000`–`0009`(`0009_p2_qa`: `qa_question`, `qa_answer`, 대기 질문 1건 부분 유니크 인덱스; `0007_p2_reports`: `vector` 확장, `report`, `report_discovery_state`, `filing.origin`; `0008_p2_chunks`: `report_chunk`(`vector(1024)`), `report` 색인 메타데이터 열)                                                                                                                                                                        |
 | `src/worker/**`                              | 워커 진입점, 스케줄러, 핸들러 레지스트리                                                                                                                                                |
@@ -117,6 +117,8 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 
 (P3-M2, 이슈 #87: 공개 비교 화면. `src/lib/compare-query.ts`(URL 상태), `src/lib/compare-format.ts`(BigInt 포맷), `src/lib/compare-metrics.ts`(순수 엔진·DTO·뷰 모델), `src/server/queries/compare.ts`(`getCompare` 스냅샷 읽기), `src/app/compare/page.tsx`, `src/components/compare/{CompareSelector,CompareOptions,CompareTable}.tsx`, 공개 라우트 `src/app/api/compare/companies/search/route.ts`, `src/core/master/search.ts`의 `requireFinancials` 옵션. 테스트 지원은 `tests/support/{compare-seed,measure}.ts`, `tests/e2e/support/compare-data.ts`. 마이그레이션·새 의존성 없음.)
 
+(P3-M3, 이슈 #90: 전체 재무제표. `src/lib/fin-full.ts`(저장 행 스키마·라벨·디듀프 키, 웹·워커 공용), `src/lib/full-statement-query.ts`(URL 상태), `src/lib/full-statement-view.ts`(순수 정렬·포맷·뷰 모델), `src/server/queries/full-statements.ts`(`getFullStatements` 스냅숏 읽기), `src/app/compare/statements/page.tsx`, `src/components/compare/{FullStatementTable,FullStatementFetchButton,FullStatementPoller}.tsx`, 관리자 라우트 `src/app/api/admin/financials/full-statements/route.ts`, 마이그레이션 `drizzle/0012_p3_fin_full_statement.sql`. 테스트 지원은 `tests/support/fin-full.ts`, `tests/e2e/support/full-statement-data.ts`. 새 의존성 없음.)
+
 모듈 경계는 ESLint `no-restricted-imports`로 강제할 계획이다. 상세 규칙은 [아키텍처](ARCHITECTURE.md) 참고.
 
 ## 환경 변수
@@ -128,6 +130,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 - 워커 / OpenDART: `OPENDART_API_KEY`(워커 전용, 웹 env 스키마에는 없음), `OPENDART_BASE_URL`(https 또는 loopback http만 허용, ADR-037), `DART_DAILY_SOFT_CAP`, `DART_QUOTA_RESET_HOUR_KST`, `DART_HTTP_TIMEOUT_MS`, `DART_MAX_RETRIES`, `DART_RETRY_BASE_MS`
 - 폴링: `POLL_PEAK_DAYS`, `POLL_PEAK_START`, `POLL_PEAK_END`, `POLL_PEAK_INTERVAL_MIN`, `POLL_OFFPEAK_INTERVAL_MIN`, `POLL_LOOKBACK_DAYS`, `BACKFILL_DAYS`, `LIST_PAGE_COUNT`, `MASTER_SYNC_INTERVAL_DAYS`, `MARKET_SYNC_INTERVAL_DAYS`(시장 구분 일괄 갱신 주기, 기본 7일), `MARKET_SYNC_MAX_COMPANY_CALLS`(실행당 `company.json` 호출 상한, 기본 1000)
 - 재무 일괄 적재(P3-M1, 워커 전용): `FIN_BULK_ENABLED`(기본 true, 스케줄 등록만 끈다. 핸들러는 항상 등록되어 관리자 버튼은 동작), `FIN_BULK_YEARS`(기본 5, 1–10, 첫 적재 회계연도 수), `FIN_BULK_REFRESH_DAYS`(기본 7, 1–365, 최신 두 회계연도 갱신 주기). 큐 `fin.bulk_load`, 마이그레이션 `0011`, 원장 목적 `fin_bulk`([ADR-091](DECISIONS.md)~[ADR-095](DECISIONS.md)).
+- 전체 재무제표 조회(P3-M3, 워커 전용): `FIN_FULL_ENABLED`(기본 true, 스케줄러 스윕의 자동 등록만 끈다. 핸들러는 항상 등록되어 관리자 버튼은 동작). 조회 연도 창과 갱신 주기는 `FIN_BULK_YEARS`·`FIN_BULK_REFRESH_DAYS`를 그대로 쓴다(화면은 항상 5개 연도). 큐 `fin.fetch_full`, 원장 목적 `fin_full`, 마이그레이션 `0012`([ADR-103](DECISIONS.md)~[ADR-107](DECISIONS.md)).
 - 문서: `DOCUMENT_NOT_FOUND_RETRY_MIN`, `DOCUMENT_MAX_ZIP_MB`(M5부터 응답 크기와 압축 해제 총 크기에 적용)
 - Slack: `SLACK_WEBHOOK_URL`(워커 전용, https만, 비어 있으면 비활성. M4부터 사용: 비활성이면 새 알림의 전송 행은 `skipped`), `SLACK_MAX_RETRIES`(기본 3, 0–10, 총 POST ≤ 1 + 값). Slack 메시지의 상세 링크는 `APP_BASE_URL`로 만들어지므로 기본값 `http://localhost:3000`에서는 로컬에서만 열린다. M4에서 새 환경 변수는 없다
 - LLM 공통: `LLM_PROVIDER`(`ollama|anthropic|openai|none`, `mock`은 테스트 전용), `LLM_DAILY_CAP`, `LLM_MAX_INPUT_CHARS`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_MS`(M5에서 기본값 120000 → **300000**, [ADR-045](DECISIONS.md)). `LLM_DAILY_CAP`은 요약 호출(`llm_call`, `purpose=filing_summary`)만 센다(기본 50). `QA_DAILY_CAP`(P2-M3, 공통, 정수 0 이상, 기본 50)은 사업보고서 Q&A 호출(`purpose=qa_answer`)만 세며 요약 상한과 독립이다(0이면 모든 질문이 `cap_exceeded`). 웹은 `/status` 표시에, 워커는 상한 판정에 쓴다. P2-M3의 다른 설정(검색 K, 예산, 키워드 수 등)은 코드 상수이고 기존 `LLM_*`, `OLLAMA_*`를 재사용한다
@@ -209,6 +212,9 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | 대량보유          | 주식등의대량보유상황보고서(5% 보고). 회사의 대량보유 알림 설정이 켜져 있을 때만 알림 |
 | halt              | OpenDART 호출 중단 상태(`rate_limited`, `config_error`, `maintenance`) |
 | soft cap          | 일일 호출 소프트 상한(`DART_DAILY_SOFT_CAP`). 백필/문서/`market_sync` 호출만 차단 |
+| `fin_full`(원장 목적) | `fnlttSinglAcntAll` 호출의 `api_call_ledger.purpose`. 소프트 상한 대상, 별도 집계. P3-M3 |
+| 스냅숏(전체 재무제표) | `fin_full_statement`의 한 행: 회사·연도·보고서·기준당 응답 1건과 행 배열 jsonb. P3-M3, [ADR-103](DECISIONS.md) |
+| 앵커(정렬) | `/compare/statements`에서 회사·그룹별로 표준 `account_id`가 처음 나온 행. 같은 id의 두 회사 앵커만 한 행에 정렬된다. P3-M3, [ADR-106](DECISIONS.md) |
 | `basis`(비교 기준) | `/compare`의 URL 파라미터 `auto`(회사·연도 열마다 연결 우선, 없으면 별도)·`cfs`·`ofs`(엄격). P3-M2, [ADR-098](DECISIONS.md) |
 | 차이 열           | `/compare`의 "차이 (A − B)" 열. 가장 최근 연도의 두 회사 열 뒤에만 있다. P3-M2 |
 | `requireFinancials` | `searchCompanies`의 옵션. `reprt_code='11011'` 재무 행이 있는 회사만 검색한다(공개 비교 검색, [ADR-100](DECISIONS.md)) |

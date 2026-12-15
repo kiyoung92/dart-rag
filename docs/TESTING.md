@@ -1,6 +1,6 @@
 # 테스트 전략
 
-최종 수정: 2026-12-15
+최종 수정: 2026-12-16
 
 상태: Phase 1(M0–M6) 테스트 구현 완료(2026-12-10, 단위 1233 / 통합 1656 / E2E 632). 최초 기록: M0 테스트 인프라 + M1 단위/통합/E2E 테스트 구현됨. 아래 검증 매트릭스의 M2 이후 테스트는 계획이며, 매트릭스의 파일명은 계획값으로 M1 실제 파일과 다를 수 있다(아래 M1 표 참고).
 
@@ -448,6 +448,36 @@ OpenDART·LLM 호출 없음. 통합·E2E는 테스트 DB `dart_api_test`만 쓴�
 
 알려진 한계: 클라이언트 같은 회사 선택 방어(`compare-same-guard`)는 UI가 다른 슬롯 회사를 제외하므로 간접적으로만 검증된다(컴포넌트 테스트 프레임워크 없음). 공개 검색의 요청 제한 테스트는 없다(이월 Q5). P3-24 골든 점검은 P3-M4로 미뤘다. 성능 시드는 계획의 644k행이 아니라 약 544k행이다(OFS 전용 31%와 16개 키를 유지, 실제 약 340k의 1.6배).
 
+## 현재 테스트 파일 (P3-M3, 2026-12-16, 이슈 #90)
+
+OpenDART·LLM 실호출 없음(가짜 `/fnlttSinglAcntAll.json` fetch만). 통합·E2E는 테스트 DB `dart_api_test`와 일회용 DB만 쓴다. 공용 하네스는 `tests/support/fin-full.ts`(`fullRowsFor`, `createFullHarness`, `seedSnapshot`).
+
+| 파일 | 내용 |
+| ---- | ---- |
+| `tests/unit/financials/full-rows.test.ts`(28) | 정규화: 금액 십진 문자열(2^53+1), `''`/`-` → null, 범위 밖·형식 오류 → 거부, 길이 상한, 비표준 id 개수, 다른 `corp_code` 거부, SCE 상세 |
+| `tests/unit/financials/full-plan.test.ts`(23) | 대상 항목: 없는 항목, `{L, L−1}` 주간 갱신, 실패 쿨다운 15분/1시간/6시간/24시간, `manual`의 `attempted_at >= requestedAt` 건너뛰기 |
+| `tests/unit/lib/full-statement-view.test.ts`(57) | 정렬(표준 `account_id`, IS+CIS 합침, 중복 id, 앵커 병합, 비표준 본문), 기준·통화 안내, 열 상태와 안내(관심 회사 여부별 힌트), 단위·반올림, 2^53+1 `won`, `NaN`/`Infinity`/`-0` 없음 |
+| `tests/unit/lib/full-statement-query.test.ts`(30), `tests/unit/lib/fin-full-labels.test.ts`(4) | URL 기본값·문제 코드·직렬화, 관리자 오류 라벨(`all_rows_rejected`, `unstorable_response` 포함) |
+| `tests/unit/server/full-statement-static.test.ts`(24) | 웹 파일이 `core/financials`·`opendart`를 임포트하지 않음, 읽기 모델이 `fin_raw_statement`를 참조하지 않음, 금액에 `Number(` 없음, `dangerouslySetInnerHTML` 없음 |
+| `tests/integration/opendart/full-statement-client.test.ts`(30) | 쿼리 문자열(`fs_div` 포함), 시도마다 원장 1행(`fin_full`, `corp_code`), 013, HTML-200, 크기 상한, 파라미터 `TypeError`(원장 전) |
+| `tests/integration/financials/fetch-full.test.ts`(35) | 항목 10개 적재, 재실행 변경 0(`rows`·`rcept_no`·`updated_at`), 정정 → 새 원본 버전, 항목 실패 후 계속, 소프트 상한 KST 일 단위 재개, 중단·취소·양보, 모두 거부 → `all_rows_rejected`(기존 `ok` 보존), 빈 목록 → `no_data`, `\u0000` → `unstorable_response`(롤백·계속), 로그에 본문·키 없음, 110회 |
+| `tests/integration/financials/full-sweep.test.ts`(26) | `FIN_FULL_ENABLED` 게이트, 활성 관심 상장사만, 디듀프, 15분 작업 실패 쿨다운, 제거된 회사 제외 |
+| `tests/integration/financials/full-route.test.ts`(33) | 401 → 403 → 429 → 400 → 404 → 409 → 202, 엄격 본문, 423·감사 행 없음, 동시 요청에서 작업 1건 |
+| `tests/integration/queries/full-statements-read.test.ts`(30) | DTO 모양, 방문자 DTO에 관리자 열 없음(SQL에서 NULL), 대기 플래그, 결산일, 출처 링크 선택, `fin_raw_statement` 미조회 |
+| `tests/integration/queries/full-statements-no-side-effects.test.ts`(3) | 보기가 행·작업·원장·`llm_call`·감사·버킷을 바꾸지 않음, 읽기 전용 `REPEATABLE READ` 트랜잭션 |
+| `tests/integration/queries/full-statements-perf.test.ts`(6) | 스냅숏 2,000개(행 230개) 시드, 실제 SQL `EXPLAIN`(`Seq Scan` 없음, 인덱스는 `fin_full_statement_pk` 하나), p95 약 11.9 ms(한도 200 ms, `P95_LIMIT_MS` 명시) |
+| `tests/integration/db/migration-0012.test.ts`(9, 일회용 DB `dart_api_m0012_test`) | `0011` 상태 DB에서 `0012` 적용, 새 테이블 2개만 추가, 기존 구조·행 불변, 열 타입·PK·CHECK 17개·FK 없음·PK 인덱스만, 멱등, 빈 DB 결과 일치 |
+| `tests/integration/db/migration-rollback.test.ts`(55, 수정), `schema-constraints.test.ts`(244, 수정) | `rollback-0012` 블록을 가장 먼저 실행, 체인 0012 → 0004, 저널 `when` 일치, `fin_full` 원장 행·0011 테이블 보존, 재마이그레이션. 새 테이블 PK·CHECK 전부·22001·23502·FK 없음 |
+| `tests/integration/db/migration-0008/0009/0010/0011.test.ts`(수정) | 이력 12 → 13행, 마지막 행 0012. `migration-0011`은 잘린 저널 폴더(`folder0011`)로 0011까지만 적용 |
+| `tests/integration/{opendart/ledger-softcap,workspace/backfill-handler,worker/handlers-report-registration,worker/llm-handlers}.test.ts`(수정) | `fin_full` 소프트 상한 목록, `fin.fetch_full` 등록·dart 레인 |
+| `tests/unit/server/no-outbound-static.test.ts`(수정) | 라우트 파일 수 24 → 25 |
+| `tests/e2e/compare-statements.spec.ts`(33 × 2 프로젝트), `tests/e2e/support/full-statement-data.ts` | S11 흐름(관리자 버튼 → 202 대화상자 → 대기 → 시드로 완료 → 폴링 갱신 → 정렬 표), 방문자 HTML·RSC에 관리자 컨트롤·경로·오류 분류 없음, 상태별 인라인 안내(관심 회사 여부별 힌트), 탭·연도·기준·통화 안내, 출처 링크, 부작용 없음, 라벨 있는 스크롤 영역·`th scope`·axe·375px·키보드 |
+| `tests/e2e/{xss,key-leak}.spec.ts`, `tests/e2e/support/{matrix,status-data}.ts`(수정) | 계정명 XSS 텍스트 렌더, `/compare`·`/compare/statements`를 키 누출 검사 경로에 추가, 행렬에 `/compare/statements` 6개 페이지(방문자·관리자), `resetStatusData`가 새 두 테이블도 비움 |
+
+2026-12-16 최종 결과(2회차): 단위 2361(86개 파일), 통합 2972(119개 파일, 약 298초 단독), E2E 994(20개 파일, 데스크톱·모바일·`no-encryption-key`). 1회차는 단위 2356, 통합 2968, E2E 992였다. 수정 1회차에서 `fetch-full.test.ts` +4, `full-statement-view.test.ts` +1, 새 `fin-full-labels.test.ts` 4개가 늘었다.
+
+알려진 한계: `fin.fetch_full`을 실제 워커 루프(claim → handler → DB)로 도는 스모크 테스트는 없다. `22P05` 외 `22P02`·`22021`의 분류와, 데이터 예외가 아닌 DB 오류가 여전히 작업을 실패시키는지는 별도 테스트가 없다(DB 오류 주입 하네스 없음). `/compare` E2E 스펙은 2021–2025를 하드코딩해 2027-01-01(KST)에 깨진다(이전부터 있던 문제, `/compare/statements` 스펙은 `L`을 계산한다). 관리자 429는 통합 테스트만 커버한다. P3-24 골든 점검은 P3-M4다.
+
 ## QA 시나리오
 
 브라우저 QA(Claude in Chrome)는 UI 변경 시 필수. 재사용 시나리오(요구사항 S1–S20 기반):
@@ -485,6 +515,19 @@ OpenDART·LLM 호출 없음. 통합·E2E는 테스트 DB `dart_api_test`만 쓴�
 - 375px(500px 창에서 `srcdoc` iframe으로 측정)과 1280px: 페이지 가로 스크롤 없음, 표 영역만 스크롤(포커스 가능, 라벨 `재무 비교 표 (가로 스크롤)`). Tab 순서: 건너뛰기 링크 → 헤더 → 내비게이션 → 선택기 → 옵션 → 표 영역 → 출처 링크.
 - 관리자 대 방문자: 적재 기간이 없을 때(`no_years`) 관리자에게만 `/status` 링크 안내. 방문 후 `jobs`·`api_call_ledger`·`llm_call`·`admin_audit_log` 행 수 0.
 - 한계: 실제 375/1280px 상호작용 세션, 실제 DART 링크 클릭, 스크린 리더 재생, axe 직접 실행은 하지 않았다(axe는 E2E가 담당).
+
+### P3-M3 QA 시나리오 추가 (2026-12-16)
+
+- `/compare`의 "전체 재무제표 보기" 링크가 `a`·`b`·`unit`·`basis`를 싣는다(회사가 하나라도 유효할 때만). `/compare/statements`는 입력이 없으면 안내와 `/compare` 링크만 보인다.
+- 탭 3개(재무상태표 / 손익계산서(포괄손익 포함) / 현금흐름표, 자본변동표 탭 없음)와 연도 링크 5개가 `aria-current`를 갖고, 옵션 폼의 `unit`/`basis`가 URL에 남아 새로고침·뒤로 가기에서 복원된다.
+- 정렬: 같은 표준 `account_id`가 한 행에 놓이고 B에만 있는 앵커는 앞선 공통 계정 뒤에 들어간다. 비표준·중복 행은 회사별 "표준 계정 코드 없음" 본문에 있고 값만 보인다(차이 열·비율 없음). 빈 칸은 `—`와 스크린 리더용 "데이터 없음"/"비교 대상 아님", 음수는 ASCII `-`와 색, 2^53+1 금액이 정확히 보인다.
+- 통화가 다르면 경고 안내와 "억 USD" 같은 열별 단위, 기준이 섞이면 경고와 연결/별도 배지, 엄격 기준에서 기준이 없으면 "다른 기준만 있음".
+- 상태별 인라인 안내: 불러옴 / 아직 없음(관심 회사는 "관심 회사는 자동으로 불러옵니다", 아니면 "관심 회사로 추가하면 자동으로 불러옵니다") / DART 자료 없음 / 실패 / 대기 중. `ok` 스냅숏에 이후 실패 분류가 붙어도 값과 출처 링크가 유지된다.
+- 관리자: 회사별 "전체 재무제표 불러오기" 버튼을 키보드로 실행 → 202 대화상자(초점은 "확인") → Escape 후 버튼 "불러오는 중"(비활성)과 초점이 회사 제목으로 이동 → 완료되면 폴링이 새로고침 없이 표를 보여준다. 이미 대기 중이면 409 대화상자. "최근 조회 오류" 라벨(`all_rows_rejected`, `unstorable_response` 포함)은 관리자에게만 보인다.
+- 방문자: HTML과 RSC 페이로드에 버튼 문구, `full-fetch`, `/api/admin/financials/full-statements`, 오류 분류 문구가 없다. 무인증 POST는 401, GET은 405.
+- 잘못된 입력(`a=bad`, 같은 회사, 없는 회사, `year=1999`/`sj=zz`/`unit=xyz`): 200, 인라인 안내 또는 조용한 기본값, 대화상자 없음. 스크립트 계정명은 텍스트로만 보임.
+- 375px(`srcdoc` iframe)과 1280px: 페이지 가로 스크롤 없음, 표 영역만 스크롤(라벨 `전체 재무제표 표 (가로 스크롤)`, 포커스 가능). 콘솔 오류 0, 외부 호스트 요청 없음.
+- 한계: Chrome 창이 500px로 고정되어 375/1280은 같은 출처 `srcdoc` iframe으로 측정했다(스크립트 제거, 1280은 수치만). 404/429 대화상자는 UI 경로가 없어 통합 테스트가 커버한다. 내부 `/filings/…` 링크의 href 값은 도구 제한으로 읽지 못했다.
 
 ### 관심 회사 전환 QA 시나리오 추가 (2026-12-03)
 
@@ -564,6 +607,7 @@ OpenDART·LLM 호출 없음. 통합·E2E는 테스트 DB `dart_api_test`만 쓴�
 
 ## 불안정 테스트
 
+- P3-M3(2026-12-16, 이슈 #90): 불안정 테스트 없음. 작성 중 실패는 모두 테스트 결함이었다. 알림 E2E 교착(아래)은 두 전체 실행에서 나타나지 않았다. `compare-statements.spec.ts`는 실제 시계로 `L`(KST 연도 − 1)을 계산하므로 연초 경계는 서버와 데이터가 같은 값을 쓴다.
 - **알림 E2E 교착(관찰 중, 2026-12-15, 이슈 #84)**: `tests/e2e/alerts.spec.ts`(모바일)의 시드 단계에서 `deadlock detected`가 `tests/e2e/support/feed-data.ts:26`의 reset(truncate)에서 한 번 발생했다. 같은 spec 단독 54개와 전체 재실행 848개는 통과했다. P3-M1 파일과 무관하며 동시 쓰기 주체는 특정하지 못했다(신뢰도 중간). reset을 재시도에 안전하게 만드는 일은 별도 작업이다.
 
 - **P2-M5 이월 정리(2026-12-15, 이슈 #75, [ADR-085](DECISIONS.md)) 정책 변경**: `retrieval-plan.test.ts`의 지연 단언은 측정 블록을 최대 3번 반복하고 한 블록이라도 p95 < 200 ms면 통과한다(`measureBlocks`, `MAX_BLOCKS = 3`). 호스트 경쟁은 지연을 한쪽으로만 늘리므로 한 블록의 통과는 그 호스트에서 제품 쿼리가 목표를 만족한다는 직접 증거다. 실제 회귀(트라이그램 스캔 재도입 0.7~0.9초, 순차 스캔)는 모든 블록을 올려 계속 실패한다. 한도 200 ms, 표본 수, p95 정의, 계획 단언, 모든 블록의 정확성 단언은 그대로이고 실패 메시지는 모든 블록의 p95와 `loadavg`를 담는다. 아래 P2-M5 항목의 "규칙"(평가·무거운 작업과 동시에 돌리지 않기)은 여전히 유효하다. 상태: 관찰 중, 수정 후 최종 통합 전체 실행(약 243초)은 `loadavg` 5 안팎에서 통과했다. 새 위험: 간헐 회귀가 일부 블록에만 나타나면 가려질 수 있다(결정적 SQL 계획과 계획 단언이 구조적 원인을 막는다).

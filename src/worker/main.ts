@@ -173,6 +173,9 @@ async function main(): Promise<void> {
     refreshDays: env.FIN_BULK_REFRESH_DAYS,
   });
 
+  // 관심 회사 전체 재무제표 자동 조회 (P3-M3). FIN_FULL_ENABLED 는 자동 등록만 끈다 (핸들러는 항상 등록, 관리자 버튼용)
+  logger.info('worker.fin_full', { enabled: env.FIN_FULL_ENABLED });
+
   const handlers = createHandlers({
     db,
     client: dartClient,
@@ -239,6 +242,8 @@ async function main(): Promise<void> {
       ? { reports: { notFoundRetryMin: env.DOCUMENT_NOT_FOUND_RETRY_MIN } }
       : {}),
     ...(env.FIN_BULK_ENABLED ? { finBulk } : {}),
+    // 전체 재무제표는 주요계정 일괄 적재와 같은 연도 창·갱신 주기를 쓴다
+    ...(env.FIN_FULL_ENABLED ? { finFull: finBulk } : {}),
   };
 
   const runner = createRunner({

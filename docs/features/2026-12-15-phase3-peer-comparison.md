@@ -1,10 +1,10 @@
 # Phase 3 회사 간 재무 비교
 
-최종 수정: 2026-12-15
+최종 수정: 2026-12-16
 
 ## 개요
 
-상태: 진행 중 (이슈 #78 "Phase 3: 회사 간 재무 비교". 2026-12-15 사용자가 product-analyst 권장안 12개를 모두 채택해 제품 결정 D1–D12가 확정되었다. P3-M0 스파이크(이슈 #81)는 병합을 마쳤다(develop `626fade` PR #82, main `bffa2b9` 릴리스 PR #83). P3-M1 주요계정 일괄 적재(이슈 #84)는 병합을 마쳤다(develop `5df517e` PR #85, main `b62f867` 릴리스 PR #86, 개발 DB 마이그레이션 `0011` 적용). P3-M2 비교 읽기 모델과 UI(이슈 #87, 브랜치 `feature/87-p3m2-compare`)는 구현·검증·리뷰를 마쳤고 병합을 기다린다(2026-12-15). 다음은 P3-M3 계획이다.)
+상태: 진행 중 (이슈 #78 "Phase 3: 회사 간 재무 비교". 2026-12-15 사용자가 product-analyst 권장안 12개를 모두 채택해 제품 결정 D1–D12가 확정되었다. P3-M0 스파이크(이슈 #81)는 병합을 마쳤다(develop `626fade` PR #82, main `bffa2b9` 릴리스 PR #83). P3-M1 주요계정 일괄 적재(이슈 #84)는 병합을 마쳤다(develop `5df517e` PR #85, main `b62f867` 릴리스 PR #86, 개발 DB 마이그레이션 `0011` 적용). P3-M2 비교 읽기 모델과 UI(이슈 #87)는 병합을 마쳤다(feature `dc0b278` → develop 스쿼시 `d2ecb28` PR #88 → 릴리스 PR #89로 main `5cdc556`). P3-M3 전체 재무제표 조회(이슈 #90, 브랜치 `feature/90-p3m3-full-statements`)는 구현·검증·리뷰를 마쳤고 병합을 기다린다(2026-12-16). 다음은 P3-M4 계획이다.)
 
 앱을 실행하는 누구나 상장사 두 곳을 골라 최근 회계연도의 주요계정과 몇 가지 파생 비율을 나란히 본다. 모든 숫자는 출처 DART 공시로 추적할 수 있다. 관심 회사에 대해서는 전체 재무제표도 볼 수 있다.
 
@@ -138,8 +138,8 @@
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
 | P3-M0    | 스파이크(제품 코드 없음). 아래 체크리스트의 모든 [SPIKE] 항목. OpenDART 호출 예산 ≤150회(실제 99회). 결과는 [스파이크 문서](../research/2026-12-15-p3-m0-spike.md)와 ADR-087~090 | 완료 (병합됨, 이슈 #81) |
 | P3-M1    | 주요계정 일괄 적재. 마이그레이션(`fin_*` 테이블), `fin.bulk_load` 작업(배치, 상한·중단 시 재개, 정정 처리), 새 원장 목적, 스케줄러 갱신과 관리자 갱신 라우트, `/status` 현황 | 완료 (병합됨, 이슈 #84, PR #85·#86) |
-| P3-M2    | 비교 읽기 모델과 UI. 비율·YoY 엔진, `/compare` 페이지, 선택기, URL 상태, 단위, 기준, 누락 데이터, 출처 링크, axe 1280/375, 전체 모집단 데이터 성능 점검                      | 완료 (병합 대기, 이슈 #87) |
-| P3-M3    | 전체 재무제표 조회. `fin.fetch_full` 작업, D7의 트리거(관심 회사 자동 선적재 + 관리자 버튼), `account_id` 정렬 보기, 원본 저장(ADR-007의 `fin_raw_statement`)                | 계획 |
+| P3-M2    | 비교 읽기 모델과 UI. 비율·YoY 엔진, `/compare` 페이지, 선택기, URL 상태, 단위, 기준, 누락 데이터, 출처 링크, axe 1280/375, 전체 모집단 데이터 성능 점검                      | 완료 (병합됨, 이슈 #87, PR #88·#89) |
+| P3-M3    | 전체 재무제표 조회. `fin.fetch_full` 작업, D7의 트리거(관심 회사 자동 선적재 + 관리자 버튼), `account_id` 정렬 보기, 원본 저장(ADR-007의 `fin_raw_statement`)                | 완료 (병합 대기, 이슈 #90) |
 | P3-M4    | 내보내기·차트·평가·하드닝. CSV와 SVG 차트(D8, D10), 실제 보고서 대비 골든값 평가, 새 표면 보안 리뷰, README와 문서                                                         | 계획 |
 
 ### P3-M1 구현 계획 (이슈 #84, 2026-12-15)
@@ -163,6 +163,30 @@
 - 소유: backend-developer(`src/lib/compare-query.ts`, `compare-format.ts`, `compare-metrics.ts`, `src/server/queries/compare.ts`, `src/server/contracts.ts` 재노출, `src/core/master/search.ts`의 `requireFinancials`, 공개 검색 라우트), frontend-developer(`src/app/compare/page.tsx`, `src/components/compare/*`, `CompanySearch` 선택 props, `NavLinks`), test-engineer(테스트·시드·행렬), documentation-manager(README 라우트 행 포함 문서).
 - 결정 기록: [ADR-096](../DECISIONS.md)~[ADR-102](../DECISIONS.md).
 
+### P3-M3 구현 계획 (이슈 #90, 2026-12-16)
+
+- 플래그: `보안 리뷰`: 필요(새 관리자 변경 라우트, 외부 출처 데이터의 저장·공개 렌더링, 원본 저장, 사용자 규칙으로 매 사이클). `DB 리뷰`: 필요(마이그레이션 `0012`, jsonb upsert, 스윕 쿼리, 롤백 SQL). `QA`: 필요(`/compare/statements`, 관리자 버튼과 폴링, `/compare` 링크).
+- 사용자 결정 U1–U12(모두 권장안):
+
+| ID  | 주제 | 선택 |
+| --- | ---- | ---- |
+| U1  | 마이그레이션 | `0012` 승인(create-only), 개발 DB는 `pg_dump` 뒤 적용 |
+| U2  | 원본 저장 | `fin_raw_statement`에 파싱한 응답 jsonb를 `rcept_no`별로 무기한 보존, 화면·라우트에는 노출하지 않음 |
+| U3  | 저장 모양 | `(회사, 연도, 보고서, 기준)`당 스냅숏 한 행에 행 배열 jsonb(금액은 십진 문자열) |
+| U4  | 범위 | 최근 5개 회계연도 × 보고서 11011 × CFS·OFS 모두 |
+| U5  | 트리거·주기 | 스케줄러 스윕만(관심 회사 추가 트랜잭션 훅 없음), `{L, L−1}` 주 1회, 그 밖은 1회, 실패 쿨다운 15분 → 1시간 → 6시간 → 24시간, 제거해도 데이터 유지 |
+| U6  | 관리자 조회 | 회사별 버튼(그 회사의 5년 창 전체, 최대 10회), 423·감사 행 없음 |
+| U7  | 보기 위치 | 새 페이지 `/compare/statements`, `/compare`에서 링크 |
+| U8  | 자본변동표 | 저장하되 표시하지 않음 |
+| U9  | IS·CIS | 한 탭으로 합쳐 정렬 |
+| U10 | `/status` | 변경 없음 |
+| U11 | 표시 규칙 | 값만(차이 열·비율 없음), 회사별 통화·단위 라벨, 같은 단위·기준 선택기, 기본 연도는 데이터가 있는 최근 연도 |
+| U12 | 병합 후 실호출 | 비표준 `account_id` 비중 재측정과 스모크 테스트용 약 20회 승인(병합 후 예정) |
+
+- 계획 기본값: 새 원장 목적 `fin_full`(`SOFT_CAP_PURPOSES`), `FIN_FULL_ENABLED` 기본 true(자동 등록만 끔, 핸들러는 항상 등록), 큐 우선순위 −10, 디듀프 키 `fin.fetch_full:<corpCode>`, 오류 계약 400/404/409/202.
+- 소유: backend-developer(클라이언트·스키마·마이그레이션·`src/core/financials/full-*`·`fetch-full.ts`·큐·핸들러·스케줄러·라우트·`src/lib/full-statement-*`·`src/lib/fin-full.ts`·`src/server/queries/full-statements.ts`·README·`DATA_MODEL.md` 롤백 블록), frontend-developer(`/compare/statements` 페이지, `FullStatementTable`, `FullStatementFetchButton`, `FullStatementPoller`, `/compare` 링크), test-engineer(테스트·픽스처·행렬).
+- 결정 기록: [ADR-103](../DECISIONS.md)~[ADR-107](../DECISIONS.md).
+
 ### P3-M0 스파이크 체크리스트 ([SPIKE] 항목, 호출 ≤150회)
 
 - [x] `fnlttMultiAcnt`: 엔드포인트 이름과 파라미터(`corp_code` 쉼표 목록 ≤100, `bsns_year`, `reprt_code`), 한 응답이 연결과 별도를 모두 담는지. → 가설 그대로 동작, 한 응답에 CFS·OFS 모두(2,715곳 중 CFS·OFS 2,141, CFS만 13, OFS만 561). 101곳은 `021`. HTML-200 결정적 실패 1건 발견. [1절](../research/2026-12-15-p3-m0-spike.md#1-fnlttmultiacnt-요청과-응답-형태)
@@ -182,9 +206,23 @@
 - 해결: 정정 이력 → 최신 `rcept_no`와 값만 유지한다([ADR-089](../DECISIONS.md)).
 - 해결(P3-M1): `당기순이익(손실)` 두 행은 `ord` 순서대로 `net_income`/`net_income_secondary`로 저장한다([ADR-093](../DECISIONS.md)). 원본 응답은 P3-M1에서 저장하지 않는다([ADR-094](../DECISIONS.md)). HTML-200 배치는 분할 재시도로 우회한다([ADR-092](../DECISIONS.md)).
 - 해결(P3-M2): `영업이익`/`영업이익(손실)` 지표 묶기 → `operating_income_loss`를 먼저 쓰고 금액이 없으면 `operating_income`을 쓰며 각주를 단다([ADR-097](../DECISIONS.md)).
-- 열림: HTML-200 배치 실패의 원인, 원본 응답 보존(P3-M3에서 재검토).
+- 해결(P3-M3): 원본 응답 보존 → `fin_raw_statement`에 `rcept_no`별 jsonb로 무기한 저장, 화면 노출 없음([ADR-103](../DECISIONS.md)). 전체 재무제표의 비표준 `account_id` 비중 재측정은 병합 후 실호출(U12)로 남아 있다.
+- 열림: HTML-200 배치 실패의 원인.
 
 ## 구현 내역
+
+### P3-M3 전체 재무제표 조회 (이슈 #90)
+
+- 마이그레이션 `drizzle/0012_p3_fin_full_statement.sql`(저널 `when` = `1797342458399`): 새 테이블 `fin_full_statement`(스냅숏 한 행, 행 배열 jsonb)와 `fin_raw_statement`(`rcept_no`별 원본 jsonb)만 만든다(create-only, FK·보조 인덱스 없음). 상세는 [DATA_MODEL.md](../DATA_MODEL.md), 결정은 [ADR-103](../DECISIONS.md). 개발 DB `dart_api`에는 아직 적용하지 않았다(테스트 DB `dart_api_test`에만 적용).
+- OpenDART 클라이언트: `getFullStatement`(`fnlttSinglAcntAll.json`, 파라미터 사전 검증, 013 → `no_data`, HTML-200 `DartUnparseableResponseError`, 응답 크기 상한 10 MiB), 새 원장 목적 `fin_full`(`SOFT_CAP_PURPOSES`에 포함, 원장 `corp_code` 기록).
+- 워커 전용 모듈 `src/core/financials/`: `full-rows.ts`(정규화, 금액 십진 문자열, 거부 행·비표준 행 개수), `full-plan.ts`(대상 항목 계획, 쿨다운), `full-persist.ts`(스냅숏·원본 upsert, 실패 기록, 스윕 대상 조회), `fetch-full.ts`(`runFinFetchFull`: 항목 10개, 양보, 소프트 상한·중단 시 정상 종료, 항목 실패 후 계속). 공유 코드·라벨은 `src/lib/fin-full.ts`.
+- 큐 `fin.fetch_full`(dart 레인, `maxAttempts` 1, 임대 10분, 우선순위 −10, 디듀프 키 `fin.fetch_full:<corpCode>`), 핸들러 항상 등록, 스케줄러 `enqueueDueFinFullFetches`(중단·소프트 상한 게이트 안, `FIN_FULL_ENABLED`). 환경 변수(워커): `FIN_FULL_ENABLED`(기본 true). 윈도우는 `FIN_BULK_YEARS`·`FIN_BULK_REFRESH_DAYS`를 그대로 쓴다.
+- API: `POST /api/admin/financials/full-statements`(202/400/404/409, [API.md](../API.md), [ADR-105](../DECISIONS.md)). 라우트 파일 수 24 → 25.
+- 읽기 모델: `src/lib/full-statement-query.ts`(URL), `src/lib/full-statement-view.ts`(순수 정렬·포맷·뷰 모델), `src/server/queries/full-statements.ts`(`getFullStatements`, `REPEATABLE READ READ ONLY`, 관리자 전용 열은 방문자에게 SQL에서 NULL). `src/server/contracts.ts`에 메시지 상수 3개와 타입 재노출.
+- 화면: 공개 페이지 `/compare/statements`(`src/app/compare/statements/page.tsx`), `src/components/compare/{FullStatementTable,FullStatementFetchButton,FullStatementPoller}.tsx`, `/compare`의 "전체 재무제표 보기" 링크. 정렬·표시 규칙은 [ADR-106](../DECISIONS.md), 항목 실패 분류는 [ADR-107](../DECISIONS.md).
+- 프런트엔드 편차(수용): `/compare/statements`에는 회사 선택기가 없다(`CompareSelector`가 `/compare`로만 이동하고 프런트엔드 소유 범위 밖). 단위·기준 폼은 `CompareOptions`를 재사용하지 못해 페이지 안에 같은 모양의 로컬 GET 폼을 두었다(중복).
+- 문서: `README.md`(관리자 API 행, 워커 설명, 작업 절차, `0012` 업그레이드, 롤백 순서 `0012 →`), `.env.example`(`FIN_FULL_ENABLED`, 5개 연도 보기 주석), `docs/DATA_MODEL.md`(전체 재무제표 절, `rollback-0012` 블록).
+- 수정 1회차(리뷰 반영, 아래 검증 이력): `fetch-full.ts`가 `000`이지만 모든 행이 거부된 응답을 `all_rows_rejected` 항목 실패로 처리하고(기존 스냅숏 보존), 저장 시 데이터 예외(22P05·22P02·22021)를 `unstorable_response` 항목 실패로 분류하며, 관심 회사 여부에 따라 안내 문구를 나누고, README·`.env.example`에 5개 연도 보기를 문서화했다.
 
 ### P3-M2 비교 읽기 모델과 UI (이슈 #87)
 
@@ -239,6 +277,46 @@ P3-M0 스파이크(이슈 #81, 브랜치 `feature/81-p3m0-spike`)가 추가한 �
 - API·데이터 변경 없음. 인수 기준 P3-3·P3-4·P3-5의 문구만 스파이크 값으로 보완했다.
 
 ## 검증 이력
+
+### P3-M3 전체 재무제표 조회 (이슈 #90, 2026-12-16)
+
+OpenDART 실호출 없음(모의 `fetch`만). 개발 DB `dart_api`는 건드리지 않았다(마이그레이션 `0012`도 미적용, SELECT도 하지 않음). 통합·E2E·브라우저 QA는 테스트 DB `dart_api_test`와 일회용 DB(`dart_api_m0012_test`, `dart_api_mrb_test`)만 썼다.
+
+#### 1회차 (구현 직후 → 테스트 → QA → 리뷰)
+
+| 검증 | 결과 |
+| --- | --- |
+| 백엔드·프런트엔드 자체 확인 | `pnpm typecheck`/`lint`/`format:check` 통과(프런트엔드는 `pnpm build`도 통과). 백엔드의 `pnpm test`는 1건 실패(예상): `no-outbound-static` 라우트 수 24 → 25 |
+| 테스트(test-engineer) | `Sufficient automated evidence`. `typecheck`/`lint`/`format:check` 통과. 단위 2356(85개 파일), 통합 2968(119개 파일), E2E 992(데스크톱·모바일·`no-encryption-key`, 3개 묶음 308 + 232 + 452). 작성 중 만난 실패는 모두 테스트 결함이었고 단언을 약화하지 않았다. 설계상 깨지는 기존 고정(라우트 수, `fin_full` 소프트 상한 목록, 등록 목록, 마이그레이션 이력 12 → 13행, 롤백 체인 0012 → 0004)은 새 의도값으로 갱신했다 |
+| QA(qa-engineer) | `PASS`, 시나리오 25개(Q1~Q25: `/compare` 링크, 빈 입력, 탭, 연도·기본 연도, 옵션 URL 유지, 정렬, 빈 칸, 음수, 통화 차이, 기준 혼합, 엄격 기준, 출처 링크, 상태별 안내, 관리자 오류 라벨, 관리자 버튼 202·대화상자·초점, 완료 후 폴링 갱신, 409, 방문자 관리 표면 없음, 잘못된 입력, XSS, 375/1280, 키보드·접근성, 콘솔·네트워크, 뒤로 가기). 결함 없음. 창이 500px로 고정되어 375/1280은 `srcdoc` iframe으로 측정(1280은 수치만) |
+| code-reviewer | `No blocking findings`. LOW 4건: F1(`000`이지만 모든 행이 거부되면 기존 스냅숏을 `no_data`로 덮어씀, DB-1과 같은 원인. `013` → `no_data`는 계획대로), F2(저장 중 DB 데이터 예외가 같은 호출을 15분마다 반복), F3(화면은 5개 연도만 보이는데 워커는 `FIN_BULK_YEARS`만큼 받음), F4(안내가 관심 회사가 아닌 회사에도 "자동으로 불러옵니다"로 보임, QA N2와 같음) |
+| security-reviewer | `No security blockers`. 발견 사항 없음. 가정으로 남긴 것: OpenDART JSON이 `crtfc_key`를 되돌려 주지 않는다는 점은 실트래픽으로 확인하지 못했다 |
+| db-reviewer | `No DB blockers`. MEDIUM 1건(`000`이지만 모든 행이 거부되면 기존 `ok` 스냅숏을 `no_data`로 덮어씀), LOW 1건(원본 jsonb 증가, 조치 없음) |
+
+#### 수정 1회차
+
+- DB-1 / CR-F1: `000` + 빈 `list`만 `no_data`로 두고, 행이 있으나 저장 가능한 행이 없거나 `rcept_no`를 정할 수 없으면 `all_rows_rejected` 항목 실패로 기록한다(기존 `status`·`rows`·`rcept_no`·`fetched_at` 보존, 원본은 저장하지 않음).
+- CR-F2: `saveFullOk`의 22P05·22P02·22021을 `unstorable_response` 항목 실패로 분류하고 작업은 다음 항목으로 계속한다. 관리자 라벨 2개를 추가했다.
+- CR-F4 / QA N2: 안내는 관심 회사이면 "관심 회사는 자동으로 불러옵니다", 아니면 "관심 회사로 추가하면 자동으로 불러옵니다"로 나눴다.
+- CR-F3: 문서만 수정(README·`.env.example`에 화면은 항상 5개 연도임을 명시).
+- 테스트: `fetch-full.test.ts` +4(모두 거부 → 실패, 기존 `ok` 보존, 빈 목록 → `no_data`, `\u0000` 응답 → `unstorable_response`와 기존 `ok` 보존), `full-statement-view.test.ts` +1, 새 `fin-full-labels.test.ts` 4개, E2E 안내 문구 3곳 갱신과 관심 회사 케이스 1개. 결함 1회차 핀 2곳(단위 힌트, 통합 모두 거부)은 의도한 새 동작으로 바꿨다.
+
+#### 2회차 (재검증)
+
+| 검증 | 결과 |
+| --- | --- |
+| 테스트(test-engineer) | `Sufficient automated evidence`. `typecheck`/`lint`/`format:check` 통과. 단위 2361(86개 파일), 통합 2972(119개 파일), E2E 994(3개 묶음 310 + 312 + 452, 중복 실행된 `llm-settings` 80개를 빼면 20개 파일 고유 994개). 알림 E2E 교착 불안정은 이번에는 나타나지 않았다 |
+| QA(qa-engineer) | `PASS`, 시나리오 12개(R1~R12: 관심 회사 안내 두 문구, 관리자 오류 라벨 두 종류, `ok` + 실패 분류에서 값 유지, 방문자에게 새 라벨 없음, 탭·캡션 회귀, 202 버튼·초점·대기, 완료 후 폴링, 375/500px 레이아웃, 콘솔·네트워크). 결함 없음 |
+| code-reviewer | `No blocking findings`. 1회차 F1~F4 해소 확인. 신규 메모: `22P02`를 넓게 잡음, 관심 회사 힌트가 상장폐지된 관심 회사나 `FIN_FULL_ENABLED=false`에서도 "자동으로 불러옵니다"로 보임(회귀 아님) |
+| security-reviewer | `No security blockers`. 새 실패 분류 둘의 재시도·호출 예산은 쿨다운(15분 → 24시간)과 `fin_full` 소프트 상한으로 제한됨 |
+| db-reviewer | `No DB blockers`. DB-1 해소 확인. LOW 1(`000`이지만 `list` 키 없는 응답이 `[]`로 파싱되어 `no_data` 덮어쓰기 가능), LOW 2(행이 아닌 필드의 `\u0000`도 항목 전체를 `unstorable_response`로 실패시킴)는 수용·이월 |
+
+push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 검사`에 기록한다.
+
+#### 성능과 측정
+
+- 테스트(`full-statements-perf.test.ts`): 회사 200곳 × 5년 × 기준 2개 = 스냅숏 2,000개(행 230개짜리 jsonb)를 시드하고 실제 SQL의 `EXPLAIN`을 확인했다. `fin_full_statement`와 `fin_key_account`에 `Seq Scan` 없음, `fin_full_statement`의 인덱스는 `fin_full_statement_pk` 하나뿐, `getFullStatements` p95 약 11.9 ms(한도 200 ms, `P95_LIMIT_MS`를 명시해 전달).
+- 개발 DB `EXPLAIN ANALYZE`와 `fin_raw_statement` 실제 크기 측정은 병합 후 `0012` 적용·적재 뒤로 예정이다.
 
 ### P3-M2 비교 읽기 모델과 UI (이슈 #87, 2026-12-15)
 
@@ -360,11 +438,26 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
 - 이슈 #78 계획 문서(브랜치 `feature/78-phase3-plan`): 병합됨(`06ee790`, PR #79).
 - 이슈 #81 P3-M0 스파이크(브랜치 `feature/81-p3m0-spike`): 병합됨. feature 커밋 `5d7a670` → develop 스쿼시 `626fade`(PR #82, `Refs #81`) → 릴리스 PR #83으로 main `bffa2b9`(`Closes #81`).
 - 이슈 #84 P3-M1 주요계정 일괄 적재(브랜치 `feature/84-p3m1-bulk-load`): 병합됨. feature 커밋 `dee8d10` → develop 스쿼시 `5df517e`(PR #85, `Refs #84`) → 릴리스 PR #86으로 main `b62f867`(`Closes #84`). 개발 DB `dart_api`에 마이그레이션 `0011`을 `pg_dump` 백업(`dart_api-pre0011.dump`, 저장소 밖) 뒤 적용했다.
-- 이슈 #87 P3-M2 비교 읽기 모델과 UI(브랜치 `feature/87-p3m2-compare`): 병합 후 기록(커밋 해시, PR 번호).
+- 이슈 #87 P3-M2 비교 읽기 모델과 UI(브랜치 `feature/87-p3m2-compare`): 병합됨. feature 커밋 `dc0b278` → develop 스쿼시 `d2ecb28`(PR #88, `Refs #87`) → 릴리스 PR #89로 main `5cdc556`(`Closes #87`).
+- 이슈 #90 P3-M3 전체 재무제표 조회(브랜치 `feature/90-p3m3-full-statements`): 병합 후 기록(커밋 해시, PR 번호). 개발 DB `dart_api`에 마이그레이션 `0012` 적용: 병합 후 적용 예정(`pg_dump` 백업 먼저, 웹/워커 중지 → `pnpm db:migrate` → 시작). U12 실호출 재측정: 병합 후 예정.
 
 ## 후속 작업
 
-- 다음: P3-M3(전체 재무제표 조회) 계획. 보조 인덱스는 P3-M2 측정으로 불필요함이 확인되었다([ADR-102](../DECISIONS.md)).
+- 다음: P3-M4(내보내기·차트·평가·하드닝) 계획. 보조 인덱스는 P3-M2 측정으로 불필요함이 확인되었다([ADR-102](../DECISIONS.md)).
+- P3-M3 병합 후 할 일: ① 개발 DB `0012` 적용(`pg_dump` 먼저) ② 관심 회사 추가 또는 관리자 버튼으로 실제 조회(사용자 승인 U12, 약 20회: 소형주·금융업 포함 약 10곳의 최신 연도) ③ 비표준 `account_id` 비중 재측정을 `docs/research/`에 기록하고 20%를 넘으면 새 ADR([ADR-090](../DECISIONS.md)) ④ 개발 DB `EXPLAIN ANALYZE`와 `fin_raw_statement` 크기 측정 ⑤ 개발 DB는 관심 회사가 0곳이라 자동 선적재는 회사를 추가해야 관찰된다.
+- P3-M3 이월 항목(수용·관찰, 2026-12-16, 이슈 #90):
+  - DB 2라운드 LOW 1: `000`이지만 `list` 키가 없는 응답은 `[]`로 파싱되어 `no_data`가 되고 기존 `ok` 스냅숏을 덮어쓸 수 있다.
+  - DB 2라운드 LOW 2: 행이 아닌 본문 필드(예: `message`)의 `\u0000`도 항목 전체를 `unstorable_response`로 실패시킨다(유효 행은 저장되지 않음).
+  - CR 2라운드 메모: 관심 회사 힌트("자동으로 불러옵니다")는 활성 `workspace_member`만으로 정해져서 상장폐지된 관심 회사나 `FIN_FULL_ENABLED=false`에서도 보인다.
+  - `22P02`를 `saveFullOk` 전체에서 넓게 잡는다(입력이 모두 정규화되어 있어 응답 내용만이 원인이라는 판단).
+  - `all_rows_rejected`는 원본 본문을 저장하지 않는다(`rcept_no` 없음). 진단은 경고 로그의 개수와 `last_error_class`뿐이다.
+  - QA N1: `/compare/statements`의 잘못된 `year`·`sj`·`unit`은 안내 없이 조용히 기본값으로 돌아간다(백엔드 주석에 의도로 문서화됨). 계획 문구의 "인라인 안내"가 이 세 파라미터에도 필요한지는 결정이 필요하다.
+  - QA N3: 아주 작은 금액(예: 1원)은 억원 단위에서 `0.0`으로 보인다(반올림 규칙, 원 단위로 전환하면 보임).
+  - `fin.fetch_full`을 실제 워커 루프(claim → handler → DB)로 도는 스모크 테스트가 없다(핸들러·함수 수준과 E2E 시드로만 검증).
+  - `/compare` E2E 스펙이 2021–2025를 하드코딩해서 2027-01-01(KST)에 깨진다(P3-M3 이전부터 있던 문제, `/compare/statements` 스펙은 `L`을 계산함).
+  - 프런트엔드 편차: `/compare/statements`에 회사 선택기가 없고 단위·기준 폼이 `CompareOptions`와 중복이다([ADR-106](../DECISIONS.md)).
+  - `fin_raw_statement` 증가 모니터링: 병합 후 적재 뒤 크기를 측정하고, 필요하면 비활성 회사·오래된 버전을 지우는 수동 SQL을 추가한다(지금은 보존 작업 없음, [ADR-103](../DECISIONS.md)).
+  - 소프트 상한·중단 중 관심 회사가 아닌 회사의 수동 조회는 자동으로 다시 등록되지 않는다(관심 회사는 스윕이 다시 등록, [ADR-104](../DECISIONS.md)).
 - P3-M2 이월 항목(수용·관찰):
   - CR F1: 안내·각주(`basis_missing`, `영업이익(손실)`, 결산일 각주)가 `corpName` 기준이라 이름이 같은 서로 다른 회사는 합쳐진다(표시만, 숫자는 정확).
   - CR F2: `retrieval-plan.test.ts`의 `measureBlocks` 호출이 `P95_LIMIT_MS`를 명시해서 넘기지 않아 기본 한도(200 ms)와 어긋날 위험이 있다.
@@ -386,5 +479,6 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
 
 ## 미해결 질문
 
+- 전체 재무제표의 비표준 `account_id` 비중이 소형주·금융업에서 20%를 넘는지는 병합 후 실호출 재측정(U12) 전까지 미해결이다(단일 응답 하나는 31.7%로 20%를 넘었다, 집계는 10.8%).
 - HTML-200 배치 실패의 원인과 `당기순이익(손실)` 두 행의 의미는 미해결([스파이크 문서 12절](../research/2026-12-15-p3-m0-spike.md#12-남은-질문)).
 - 2025 커버리지에서 배치 29(100곳, 이 중 데이터가 있는 곳은 미측정)가 빠졌다.

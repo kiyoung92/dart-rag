@@ -91,6 +91,7 @@ export type JobRow = typeof jobs.$inferSelect;
 // market_sync: 시장 구분(corp_cls) 일괄 갱신 (M2, master.market_sync 작업)
 // report_discovery: 사업보고서(A001) 탐색 목록 조회 (P2-M1, report.discover 작업). 보고서 원문 다운로드는 document 로 기록한다
 // fin_bulk: 다중회사 주요계정(fnlttMultiAcnt.json) 일괄 적재 (P3-M1, fin.bulk_load 작업). 소프트 상한 대상이다
+// fin_full: 단일회사 전체 재무제표(fnlttSinglAcntAll.json) 조회 (P3-M3, fin.fetch_full 작업). 소프트 상한 대상이다
 export const DART_CALL_PURPOSES = [
   'poll',
   'backfill',
@@ -100,6 +101,7 @@ export const DART_CALL_PURPOSES = [
   'spike',
   'report_discovery',
   'fin_bulk',
+  'fin_full',
 ] as const;
 export type DartCallPurpose = (typeof DART_CALL_PURPOSES)[number];
 
