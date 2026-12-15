@@ -2,6 +2,7 @@
 // - DB 만 읽는다. 쓰기·외부 호출·src/core/financials import 없음 (P3-14)
 // - 모든 SELECT 를 한 스냅숏(REPEATABLE READ 읽기 전용)에서 읽는다 (getCompare 방식). 스냅숏 교체는 한 행 갱신이라
 //   행·접수번호가 섞인 화면이 나오지 않는다. db 를 넘기면(테스트·호출자 트랜잭션) 그 연결에서 순서대로 실행한다
+// - rejected_count(저장하지 않은 소수 금액·행 수)는 공개 열로 읽는다 (H7 안내, P3-M4)
 // - fin_raw_statement(응답 원본)는 읽지 않는다. 오류 분류·OpenDART status·연속 실패 수는 includeAdminDetails 일 때만
 //   선택한다 (방문자에게는 쿼리 단계에서 비운다, ADR-047)
 // - 모든 조회는 PK(또는 PK 접두)·jobs_dedupe_key_active_uq 로 찾는다
@@ -50,6 +51,7 @@ interface SnapshotRow {
   currency: string | null;
   fetched_at: Date | string | null;
   row_count: number | string;
+  rejected_count: number | string;
   period_end: string | null;
   filing_stored: boolean;
   last_error_class: string | null;
@@ -169,7 +171,7 @@ async function readFullStatements(
     : sql`NULL::text AS last_error_class, NULL::text AS last_dart_status, NULL::int AS consecutive_failures`;
   const snapRes = await d.execute(sql`
     SELECT s.corp_code, s.bsns_year, s.fs_div, s.status, s.rcept_no, s.currency, s.fetched_at,
-           s.row_count,
+           s.row_count, s.rejected_count,
            (
              SELECT min(k.period_end)::text FROM fin_key_account k
              WHERE k.corp_code = s.corp_code AND k.bsns_year = s.bsns_year
@@ -201,6 +203,7 @@ async function readFullStatements(
       currency: r.currency ? String(r.currency).trim() : null,
       fetchedAt: toIso(r.fetched_at),
       rowCount: Number(r.row_count),
+      rejectedCount: Number(r.rejected_count),
       periodEnd: r.period_end ?? null,
       sourceHref: rceptNo
         ? filingStored

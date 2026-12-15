@@ -1,6 +1,7 @@
 // P2-M5 Q&A 평가 — 일회용 평가 DB 와 캐시 (로컬 docker Postgres 전용).
 // - evalDbUrls(): DATABASE_URL 이 localhost·127.0.0.1:54339 일 때만 호스트·포트·자격 증명을 빌려 DB 이름만
 //   dart_api_eval(평가)·postgres(관리)로 바꾼다. 다른 호스트·포트·DB 이름은 거부한다 (dart_api·dart_api_test 금지).
+//   쿼리 매개변수는 sslmode·application_name 만 받는다 (host·port·dbname 등으로 접속 대상을 덮어쓰지 못하게)
 //   접속 문자열과 비밀번호는 registerSecret 으로 마스킹 대상에 넣는다 (출력은 maskString 을 거친 값만)
 // - 평가 DB 생성·삭제(WITH (FORCE))·마이그레이션, 회사·관심 회사 시드
 // - 캐시: docker compose exec -T db pg_dump -Fc / pg_restore --no-owner (컨테이너 안 로컬 trust 접속, README 와 같은 방식).
@@ -23,6 +24,8 @@ export const EVAL_DB_NAME = 'dart_api_eval';
 export const ADMIN_DB_NAME = 'postgres';
 /** 로컬 docker Postgres 포트 */
 export const EVAL_DB_PORT = '54339';
+/** DATABASE_URL 에 허용하는 쿼리 매개변수 (접속 대상·세션 설정을 바꾸지 않는 것만) */
+const EVAL_ALLOWED_URL_PARAMS: ReadonlySet<string> = new Set(['sslmode', 'application_name']);
 /** 절대 건드리지 않는 DB 이름 */
 const FORBIDDEN_DB_NAMES = new Set(['dart_api', 'dart_api_test']);
 
@@ -56,6 +59,15 @@ export function evalDbUrls(raw: string | undefined, register = true): EvalDbUrls
     throw new EvalGuardError(
       `평가는 로컬 docker Postgres(localhost:${EVAL_DB_PORT})에서만 실행합니다.`,
     );
+  }
+  // 쿼리 매개변수는 허용 목록만 받는다. pg-connection-string 은 host·port·hostaddr·dbname·user·options 같은
+  // 쿼리 매개변수로 URL 의 호스트·포트·DB 이름을 덮어쓰거나 세션 설정을 바꿀 수 있기 때문이다
+  for (const key of u.searchParams.keys()) {
+    if (!EVAL_ALLOWED_URL_PARAMS.has(key)) {
+      throw new EvalGuardError(
+        `DATABASE_URL 에는 ${[...EVAL_ALLOWED_URL_PARAMS].join('·')} 외의 쿼리 매개변수를 쓸 수 없습니다.`,
+      );
+    }
   }
   if (register && u.password) registerSecret(decodeURIComponent(u.password));
   const user = decodeURIComponent(u.username);

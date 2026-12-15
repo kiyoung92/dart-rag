@@ -35,7 +35,15 @@ const isEvalTarget = (file: string, spec: string): boolean => {
 
 describe('평가 스크립트는 CI·제품 경로에 연결되지 않는다 (M5-6)', () => {
   it('평가 스크립트 파일이 실제로 있다 (이 점검이 "없어서 통과"하지 않게)', () => {
-    for (const f of ['qa-eval.ts', 'eval-lib.ts', 'eval-db.ts', 'keyword-variants.ts']) {
+    for (const f of [
+      'qa-eval.ts',
+      'eval-lib.ts',
+      'eval-db.ts',
+      'keyword-variants.ts',
+      // P3-M4: 재무 골든 평가 (P3-24)
+      'fin-golden.ts',
+      'fin-golden-lib.ts',
+    ]) {
       expect(existsSync(path.join(EVAL_DIR, f)), f).toBe(true);
     }
   });
@@ -73,12 +81,15 @@ describe('평가 스크립트는 CI·제품 경로에 연결되지 않는다 (M5
     for (const [k, v] of hooks) expect(v, k).not.toMatch(/eval/i);
   });
 
-  it('eval 을 부르는 package 스크립트는 eval:qa 하나뿐이고 평가 진입점만 실행한다', () => {
+  it('eval 을 부르는 package 스크립트는 eval:qa 와 eval:fin(P3-M4) 둘뿐이고 각자의 평가 진입점만 실행한다', () => {
     const callers = Object.entries(pkg.scripts)
-      .filter(([, v]) => /scripts\/eval|eval:qa/.test(v))
+      .filter(([, v]) => /scripts\/eval|eval:(qa|fin)/.test(v))
       .map(([k]) => k);
-    expect(callers).toEqual(['eval:qa']);
+    expect(callers).toEqual(['eval:qa', 'eval:fin']);
     expect(pkg.scripts['eval:qa']).toContain('scripts/eval/qa-eval.ts');
+    expect(pkg.scripts['eval:fin']).toContain('scripts/eval/fin-golden.ts');
+    // eval:fin 은 다른 스크립트를 연쇄 호출하지 않는다
+    expect(pkg.scripts['eval:fin']).not.toMatch(/&&|\|\||;|pnpm|npm run/);
   });
 
   it('vitest 프로젝트의 include 는 모두 tests/ 아래이고 scripts/ 를 덮지 않는다', () => {
@@ -97,14 +108,16 @@ describe('평가 스크립트는 CI·제품 경로에 연결되지 않는다 (M5
   it('playwright 설정은 tests/e2e 만 보고 평가 스크립트를 가리키지 않는다', () => {
     const text = readFileSync(path.join(ROOT, 'playwright.config.ts'), 'utf8');
     expect(text).toMatch(/testDir:\s*'tests\/e2e'/);
-    expect(text).not.toMatch(/scripts\/eval|eval:qa/);
+    expect(text).not.toMatch(/scripts\/eval|eval:(qa|fin)/);
   });
 
   it('CI 워크플로가 있다면 eval 을 부르지 않는다 (현재는 .github/workflows 가 없다)', () => {
     const dir = path.join(ROOT, '.github', 'workflows');
     if (!existsSync(dir)) return;
     for (const f of walk(dir)) {
-      expect(readFileSync(f, 'utf8'), path.relative(ROOT, f)).not.toMatch(/eval:qa|scripts\/eval/);
+      expect(readFileSync(f, 'utf8'), path.relative(ROOT, f)).not.toMatch(
+        /eval:(qa|fin)|scripts\/eval/,
+      );
     }
   });
 });

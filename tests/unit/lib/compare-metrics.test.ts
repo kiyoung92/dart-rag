@@ -1715,5 +1715,304 @@ describe('뷰 모델 불변식', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// P3-M4: 값 셀의 정확값 (exact / measure) — CSV·차트가 화면과 같은 값을 쓰는 단일 출처 (P3-20, S12)
+// ---------------------------------------------------------------------------
+
+describe('P3-M4: 값 셀의 exact / measure', () => {
+  const spec: Spec = {
+    years: [2025, 2024],
+    facts: {
+      [A]: {
+        2025: [
+          {
+            v: {
+              revenue: '333605938000000',
+              operating_income: '-400000',
+              net_income: '1000000000',
+              total_assets: '122129876850000000', // 2^53 초과
+              total_liabilities: '10',
+              total_equity: '100',
+              current_assets: '2328',
+              current_liabilities: '1000',
+            },
+          },
+        ],
+        2024: [{ v: { revenue: '300870900000000', operating_income: '100', net_income: '-5' } }],
+      },
+      [B]: {
+        2025: [
+          {
+            v: {
+              revenue: '97146675000000',
+              operating_income: '47206320000000',
+              net_income: '2500000000',
+              total_assets: '400',
+              total_liabilities: '20',
+              total_equity: '100',
+              current_assets: '1858',
+              current_liabilities: '1000',
+            },
+          },
+        ],
+        2024: [{ v: { revenue: '66192960000000', operating_income: '-3', net_income: '-5' } }],
+      },
+    },
+  };
+
+  const units: CompareUnit[] = ['eok', 'mil', 'won'];
+
+  it.each(units)(
+    '금액 행(unit=%s): exact 는 단위와 무관한 원 단위 정수이고 formatAmountBig(exact, unit) 가 text 와 같다',
+    (unit) => {
+      const v = build(spec, { unit });
+      let n = 0;
+      v.columns.forEach((col, i) => {
+        for (const r of v.rows) {
+          if (r.kind !== 'amount') continue;
+          const c = r.cells[i]!;
+          if (c.kind !== 'value') continue;
+          n += 1;
+          expect(c.measure, `${r.key}`).toBe('amount');
+          expect(c.exact, `${r.key}`).toMatch(/^-?(0|[1-9][0-9]*)$/);
+          // 차이 열은 '+' 부호가 붙는 화면 포맷
+          expect(formatAmountBig(BigInt(c.exact), unit, col.kind === 'diff'), `${r.key}`).toBe(
+            c.text,
+          );
+        }
+      });
+      expect(n).toBeGreaterThan(10);
+    },
+  );
+
+  it('exact 는 화면 단위를 바꿔도 같다 (text 만 달라진다)', () => {
+    const won = build(spec, { unit: 'won' });
+    const eok = build(spec, { unit: 'eok' });
+    const mil = build(spec, { unit: 'mil' });
+    for (const [ri, r] of won.rows.entries()) {
+      r.cells.forEach((c, ci) => {
+        if (c.kind !== 'value') return;
+        const e = eok.rows[ri]!.cells[ci]!;
+        const m = mil.rows[ri]!.cells[ci]!;
+        expect(e.kind).toBe('value');
+        expect(m.kind).toBe('value');
+        if (e.kind === 'value' && m.kind === 'value') {
+          expect(e.exact, r.key).toBe(c.exact);
+          expect(m.exact, r.key).toBe(c.exact);
+        }
+      });
+    }
+  });
+
+  it('2^53 을 넘는 금액과 음수·반올림으로 0 이 되는 금액도 exact 는 그대로다', () => {
+    const v = build(spec, { b: null, unit: 'eok' });
+    const big = cell(v, 'total_assets', 2025, A);
+    expect(big).toMatchObject({ kind: 'value', exact: '122129876850000000', measure: 'amount' });
+    const loss = cell(v, 'operating_income', 2025, A);
+    // 억원 화면은 소수 첫째 자리로 반올림해 '0.0' 이지만 정확값은 -400000
+    expect(loss).toMatchObject({ kind: 'value', text: '0.0', exact: '-400000' });
+    expect((loss as { negative: boolean }).negative).toBe(false);
+  });
+
+  it('exact 에는 그룹 구분(,)·단위·% ·+ 부호가 없다', () => {
+    const v = build(spec);
+    for (const r of v.rows) {
+      for (const c of r.cells) {
+        if (c.kind !== 'value') continue;
+        expect(c.exact, r.key).toMatch(/^-?[0-9]+(\.[0-9])?$/);
+        expect(c.exact, r.key).not.toMatch(/[,+%억원\s]/);
+      }
+    }
+  });
+
+  it('비율 행: measure=percent 이고 exact 는 화면과 같은 소수 첫째 자리 (부호 포함, % 제외)', () => {
+    const v = build(spec, { b: null });
+    // 부채비율 = 10 / 100 × 100 = 10.0 %
+    expect(cell(v, 'debt_ratio', 2025, A)).toMatchObject({
+      kind: 'value',
+      text: '10.0%',
+      exact: '10.0',
+      measure: 'percent',
+    });
+    // 유동비율 = 2328 / 1000 × 100 = 232.8 %
+    expect(cell(v, 'current_ratio', 2025, A)).toMatchObject({
+      text: '232.8%',
+      exact: '232.8',
+      measure: 'percent',
+    });
+    for (const r of v.rows.filter((x) => x.kind === 'ratio')) {
+      for (const c of r.cells) {
+        if (c.kind !== 'value') continue;
+        expect(c.measure).toBe('percent');
+        expect(c.text).toBe(`${c.exact.startsWith('-') ? '-' : ''}${formatTenthsPlain(c.exact)}%`);
+      }
+    }
+  });
+
+  it('음수 비율: exact 는 -로 시작하고 -0.0 이 되지 않는다', () => {
+    const v = build(
+      {
+        years: [2025],
+        facts: {
+          [A]: { 2025: [{ v: { operating_income: '-1', revenue: '1000', net_income: '-50' } }] },
+        },
+      },
+      { b: null },
+    );
+    // 영업이익률 = -1/1000 × 100 = -0.1 %
+    expect(cell(v, 'operating_margin', 2025, A)).toMatchObject({
+      exact: '-0.1',
+      measure: 'percent',
+    });
+    // 순이익률 = -50/1000 × 100 = -5.0 %
+    expect(cell(v, 'net_margin', 2025, A)).toMatchObject({ exact: '-5.0', measure: 'percent' });
+    for (const r of v.rows) {
+      for (const c of r.cells) {
+        if (c.kind === 'value') expect(c.exact, r.key).not.toBe('-0.0');
+      }
+    }
+  });
+
+  it('증감률 행: measure=percent, exact 는 + 없는 소수 첫째 자리 (text 는 +12.3% 형태)', () => {
+    const v = build(spec, { b: null });
+    // 매출 증감률 = (333605938000000 − 300870900000000) / 300870900000000 = 10.88...%
+    const c = cell(v, 'revenue_yoy', 2025, A);
+    expect(c.kind).toBe('value');
+    if (c.kind === 'value') {
+      expect(c.measure).toBe('percent');
+      expect(c.exact).toMatch(/^-?[0-9]+\.[0-9]$/);
+      expect(c.text).toBe(`${c.exact.startsWith('-') ? '' : '+'}${formatTenthsPlain(c.exact)}%`);
+    }
+  });
+
+  it('차이 열: 금액은 measure=amount 의 정확한 A − B, 비율은 percent_point', () => {
+    const v = build(spec);
+    const rev = diffCell(v, 'revenue');
+    // 333605938000000 − 97146675000000
+    expect(rev).toMatchObject({ kind: 'value', exact: '236459263000000', measure: 'amount' });
+    const neg = diffCell(v, 'operating_income');
+    // -400000 − 47206320000000
+    expect(neg).toMatchObject({ kind: 'value', exact: '-47206320400000', measure: 'amount' });
+    const ratio = diffCell(v, 'debt_ratio');
+    // 10.0% − 20.0% = -10.0%p
+    expect(ratio).toMatchObject({ kind: 'value', exact: '-10.0', measure: 'percent_point' });
+  });
+
+  it('차이 열 2^53 초과 금액도 정확하다', () => {
+    const v = build({
+      years: [2025],
+      facts: {
+        [A]: { 2025: [{ v: { total_assets: '122129876850000001' } }] },
+        [B]: { 2025: [{ v: { total_assets: '9007199254740993' } }] },
+      },
+    });
+    expect(diffCell(v, 'total_assets')).toMatchObject({
+      exact: (122129876850000001n - 9007199254740993n).toString(),
+    });
+  });
+
+  it('전환 라벨과 빈 셀에는 exact/measure 가 없다', () => {
+    const v = build({
+      years: [2025, 2024],
+      facts: {
+        [A]: {
+          2025: [{ v: { operating_income: '100' } }],
+          2024: [{ v: { operating_income: '-100' } }],
+        },
+        [B]: { 2025: [{ v: { revenue: '1' } }] },
+      },
+    });
+    const t = cell(v, 'operating_income_yoy', 2025, A);
+    expect(t.kind).toBe('transition');
+    expect(t).not.toHaveProperty('exact');
+    expect(t).not.toHaveProperty('measure');
+    const e = cell(v, 'revenue', 2025, A);
+    expect(e.kind).toBe('empty');
+    expect(e).not.toHaveProperty('exact');
+  });
+
+  it('JSON 직렬화가 된다 (exact 는 문자열)', () => {
+    const v = build(spec);
+    expect(() => JSON.stringify(v)).not.toThrow();
+    for (const r of v.rows) {
+      for (const c of r.cells) {
+        if (c.kind === 'value') expect(typeof c.exact).toBe('string');
+      }
+    }
+  });
+});
+
+/** 부호를 뗀 소수 문자열을 화면 형식(그룹 구분 + 소수 첫째 자리)으로 */
+function formatTenthsPlain(exact: string): string {
+  const abs = exact.replace('-', '');
+  const [i, f] = abs.split('.');
+  return `${formatInteger(BigInt(i!))}.${f}`;
+}
+
+// ---------------------------------------------------------------------------
+// H19 (P3-M4, ADR-101): 차이 열은 가장 최근 연도의 A·B 열 통화로만 막힌다. non_krw 안내도 그 규칙을 말한다
+// ---------------------------------------------------------------------------
+
+describe('H19: non_krw 안내 문구가 ADR-101 규칙과 맞다', () => {
+  const find = (v: CompareTableView) => v.notices.find((x) => x.code === 'non_krw')!;
+
+  it('가장 최근 연도의 한 열이 외화면 차이 열을 계산하지 않는다고 말한다', () => {
+    const v = build({
+      years: [2025],
+      facts: {
+        [A]: { 2025: [{ currency: 'USD', v: { revenue: '100' } }] },
+        [B]: { 2025: [{ currency: 'KRW', v: { revenue: '50' } }] },
+      },
+    });
+    const m = find(v).message;
+    expect(m).toContain('환산 없음');
+    expect(m).toContain('가장 최근 연도의 두 회사 중 원화가 아닌 열이 있어');
+    expect(m).toContain('계산하지 않습니다');
+    expect(reasonOf(diffCell(v, 'revenue'))).toBe('currency_mismatch');
+  });
+
+  it('외화 열이 과거 연도뿐이고 최근 연도는 둘 다 원화면, 차이 열은 계산되고 안내도 그렇게 말한다 (거짓 안내 방지)', () => {
+    const v = build({
+      years: [2025, 2024],
+      facts: {
+        [A]: {
+          2025: [{ currency: 'KRW', v: { revenue: '100' } }],
+          2024: [{ currency: 'USD', v: { revenue: '90' } }],
+        },
+        [B]: {
+          2025: [{ currency: 'KRW', v: { revenue: '50' } }],
+          2024: [{ currency: 'KRW', v: { revenue: '40' } }],
+        },
+      },
+    });
+    // 차이 열은 계산된다 (이전 문구는 '통화가 다른 회사는 차이를 계산하지 않습니다' 로 이와 어긋났다)
+    expect(diffCell(v, 'revenue')).toMatchObject({ kind: 'value', exact: '50' });
+    const m = find(v).message;
+    expect(m).toContain('환산 없음');
+    expect(m).toContain('모두 원화일 때만 계산합니다');
+    expect(m).not.toContain('계산하지 않습니다');
+  });
+
+  it('두 회사가 모두 최근 연도에 USD 면 차이를 계산하지 않는다는 문구', () => {
+    const v = build({
+      years: [2025],
+      facts: {
+        [A]: { 2025: [{ currency: 'USD', v: { revenue: '100' } }] },
+        [B]: { 2025: [{ currency: 'USD', v: { revenue: '50' } }] },
+      },
+    });
+    expect(find(v).message).toContain('계산하지 않습니다');
+  });
+
+  it('회사 하나뿐이면 차이 열 언급 없이 환산 없음만', () => {
+    const v = build(
+      { years: [2025], facts: { [A]: { 2025: [{ currency: 'USD', v: { revenue: '100' } }] } } },
+      { b: null },
+    );
+    const m = find(v).message;
+    expect(m).toBe('원화가 아닌 통화로 보고한 열이 있습니다 (환산 없음).');
+  });
+});
+
 // 타입 사용(미사용 import 경고 방지)
 void (undefined as unknown as CompareBasis | CompareUnit);

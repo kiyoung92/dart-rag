@@ -121,6 +121,8 @@ describe('DTO 형태 (스냅숏 메타데이터 / 행)', () => {
       currency: 'KRW',
       fetchedAt: AT.toISOString(),
       rowCount: 2,
+      // P3-M4 H7: 저장하지 않은 금액·행 수 (공개 열)
+      rejectedCount: 0,
       periodEnd: '2025-12-31',
       sourceHref: expect.any(String),
       sourceKind: 'dart',
@@ -249,6 +251,45 @@ describe('DTO 형태 (스냅숏 메타데이터 / 행)', () => {
         sql`ALTER TABLE fin_full_statement ADD CONSTRAINT fin_full_statement_rows_chk CHECK (jsonb_typeof(rows) = 'array')`,
       );
     }
+  });
+});
+
+describe('H7 (P3-M4): rejectedCount 는 방문자에게도 보이는 공개 열이다', () => {
+  it('저장하지 않은 금액·행 수가 방문자·관리자 DTO 모두에 같은 값으로 들어온다', async () => {
+    const a = await seedCompany(db, 1);
+    await seedFin(db, { corp: a, year: 2025, currency: 'USD', values: { revenue: 1n } });
+    await seedSnapshot(db, { corp: a, year: 2025, currency: 'USD', rows: BS, rejectedCount: 3 });
+    await seedSnapshot(db, { corp: a, year: 2025, fs: 'OFS', rows: BS });
+    const visitor = await getFullStatements(q(a));
+    expect(visitor.adminDetails).toBe(false);
+    const cfs = visitor.snapshots.find((s) => s.fsDiv === 'CFS')!;
+    const ofs = visitor.snapshots.find((s) => s.fsDiv === 'OFS')!;
+    expect(cfs.rejectedCount).toBe(3);
+    expect(typeof cfs.rejectedCount).toBe('number');
+    expect(ofs.rejectedCount).toBe(0);
+    const admin = await getFullStatements(q(a), { includeAdminDetails: true });
+    expect(admin.snapshots.find((s) => s.fsDiv === 'CFS')!.rejectedCount).toBe(3);
+  });
+
+  it('뷰 모델: 원화가 아닌 표시 열의 rejectedCount > 0 이면 fraction_rejected 안내가 나온다', async () => {
+    const a = await seedCompany(db, 1);
+    await seedFin(db, { corp: a, year: 2025, currency: 'USD', values: { revenue: 1n } });
+    await seedSnapshot(db, { corp: a, year: 2025, currency: 'USD', rows: BS, rejectedCount: 2 });
+    const p = parseFullStatementQuery(new URLSearchParams(`a=${a}`));
+    const view = buildFullStatementView(await getFullStatements(p.query), p.query, p.problems);
+    const n = view.notices.find((x) => x.code === 'fraction_rejected');
+    expect(n?.level).toBe('info');
+    expect(n?.message).toContain('저장하지 않은 금액·행이 있습니다(예: 소수 단위 주당이익)');
+    expect(n?.message).toContain('(USD)');
+  });
+
+  it('원화 열은 rejectedCount 가 있어도 안내하지 않는다', async () => {
+    const a = await seedCompany(db, 1);
+    await seedFin(db, { corp: a, year: 2025, values: { revenue: 1n } });
+    await seedSnapshot(db, { corp: a, year: 2025, rows: BS, rejectedCount: 5 });
+    const p = parseFullStatementQuery(new URLSearchParams(`a=${a}`));
+    const view = buildFullStatementView(await getFullStatements(p.query), p.query, p.problems);
+    expect(view.notices.map((x) => x.code)).not.toContain('fraction_rejected');
   });
 });
 

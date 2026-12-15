@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   FULL_STATEMENT_CURRENCY_MISMATCH_MESSAGE,
+  FULL_STATEMENT_FRACTION_REJECTED_MESSAGE,
   FULL_STATEMENT_PENDING_LABEL,
   FULL_STATEMENT_SOURCE_NOTE,
   FULL_STATEMENT_STATE_MESSAGES,
@@ -60,6 +61,7 @@ const snap = (
   currency: 'KRW',
   fetchedAt: '2026-12-15T03:00:00.000Z',
   rowCount: 5,
+  rejectedCount: 0,
   periodEnd: `${year}-12-31`,
   sourceHref: `/filings/${year + 1}0301000${corp.slice(-2)}1`,
   sourceKind: 'filing',
@@ -92,6 +94,7 @@ const query = (over: Partial<FullStatementQueryShape> = {}): FullStatementQueryS
   b: B,
   unit: 'eok',
   basis: 'auto',
+  metric: 'revenue',
   year: null,
   sj: 'bs',
   ...over,
@@ -623,6 +626,116 @@ describe('열 상태와 안내', () => {
     );
     expect(v.notices.map((n) => n.code)).toContain('non_krw');
     expect(v.notices.map((n) => n.code)).not.toContain('currency_mismatch');
+  });
+
+  // H7 (P3-M4): 소수 금액을 저장하지 않은 원화가 아닌 열이 있으면 '—' 의 이유를 안내한다
+  describe('H7: fraction_rejected 안내', () => {
+    const rows = [row('BS', 'ifrs-full_Assets', '자산', '1000000000')];
+    const one = (over: Partial<FullStatementSnapshotDTO>, q = query({ b: null })) =>
+      build(
+        data({
+          companies: [company(A, '가나다')],
+          snapshots: [snap(A, 2025, 'CFS', over)],
+          statements: [stmt(A, 2025, 'CFS', rows)],
+        }),
+        q,
+      );
+
+    it('원화가 아닌 ok 열에 rejectedCount > 0 이면 info 안내가 통화와 함께 붙는다', () => {
+      const n = one({ currency: 'USD', rejectedCount: 3 }).notices.find(
+        (x) => x.code === 'fraction_rejected',
+      )!;
+      expect(n.level).toBe('info');
+      expect(n.field).toBeNull();
+      expect(n.message).toBe(`${FULL_STATEMENT_FRACTION_REJECTED_MESSAGE} (USD).`);
+      expect(n.message).toContain('저장하지 않은 금액·행이 있습니다(예: 소수 단위 주당이익)');
+      expect(n.message).toContain("표에 없거나 '—'로 표시됩니다");
+    });
+
+    it('버려진 행에서 온 rejectedCount 도 같은 안내(금액·행)로 나온다', () => {
+      // 금액이 아니라 행이 버려진 경우에도 문구가 "금액·행" 을 함께 말한다
+      const n = one({ currency: 'USD', rejectedCount: 2 }).notices.find(
+        (x) => x.code === 'fraction_rejected',
+      )!;
+      expect(n.level).toBe('info');
+      expect(n.message).toContain('금액·행');
+      expect(n.message.endsWith('(USD).')).toBe(true);
+      expect(n.message).not.toContain('주당이익 등)은 저장하지 않아');
+    });
+
+    it('rejectedCount 가 0 이면 안내가 없다', () => {
+      const codes = one({ currency: 'USD', rejectedCount: 0 }).notices.map((x) => x.code);
+      expect(codes).not.toContain('fraction_rejected');
+      expect(codes).toContain('non_krw');
+    });
+
+    it('원화 열은 rejectedCount 가 있어도 안내하지 않는다', () => {
+      const codes = one({ currency: 'KRW', rejectedCount: 7 }).notices.map((x) => x.code);
+      expect(codes).not.toContain('fraction_rejected');
+    });
+
+    it('통화 정보가 없는(null) 열은 안내하지 않는다', () => {
+      const codes = one({ currency: null, rejectedCount: 2 }).notices.map((x) => x.code);
+      expect(codes).not.toContain('fraction_rejected');
+    });
+
+    it('ok 가 아닌 스냅숏(no_data)의 rejectedCount 는 세지 않는다', () => {
+      const v = build(
+        data({
+          companies: [company(A, '가나다')],
+          snapshots: [
+            snap(A, 2025, 'CFS', { status: 'no_data', currency: 'USD', rejectedCount: 5 }),
+          ],
+          statements: [],
+        }),
+        query({ b: null }),
+      );
+      expect(v.notices.map((x) => x.code)).not.toContain('fraction_rejected');
+    });
+
+    it('표시되지 않는 기준(basis=cfs 인데 OFS 스냅숏)의 rejectedCount 는 세지 않는다', () => {
+      const v = build(
+        data({
+          companies: [company(A, '가나다')],
+          snapshots: [
+            snap(A, 2025, 'CFS', { currency: 'KRW', rejectedCount: 0 }),
+            snap(A, 2025, 'OFS', { currency: 'USD', rejectedCount: 4 }),
+          ],
+          statements: [stmt(A, 2025, 'CFS', rows), stmt(A, 2025, 'OFS', rows)],
+        }),
+        query({ b: null, basis: 'cfs' }),
+      );
+      expect(v.notices.map((x) => x.code)).not.toContain('fraction_rejected');
+    });
+
+    it('두 통화가 모두 해당하면 정렬해 쉼표로 잇는다 (한 개의 안내)', () => {
+      const v = build(
+        data({
+          snapshots: [
+            snap(A, 2025, 'CFS', { currency: 'USD', rejectedCount: 1 }),
+            snap(B, 2025, 'CFS', { currency: 'JPY', rejectedCount: 2 }),
+          ],
+          statements: [stmt(A, 2025, 'CFS', rows), stmt(B, 2025, 'CFS', rows)],
+        }),
+      );
+      const all = v.notices.filter((x) => x.code === 'fraction_rejected');
+      expect(all).toHaveLength(1);
+      expect(all[0]!.message).toBe(`${FULL_STATEMENT_FRACTION_REJECTED_MESSAGE} (JPY, USD).`);
+    });
+
+    it('같은 통화 두 열이면 통화는 한 번만 쓴다', () => {
+      const v = build(
+        data({
+          snapshots: [
+            snap(A, 2025, 'CFS', { currency: 'USD', rejectedCount: 1 }),
+            snap(B, 2025, 'CFS', { currency: 'USD', rejectedCount: 2 }),
+          ],
+          statements: [stmt(A, 2025, 'CFS', rows), stmt(B, 2025, 'CFS', rows)],
+        }),
+      );
+      const n = v.notices.find((x) => x.code === 'fraction_rejected')!;
+      expect(n.message).toBe(`${FULL_STATEMENT_FRACTION_REJECTED_MESSAGE} (USD).`);
+    });
   });
 
   it('형식이 틀려 버린 저장 행이 있으면 invalid_rows 안내에 개수를 쓴다', () => {

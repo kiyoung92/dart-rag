@@ -476,7 +476,46 @@ OpenDART·LLM 실호출 없음(가짜 `/fnlttSinglAcntAll.json` fetch만). 통�
 
 2026-12-16 최종 결과(2회차): 단위 2361(86개 파일), 통합 2972(119개 파일, 약 298초 단독), E2E 994(20개 파일, 데스크톱·모바일·`no-encryption-key`). 1회차는 단위 2356, 통합 2968, E2E 992였다. 수정 1회차에서 `fetch-full.test.ts` +4, `full-statement-view.test.ts` +1, 새 `fin-full-labels.test.ts` 4개가 늘었다.
 
-알려진 한계: `fin.fetch_full`을 실제 워커 루프(claim → handler → DB)로 도는 스모크 테스트는 없다. `22P05` 외 `22P02`·`22021`의 분류와, 데이터 예외가 아닌 DB 오류가 여전히 작업을 실패시키는지는 별도 테스트가 없다(DB 오류 주입 하네스 없음). `/compare` E2E 스펙은 2021–2025를 하드코딩해 2027-01-01(KST)에 깨진다(이전부터 있던 문제, `/compare/statements` 스펙은 `L`을 계산한다). 관리자 429는 통합 테스트만 커버한다. P3-24 골든 점검은 P3-M4다.
+알려진 한계: `fin.fetch_full`을 실제 워커 루프(claim → handler → DB)로 도는 스모크 테스트는 없다. `22P05` 외 `22P02`·`22021`의 분류와, 데이터 예외가 아닌 DB 오류가 여전히 작업을 실패시키는지는 별도 테스트가 없다(DB 오류 주입 하네스 없음). 대체됨 (2026-12-16, [ADR-113](DECISIONS.md)): ~~`/compare` E2E 스펙은 2021–2025를 하드코딩해 2027-01-01(KST)에 깨진다~~ P3-M4에서 연도 하드코딩을 제거했다(원래 가설은 재현되지 않음). 관리자 429는 통합 테스트만 커버한다. P3-24 골든 점검은 P3-M4다.
+
+## 현재 테스트 파일 (P3-M4, 2026-12-16, 이슈 #96)
+
+OpenDART·LLM 실호출 없음(골든 평가 `eval:fin`은 테스트가 아니라 로컬 평가이며 CI에 없다). 통합·E2E는 테스트 DB `dart_api_test`와 일회용 DB만 쓴다.
+
+| 파일 | 내용 |
+| ---- | ---- |
+| `tests/unit/lib/compare-csv.test.ts`(76) | BOM·CRLF·RFC 4180 따옴표·12열 헤더, 수식 접두(`= + - @` 탭 CR → `'`), 숫자 셀은 음수도 접두 없음, 숫자 형식이 틀리면 텍스트로 낮춤, 행 종류별 값·단위·비고(전환·빈 셀 사유), 파일 이름 |
+| `tests/unit/lib/compare-chart.test.ts`(67), `tests/unit/components/compare-chart-render.test.ts`(12, `renderToStaticMarkup`) | BigInt 좌표(2^53 초과 포함), 0 포함 영역·0선, 빈 셀로 선 끊김, `currency_mixed`/`no_values` 상태, 18개 지표, 단일 회사, 마크업의 `<title>`·`<desc>`·`<figcaption>`·범례·`style=` 없음 |
+| `tests/unit/lib/compare-query.test.ts`, `full-statement-query.test.ts`(수정) | `metric` 기본값·조용한 대체·직렬화 순서·`compareExportHref`, 깊은 동등 비교의 `metric: 'revenue'` |
+| `tests/unit/lib/compare-metrics.test.ts`(수정) | 값 셀 `exact`/`measure`, `formatAmountBig(exact, unit)`이 `text`와 같음, H19 `non_krw` 안내 문구(4) |
+| `tests/unit/lib/full-statement-view.test.ts`(수정) | H7 `rejectedCount`·`fraction_rejected` 안내(원화가 아닌 `ok` 열만, 통화 목록 `(JPY, USD).`, 버려진 행 사례) |
+| `tests/unit/server/compare-static.test.ts`, `no-outbound-static.test.ts`(수정) | `compare-csv.ts`·`compare-chart.ts`를 `FILES`와 `Number(` 금지 목록에 추가, `CompareChart.tsx`의 `style=` 금지·색 토큰·SVG 접근성 마크업·서버 컴포넌트, CSV 라우트 계약. 라우트 파일 수 25 → 26과 공개 허용 목록 |
+| `tests/unit/eval/fin-golden-lib.test.ts`(약 200+), `tests/unit/eval/eval-db-guard.test.ts`(수정) | 허용 오차 `2|s−g·m| ≤ m`, 단위·숫자 파싱, `isUnitStatement`, sha256 고정, 저장소의 정답 파일 검증(48쌍), `finGoldenReadUrl`·`evalDbUrls`의 호스트·포트·DB 이름·쿼리 매개변수 허용 목록(`host`·`hostaddr`·`port`·`dbname`·`db`·`user`·`options` 거부, `sslmode`·`application_name` 허용, 마스킹된 메시지), `assertSelectOnly`, 호출 상한 |
+| `tests/unit/tooling/eval-not-in-ci.test.ts`(수정), `retrieval-plan-limit.test.ts`(3, H17), `e2e-years.test.ts`(16, H1) | `eval:fin`만 `eval:qa`와 함께 허용(연쇄·CI·playwright 금지), `measureBlocks`에 `P95_LIMIT_MS` 명시, E2E 지원 코드에 2021–2025 리터럴 없음 |
+| `tests/integration/compare/export-route.test.ts`(40) | 200 헤더·바이트(BOM·CRLF), 400 3종, 403 교차 출처, GET만, 부작용 없음(테이블 행 수·`fetch` 스파이), 수식·따옴표 이스케이프 |
+| `tests/integration/opendart/full-statement-client.test.ts`, `financials/fetch-full.test.ts`(수정) | H3: `000` + `list` 없음/`null`/문자열/객체 → `DartInvalidResponseError`와 항목 실패 `invalid_response`(기존 `ok` 스냅숏 보존, 처음이면 `failed`), `list: []` → `no_data`. 이전의 "000 인데 list 가 없으면 빈 목록이다"는 의도적으로 뒤집음 |
+| `tests/integration/queries/full-statements-read.test.ts`(수정), `qa/retrieval-plan.test.ts`(수정) | H7: `rejectedCount`가 방문자·관리자에게 같은 값, 뷰 모델 안내. H17: `P95_LIMIT_MS` 명시 |
+| `tests/e2e/compare.spec.ts`(수정, 데스크톱·모바일) | D8 차트 14개(기본 지표, 좌표·표식·범례, 0선, 제목·설명이 표 값과 같음, 키보드 지표 폼, `metric`이 단위·기준·바꾸기에 유지, 알 수 없는 `metric`, USD 혼합 안내와 비율 그림, 값 없음, 단일 회사, 표 없으면 차트·CSV 링크 없음), D10 CSV 10개(다운로드, 파일 이름, BOM 바이트, 12열, 모든 값 셀이 `unit=won` 표와 같음, 빈 셀 비고, 출처 URL, 부작용 없음, 400/403/405), 이름이 `=`로 시작하는 회사(CSV 중화·화면 텍스트), a11y·CSP |
+| `tests/e2e/{key-leak,xss}.spec.ts`, `support/{matrix,compare-data,full-statement-data,years}.ts`(수정·신규) | 차트 페이지 3곳·CSV URL 2개의 본문·헤더에 키 없음, 차트 `<title>`·`<desc>`·범례와 CSV의 `<script>` 이름, `matrix.ts`에 차트 상태 3개(`a11y`·`responsive`), `years.ts`의 `latestFullYear`(H1), `YEARS`/`Y0..Y4`, `seedNamedCompany` |
+| `tests/support/{compare-view,csv}.ts`(신규) | 비교 뷰 픽스처, 독립 RFC 4180 파서(단위·통합·E2E 공용) |
+
+2026-12-16 최종 결과: 단위 2838(92개 파일), 통합 3023(120개 파일, 약 298초), E2E 전체 1134(데스크톱·모바일·`no-encryption-key`, 불안정·건너뜀 0)이고 수정 1회차 뒤에는 영향받은 스펙(`compare-statements compare a11y responsive xss key-leak`)의 `desktop`·`mobile` 240개가 통과했다. 시드 시계를 1년 늦춘 `E2E_FAKE_NOW=2027-01-05T00:00:00Z`로 `compare.spec.ts` 데스크톱 63개도 통과했다. 정답 파일 sha256은 테스트 전후 그대로다.
+
+알려진 한계: `pnpm test:integration`의 총 테스트 수 임계값을 단언하는 테스트는 없다(수동 확인). 메트릭 `<select>`의 ArrowDown 경로는 플랫폼 의존(macOS Chromium은 목록을 연다)이라 테스트하지 않았고 Tab과 보기 버튼의 Enter만 실제 키 입력으로 검증한다. `assertSelectOnly`가 `SELECT ... INTO`·`set_config(...)`를 거부하지 않는 것은 명세가 없어 고정하지 않았다. H7 안내는 `rejectedCount`가 소수 금액 때문인지 버려진 행 때문인지 구분하지 못해 문구만 검증한다. H1의 원래 가설(`/compare` E2E가 연말에 깨짐)은 재현되지 않았다.
+
+### P3-M4 골든 평가 실행 (로컬 전용, CI 아님)
+
+평가는 테스트가 아니며 `pnpm test*`에 포함되지 않는다. 실제 OpenDART 호출(`fetch` 단계, 상한 10회·실제 8회)과 로컬 Docker PostgreSQL(`localhost:54339`의 개발 DB `dart_api` 읽기 전용과 일회용 `dart_api_eval`)이 필요하다. 결과는 [골든 평가 결과](research/2026-12-16-p3-m4-fin-golden.md).
+
+| 단계 | 명령(환경 변수는 이름만) | 설명 |
+| ---- | ------------------------ | ---- |
+| 가져오기 | `EVAL_CACHE_DIR=<저장소 밖 디렉터리> pnpm eval:fin --phase=fetch` | 개발 DB에서 (회사, 연도, 기준)별 `rcept_no`를 읽고 `document.xml` 8개를 캐시(0700/0600)에 저장. 호출 전 상한 검사, 캐시가 있으면 0회 |
+| 추출 | `pnpm eval:fin --phase=extract` | 연결재무제표·재무제표 절의 표 행과 `(단위 : …)` 문장을 `spikes-output/p3m4-fin-golden/`(gitignore)에 씀. `sections: 0`이면 비정상 종료 |
+| 비교 | `pnpm eval:fin --phase=compare --truth=docs/research/data/p3-m4-fin-golden-truth.json --expect-sha256=<해시>` | 정답 파일 sha256이 다르면 거부, 48쌍 허용 오차 비교와 게이트 |
+| 대조 | `pnpm eval:fin --phase=crosscheck` | `fin_key_account`와 `fin_raw_statement` 대조(독립 출처 아님) |
+| 삭제 | `pnpm eval:fin --phase=drop` | `dart_api_eval` 삭제(캐시는 남김) |
+
+- 스크립트는 `tsx --env-file-if-exists=.env`로 실행한다(`server-only`를 쓰지 않아 `--conditions=react-server`가 없다). 가드의 순수 부분은 위 단위 테스트가, 실제 동작은 평가 출력이 근거다. CLI 자체(단계 연결, 캐시 읽기·쓰기, 추출 휴리스틱)는 자동 테스트가 없다.
 
 ## QA 시나리오
 
@@ -528,6 +567,14 @@ OpenDART·LLM 실호출 없음(가짜 `/fnlttSinglAcntAll.json` fetch만). 통�
 - 잘못된 입력(`a=bad`, 같은 회사, 없는 회사, `year=1999`/`sj=zz`/`unit=xyz`): 200, 인라인 안내 또는 조용한 기본값, 대화상자 없음. 스크립트 계정명은 텍스트로만 보임.
 - 375px(`srcdoc` iframe)과 1280px: 페이지 가로 스크롤 없음, 표 영역만 스크롤(라벨 `전체 재무제표 표 (가로 스크롤)`, 포커스 가능). 콘솔 오류 0, 외부 호스트 요청 없음.
 - 한계: Chrome 창이 500px로 고정되어 375/1280은 같은 출처 `srcdoc` iframe으로 측정했다(스크립트 제거, 1280은 수치만). 404/429 대화상자는 UI 경로가 없어 통합 테스트가 커버한다. 내부 `/filings/…` 링크의 href 값은 도구 제한으로 읽지 못했다.
+
+### P3-M4 QA 시나리오 추가 (2026-12-16)
+
+- 추세 차트: 기본 지표 매출액, 표와 같은 연도(왼쪽 오래된 해), 회사 A 실선·원형, 회사 B 점선·사각형과 범례 글자, 18개 지표 모두 그려짐, 빈 해에서 선이 끊김(제목·설명에 사유), 음수 지표의 0선, USD 혼합 매출액은 "보고 통화가 달라 금액 추세를 그리지 않습니다 (환산 없음). 비율 지표를 선택하세요." 안내이고 비율 지표는 그려짐, 자본잠식 부채비율은 점 없음과 사유, 값이 있는 회사 하나일 때 한 계열만.
+- 접근성·상태: `<svg role="img">`의 `<title>`·`<desc>`(모든 값을 글자로)·`<figcaption>`, 지표 폼의 라벨·키보드 조작(select → 보기 → Enter, 초점 링 보임), 폼이 `a`·`b`·`unit`·`basis`를 유지하고 `metric`이 바꾸기·지우기·옵션 폼·선택기에 유지됨, 알 수 없는 `metric`은 기본값. 콘솔 오류·CSP 위반 0, 인라인 `style` 없음(차트 부분), 375px(에뮬레이션)에서 차트 요소가 넘치지 않음.
+- CSV: 링크 "CSV 내려받기 (정확한 금액)"(표 구역 머리글, `download`, 표가 없으면 없음, 키보드로 도달·초점 링). 응답 헤더(`text/csv; charset=utf-8`, ASCII 파일 이름, `no-store`, `nosniff`)와 바이트(BOM, CRLF 232줄, 마지막 줄 CRLF, 12열), 금액이 `unit=won` 표와 같음(90/90), 비율 소수 첫째 자리, 전환·빈 셀의 비고, 이름이 `=`·`+`·`@`·`-`로 시작하거나 쉼표·따옴표가 있는 회사의 이스케이프(음수 숫자는 접두 없음), 외화 열의 통화·단위, 교차 출처 403·`Sec-Fetch-Site: none` 200·POST 405, 입력 오류 400, 부작용 0.
+- H7: `/compare/statements`에서 USD 보고 회사(`rejected_count > 0`)에 `full-notice-fraction_rejected` 안내(안내 라벨), 원화 쌍에는 없음.
+- 한계: Chrome 창이 500px로 고정되어 375px는 `documentElement.style.width`로 에뮬레이션했고 1280px 실관찰은 하지 못했다(자동 반응형 스펙이 커버). 다운로드 링크를 실제로 눌러 파일을 저장하지 않았고(바이트·헤더는 `fetch`·curl로 확인), 엑셀에서 열어 보지 않았다(바이트 수준 증거). 메트릭 `<select>`의 네이티브 ArrowDown은 수동으로 재확인하지 못했다.
 
 ### 관심 회사 전환 QA 시나리오 추가 (2026-12-03)
 
@@ -607,6 +654,7 @@ OpenDART·LLM 실호출 없음(가짜 `/fnlttSinglAcntAll.json` fetch만). 통�
 
 ## 불안정 테스트
 
+- P3-M4(2026-12-16, 이슈 #96): 불안정 테스트 없음(전체 E2E 1134개 불안정·건너뜀 0). 알림 E2E 교착은 이번 전체 실행에서 나타나지 않았다. 작성 중 실패는 모두 테스트 결함이었다(`getByRole('option')`이 새 메트릭 `<select>`의 옵션까지 셈, 한글 자동 완성·ArrowDown 의존, `TextDecoder`의 BOM 제거 등).
 - P3-M3(2026-12-16, 이슈 #90): 불안정 테스트 없음. 작성 중 실패는 모두 테스트 결함이었다. 알림 E2E 교착(아래)은 두 전체 실행에서 나타나지 않았다. `compare-statements.spec.ts`는 실제 시계로 `L`(KST 연도 − 1)을 계산하므로 연초 경계는 서버와 데이터가 같은 값을 쓴다.
 - **알림 E2E 교착(관찰 중, 2026-12-15, 이슈 #84)**: `tests/e2e/alerts.spec.ts`(모바일)의 시드 단계에서 `deadlock detected`가 `tests/e2e/support/feed-data.ts:26`의 reset(truncate)에서 한 번 발생했다. 같은 spec 단독 54개와 전체 재실행 848개는 통과했다. P3-M1 파일과 무관하며 동시 쓰기 주체는 특정하지 못했다(신뢰도 중간). reset을 재시도에 안전하게 만드는 일은 별도 작업이다.
 

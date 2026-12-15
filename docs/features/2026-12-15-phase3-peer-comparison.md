@@ -4,7 +4,7 @@
 
 ## 개요
 
-상태: 진행 중 (이슈 #78 "Phase 3: 회사 간 재무 비교". 2026-12-15 사용자가 product-analyst 권장안 12개를 모두 채택해 제품 결정 D1–D12가 확정되었다. P3-M0 스파이크(이슈 #81)는 병합을 마쳤다(develop `626fade` PR #82, main `bffa2b9` 릴리스 PR #83). P3-M1 주요계정 일괄 적재(이슈 #84)는 병합을 마쳤다(develop `5df517e` PR #85, main `b62f867` 릴리스 PR #86, 개발 DB 마이그레이션 `0011` 적용). P3-M2 비교 읽기 모델과 UI(이슈 #87)는 병합을 마쳤다(feature `dc0b278` → develop 스쿼시 `d2ecb28` PR #88 → 릴리스 PR #89로 main `5cdc556`). P3-M3 전체 재무제표 조회(이슈 #90, 브랜치 `feature/90-p3m3-full-statements`)는 병합을 마쳤다(feature `dc07b9c` → develop 스쿼시 `732d045` PR #91 → 릴리스 PR #92로 main `ffb1186`, 2026-12-16). 병합 후 개발 DB `0012` 적용과 U12 실호출 재측정도 마쳤다([재측정 문서](../research/2026-12-16-p3-m3-full-statement-remeasure.md), 이슈 #93). 다음은 P3-M4 계획이다.)
+상태: 진행 중 (이슈 #78 "Phase 3: 회사 간 재무 비교". 2026-12-15 사용자가 product-analyst 권장안 12개를 모두 채택해 제품 결정 D1–D12가 확정되었다. P3-M0 스파이크(이슈 #81)는 병합을 마쳤다(develop `626fade` PR #82, main `bffa2b9` 릴리스 PR #83). P3-M1 주요계정 일괄 적재(이슈 #84)는 병합을 마쳤다(develop `5df517e` PR #85, main `b62f867` 릴리스 PR #86, 개발 DB 마이그레이션 `0011` 적용). P3-M2 비교 읽기 모델과 UI(이슈 #87)는 병합을 마쳤다(feature `dc0b278` → develop 스쿼시 `d2ecb28` PR #88 → 릴리스 PR #89로 main `5cdc556`). P3-M3 전체 재무제표 조회(이슈 #90, 브랜치 `feature/90-p3m3-full-statements`)는 병합을 마쳤다(feature `dc07b9c` → develop 스쿼시 `732d045` PR #91 → 릴리스 PR #92로 main `ffb1186`, 2026-12-16). 병합 후 개발 DB `0012` 적용과 U12 실호출 재측정도 마쳤다([재측정 문서](../research/2026-12-16-p3-m3-full-statement-remeasure.md), 이슈 #93). 다음은 P3-M4 계획이었다. 대체됨 (2026-12-16): ~~다음은 P3-M4 계획이다~~ P3-M4(이슈 #96, 브랜치 `feature/96-p3m4-export-chart-eval`)는 구현·검증·리뷰를 마쳤고 병합을 기다린다(커밋·PR은 병합 후 기록). **Phase 3(P3-M0~M4) 구현이 완료된다.**)
 
 앱을 실행하는 누구나 상장사 두 곳을 골라 최근 회계연도의 주요계정과 몇 가지 파생 비율을 나란히 본다. 모든 숫자는 출처 DART 공시로 추적할 수 있다. 관심 회사에 대해서는 전체 재무제표도 볼 수 있다.
 
@@ -140,7 +140,7 @@
 | P3-M1    | 주요계정 일괄 적재. 마이그레이션(`fin_*` 테이블), `fin.bulk_load` 작업(배치, 상한·중단 시 재개, 정정 처리), 새 원장 목적, 스케줄러 갱신과 관리자 갱신 라우트, `/status` 현황 | 완료 (병합됨, 이슈 #84, PR #85·#86) |
 | P3-M2    | 비교 읽기 모델과 UI. 비율·YoY 엔진, `/compare` 페이지, 선택기, URL 상태, 단위, 기준, 누락 데이터, 출처 링크, axe 1280/375, 전체 모집단 데이터 성능 점검                      | 완료 (병합됨, 이슈 #87, PR #88·#89) |
 | P3-M3    | 전체 재무제표 조회. `fin.fetch_full` 작업, D7의 트리거(관심 회사 자동 선적재 + 관리자 버튼), `account_id` 정렬 보기, 원본 저장(ADR-007의 `fin_raw_statement`)                | 완료 (병합됨, 이슈 #90, PR #91·#92) |
-| P3-M4    | 내보내기·차트·평가·하드닝. CSV와 SVG 차트(D8, D10), 실제 보고서 대비 골든값 평가, 새 표면 보안 리뷰, README와 문서                                                         | 계획 |
+| P3-M4    | 내보내기·차트·평가·하드닝. CSV와 SVG 차트(D8, D10), 실제 보고서 대비 골든값 평가, 새 표면 보안 리뷰, README와 문서                                                         | 구현·검증·리뷰 완료, 병합 대기 (이슈 #96) |
 
 ### P3-M1 구현 계획 (이슈 #84, 2026-12-15)
 
@@ -187,6 +187,28 @@
 - 소유: backend-developer(클라이언트·스키마·마이그레이션·`src/core/financials/full-*`·`fetch-full.ts`·큐·핸들러·스케줄러·라우트·`src/lib/full-statement-*`·`src/lib/fin-full.ts`·`src/server/queries/full-statements.ts`·README·`DATA_MODEL.md` 롤백 블록), frontend-developer(`/compare/statements` 페이지, `FullStatementTable`, `FullStatementFetchButton`, `FullStatementPoller`, `/compare` 링크), test-engineer(테스트·픽스처·행렬).
 - 결정 기록: [ADR-103](../DECISIONS.md)~[ADR-107](../DECISIONS.md).
 
+### P3-M4 구현 계획 (이슈 #96, 2026-12-16)
+
+- 플래그: `보안 리뷰`: 필요(새 공개 파일 다운로드 라우트의 CSV 수식 주입·`Content-Disposition`·캐시, 차트의 외부 회사 이름 렌더링, 개발 DB를 읽고 OpenDART를 제한 호출하는 로컬 평가 경로, 사용자 규칙으로 매 사이클). `DB 리뷰`: 필요하나 가볍게(스키마·마이그레이션 없음. H3가 기존 스냅숏이 덮어써지는 조건을 바꾸고, H7이 읽기 쿼리를 바꾸며, 평가가 개발 DB에 읽기 전용 연결을 추가). `QA`: 필요(차트, 지표 폼, CSV 링크·다운로드, H7 안내).
+- 사용자 결정 1–11(2026-12-16, 모두 권장안 승인):
+
+| ID | 주제 | 선택 |
+| -- | ---- | ---- |
+| 1 | CSV 배치 | 긴 형식(값 하나가 한 줄, 12열) |
+| 2 | CSV 값 | 금액은 보고 통화의 정확한 정수, 비율은 화면과 같은 소수 첫째 자리, 전환·빈 셀은 값 비움 + 비고 |
+| 3 | CSV 범위 | `/compare`만 |
+| 4 | 파일 이름 | ASCII `compare-{a}[-{b}]-{basis}.csv` |
+| 5 | 공개 라우트 요청 제한(Q5) | 앱에 두지 않고 프록시/WAF에 맡김([ADR-100](../DECISIONS.md)) |
+| 6 | 차트 지표 | 18개(금액 12 + 비율 6), 기본 매출액, 통화가 섞이면 금액 차트 없음 |
+| 7 | P3-24 정답 출처 | 실제 사업보고서 `document.xml`(상한 10회, 예상 8회) + 0회 크로스체크 |
+| 8 | 평가의 개발 DB 접근 | 개발 DB `dart_api`를 읽기 전용 트랜잭션으로 읽음(새 가드) |
+| 9 | 골든 회사 | 삼성전자·현대해상·써니전자·코오롱티슈진 × 2024·2025 |
+| 10 | 하드닝 범위 | H1, H3, H7(안내만), H17, H19 포함, 나머지 보류 |
+| 11 | H8 | 조용한 기본값 유지(수용) |
+
+- 설계: [ADR-108](../DECISIONS.md)(CSV), [ADR-109](../DECISIONS.md)(차트), [ADR-110](../DECISIONS.md)(골든 평가), [ADR-111](../DECISIONS.md)(H3), [ADR-112](../DECISIONS.md)(H7·H19), [ADR-113](../DECISIONS.md)(하드닝 범위). 마이그레이션 없음, 새 의존성 없음.
+- 소유 구분: 백엔드(`compare-query`·`compare-metrics`·`compare-csv`·내보내기 라우트·`client.ts`·`full-statements`·`full-statement-view`·`scripts/eval/fin-golden*`·`package.json`·`README.md`), 프런트엔드(`compare-chart`·`CompareChart`·`CompareOptions`·`CompareSelector`·`/compare` 페이지), 테스트 엔지니어(테스트·시드·가드 갱신, 블라인드 라벨링은 DB 접근 없는 별도 호출).
+
 ### P3-M0 스파이크 체크리스트 ([SPIKE] 항목, 호출 ≤150회)
 
 - [x] `fnlttMultiAcnt`: 엔드포인트 이름과 파라미터(`corp_code` 쉼표 목록 ≤100, `bsns_year`, `reprt_code`), 한 응답이 연결과 별도를 모두 담는지. → 가설 그대로 동작, 한 응답에 CFS·OFS 모두(2,715곳 중 CFS·OFS 2,141, CFS만 13, OFS만 561). 101곳은 `021`. HTML-200 결정적 실패 1건 발견. [1절](../research/2026-12-15-p3-m0-spike.md#1-fnlttmultiacnt-요청과-응답-형태)
@@ -210,6 +232,17 @@
 - 열림: HTML-200 배치 실패의 원인.
 
 ## 구현 내역
+
+### P3-M4 내보내기·차트·골든 평가·하드닝 (이슈 #96)
+
+- 공개 API: `GET /api/compare/export?a=&b=&basis=`(`src/app/api/compare/export/route.ts`). `runRoute` → `assertSameOrigin` → `parseCompareQuery` → `getCompare` → `buildCompareTable` → `buildCompareCsv`. 200 CSV(BOM, CRLF, 12열), 400 `invalid_input`(코드 형식, 같은 회사, 표 없음), 403 교차 출처. 상세는 [API.md](../API.md), [ADR-108](../DECISIONS.md). 라우트 파일 수 25 → 26.
+- URL 상태·뷰 모델: `src/lib/compare-query.ts`(`metric` 18개 + 기본 `revenue`, 직렬화 순서 `a, b, unit, basis, metric`, `compareExportHref`, `COMPARE_EXPORT_PATH`), `src/lib/compare-metrics.ts`(값 셀 `exact`·`measure` 추가, H19 `non_krw` 문구). 화면·CSV·차트가 같은 `Result`를 쓴다.
+- CSV: `src/lib/compare-csv.ts`(순수·동형, `escapeCsvText`·`csvField`·`csvLine`·`buildCompareCsv`·`compareCsvFilename`, `Number(` 없음). 수식 접두 `= + - @` 탭 CR, 숫자 셀은 정규식을 만족할 때만 접두 없이.
+- 차트: `src/lib/compare-chart.ts`(`buildCompareChart`, BigInt 고정소수 좌표, 상태 `ok`/`currency_mixed`/`no_values`), `src/components/compare/CompareChart.tsx`(서버 컴포넌트, `<figure>`·SVG `<title>`/`<desc>`·범례·JS 없는 GET 지표 폼, `style=` 없음), `CompareOptions`(기본이 아닌 `metric` 숨은 입력), `CompareSelector`(`metric` 속성), `/compare` 페이지(표 구역 머리글의 "CSV 내려받기 (정확한 금액)" 링크, 표 뒤 차트 구역). `/compare/statements` 페이지는 바뀌지 않았다(일반 안내 반복문이 `fraction_rejected`를 그린다).
+- 골든 평가: `scripts/eval/fin-golden.ts`·`fin-golden-lib.ts`, package 스크립트 `eval:fin`, 정답 파일 `docs/research/data/p3-m4-fin-golden-truth.json`(블라인드, sha256 `437f8e37…fe4f4`), 결과 `docs/research/data/p3-m4-fin-golden-results.json`, 기록 [연구 문서](../research/2026-12-16-p3-m4-fin-golden.md). 개발 DB 읽기 전용 가드 `finGoldenReadUrl`(수정 1회차에서 쿼리 매개변수 허용 목록으로 강화하고 `eval-db.ts`의 `evalDbUrls`에도 적용). 추출에서 `isUnitStatement`를 추가했다(한 칸짜리 표 행의 `(단위 : …)` 인식).
+- 하드닝: H3(`client.ts`: `fnlttSinglAcntAll` `list` 필수 → `000` + 키 없음은 `DartInvalidResponseError`, `fetch-full.ts` 주석 갱신), H7(`full-statements.ts`가 `rejected_count` 선택, `FullStatementSnapshotDTO.rejectedCount`, 안내 코드 `fraction_rejected`와 상수 `FULL_STATEMENT_FRACTION_REJECTED_MESSAGE`), H17(`retrieval-plan.test.ts`), H19, H1(`tests/e2e/support/years.ts` 등).
+- 문서: `README.md`(공개 라우트 설명, "Admin API" 표의 `GET /api/compare/export` 행, 스크립트 표의 `pnpm eval:fin`, "Financial-data golden evaluation (local, not CI)" 절), `docs/` 갱신(API, ARCHITECTURE, DATA_MODEL, TESTING, DECISIONS, PROJECT_CONTEXT, PROJECT_STATUS, 이 기록, 연구 문서).
+- 데이터 변경: 없음(마이그레이션 없음). 개발 DB `dart_api`는 읽기만 했다. 평가용 DB `dart_api_eval`은 로컬에서 만들어 8행의 호출 원장만 남았다.
 
 ### P3-M3 전체 재무제표 조회 (이슈 #90)
 
@@ -277,6 +310,27 @@ P3-M0 스파이크(이슈 #81, 브랜치 `feature/81-p3m0-spike`)가 추가한 �
 - API·데이터 변경 없음. 인수 기준 P3-3·P3-4·P3-5의 문구만 스파이크 값으로 보완했다.
 
 ## 검증 이력
+
+### P3-M4 내보내기·차트·골든 평가·하드닝 (이슈 #96, 2026-12-16)
+
+#### 1회차
+
+- 백엔드(B1+B2): `pnpm typecheck`(`src`·`scripts` 통과, 테스트 픽스처 2건만 의도된 실패), `pnpm lint`, `pnpm format:check` 통과. 단위 2354 통과 + 의도적으로 깨진 7건. `pnpm eval:fin --phase=crosscheck` 0회 호출로 92/92.
+- 프런트엔드: `pnpm lint`·`format:check` 통과, `pnpm build`는 테스트 픽스처 2건으로 일시 실패(테스트 제외 복사본에서는 통과).
+- test-engineer: 의도적으로 깨진 고정 단언을 새 의도값으로 갱신했다(약화·삭제·건너뛰기 없음). 판정 `Sufficient automated evidence`. `pnpm typecheck`·`lint`·`format:check`·`build` 통과, 단위 2803(92개 파일), 통합 3023(120개 파일), E2E 전체 1134(불안정·건너뜀 0). 작성 중 실패는 모두 테스트 결함(listbox 범위, `aria-labelledby` 이름, 한글 자동 완성·ArrowDown, strict 모드 매칭, BOM 제거, `%p` 접미사 등). H1 시드 시계를 1년 늦춘 `compare.spec.ts` 63개 통과.
+- P3-24 골든 평가: `fetch` 8회(상한 10), `extract`(첫 실행에서 단위 문장 0건 결함 → `isUnitStatement` 수정 후 재실행 0회), 블라인드 라벨링(48항목, 46 present·2 absent), `compare` 46/46 PASS·`n/a` 2·차이 0, `crosscheck` 92/92. 게이트 통과([연구 문서](../research/2026-12-16-p3-m4-fin-golden.md)).
+- qa-engineer: `PASS`(권고 `Ready for acceptance`). 시나리오 C1–C14(차트), X1–X10(CSV), H7 안내, R1–R7(회귀)가 모두 통과, 콘솔 오류 0, 결함 없음. 관찰(LOW): y 눈금 중복 제거가 0 근처 라벨을 숨길 수 있고, 옵션 폼 URL이 정규형이 아니다. 한계: 창 500px 고정(375는 에뮬레이션, 1280 미관찰), 파일 저장·엑셀 열기 미실시.
+- code-reviewer: `No blocking findings`. LOW 2: H7 문구가 `rejected_count`의 모든 사유를 담지 못함, README가 `fetch`의 개발 DB 읽기를 빠뜨림. 보안·DB 에스컬레이션 3건 전달.
+- security-reviewer: `No security blockers`. LOW 1: `finGoldenReadUrl`이 `options`만 막고 `host`·`port` 등 쿼리 매개변수로 URL을 덮어쓰는 우회를 못 막음(읽기 전용 다중 방어 때문에 영향 작음). CSV 접두 문자는 P3-24 규칙으로 충분하다고 판단(전각 문자·선행 LF 불필요). 새 의존성 없음.
+- db-reviewer: `No DB blockers`. LOW 3: 위 URL 우회, H7 문구, `DATA_MODEL.md`의 H3·`rejected_count` 공개 기술 누락. H3 동작(기존 스냅숏 보존)과 H7 안전성, 읽기 전용 평가 접근을 확인했다.
+
+#### 수정 1회차 (LOW 4건, OpenDART 호출 0회)
+
+- 평가 DB URL 가드(`finGoldenReadUrl`, `evalDbUrls`): `sslmode`·`application_name` 외 쿼리 매개변수 거부. 단위 테스트 +29(`fin-golden-lib` 거부 13·허용 3·마스킹 1, `eval-db-guard` 거부 13·허용 3·마스킹 1).
+- H7 문구를 "저장하지 않은 금액·행이 있습니다(예: 소수 단위 주당이익). 해당 값은 표에 없거나 '—'로 표시됩니다 (USD)."로 바꿨다(끝 마침표 포함). 테스트 고정 단언 갱신 + 버려진 행 사례 추가.
+- README 평가 가드 문구에 `fetch`(대상 조회)를 추가, `fetch-full.ts` 주석에 H3 규칙을 반영했다.
+- 재검증: `typecheck`·`lint`·`format:check`·`build` 통과, 단위 2838, 통합 3023, 영향 스펙 `compare-statements compare a11y responsive xss key-leak`의 데스크톱·모바일 240개 통과. 판정 `Sufficient automated evidence`.
+- 최종 델타(수정 1회차) 재검토: security `No security blockers`(발견 없음, 1차 LOW 해소 확인), code `No blocking findings`(발견 없음, 테스트 약화 없음).
 
 ### P3-M3 전체 재무제표 조회 (이슈 #90, 2026-12-16)
 
@@ -433,6 +487,17 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
 - code-reviewer: `No blocking findings`. 1회차 지적 3건 해소 확인. 문서 표현 4건(MEDIUM 1: ADR-087의 "약 70개 회사" 추정치, LOW 3: 음수 금액 행 수 집계 오류, 배치 29 설명, 행 수·크기 범위와 3분기 금액 추정 표기)을 main 세션이 문서에서 바로 고쳤다(호출 0회).
 - security-reviewer: push 직전 스테이징된 변경 그대로에 대한 최종 검사 결과는 PR 본문의 `### 보안 검사`에 기록한다(1회차 `No security blockers`).
 
+### 인수 기준 상태 (P3-M4, 2026-12-16)
+
+| 기준 | 상태 | 증거 |
+| ---- | ---- | ---- |
+| P3-20 CSV(DB만 읽음, BOM, 화면과 같은 정확한 값, 수식 접두 방어) | 충족 | `compare-csv.test.ts`, `export-route.test.ts`(부작용 없음), E2E 10개(BOM 바이트, 모든 값 셀이 `unit=won` 표와 같음, 이름이 `=`로 시작하는 회사), QA X1–X10 |
+| P3-21 접근성·375px·차트 텍스트 대안 | 충족 | 차트 상태 5종 axe serious/critical 0·가로 스크롤 없음(`a11y`·`responsive` 매트릭스), `<title>`·`<desc>`·`<figcaption>`, 표가 정확한 대안, QA C11–C13(375는 에뮬레이션) |
+| P3-24 골든 평가(회사 3곳 이상 × 2개 연도, `docs/research/`) | 충족 | 4개 회사 × 2개 연도, 비교 가능 46쌍 모두 PASS, 크로스체크 92/92([연구 문서](../research/2026-12-16-p3-m4-fin-golden.md)) |
+| S12 한글이 엑셀에서 깨지지 않고 값이 화면과 같음 | 충족(바이트 수준) | BOM + UTF-8 + CRLF, 화면과 값 대조. 엑셀 실행은 하지 않았다 |
+| S13 키보드·375px 차트 | 충족 | 키보드 지표 폼 E2E·QA, 375 에뮬레이션. 메트릭 `<select>` ArrowDown은 미검증 |
+| P3-14 내보내기 부작용 없음 | 충족 | `export-route.test.ts`, `compare.spec.ts`, QA X9 |
+
 ## 커밋
 
 - 이슈 #78 계획 문서(브랜치 `feature/78-phase3-plan`): 병합됨(`06ee790`, PR #79).
@@ -440,15 +505,27 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
 - 이슈 #84 P3-M1 주요계정 일괄 적재(브랜치 `feature/84-p3m1-bulk-load`): 병합됨. feature 커밋 `dee8d10` → develop 스쿼시 `5df517e`(PR #85, `Refs #84`) → 릴리스 PR #86으로 main `b62f867`(`Closes #84`). 개발 DB `dart_api`에 마이그레이션 `0011`을 `pg_dump` 백업(`dart_api-pre0011.dump`, 저장소 밖) 뒤 적용했다.
 - 이슈 #87 P3-M2 비교 읽기 모델과 UI(브랜치 `feature/87-p3m2-compare`): 병합됨. feature 커밋 `dc0b278` → develop 스쿼시 `d2ecb28`(PR #88, `Refs #87`) → 릴리스 PR #89로 main `5cdc556`(`Closes #87`).
 - 이슈 #90 P3-M3 전체 재무제표 조회(브랜치 `feature/90-p3m3-full-statements`): 병합됨. feature 커밋 `dc07b9c` → develop 스쿼시 `732d045`(PR #91, `Refs #90`) → 릴리스 PR #92로 main `ffb1186`(`Closes #90`, 이슈 종료 2026-12-16). 개발 DB `dart_api`에 마이그레이션 `0012`를 2026-12-16 `pg_dump` 백업(`dart_api-pre0012.dump`, 저장소 밖) 뒤 적용했다(이력 13행, `fin_key_account` 339,931행 유지). U12 실호출 재측정: 2026-12-16 완료(14회, [재측정 문서](../research/2026-12-16-p3-m3-full-statement-remeasure.md)). 병합 후 기록 문서 변경은 이슈 #93.
+- 이슈 #96 P3-M4 내보내기·차트·골든 평가·하드닝(브랜치 `feature/96-p3m4-export-chart-eval`): 병합 후 기록(feature 커밋, develop 스쿼시 PR, 릴리스 PR과 main 해시). 마이그레이션 없음이라 개발 DB 적용 작업과 `pg_dump` 백업이 없다.
 
 ## 후속 작업
 
-- 다음: P3-M4(내보내기·차트·평가·하드닝) 계획. 보조 인덱스는 P3-M2 측정으로 불필요함이 확인되었다([ADR-102](../DECISIONS.md)).
+- Phase 3 완료 기록(2026-12-16): P3-M0~M4가 모두 구현·검증·리뷰를 마쳤다(P3-M4는 병합 대기). 인수 기준 P3-20·P3-21·P3-24와 시나리오 S12·S13 상태는 아래 "인수 기준 상태 (P3-M4)"를 본다. 다음 Phase는 Phase 4(지분/주주 변동 추적) 계획이다.
+- P3-M4 이월 항목(수용·관찰, 2026-12-16, 이슈 #96):
+  - QA LOW: 차트 y 눈금 중복 제거가 0 근처 최소·최대 라벨을 숨길 수 있다(`<desc>`·표에는 모든 값).
+  - 옵션 폼·차트 지표 폼이 기본값도 제출해 정규형이 아닌 URL을 만든다(`metric=revenue`, `unit=eok&basis=auto`, 파라미터 순서가 `compareHref`와 다름). 서버·화면은 같다.
+  - `assertSelectOnly`가 `SELECT ... INTO`·`set_config(...)`를 거부하지 않는다(실제 방어는 읽기 전용 세션·트랜잭션과 호스트·포트·DB 이름 가드).
+  - H1 롤오버 깨짐 메커니즘은 재현하지 못했다(리팩터는 적용). `pnpm test:integration` 테스트 수 임계값 단언 없음. 메트릭 `<select>`의 ArrowDown 미검증(플랫폼 의존).
+  - H7 안내는 `rejected_count`(소수 금액 + 버려진 행) 근사다([ADR-112](../DECISIONS.md)).
+  - 추출 휴리스틱은 4개 회사·2개 연도에서만 검증됐고 보험업 매출액은 `n/a`다. 코오롱티슈진은 USD·원화 환산 두 벌이다.
+  - CSV: 전각 수식 문자·선행 LF·선행 공백은 접두하지 않는다(보안 리뷰: 불필요). 엑셀에서 `'`가 보인다. 공개 export 라우트에 앱 요청 제한이 없다(프록시/WAF).
+  - 보류한 하드닝: H4, H5, H6, H10–H16, H18, H20–H23. 수용: H8, H9([ADR-113](../DECISIONS.md)).
+  - QA 한계: 1280px 실관찰, 파일 저장, 엑셀 열기 미실시.
+- 대체됨 (2026-12-16): ~~다음: P3-M4(내보내기·차트·평가·하드닝) 계획.~~ P3-M4 구현 완료. 보조 인덱스는 P3-M2 측정으로 불필요함이 확인되었다([ADR-102](../DECISIONS.md)).
 - 대체됨 (2026-12-16): ~~P3-M3 병합 후 할 일 ①~⑤~~ ①~④ 완료(위 "커밋"과 재측정 문서), ⑤는 관찰 사항으로 남는다. 이전 문구 — P3-M3 병합 후 할 일: ① 개발 DB `0012` 적용(`pg_dump` 먼저) ② 관심 회사 추가 또는 관리자 버튼으로 실제 조회(사용자 승인 U12, 약 20회: 소형주·금융업 포함 약 10곳의 최신 연도) ③ 비표준 `account_id` 비중 재측정을 `docs/research/`에 기록하고 20%를 넘으면 새 ADR([ADR-090](../DECISIONS.md)) ④ 개발 DB `EXPLAIN ANALYZE`와 `fin_raw_statement` 크기 측정 ⑤ 개발 DB는 관심 회사가 0곳이라 자동 선적재는 회사를 추가해야 관찰된다.
 - P3-M3 이월 항목(수용·관찰, 2026-12-16, 이슈 #90):
-  - 재측정 관찰(이슈 #93): 외화(USD) 보고 회사의 EPS는 소수 금액이라 `amt = null`·`rejected_count`로 저장되어 화면에 값 없음으로 보인다(코오롱티슈진 CIS 2행). 규칙대로의 동작이며 표시 개선 여부는 P3-M4에서 결정한다.
+  - 재측정 관찰(이슈 #93, 해결됨 2026-12-16 P3-M4 H7 안내): 외화(USD) 보고 회사의 EPS는 소수 금액이라 `amt = null`·`rejected_count`로 저장되어 화면에 값 없음으로 보인다(코오롱티슈진 CIS 2행). 규칙대로의 동작이며 표시 개선 여부는 P3-M4에서 결정한다.
   - 재측정 관찰: 회사별 비표준 비중이 20%를 넘는 회사가 있다(아센디오 21.3%, CF 34.6%). 기준은 집계이므로 새 ADR 없음. 재측정한 10곳의 데이터는 개발 DB에 남고 자동 갱신되지 않는다.
-  - DB 2라운드 LOW 1: `000`이지만 `list` 키가 없는 응답은 `[]`로 파싱되어 `no_data`가 되고 기존 `ok` 스냅숏을 덮어쓸 수 있다.
+  - 해결됨 (2026-12-16, [ADR-111](../DECISIONS.md)): ~~DB 2라운드 LOW 1: `000`이지만 `list` 키가 없는 응답은 `[]`로 파싱되어 `no_data`가 되고 기존 `ok` 스냅숏을 덮어쓸 수 있다.~~
   - DB 2라운드 LOW 2: 행이 아닌 본문 필드(예: `message`)의 `\u0000`도 항목 전체를 `unstorable_response`로 실패시킨다(유효 행은 저장되지 않음).
   - CR 2라운드 메모: 관심 회사 힌트("자동으로 불러옵니다")는 활성 `workspace_member`만으로 정해져서 상장폐지된 관심 회사나 `FIN_FULL_ENABLED=false`에서도 보인다.
   - `22P02`를 `saveFullOk` 전체에서 넓게 잡는다(입력이 모두 정규화되어 있어 응답 내용만이 원인이라는 판단).
@@ -456,15 +533,15 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
   - QA N1: `/compare/statements`의 잘못된 `year`·`sj`·`unit`은 안내 없이 조용히 기본값으로 돌아간다(백엔드 주석에 의도로 문서화됨). 계획 문구의 "인라인 안내"가 이 세 파라미터에도 필요한지는 결정이 필요하다.
   - QA N3: 아주 작은 금액(예: 1원)은 억원 단위에서 `0.0`으로 보인다(반올림 규칙, 원 단위로 전환하면 보임).
   - `fin.fetch_full`을 실제 워커 루프(claim → handler → DB)로 도는 스모크 테스트가 없다(핸들러·함수 수준과 E2E 시드로만 검증).
-  - `/compare` E2E 스펙이 2021–2025를 하드코딩해서 2027-01-01(KST)에 깨진다(P3-M3 이전부터 있던 문제, `/compare/statements` 스펙은 `L`을 계산함).
+  - 해결됨 (2026-12-16, P3-M4 H1, [ADR-113](../DECISIONS.md)): ~~`/compare` E2E 스펙이 2021–2025를 하드코딩해서 2027-01-01(KST)에 깨진다~~ 연도 하드코딩을 제거했다(깨짐 메커니즘은 재현되지 않음).
   - 프런트엔드 편차: `/compare/statements`에 회사 선택기가 없고 단위·기준 폼이 `CompareOptions`와 중복이다([ADR-106](../DECISIONS.md)).
   - `fin_raw_statement` 증가 모니터링: 병합 후 적재 뒤 크기를 측정하고, 필요하면 비활성 회사·오래된 버전을 지우는 수동 SQL을 추가한다(지금은 보존 작업 없음, [ADR-103](../DECISIONS.md)).
   - 소프트 상한·중단 중 관심 회사가 아닌 회사의 수동 조회는 자동으로 다시 등록되지 않는다(관심 회사는 스윕이 다시 등록, [ADR-104](../DECISIONS.md)).
 - P3-M2 이월 항목(수용·관찰):
   - CR F1: 안내·각주(`basis_missing`, `영업이익(손실)`, 결산일 각주)가 `corpName` 기준이라 이름이 같은 서로 다른 회사는 합쳐진다(표시만, 숫자는 정확).
-  - CR F2: `retrieval-plan.test.ts`의 `measureBlocks` 호출이 `P95_LIMIT_MS`를 명시해서 넘기지 않아 기본 한도(200 ms)와 어긋날 위험이 있다.
+  - 해결됨 (2026-12-16, P3-M4 H17): ~~CR F2: `retrieval-plan.test.ts`의 `measureBlocks` 호출이 `P95_LIMIT_MS`를 명시해서 넘기지 않아 기본 한도(200 ms)와 어긋날 위험이 있다.~~
   - CR F3: 다른 슬롯에서 이미 고른 회사만 검색되면 "재무 데이터가 있는 회사만 검색됩니다"로 오해를 부른다.
-  - CR F4: 통화 안내 문구("통화가 다른 회사는 차이를 계산하지 않습니다")가 더 좁게 구현된 차이 열 규칙([ADR-101](../DECISIONS.md))과 어긋난다.
+  - 해결됨 (2026-12-16, P3-M4 H19, [ADR-112](../DECISIONS.md)): ~~CR F4: 통화 안내 문구가 더 좁게 구현된 차이 열 규칙([ADR-101](../DECISIONS.md))과 어긋난다.~~
   - SEC F1 / DB F1: 공개 검색에 요청 제한이 없고 1~2자 검색은 `corp` 순차 스캔이다(측정 위 표, 1자 34~50 ms, 2자 47~84 ms). 프록시/WAF 제한은 기존 이월 Q5.
   - DB F2: 한 `(회사, 연도, fs_div)` 묶음에 `rcept_no`가 섞이면(정정 + 형식 오류 행 보존) 출처 링크가 다른 공시를 가리킬 수 있다. 읽기 모델은 묶음의 첫 행 메타데이터를 쓴다.
   - 클라이언트 같은 회사 선택 방어(`compare-same-guard`)는 UI가 다른 슬롯 회사를 제외하므로 간접적으로만 테스트된다(컴포넌트 테스트 프레임워크 없음).

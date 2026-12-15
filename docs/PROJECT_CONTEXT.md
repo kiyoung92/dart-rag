@@ -28,7 +28,7 @@
 - 단계별 로드맵:
   1. Phase 1 — 공시 모니터링 및 알림 (출처 인용이 있는 LLM 요약 포함)
   2. Phase 2 — 사업보고서 Q&A (인용 포함) — 완료(2026-12-10 시작, P2-M0~M5 완료, P2-25 평가 통과, 이슈 #72의 PR 병합과 릴리스 PR 후 #51 닫음)
-  3. Phase 3 — 회사 간 재무 비교 (계정과목 정규화) — 진행 중(2026-12-15, 이슈 #78, 제품 결정 D1–D12는 [ADR-086](DECISIONS.md), 기록은 [기능 기록](features/2026-12-15-phase3-peer-comparison.md)). P3-M0 스파이크 완료(이슈 #81, [결과](research/2026-12-15-p3-m0-spike.md), [ADR-087](DECISIONS.md)~[ADR-090](DECISIONS.md)), P3-M1 완료·병합(이슈 #84, 마이그레이션 `0011`, 큐 `fin.bulk_load`, [ADR-091](DECISIONS.md)~[ADR-095](DECISIONS.md)), P3-M2 완료·병합(이슈 #87, 공개 `/compare`, [ADR-096](DECISIONS.md)~[ADR-102](DECISIONS.md)), P3-M3 완료·병합(이슈 #90, PR #91·#92, 마이그레이션 `0012` 개발 DB 적용, 실호출 재측정 [결과](research/2026-12-16-p3-m3-full-statement-remeasure.md), 큐 `fin.fetch_full`, 공개 `/compare/statements`, [ADR-103](DECISIONS.md)~[ADR-107](DECISIONS.md)), 다음은 P3-M4. 대체됨 (2026-12-16): ~~P3-M1 병합 대기, 다음은 P3-M2~~. D4 확정(Python 없음)
+  3. Phase 3 — 회사 간 재무 비교 (계정과목 정규화) — 진행 중(2026-12-15, 이슈 #78, 제품 결정 D1–D12는 [ADR-086](DECISIONS.md), 기록은 [기능 기록](features/2026-12-15-phase3-peer-comparison.md)). P3-M0 스파이크 완료(이슈 #81, [결과](research/2026-12-15-p3-m0-spike.md), [ADR-087](DECISIONS.md)~[ADR-090](DECISIONS.md)), P3-M1 완료·병합(이슈 #84, 마이그레이션 `0011`, 큐 `fin.bulk_load`, [ADR-091](DECISIONS.md)~[ADR-095](DECISIONS.md)), P3-M2 완료·병합(이슈 #87, 공개 `/compare`, [ADR-096](DECISIONS.md)~[ADR-102](DECISIONS.md)), P3-M3 완료·병합(이슈 #90, PR #91·#92, 마이그레이션 `0012` 개발 DB 적용, 실호출 재측정 [결과](research/2026-12-16-p3-m3-full-statement-remeasure.md), 큐 `fin.fetch_full`, 공개 `/compare/statements`, [ADR-103](DECISIONS.md)~[ADR-107](DECISIONS.md)), P3-M4 구현·검증·리뷰 완료(이슈 #96, 병합 대기, 공개 `GET /api/compare/export` CSV, `/compare` 추세 차트(`metric`), 골든 평가 `pnpm eval:fin`, [결과](research/2026-12-16-p3-m4-fin-golden.md), [ADR-108](DECISIONS.md)~[ADR-113](DECISIONS.md)). Phase 3 구현은 P3-M4 병합으로 끝난다. 대체됨 (2026-12-16): ~~다음은 P3-M4~~, ~~P3-M1 병합 대기, 다음은 P3-M2~~. D4 확정(Python 없음)
   4. Phase 4 — 지분/주주 변동 추적
 - 핵심 설계 원칙: 로컬 우선(Docker Compose Postgres), 웹과 워커는 별도 프로세스, 외부 호출은 워커만 수행(신뢰 경계), LLM은 제공자 중립 인터페이스 + 우리 코드에서 인용문 검증.
 
@@ -87,6 +87,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (2502, P2-M5 2026-12-14)                                  |
 | E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (818, 회귀만, P2-M5 2026-12-14. 데스크톱 1280 + 모바일 375 + `no-encryption-key` 프로젝트(포트 3101)) |
 | 로컬 평가(Q&A, CI 아님) | `pnpm eval:qa --phase=<단계>`(단계: index, restore, measure, retrieval, answer, drop) (실제 OpenDART 2회, 로컬 Ollama `bge-m3`·`qwen3:8b`, 일회용 `dart_api_eval`. [테스트 전략](TESTING.md)의 "P2-M5 평가 실행") | 검증됨 (2026-12-13~14 실행, [평가 결과](research/2026-12-14-p2-m5-qa-eval.md)) |
+| 로컬 평가(재무 수치 골든, CI 아님) | `pnpm eval:fin --phase=<단계>`(단계: fetch, extract, compare, crosscheck, drop. `compare`는 `--truth`와 `--expect-sha256` 필요) (실제 OpenDART `document.xml` 최대 10회·실제 8회, 개발 DB `dart_api` 읽기 전용, 일회용 `dart_api_eval`. [테스트 전략](TESTING.md)의 "P3-M4 골든 평가 실행") | 검증됨 (2026-12-16 실행, [평가 결과](research/2026-12-16-p3-m4-fin-golden.md)) |
 | 스파이크(실제 API 사용, `.env` 필요) | `pnpm spike:corpcode`, `pnpm spike:list`, `pnpm spike:document`, `pnpm spike:llm`, `pnpm spike:fin` | `spike:fin`은 2026-12-15 P3-M0로 실행됨(호출 99회, 누적 예산 150회, 캐시로 재실행 무비용, [결과](research/2026-12-15-p3-m0-spike.md)). `spike:corpcode/list/document`는 2026-12-02 실행됨. S5(LLM)는 2026-12-09 로컬 Ollama로 1회 실행(스크립트 임시 변형, 아래 "S5" 참고) |
 
 참고: `docs/`는 `.prettierignore`에 등록되었다(과거 prettier가 문서를 재포맷한 적이 있음).
@@ -109,7 +110,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | `src/lib/**`                                 | 양쪽에서 쓰는 동형 헬퍼 (피드 URL 쿼리, KST 표시 포맷)                                                                                                                                  |
 | `src/app/api/**`                             | Route Handler (백엔드 소유)                                                                                                                                                             |
 | `src/app/**` (api 제외), `src/components/**` | 프론트엔드 UI (한국어)                                                                                                                                                                  |
-| `scripts/`                                   | `migrate.ts`, `hash-password.ts`, `spikes/*`, `eval/*`(P2-M5 로컬 Q&A 평가, 제품 코드가 가져오지 않음)                                                                                                                                            |
+| `scripts/`                                   | `migrate.ts`, `hash-password.ts`, `spikes/*`, `eval/*`(P2-M5 로컬 Q&A 평가와 P3-M4 `fin-golden*.ts` 재무 골든 평가, 제품 코드가 가져오지 않음)                                                                                                                                            |
 | `tests/`                                     | `unit/`, `integration/`, `e2e/`, `support/`, `fixtures/`                                                                                                                                |
 | `.githooks/`                                 | 선택형 pre-commit 훅(`pre-commit`, 비밀 스캔, ADR-039)                                                                                                                                  |
 | `docker/initdb/`                             | 테스트 DB 생성 SQL                                                                                                                                                                      |
@@ -118,6 +119,8 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 (P3-M2, 이슈 #87: 공개 비교 화면. `src/lib/compare-query.ts`(URL 상태), `src/lib/compare-format.ts`(BigInt 포맷), `src/lib/compare-metrics.ts`(순수 엔진·DTO·뷰 모델), `src/server/queries/compare.ts`(`getCompare` 스냅샷 읽기), `src/app/compare/page.tsx`, `src/components/compare/{CompareSelector,CompareOptions,CompareTable}.tsx`, 공개 라우트 `src/app/api/compare/companies/search/route.ts`, `src/core/master/search.ts`의 `requireFinancials` 옵션. 테스트 지원은 `tests/support/{compare-seed,measure}.ts`, `tests/e2e/support/compare-data.ts`. 마이그레이션·새 의존성 없음.)
 
 (P3-M3, 이슈 #90: 전체 재무제표. `src/lib/fin-full.ts`(저장 행 스키마·라벨·디듀프 키, 웹·워커 공용), `src/lib/full-statement-query.ts`(URL 상태), `src/lib/full-statement-view.ts`(순수 정렬·포맷·뷰 모델), `src/server/queries/full-statements.ts`(`getFullStatements` 스냅숏 읽기), `src/app/compare/statements/page.tsx`, `src/components/compare/{FullStatementTable,FullStatementFetchButton,FullStatementPoller}.tsx`, 관리자 라우트 `src/app/api/admin/financials/full-statements/route.ts`, 마이그레이션 `drizzle/0012_p3_fin_full_statement.sql`. 테스트 지원은 `tests/support/fin-full.ts`, `tests/e2e/support/full-statement-data.ts`. 새 의존성 없음.)
+
+(P3-M4, 이슈 #96: CSV·차트·골든 평가. `src/app/api/compare/export/route.ts`(공개 GET CSV), `src/lib/compare-csv.ts`(순수 CSV 작성기·수식 방어), `src/lib/compare-chart.ts`(순수 차트 뷰 모델, BigInt 좌표), `src/components/compare/CompareChart.tsx`(서버 컴포넌트 SVG), `src/lib/compare-query.ts`(`metric`·`compareExportHref`), `scripts/eval/fin-golden{,-lib}.ts`(`pnpm eval:fin`). 공개 라우트는 `GET /api/compare/export?a=&b=&basis=`와 `GET /api/compare/companies/search` 둘이다.)
 
 모듈 경계는 ESLint `no-restricted-imports`로 강제할 계획이다. 상세 규칙은 [아키텍처](ARCHITECTURE.md) 참고.
 
@@ -216,6 +219,8 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | 스냅숏(전체 재무제표) | `fin_full_statement`의 한 행: 회사·연도·보고서·기준당 응답 1건과 행 배열 jsonb. P3-M3, [ADR-103](DECISIONS.md) |
 | 앵커(정렬) | `/compare/statements`에서 회사·그룹별로 표준 `account_id`가 처음 나온 행. 같은 id의 두 회사 앵커만 한 행에 정렬된다. P3-M3, [ADR-106](DECISIONS.md) |
 | `basis`(비교 기준) | `/compare`의 URL 파라미터 `auto`(회사·연도 열마다 연결 우선, 없으면 별도)·`cfs`·`ofs`(엄격). P3-M2, [ADR-098](DECISIONS.md) |
+| `metric`(차트 지표) | `/compare`의 URL 파라미터. 추세 차트가 그리는 지표(금액 12 + 비율 6, 기본 `revenue`). P3-M4, [ADR-109](DECISIONS.md) |
+| 골든 평가(P3-24) | 저장한 재무 수치를 실제 사업보고서 문서와 표 단위 반올림 안에서 대조하는 로컬 평가. `pnpm eval:fin`. P3-M4, [ADR-110](DECISIONS.md) |
 | 차이 열           | `/compare`의 "차이 (A − B)" 열. 가장 최근 연도의 두 회사 열 뒤에만 있다. P3-M2 |
 | `requireFinancials` | `searchCompanies`의 옵션. `reprt_code='11011'` 재무 행이 있는 회사만 검색한다(공개 비교 검색, [ADR-100](DECISIONS.md)) |
 | `corp_cls`        | 시장 구분 Y(유가) K(코스닥) N(코넥스) E(기타). 일괄 갱신 배치로 채움   |

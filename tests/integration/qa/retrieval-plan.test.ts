@@ -177,33 +177,42 @@ describe('50,000 청크 규모의 검색 계획·지연 (P2-12)', () => {
       // 워밍업 (플랜 캐시·버퍼)
       await vectorLeg(tx, reportIds[0]!, MODEL, probe);
       await keywordLeg(tx, reportIds[0]!, [...KEYWORDS]);
-      const vec = await measureBlocks(MAX_BLOCKS, async () => {
-        const times: number[] = [];
-        for (let i = 0; i < SAMPLES; i++) {
-          const rid = reportIds[(i * 7) % REPORTS]!;
-          const t = performance.now();
-          const v = await vectorLeg(tx, rid, MODEL, probe);
-          times.push(performance.now() - t);
-          // 범위·상한이 지켜진다 (매 블록 확인)
-          expect(v).toHaveLength(50);
-          expect(new Set(v).size).toBe(50);
-          expect(v.every((n) => n >= 0 && n < CHUNKS_PER_REPORT)).toBe(true);
-        }
-        return times;
-      });
-      const kw = await measureBlocks(MAX_BLOCKS, async () => {
-        const times: number[] = [];
-        for (let i = 0; i < SAMPLES; i++) {
-          const rid = reportIds[(i * 7) % REPORTS]!;
-          const t = performance.now();
-          const k = await keywordLeg(tx, rid, [...KEYWORDS]);
-          times.push(performance.now() - t);
-          expect(k.length).toBeGreaterThan(0);
-          expect(k.length).toBeLessThanOrEqual(50);
-          expect(k.every((n) => n >= 0 && n < CHUNKS_PER_REPORT)).toBe(true);
-        }
-        return times;
-      });
+      // H17 (P3-M4): 판정에 쓰는 한도(P95_LIMIT_MS)를 측정 헬퍼의 기본값에 맡기지 않고 모든 호출에 명시해서 넘긴다
+      const vec = await measureBlocks(
+        MAX_BLOCKS,
+        async () => {
+          const times: number[] = [];
+          for (let i = 0; i < SAMPLES; i++) {
+            const rid = reportIds[(i * 7) % REPORTS]!;
+            const t = performance.now();
+            const v = await vectorLeg(tx, rid, MODEL, probe);
+            times.push(performance.now() - t);
+            // 범위·상한이 지켜진다 (매 블록 확인)
+            expect(v).toHaveLength(50);
+            expect(new Set(v).size).toBe(50);
+            expect(v.every((n) => n >= 0 && n < CHUNKS_PER_REPORT)).toBe(true);
+          }
+          return times;
+        },
+        P95_LIMIT_MS,
+      );
+      const kw = await measureBlocks(
+        MAX_BLOCKS,
+        async () => {
+          const times: number[] = [];
+          for (let i = 0; i < SAMPLES; i++) {
+            const rid = reportIds[(i * 7) % REPORTS]!;
+            const t = performance.now();
+            const k = await keywordLeg(tx, rid, [...KEYWORDS]);
+            times.push(performance.now() - t);
+            expect(k.length).toBeGreaterThan(0);
+            expect(k.length).toBeLessThanOrEqual(50);
+            expect(k.every((n) => n >= 0 && n < CHUNKS_PER_REPORT)).toBe(true);
+          }
+          return times;
+        },
+        P95_LIMIT_MS,
+      );
       console.info(
         `[retrieval-plan] vector p95 blocks=[${vec.p95s.map((x) => x.toFixed(1)).join(', ')}]ms keyword p95 blocks=[${kw.p95s.map((x) => x.toFixed(1)).join(', ')}]ms (n=${SAMPLES}/block)`,
       );
@@ -342,21 +351,25 @@ describe('현실형 보고서 1건 규모 키워드 다리 지연 (PD-51, ADR-07
         let last: number[] = [];
         for (let i = 0; i < REAL_WARMUPS; i++) last = await keywordLeg(tx, target, [...P8_PROBE]);
         const maxes: number[] = [];
-        const real = await measureBlocks(MAX_BLOCKS, async () => {
-          const times: number[] = [];
-          for (let i = 0; i < REAL_RUNS; i++) {
-            const t = performance.now();
-            const out = await keywordLeg(tx, target, [...P8_PROBE]);
-            times.push(performance.now() - t);
-            // 같은 입력은 같은 결과 (결정적, 매 블록 확인), 후보 상한과 범위
-            expect(out).toEqual(last);
-          }
-          maxes.push(Math.max(...times));
-          expect(last).toHaveLength(50);
-          expect(new Set(last).size).toBe(50);
-          expect(last.every((n) => n >= 0 && n < REAL_CHUNKS)).toBe(true);
-          return times;
-        });
+        const real = await measureBlocks(
+          MAX_BLOCKS,
+          async () => {
+            const times: number[] = [];
+            for (let i = 0; i < REAL_RUNS; i++) {
+              const t = performance.now();
+              const out = await keywordLeg(tx, target, [...P8_PROBE]);
+              times.push(performance.now() - t);
+              // 같은 입력은 같은 결과 (결정적, 매 블록 확인), 후보 상한과 범위
+              expect(out).toEqual(last);
+            }
+            maxes.push(Math.max(...times));
+            expect(last).toHaveLength(50);
+            expect(new Set(last).size).toBe(50);
+            expect(last.every((n) => n >= 0 && n < REAL_CHUNKS)).toBe(true);
+            return times;
+          },
+          P95_LIMIT_MS,
+        );
         console.info(
           `[retrieval-plan] realistic keyword p95 blocks=[${real.p95s.map((x) => x.toFixed(1)).join(', ')}]ms max=[${maxes.map((x) => x.toFixed(1)).join(', ')}]ms (warmup=${REAL_WARMUPS}, n=${REAL_RUNS}/block)`,
         );

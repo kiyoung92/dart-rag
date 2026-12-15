@@ -95,13 +95,50 @@ describe('요청 형태 (P3-1: fs_div 포함)', () => {
     expect(res.body).toEqual({ status: '000', message: '정상', list: src });
   });
 
-  it('000 인데 list 가 없으면 빈 목록이다', async () => {
+  // H3 (P3-M4): 000 인데 list 키가 없으면 '빈 목록' 이 아니라 형식 오류다. 빈 목록(no_data)으로 읽으면
+  // fin.fetch_full 이 이미 저장된 ok 스냅숏을 no_data 로 덮어쓰기 때문이다
+  it('000 인데 list 키가 없으면 형식 오류(DartInvalidResponseError)이다 (빈 목록이 아니다)', async () => {
     const h = createDartHarness({
       db,
       routes: [{ match: ROUTE, respond: jsonResponse({ status: '000', message: '정상' }) }],
     });
+    await expect(h.client.getFullStatement(params(), ctx)).rejects.toBeInstanceOf(
+      DartInvalidResponseError,
+    );
+  });
+
+  it.each([
+    ['list: null', { status: '000', message: '정상', list: null }],
+    ['list: 문자열', { status: '000', message: '정상', list: 'x' }],
+    ['list: 객체', { status: '000', message: '정상', list: {} }],
+  ])('000 인데 %s 이면 형식 오류이다 (배열이 아니면 거부)', async (_n, body) => {
+    const h = createDartHarness({
+      db,
+      routes: [{ match: ROUTE, respond: jsonResponse(body) }],
+    });
+    await expect(h.client.getFullStatement(params(), ctx)).rejects.toBeInstanceOf(
+      DartInvalidResponseError,
+    );
+  });
+
+  it('000 이고 list 가 빈 배열이면 여전히 빈 목록(ok, rows [])이다', async () => {
+    const h = createDartHarness({
+      db,
+      routes: [
+        { match: ROUTE, respond: jsonResponse({ status: '000', message: '정상', list: [] }) },
+      ],
+    });
     const res = await h.client.getFullStatement(params(), ctx);
     expect(res).toMatchObject({ kind: 'ok', rows: [] });
+  });
+
+  it('list 가 없는 000 응답의 형식 오류도 원장에는 시도 1행이 남는다 (호출은 실제로 일어났다)', async () => {
+    const h = createDartHarness({
+      db,
+      routes: [{ match: ROUTE, respond: jsonResponse({ status: '000', message: '정상' }) }],
+    });
+    await h.client.getFullStatement(params(), ctx).catch(() => undefined);
+    expect(await ledgerRows(db)).toHaveLength(1);
   });
 
   it('account_detail·currency 가 빠진 행도 기본값(빈 문자열)으로 받아들이고 원문 body 는 그대로 둔다', async () => {
