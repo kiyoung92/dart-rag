@@ -172,19 +172,23 @@ export function CompareChart({
             <title id={titleId}>{chart.title}</title>
             <desc id={descId}>{chart.desc}</desc>
 
-            {/* 눈금선 (장식). 0 기준선은 진하게 */}
-            {g.yTicks.map((t) => (
-              <line
-                key={`grid-${t.y}`}
-                x1={g.plotLeft}
-                x2={g.plotRight}
-                y1={t.y}
-                y2={t.y}
-                className={t.zero ? 'stroke-slate-700' : 'stroke-slate-300'}
-                strokeWidth={t.zero ? '1.5' : '1'}
-                data-testid={t.zero ? 'compare-chart-zero-line' : undefined}
-              />
-            ))}
+            {/* 눈금선 (장식). 0 기준선은 진하게.
+                0 기준선과 같은 y 에 놓인 다른 눈금은 선을 겹쳐 그리지 않는다(라벨은 아래에서 그대로 그린다).
+                key: 0 눈금은 하나뿐이고 나머지(최댓값·최솟값) 눈금은 서로 y 가 다르므로 겹치지 않는다 */}
+            {g.yTicks.map((t) =>
+              !t.zero && t.y === g.zeroY ? null : (
+                <line
+                  key={t.zero ? 'grid-zero' : `grid-${t.y}`}
+                  x1={g.plotLeft}
+                  x2={g.plotRight}
+                  y1={t.y}
+                  y2={t.y}
+                  className={t.zero ? 'stroke-slate-700' : 'stroke-slate-300'}
+                  strokeWidth={t.zero ? '1.5' : '1'}
+                  data-testid={t.zero ? 'compare-chart-zero-line' : undefined}
+                />
+              ),
+            )}
 
             {/* 시리즈: 값이 이어지는 구간만 선으로 잇는다 */}
             {chart.series.map((s) => (
@@ -206,20 +210,23 @@ export function CompareChart({
               </g>
             ))}
 
-            {/* y 눈금 라벨 (최댓값·0·최솟값). 선 위에서도 읽히도록 흰 외곽선을 먼저 칠한다 */}
-            {g.yTicks.map((t) => (
-              <text
-                key={`label-${t.y}`}
-                x={g.plotLeft}
-                y={t.labelY}
-                fontSize="12"
-                className="fill-slate-700 stroke-white"
-                strokeWidth="3"
-                paintOrder="stroke"
-              >
-                {t.label}
-              </text>
-            ))}
+            {/* y 눈금 라벨 (최댓값·최솟값 우선, 겹치지 않으면 0). 라벨이 null 인 눈금(0 기준선)은 선만 그린다.
+                선 위에서도 읽히도록 흰 외곽선을 먼저 칠한다 */}
+            {g.yTicks.map((t) =>
+              t.label === null ? null : (
+                <text
+                  key={`label-${t.y}`}
+                  x={g.plotLeft}
+                  y={t.labelY}
+                  fontSize="12"
+                  className="fill-slate-700 stroke-white"
+                  strokeWidth="3"
+                  paintOrder="stroke"
+                >
+                  {t.label}
+                </text>
+              ),
+            )}
 
             {/* x 축 연도 라벨 */}
             {g.xTicks.map((t) => (

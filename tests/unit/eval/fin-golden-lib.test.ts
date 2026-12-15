@@ -503,6 +503,8 @@ describe('assertSelectOnly: SELECT 한 문장만', () => {
     '  WITH x AS (SELECT 1) SELECT * FROM x  ',
     'SELECT k.account_key, k.amount::text FROM fin_key_account k JOIN fin_load_period p ON p.corp_code = k.corp_code',
     "SELECT current_database(), current_setting('transaction_read_only')",
+    // into·set_config·pg_sleep 은 단어 경계로만 막으므로 비슷한 식별자는 막지 않는다
+    'SELECT k.account_key AS into_x, k.amount AS pg_sleep_ms FROM fin_key_account k',
   ])('허용: %s', (sql) => {
     expect(() => assertSelectOnly(sql)).not.toThrow();
   });
@@ -542,6 +544,15 @@ describe('assertSelectOnly: SELECT 한 문장만', () => {
     ['잠금', 'SELECT pg_advisory_lock(1)'],
     ['서버 파일 읽기', "SELECT pg_read_file('/etc/passwd')"],
     ['FOR UPDATE 잠금', 'SELECT * FROM x FOR UPDATE'],
+    ['SELECT INTO (테이블 생성)', 'SELECT 1 INTO t'],
+    ['소문자 select into', 'select * into x from y'],
+    ['set_config 로 세션 설정 변경', "SELECT set_config('a', 'b', false)"],
+    ['대문자 SET_CONFIG', "SELECT SET_CONFIG('default_transaction_read_only', 'off', false)"],
+    ['pg_sleep', 'SELECT pg_sleep(1)'],
+    ['대소문자 섞은 PG_SLEEP', 'select PG_SLEEP(1)'],
+    ['pg_sleep_for', "SELECT pg_sleep_for('1 second')"],
+    ['대문자 PG_SLEEP_UNTIL', 'SELECT PG_SLEEP_UNTIL(now())'],
+    ['소문자 pg_sleep_until', "select pg_sleep_until('tomorrow')"],
   ])('거부: %s', (_n, sql) => {
     expect(() => assertSelectOnly(sql)).toThrow(EvalGuardError);
   });

@@ -533,6 +533,34 @@ describe('열 상태와 안내', () => {
     expect(p.columns.every((c) => c.hint === null && c.pendingLabel !== null)).toBe(true);
   });
 
+  it('종목코드가 없는 회사(비상장·상장폐지 등)는 none 이어도 관심 회사 안내 힌트가 없다 (관심 회사 여부와 무관)', () => {
+    const v = build(
+      only([], {
+        companies: [
+          company(A, '가나다', { stockCode: null, isWatched: true }),
+          company(B, '라마바', { stockCode: null }),
+        ],
+      }),
+    );
+    for (const c of v.columns) {
+      expect(c.state).toBe('none');
+      expect(c.stateMessage).toBe(FULL_STATEMENT_STATE_MESSAGES.none);
+      expect(c.hint).toBeNull();
+    }
+  });
+
+  it('종목코드가 있는 회사와 없는 회사가 섞이면 있는 쪽만 힌트가 보인다', () => {
+    const v = build(
+      only([], {
+        companies: [
+          company(A, '가나다', { stockCode: '100001', isWatched: true }),
+          company(B, '라마바', { stockCode: null, isWatched: true }),
+        ],
+      }),
+    );
+    expect(v.columns.map((c) => c.hint)).toEqual([FULL_STATEMENT_WATCH_HINT, null]);
+  });
+
   it('no_data 는 DART 에 없다는 안내이고 failed 는 불러오지 못했다는 안내이다', () => {
     const v = build(
       only([

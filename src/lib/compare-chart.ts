@@ -7,6 +7,8 @@
 // 데이터 규칙
 //   - 값이 없는 셀(빈 셀)은 점을 찍지 않고 선을 끊는다 (구간을 나눈다). 설명(desc)에는 사유를 적는다
 //   - y 범위는 항상 0 을 포함한다: [min(0, 최솟값), max(0, 최댓값)]. 0 기준선을 강조한다. 범위가 0 이면 1 로 둔다
+//   - y 눈금 라벨은 최댓값 → 최솟값 → 0 순으로 우선한다. 라벨끼리 너무 가까우면 뒤의 것을 뺀다.
+//     0 라벨이 빠져도 0 기준선(눈금선)은 항상 그린다 (label 이 null 인 눈금)
 //   - 금액 지표에서 그릴 값의 보고 통화가 둘 이상이면(회사 간 또는 한 회사의 연도 간) 차트를 그리지 않는다 (환산 없음)
 //   - x 축은 사업연도 (표와 같음). 결산일이 달라도 같은 사업연도로 놓는다
 //
@@ -104,8 +106,9 @@ export interface CompareChartTick {
   y: string;
   /** 라벨 기준선 y (눈금선 바로 위) */
   labelY: string;
-  /** 화면 포매터로 만든 라벨 (예: '2,796,048.0', '-4.0%') */
-  label: string;
+  /** 화면 포매터로 만든 라벨 (예: '2,796,048.0', '-4.0%'). null 이면 눈금선만 그리고 라벨은 그리지 않는다
+   *  (최솟값·최댓값 라벨과 겹쳐 0 라벨을 뺀 경우. 0 기준선은 남긴다) */
+  label: string | null;
   zero: boolean;
 }
 
@@ -123,7 +126,7 @@ export interface CompareChartGeometry {
   /** 0 기준선 y */
   zeroY: string;
   xTicks: CompareChartXTick[];
-  /** 0·최댓값·최솟값 중 라벨이 겹치지 않는 것 (0 우선, 위에서 아래 순) */
+  /** 최댓값·최솟값·0 눈금 (위에서 아래 순). 라벨은 최댓값·최솟값 우선, 0 기준선은 라벨이 없어도 항상 있다 */
   yTicks: CompareChartTick[];
 }
 
@@ -360,21 +363,26 @@ export function buildCompareChart(view: CompareTableView): CompareChartView {
 
   const formatTick = (v: bigint): string =>
     measure === 'amount' ? formatAmountBig(v, unit) : formatPercentTenths(v);
-  // 0 → 최댓값 → 최솟값 순으로 우선한다. 이미 고른 눈금과 너무 가까우면(라벨이 겹치면) 뺀다
-  const kept: Array<{ v: bigint; y: bigint }> = [];
-  for (const v of [0n, max, min]) {
+  // 라벨: 최댓값 → 최솟값 → 0 순으로 우선한다 (같은 값은 한 번만).
+  // 이미 라벨을 붙인 눈금과 너무 가까우면(라벨이 겹치면) 그 라벨을 뺀다.
+  // min·max 는 범위 양 끝이라 둘 다 0 일 때만 겹친다. 따라서 빠질 수 있는 라벨은 0 뿐이다
+  const kept: Array<{ v: bigint; y: bigint; labeled: boolean }> = [];
+  for (const v of [max, min, 0n]) {
+    if (kept.some((k) => k.v === v)) continue;
     const y = yOf(v);
     const tooClose = kept.some((k) => {
       const d = k.y - y;
       return (d < 0n ? -d : d) < Y_TICK_MIN_GAP;
     });
-    if (!tooClose) kept.push({ v, y });
+    if (!tooClose) kept.push({ v, y, labeled: true });
+    // 0 기준선은 라벨이 빠져도 눈금선으로 남긴다
+    else if (v === 0n) kept.push({ v, y, labeled: false });
   }
   kept.sort((p, q) => (p.y < q.y ? -1 : p.y > q.y ? 1 : 0));
-  const yTicks: CompareChartTick[] = kept.map(({ v, y }) => ({
+  const yTicks: CompareChartTick[] = kept.map(({ v, y, labeled }) => ({
     y: coord(y),
     labelY: coord(y - Y_LABEL_GAP),
-    label: formatTick(v),
+    label: labeled ? formatTick(v) : null,
     zero: v === 0n,
   }));
 

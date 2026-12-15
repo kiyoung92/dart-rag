@@ -575,7 +575,9 @@ export function buildFullStatementView(
       stateMessage = company.pending
         ? FULL_STATEMENT_PENDING_LABEL
         : FULL_STATEMENT_STATE_MESSAGES[state];
-      if (state === 'none' && !company.pending) {
+      // 자동 불러오기 스윕은 종목코드가 있는 관심 회사만 등록한다 (full-persist.ts listFullSweepCorps).
+      // 종목코드가 없는 회사(비상장·상장폐지 등)에는 관심 회사 안내를 보이지 않는다
+      if (state === 'none' && !company.pending && company.stockCode !== null) {
         hint = company.isWatched ? FULL_STATEMENT_WATCH_HINT : FULL_STATEMENT_UNWATCHED_HINT;
       }
     }

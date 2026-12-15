@@ -33,6 +33,58 @@ const TWO: ViewSpec = {
   },
 };
 
+describe('CompareChart 마크업: 0 라벨이 빠지는 경우 (눈금 겹침)', () => {
+  // 최솟값 -1 이 0 에 아주 가까워 0 라벨은 빠지고 최댓값·최솟값 라벨이 남는다. 0 기준선은 그대로 그린다
+  const NEAR_ZERO: ViewSpec = {
+    years: [2025, 2024],
+    facts: {
+      [CA]: {
+        2025: [{ v: { net_income: '1000000' } }],
+        2024: [{ v: { net_income: '-1' } }],
+      },
+    },
+  };
+  const html = render(NEAR_ZERO, { b: null, metric: 'net_income', unit: 'won' });
+  const texts = [...html.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
+
+  it('0 기준선(compare-chart-zero-line)은 라벨이 없어도 강조해 그린다', () => {
+    expect(html).toContain('data-testid="compare-chart-zero-line"');
+    expect(html).toContain('stroke-slate-700');
+  });
+
+  it('최댓값·최솟값 라벨 <text> 가 있고 0 라벨 <text> 는 없다', () => {
+    expect(texts).toContain('1,000,000');
+    expect(texts).toContain('-1');
+    expect(texts).not.toContain('0');
+    expect(texts).not.toContain('null');
+  });
+
+  it('y 눈금 라벨 <text> 는 2개뿐이고 0 기준선 <line> 은 하나다', () => {
+    expect((html.match(/data-testid="compare-chart-zero-line"/g) ?? []).length).toBe(1);
+    // x 축 연도 라벨을 뺀 숫자 라벨 = 최댓값, 최솟값
+    const yLabels = texts.filter((t) => /^-?[\d,]+$/.test(t ?? '') && !/^20\d\d$/.test(t ?? ''));
+    expect(yLabels).toEqual(['1,000,000', '-1']);
+  });
+
+  it('눈금선 <line> 은 y 마다 하나뿐이고 0 기준선 y 에는 진한 선 하나만 그린다 (키 중복 회귀)', () => {
+    // SSR 은 React key 중복을 검증하지 않으므로, 같은 y 에 선이 겹쳐 그려지지 않는지 마크업으로 확인한다
+    const grid = (html.match(/<line [^>]*x1="16\.0"[^>]*>/g) ?? []).map((tag) => ({
+      y: /y1="([^"]+)"/.exec(tag)?.[1],
+      zero: tag.includes('data-testid="compare-chart-zero-line"'),
+      dark: tag.includes('stroke-slate-700'),
+    }));
+    const ys = grid.map((l) => l.y);
+    // 최댓값 눈금선(y=30.0) 하나와 0 기준선(y=200.0) 하나, 최솟값 눈금선은 0 기준선과 같은 y 라 그리지 않는다
+    expect(ys).toEqual(['30.0', '200.0']);
+    expect(new Set(ys).size).toBe(ys.length);
+    const atZero = grid.filter((l) => l.y === '200.0');
+    expect(atZero).toHaveLength(1);
+    expect(atZero[0]).toMatchObject({ zero: true, dark: true });
+    // 0 기준선이 아닌 눈금선에는 진한 선이 없다
+    expect(grid.filter((l) => !l.zero && l.dark)).toHaveLength(0);
+  });
+});
+
 describe('CompareChart 마크업 (ok)', () => {
   const html = render(TWO);
 

@@ -4,6 +4,7 @@
 // - 입력 후 250ms 디바운스로 GET {endpoint} 호출, 이전 요청은 중단한다.
 //   endpoint 기본값은 관리자 검색(/api/admin/companies/search). 재무 비교는 공개 검색 경로를 넘긴다 (P3-M2).
 // - excludeCorpCode 가 있으면 그 회사를 결과에서 뺀다 (재무 비교의 같은 회사 선택 방지).
+//   검색 결과가 제외된 회사뿐이면 emptyHint 대신 excludedHint 를 보여 준다 (화면·스크린 리더 모두).
 // - 키보드: ↓/↑ 이동, Enter 선택, Escape 닫기(닫힌 상태면 입력 지우기), Tab 은 목록을 닫고 이동.
 // - 결과 순서는 서버 순위(상장사 우선)를 그대로 따른다.
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
@@ -25,6 +26,23 @@ const DEFAULT_PLACEHOLDER = '회사명 또는 종목코드 6자리';
 
 type SearchState = 'idle' | 'loading' | 'done' | 'error';
 
+/**
+ * 결과 목록이 비었을 때 보여 줄 안내 문구를 고른다 (순수 함수).
+ * - visibleCount > 0: 보이는 결과가 있으므로 안내 없음(null)
+ * - resultCount > 0: 검색은 일치했지만 모두 제외된 회사 → excludedHint
+ * - 그 외(검색 결과 자체가 없음): emptyHint
+ */
+export function companySearchEmptyText(
+  resultCount: number,
+  visibleCount: number,
+  emptyHint: string,
+  excludedHint: string,
+): string | null {
+  if (visibleCount > 0) return null;
+  if (resultCount > 0) return excludedHint;
+  return emptyHint;
+}
+
 export interface CompanySearchProps {
   label: string;
   description?: string;
@@ -36,6 +54,8 @@ export interface CompanySearchProps {
   excludeCorpCode?: string | null;
   /** 결과가 없을 때 보여 줄 안내 문구 */
   emptyHint?: string;
+  /** 검색은 일치했지만 모두 excludeCorpCode 로 제외됐을 때 보여 줄 안내 문구 (기본값: emptyHint) */
+  excludedHint?: string;
   placeholder?: string;
   /** 입력창의 초기값 (예: 현재 선택된 회사 이름) */
   initialQuery?: string;
@@ -49,6 +69,7 @@ export function CompanySearch({
   endpoint = DEFAULT_ENDPOINT,
   excludeCorpCode = null,
   emptyHint = DEFAULT_EMPTY_HINT,
+  excludedHint,
   placeholder = DEFAULT_PLACEHOLDER,
   initialQuery = '',
 }: CompanySearchProps) {
@@ -203,13 +224,23 @@ export function CompanySearch({
   }
 
   const expanded = open && items.length > 0;
+  // 결과가 제외된 회사뿐인지 구분한다 (excludedHint 를 주지 않으면 emptyHint 와 같다)
+  const emptyText = companySearchEmptyText(
+    results.length,
+    items.length,
+    emptyHint,
+    excludedHint ?? emptyHint,
+  );
+  const excludedOnly = items.length === 0 && results.length > 0 && excludedHint !== undefined;
   const statusText =
     state === 'loading'
       ? '검색 중…'
       : state === 'done'
         ? items.length > 0
           ? `검색 결과 ${items.length}건. 위아래 화살표로 이동하고 Enter 로 선택하세요.`
-          : '검색 결과가 없습니다.'
+          : excludedOnly && emptyText !== null
+            ? emptyText
+            : '검색 결과가 없습니다.'
         : '';
 
   return (
@@ -286,8 +317,8 @@ export function CompanySearch({
       <p role="status" className="sr-only">
         {statusText}
       </p>
-      {state === 'done' && items.length === 0 && query.trim() ? (
-        <p className="mt-2 text-sm text-slate-600">{emptyHint}</p>
+      {state === 'done' && emptyText !== null && query.trim() ? (
+        <p className="mt-2 text-sm text-slate-600">{emptyText}</p>
       ) : null}
       {state === 'loading' ? (
         <p className="mt-2 text-xs text-slate-600" aria-hidden="true">
