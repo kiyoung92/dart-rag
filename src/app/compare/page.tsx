@@ -11,6 +11,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { Notice } from '@/components/ui/Notice';
 import { buildCompareTable, type CompareNotice } from '@/lib/compare-metrics';
 import { parseCompareQuery } from '@/lib/compare-query';
+import { fullStatementsHref } from '@/lib/full-statement-query';
 import { getSession } from '@/server/auth/session';
 import { SOURCE_ATTRIBUTION } from '@/server/contracts';
 import { getCompare } from '@/server/queries/compare';
@@ -45,6 +46,16 @@ export default async function ComparePage({
   const pageNotices = view.notices.filter((n) => n.field === null);
   const noYears = view.notices.some((n) => n.code === 'no_years');
   const isAdmin = noYears ? (await getSession().catch(() => ({ isAdmin: false }))).isAdmin : false;
+  // 전체 재무제표 화면 링크: 선택한 회사(회사 마스터에 있는 회사)가 하나라도 있을 때만 보여 준다 (P3-M3)
+  const fullHref =
+    view.slots.a || view.slots.b
+      ? fullStatementsHref({
+          a: view.slots.a?.corpCode ?? null,
+          b: view.slots.b?.corpCode ?? null,
+          unit: query.unit,
+          basis: query.basis,
+        })
+      : null;
 
   return (
     <>
@@ -98,6 +109,18 @@ export default async function ComparePage({
             ))}
           </ul>
         </nav>
+      ) : null}
+
+      {fullHref ? (
+        <p className="mb-4">
+          <Link
+            href={fullHref}
+            className="inline-flex min-h-9 items-center rounded-md px-2 text-sm font-medium text-brand-800 underline underline-offset-2 hover:bg-slate-100"
+            data-testid="compare-full-statements-link"
+          >
+            전체 재무제표 보기
+          </Link>
+        </p>
       ) : null}
 
       <CompareOptions a={query.a} b={query.b} unit={query.unit} basis={query.basis} />

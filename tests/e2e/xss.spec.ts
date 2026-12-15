@@ -6,6 +6,7 @@ import { createTestDb } from '../support/db';
 import { addAlert, addDelivery, resetAlertData, setSlackReport } from './support/alerts-data';
 import { loginAsAdminApi } from './support/audit';
 import { LNF, addMember, rno } from './support/feed-data';
+import { F, XSS_NAME, seedFullStatementXss } from './support/full-statement-data';
 import { QA_XSS, resetQaData, seedQaQuestion, seedQaReport } from './support/qa-data';
 import { resetStatusData, setHalt, setPollState } from './support/status-data';
 
@@ -133,3 +134,38 @@ test('/qa, /qa/{id}(방문자): 질문·답변 문장·인용문의 태그가 �
   expect(await page.locator(injected).count()).toBe(0);
   expect(errors).toEqual([]);
 });
+
+// P3-M3: 전체 재무제표의 계정명(OpenDART 응답에서 온 비신뢰 텍스트)에 태그가 있어도 글자로만 보이고 실행되지 않는다 (P3-16, P3-21)
+for (const audience of ['visitor', 'admin'] as const) {
+  test(`/compare/statements(${audience}): 계정명의 태그가 글자 그대로 보이고 실행되지 않는다`, async ({
+    page,
+  }) => {
+    await seedFullStatementXss(db);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    if (audience === 'admin') await loginAsAdminApi(page);
+    const evaluateXss = () => page.evaluate(() => (window as unknown as { __xss?: number }).__xss);
+    const injected = 'main img[src="x"], main svg[onload], main [onerror]';
+    await page.goto(`/compare/statements?a=${F.XSS.code}&b=${F.A.code}&unit=won`);
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByTestId('full-table')).toBeVisible();
+    // 정렬 본문의 행 이름, 정렬하지 않은 본문의 행 이름 모두 글자 그대로다
+    await expect(
+      page
+        .locator('[data-testid="full-row"][data-account-id="ifrs-full_Assets"] th[scope="row"]')
+        .first(),
+    ).toContainText(XSS_NAME);
+    await expect(page.getByTestId('full-body-unaligned-a')).toContainText(`고유 ${XSS_NAME}`);
+    await expect(
+      page.locator('[data-testid="full-row"][data-account-id="dart_Injected"] th[scope="row"]'),
+    ).toHaveText(XSS_NAME);
+    expect(await evaluateXss()).toBeUndefined();
+    expect(await page.locator(injected).count()).toBe(0);
+    expect(await page.locator('main script').count()).toBe(0);
+    // 다른 탭·연도로 이동해도 같다
+    await page.goto(`/compare/statements?a=${F.XSS.code}&b=${F.A.code}&sj=pl`);
+    await page.waitForLoadState('networkidle');
+    expect(await evaluateXss()).toBeUndefined();
+    expect(errors).toEqual([]);
+  });
+}

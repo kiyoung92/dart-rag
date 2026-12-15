@@ -1,8 +1,8 @@
 # API 명세
 
-최종 수정: 2026-12-15
+최종 수정: 2026-12-16
 
-상태: 2026-12-12 P2-M4로 Q&A 페이지 `GET /qa`와 `GET /qa/{questionId}`를 추가했다(새 JSON 라우트 없음, 라우트 파일 22개 그대로). 2026-12-11 P2-M3로 `POST /api/admin/qa/questions`와 `DELETE /api/admin/qa/questions/{questionId}`를 구현했다(라우트 파일 20 → 22개, Q&A 화면은 P2-M4). 2026-12-10 P2-M2로 `POST /api/admin/reports/{reportId}/reindex`를 구현했다(라우트 파일 19 → 20개). 2026-12-10 M6로 `POST /api/admin/poll/run-now`와 `POST /api/admin/system/clear-halt`를 구현했다(라우트 파일 17 → 19개, [ADR-049](DECISIONS.md)). 2026-12-05 M4로 관리자 알림 라우트 3개(`GET /api/admin/alerts/unread-count`, `POST /api/admin/alerts/{id}/read`, `POST /api/admin/alerts/read-all`)를 구현했다(라우트 파일 14 → 17개, 공개 `GET /api/alerts/unread-count` 계획은 폐기, [ADR-041](DECISIONS.md)). 2026-12-03 하드닝 배치로 관리자 변경 요청에 요청 제한(429 `rate_limited`)을 추가했다([ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 워크스페이스 라우트 교체(라우트 파일 삭제 3 + 추가 2, 라우트 파일 15 → 14개, 연산은 삭제 3 + 추가 3, [ADR-033](DECISIONS.md)). M3까지 15개 라우트 구현(M3에서 `/api/admin/llm/*` 5개 라우트 파일, 7개 연산 추가). M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
+상태: 2026-12-16 P3-M3로 관리자 `POST /api/admin/financials/full-statements`(라우트 파일 24 → 25개)와 공개 페이지 `GET /compare/statements`를 추가했다. 2026-12-12 P2-M4로 Q&A 페이지 `GET /qa`와 `GET /qa/{questionId}`를 추가했다(새 JSON 라우트 없음, 라우트 파일 22개 그대로). 2026-12-11 P2-M3로 `POST /api/admin/qa/questions`와 `DELETE /api/admin/qa/questions/{questionId}`를 구현했다(라우트 파일 20 → 22개, Q&A 화면은 P2-M4). 2026-12-10 P2-M2로 `POST /api/admin/reports/{reportId}/reindex`를 구현했다(라우트 파일 19 → 20개). 2026-12-10 M6로 `POST /api/admin/poll/run-now`와 `POST /api/admin/system/clear-halt`를 구현했다(라우트 파일 17 → 19개, [ADR-049](DECISIONS.md)). 2026-12-05 M4로 관리자 알림 라우트 3개(`GET /api/admin/alerts/unread-count`, `POST /api/admin/alerts/{id}/read`, `POST /api/admin/alerts/read-all`)를 구현했다(라우트 파일 14 → 17개, 공개 `GET /api/alerts/unread-count` 계획은 폐기, [ADR-041](DECISIONS.md)). 2026-12-03 하드닝 배치로 관리자 변경 요청에 요청 제한(429 `rate_limited`)을 추가했다([ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 워크스페이스 라우트 교체(라우트 파일 삭제 3 + 추가 2, 라우트 파일 15 → 14개, 연산은 삭제 3 + 추가 3, [ADR-033](DECISIONS.md)). M3까지 15개 라우트 구현(M3에서 `/api/admin/llm/*` 5개 라우트 파일, 7개 연산 추가). M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
 
 ## 공통 규칙
 
@@ -283,6 +283,15 @@ P2-M1(2026-12-10)도 새 JSON API 라우트와 페이지 라우트를 추가하�
 - 동작: 423(중단)과 감사 행은 없다([ADR-095](DECISIONS.md)). 워커가 중단·소프트 상한 게이트를 처리한다. 수동 작업은 최신 두 회계연도(`L`, `L−1`)를 나이와 무관하게 한 번 다시 받고 미완료 연도는 커서부터 이어서 한다([ADR-091](DECISIONS.md)). 이 라우트 자체는 외부 호출을 하지 않는다. 동시에 여러 번 호출해도 부분 유니크 인덱스로 작업은 하나다.
 - 예시: `curl -X POST -H 'X-Requested-With: fetch' $APP_BASE_URL/api/admin/financials/refresh`(관리자 세션 쿠키 필요) → 202 `{"jobId":1}`
 
+### POST /api/admin/financials/full-statements (구현됨, P3-M3)
+
+- 인증: 관리자 + 동일 출처 + `X-Requested-With: fetch`
+- 요청: JSON 본문 `{"corpCode": "<8자리 숫자>"}`(엄격, 다른 필드는 400)
+- 응답: 202 `{jobId}`(`JobAcceptedResponse`). 큐 `fin.fetch_full` 작업 1건을 payload `{corpCode, reason: 'manual', requestedAt: <ISO>}`로 등록한다. 성공 메시지 상수 `FIN_FULL_FETCH_SUCCESS_MESSAGE`("전체 재무제표 조회 작업을 등록했습니다. 워커가 곧 실행합니다."). `Cache-Control: no-store`.
+- 에러(판정 순서): 401 `unauthorized` → 403 `forbidden` → 429 `rate_limited`(`Retry-After`, `requireAdmin`) → 400 `invalid_input`(본문 형식) → 404 `corp_not_found`(`FIN_FULL_FETCH_NOT_FOUND_MESSAGE`: `corp`에 해당 코드가 없거나 `stock_code`가 없음) → 409 `already_running`(`FIN_FULL_FETCH_ALREADY_RUNNING_MESSAGE`: 디듀프 키 `fin.fetch_full:<corpCode>` 적중). 404와 409에서는 작업이 만들어지지 않는다.
+- 동작: 423(중단)과 `admin_audit_log` 행은 없다([ADR-105](DECISIONS.md)). 관심 회사 여부와 무관하게 상장사면 조회할 수 있고, 그 회사의 5개 회계연도 × 보고서 11011 × CFS·OFS(최대 10회)를 다시 받는다([ADR-104](DECISIONS.md)). 이 라우트 자체는 외부 호출을 하지 않으며 워커가 중단·소프트 상한 게이트를 처리한다. 동시에 여러 번 호출해도 부분 유니크 인덱스로 회사당 활성 작업은 하나다.
+- 예시: `curl -X POST -H 'X-Requested-With: fetch' -H 'Content-Type: application/json' -d '{"corpCode":"00126380"}' $APP_BASE_URL/api/admin/financials/full-statements`(관리자 세션 쿠키 필요) → 202 `{"jobId":1}`
+
 ### GET /api/compare/companies/search (구현됨, P3-M2)
 
 - 인증: 없음(방문자 허용, 세션 쿠키를 읽지 않는다). 동일 출처 검사만 한다(`assertSameOrigin`, GET은 `Sec-Fetch-Site: none` 허용). `X-Requested-With`는 필요 없다. 요청 제한은 없다(이월 Q5, [ADR-100](DECISIONS.md)).
@@ -299,6 +308,14 @@ P2-M1(2026-12-10)도 새 JSON API 라우트와 페이지 라우트를 추가하�
 - 응답: 항상 200 HTML. 잘못된 `a`/`b`, 같은 회사, 없는 회사, 데이터 없는 회사는 슬롯별 인라인 안내이고 나머지 회사 표는 그대로 나온다. 정규화 리다이렉트와 5xx는 없다([ADR-096](DECISIONS.md)).
 - 부작용: 없음(작업·원장·`llm_call` 행 생성과 외부 호출 없음). 읽기는 `REPEATABLE READ READ ONLY` 스냅샷 한 번이다([ADR-099](DECISIONS.md)).
 - 예시: `/compare?a=00126380&b=00164779&unit=eok&basis=auto`
+
+### GET /compare/statements (구현됨, P3-M3, 서버 렌더링 페이지)
+
+- 인증: 없음(공개 읽기 전용). 관리자 세션이 있으면 회사별 "전체 재무제표 불러오기" 버튼과 "최근 조회 오류" 라벨이 추가된다. 방문자 HTML·RSC에는 이 컨트롤, 경로 문자열, 오류 분류가 없다([ADR-047](DECISIONS.md)).
+- 쿼리: `a`, `b`(8자리 숫자 `corp_code`), `year`(5개 연도 창 안의 4자리, 아니면 기본 연도), `sj`(`bs`|`pl`|`cf`, 기본 `bs`, `pl`은 손익계산서와 포괄손익계산서를 합친 탭), `unit`(`eok`|`mil`|`won`, 기본 `eok`), `basis`(`auto`|`cfs`|`ofs`, 기본 `auto`). 알 수 없는 `year`/`sj`/`unit`/`basis`는 안내 없이 기본값으로 처리한다. 기본 연도는 선택한 회사 중 하나라도 유효 기준에서 저장된 `ok` 스냅숏이 있는 가장 최근 창 연도이고 없으면 최신 회계연도 `L`이다.
+- 응답: 항상 200 HTML. 잘못된 `a`/`b`, 같은 회사, 없는 회사는 인라인 안내이고 정규화 리다이렉트와 5xx는 없다([ADR-096](DECISIONS.md)). 회사별 상태 카드(불러옴 / 아직 없음 / DART 자료 없음 / 실패 / 다른 기준만 있음, 대기 중이면 5초 폴링), 단위·기준 폼, 탭·연도 링크, 같은 표준 `account_id`끼리 정렬한 표 하나와 회사별 "표준 계정 코드 없음" 본문, 열마다 출처 링크, "출처: 금융감독원 DART"([ADR-106](DECISIONS.md)). 자본변동표는 보이지 않는다.
+- 부작용: 없음(작업·원장·`llm_call` 행 생성과 외부 호출 없음, `fin_raw_statement` 미조회). 읽기는 `REPEATABLE READ READ ONLY` 스냅숏 한 번이다.
+- 예시: `/compare/statements?a=00126380&b=00164779&year=2025&sj=pl&unit=eok&basis=auto`
 
 ## 읽기 모델 DTO (요약)
 
@@ -349,3 +366,4 @@ P2-M1(2026-12-10)도 새 JSON API 라우트와 페이지 라우트를 추가하�
 | 2026-12-12 | P2-M4: 새 JSON 라우트 없음(라우트 파일 22개 그대로). 새 페이지 `GET /qa`(공개, 관리자에게만 질문 폼·삭제 버튼)와 `GET /qa/{questionId}`(공개, 관리자에게만 진단 정보). 대기 중 질문은 `router.refresh()` 5초 폴링으로 갱신한다. `/status` 카드 "오늘 LLM 호출"을 "오늘 요약 LLM 호출"로 바꾸고 "오늘 Q&A 호출" 카드를 추가했다(DTO 변경 없음) |
 | 2026-12-15 | P3-M1: `POST /api/admin/financials/refresh`(202/409/412) 구현(라우트 파일 22 → 23개, [ADR-095](DECISIONS.md)). 읽기 모델: `StatusDTO.finBulk` 추가(비파괴). 새 내부 큐 `fin.bulk_load`(HTTP 아님) |
 | 2026-12-15 | P3-M2: 공개 `GET /api/compare/companies/search`(200/400/403) 구현(라우트 파일 23 → 24개, 첫 공개 JSON 데이터 라우트, [ADR-100](DECISIONS.md)). 새 페이지 `GET /compare`(공개). 읽기 모델 `getCompare`와 비교 DTO 추가(비파괴) |
+| 2026-12-16 | P3-M3: 관리자 `POST /api/admin/financials/full-statements`(202/400/404/409) 구현(라우트 파일 24 → 25개, [ADR-105](DECISIONS.md)). 새 페이지 `GET /compare/statements`(공개, [ADR-106](DECISIONS.md)). 읽기 모델 `getFullStatements`와 전체 재무제표 뷰 DTO 추가(비파괴). 새 내부 큐 `fin.fetch_full`(HTTP 아님) |

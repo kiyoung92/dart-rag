@@ -337,7 +337,8 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
     // P2-M3: POST /api/admin/qa/questions, DELETE /api/admin/qa/questions/[questionId] 2개가 추가되어 20 → 22
     // P3-M1: POST /api/admin/financials/refresh 1개가 추가되어 22 → 23
     // P3-M2: GET /api/compare/companies/search 1개(공개, 방문자 허용)가 추가되어 23 → 24
-    expect(routes.length).toBe(24);
+    // P3-M3: POST /api/admin/financials/full-statements 1개(관리자)가 추가되어 24 → 25
+    expect(routes.length).toBe(25);
     // 공개 라우트는 허용 목록에만 둔다: 관리자 가드 대신 동일 출처 검사를 쓰고 읽기 전용(GET)이어야 한다
     const publicRoutes = routes.filter((f) => rel(f).startsWith('src/app/api/compare/'));
     expect(publicRoutes.map(rel)).toEqual(['src/app/api/compare/companies/search/route.ts']);

@@ -950,6 +950,32 @@ export type {
   CompareUnit,
 } from '@/lib/compare-query';
 
+// ---------------------------------------------------------------------------
+// 전체 재무제표 비교 (P3-M3, /compare/statements)
+// ---------------------------------------------------------------------------
+// 읽기 모델 DTO 와 뷰 모델은 isomorphic 엔진 src/lib/full-statement-view.ts 에 정의하고 여기서 다시 내보낸다.
+// 금액은 원 단위 정확 정수 문자열이며 bigint 는 RSC 경계를 넘지 않는다. 오류 분류는 관리자에게만 채운다 (ADR-047).
+// 관리자 조회 버튼은 POST /api/admin/financials/full-statements (위 관리자 운영 작업 API 참고)
+
+export type {
+  FullStatementBodyView,
+  FullStatementCell,
+  FullStatementColumnState,
+  FullStatementColumnView,
+  FullStatementCompanyDTO,
+  FullStatementDataDTO,
+  FullStatementNotice,
+  FullStatementNoticeCode,
+  FullStatementRowView,
+  FullStatementRowsDTO,
+  FullStatementSnapshotDTO,
+  FullStatementTabLink,
+  FullStatementView,
+  FullStatementYearLink,
+} from '@/lib/full-statement-view';
+export type { FullStatementQueryShape } from '@/lib/full-statement-query';
+export type { FinFullStatus, FinFullStoredRow, FullSjGroup } from '@/lib/fin-full';
+
 /** 방문자 화면에서 관리자 전용 진단 정보를 감췄을 때의 안내 */
 export const ADMIN_DETAILS_HIDDEN_NOTICE = '상세 진단 정보는 관리자에게만 표시됩니다.';
 
@@ -1034,6 +1060,13 @@ export interface StatusDTO {
 //        다시 실행하고 미완료·미적재 연도도 처리한다. requestedAt 이후에 완료한 기간은 다시 하지 않는다.
 //        halt 중에도 등록한다(423 없음, 작업이 paused 로 기록). 감사 기록 없음 (시장 구분 갱신과 같은 방식)
 
+//   POST /api/admin/financials/full-statements { corpCode } (P3-M3) → 202 JobAcceptedResponse
+//        400 invalid_input (본문 형식) → 404 corp_not_found (회사 마스터에 없거나 상장사가 아님)
+//        → 409 already_running (이 회사의 fin.fetch_full 대기/실행 중, dedupe 키 'fin.fetch_full:{corpCode}')
+//        작업 페이로드 { corpCode, reason: 'manual', requestedAt }: 그 회사의 연도 창(FIN_BULK_YEARS) × 연결·별도를
+//        모두 다시 조회한다(최대 10회 호출). 관심 회사가 아니어도 된다. requestedAt 이후에 시도한 항목은 다시 하지 않는다.
+//        halt 중에도 등록한다(423 없음). 감사 기록 없음 (재무 데이터 갱신과 같은 방식)
+
 /** 즉시 폴링 성공 안내 (202) */
 export const RUN_NOW_SUCCESS_MESSAGE = '폴링 작업을 등록했습니다. 워커가 곧 실행합니다.';
 /** 재색인 등록 성공 안내 (202) */
@@ -1047,6 +1080,15 @@ export const FIN_REFRESH_MASTER_EMPTY_MESSAGE =
 /** 재무 데이터 갱신 409 already_running 문구 (P3-M1) */
 export const FIN_REFRESH_ALREADY_RUNNING_MESSAGE =
   '재무 데이터 적재가 이미 대기 중이거나 실행 중입니다.';
+/** 전체 재무제표 불러오기 등록 성공 안내 (202, P3-M3) */
+export const FIN_FULL_FETCH_SUCCESS_MESSAGE =
+  '전체 재무제표 조회 작업을 등록했습니다. 워커가 곧 실행합니다.';
+/** 전체 재무제표 불러오기 404 corp_not_found 문구 (P3-M3) */
+export const FIN_FULL_FETCH_NOT_FOUND_MESSAGE =
+  '회사를 찾을 수 없습니다. 회사 마스터에 있는 상장사만 불러올 수 있습니다.';
+/** 전체 재무제표 불러오기 409 already_running 문구 (P3-M3) */
+export const FIN_FULL_FETCH_ALREADY_RUNNING_MESSAGE =
+  '이 회사의 전체 재무제표 조회가 이미 대기 중이거나 실행 중입니다.';
 /** 중단 해제 성공 안내 (204) */
 export const CLEAR_HALT_SUCCESS_MESSAGE =
   '중단을 해제했습니다. 워커가 다음 호출 때 인증키를 다시 확인합니다.';

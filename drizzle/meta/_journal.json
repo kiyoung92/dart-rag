@@ -85,6 +85,13 @@
       "when": 1797270478184,
       "tag": "0011_p3_fin_key_account",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797342458399,
+      "tag": "0012_p3_fin_full_statement",
+      "breakpoints": true
     }
   ]
 }

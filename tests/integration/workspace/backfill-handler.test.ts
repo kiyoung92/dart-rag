@@ -68,15 +68,17 @@ describe('backfill.company 핸들러 등록', () => {
     expect(Object.keys(handlers).sort()).toEqual([
       'backfill.company',
       'fin.bulk_load',
+      'fin.fetch_full',
       'master.market_sync',
       'master.sync',
       'notify.slack',
       'poll.run',
     ]);
-    // P3-M1: fin.bulk_load 는 항상 등록되는 dart 레인 큐다
+    // P3-M1: fin.bulk_load, P3-M3: fin.fetch_full 은 항상 등록되는 dart 레인 큐다
     expect([...dartQueues].sort()).toEqual([
       'backfill.company',
       'fin.bulk_load',
+      'fin.fetch_full',
       'master.market_sync',
       'master.sync',
       'poll.run',
