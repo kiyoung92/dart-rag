@@ -75,6 +75,11 @@ export interface FullStatementSnapshotDTO {
   /** 마지막 성공 시각 (ISO). 없으면 null */
   fetchedAt: string | null;
   rowCount: number;
+  /**
+   * 저장하지 않은 금액·행 수 (fin_full_statement.rejected_count, 공개). 소수 금액(외화 주당이익 등)은 정수로 저장할 수
+   * 없어 null('—')로 두고 여기에 센다 (H7, P3-M4)
+   */
+  rejectedCount: number;
   /** 'YYYY-MM-DD' 결산일 (주요계정 fin_key_account 기준). 모르면 null */
   periodEnd: string | null;
   /** 저장된 공시면 '/filings/{rceptNo}', 아니면 DART 원문 뷰어 URL. rcept_no 가 없으면 null */
@@ -202,6 +207,7 @@ export type FullStatementNoticeCode =
   | 'currency_mismatch'
   | 'basis_mixed'
   | 'non_krw'
+  | 'fraction_rejected'
   | 'invalid_rows';
 
 export interface FullStatementNotice {
@@ -270,6 +276,12 @@ export const FULL_STATEMENT_WATCH_HINT = '관심 회사는 자동으로 불러�
 export const FULL_STATEMENT_UNWATCHED_HINT = '관심 회사로 추가하면 자동으로 불러옵니다';
 export const FULL_STATEMENT_CURRENCY_MISMATCH_MESSAGE =
   '통화가 달라 값을 그대로 비교할 수 없습니다';
+/**
+ * 원화가 아닌 열의 rejected_count 가 0 보다 클 때 (H7). 뒤에 ' (통화).' 를 붙인다.
+ * rejected_count 는 해석하지 못한 금액(소수·범위 초과)과 버린 행을 함께 세므로 두 경우를 모두 말한다
+ */
+export const FULL_STATEMENT_FRACTION_REJECTED_MESSAGE =
+  "저장하지 않은 금액·행이 있습니다(예: 소수 단위 주당이익). 해당 값은 표에 없거나 '—'로 표시됩니다";
 
 const MISSING_CELL: FullStatementCell = { kind: 'empty', text: '—', srLabel: '데이터 없음' };
 const NOT_COMPARED_CELL: FullStatementCell = {
@@ -523,6 +535,8 @@ export function buildFullStatementView(
   const columns: FullStatementColumnView[] = [];
   const columnRows: Array<CompanyRows | null> = [];
   let invalidRows = 0;
+  /** 소수 금액을 저장하지 않은(rejected_count > 0) 원화가 아닌 표시 열의 통화 (H7) */
+  const rejectedCurrencies = new Set<string>();
   for (const { slot, company } of shown) {
     const fsDiv = year === null ? null : resolveFullFsDiv(snapshots, company.corpCode, year, basis);
     const snap =
@@ -567,6 +581,9 @@ export function buildFullStatementView(
     }
 
     const okSnap = state === 'ok' ? snap! : null;
+    if (okSnap && okSnap.currency && okSnap.currency !== 'KRW' && okSnap.rejectedCount > 0) {
+      rejectedCurrencies.add(okSnap.currency);
+    }
     const periodEnd = okSnap ? formatPeriodEnd(okSnap.periodEnd) : null;
     const currency = okSnap?.currency ?? null;
     // 마지막 조회 시각: 표시 기준(없으면 아무 기준) 스냅숏의 성공 시각
@@ -685,6 +702,15 @@ export function buildFullStatementView(
         level: 'info',
         field: null,
         message: '원화가 아닌 통화로 보고한 회사가 있습니다 (환산 없음).',
+      });
+    }
+    if (rejectedCurrencies.size > 0) {
+      // H7 (사용자 결정 10): 스키마는 바꾸지 않고 빠진 값·'—' 의 이유만 알린다
+      notices.push({
+        code: 'fraction_rejected',
+        level: 'info',
+        field: null,
+        message: `${FULL_STATEMENT_FRACTION_REJECTED_MESSAGE} (${[...rejectedCurrencies].sort().join(', ')}).`,
       });
     }
     const divs = new Set(okColumns.map((c) => c.fsDiv));

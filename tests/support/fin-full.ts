@@ -232,6 +232,8 @@ export interface SnapshotSeed {
   consecutiveFailures?: number;
   lastErrorClass?: string | null;
   lastDartStatus?: string | null;
+  /** 저장하지 않은 금액·행 수 (P3-M4 H7, 기본 0) */
+  rejectedCount?: number;
 }
 
 /** fin_full_statement 에 스냅숏 1행을 넣는다 */
@@ -256,7 +258,7 @@ export async function seedSnapshot(db: Db, s: SnapshotSeed, at = new Date(FIN_ST
     rowCount: rows.length,
     mainRowCount: rows.length,
     nonstandardCount: 0,
-    rejectedCount: 0,
+    rejectedCount: s.rejectedCount ?? 0,
     fetchedAt: s.fetchedAt === undefined ? (status === 'failed' ? null : at) : s.fetchedAt,
     attemptedAt: s.attemptedAt ?? at,
     consecutiveFailures: s.consecutiveFailures ?? 0,

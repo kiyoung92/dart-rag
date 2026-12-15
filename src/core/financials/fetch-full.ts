@@ -5,7 +5,9 @@
 //   (클라이언트 내부의 5xx·네트워크 재시도는 원장에 각각 기록된다).
 // - 항목 결과:
 //   · 000 + 형식이 맞는 행 → 스냅숏(ok)과 원본 버전을 한 트랜잭션으로 저장 (full-persist.ts saveFullOk)
-//   · 013 또는 000 + 빈 목록 → no_data (실패가 아니다)
+//   · 013 또는 000 + 빈 목록(list: []) → no_data (실패가 아니다)
+//   · 000 인데 list 가 없거나 배열이 아님 → 클라이언트 스키마 오류(DartInvalidResponseError)로 항목 실패
+//     invalid_response. 기존 스냅숏·원본은 그대로 둔다 (H3)
 //   · 000 인데 행을 모두 버림(형식 변경 등) → 항목 실패 all_rows_rejected. 이미 받은 행·상태는 그대로 둔다
 //     (응답 형식이 바뀌었을 때 저장된 재무제표를 '없음'으로 덮지 않기 위해서)
 //   · 행이 FIN_FULL_MAX_ROWS 를 넘음 → 항목 실패 too_many_rows
@@ -185,7 +187,8 @@ export async function runFinFetchFull(
     }
 
     if (res.rows.length === 0) {
-      // 000 이지만 목록이 비어 있으면 데이터 없음으로 본다 (원본은 저장하지 않는다)
+      // 000 + list: [] 이면 데이터 없음으로 본다 (원본은 저장하지 않는다).
+      // list 가 없거나 배열이 아닌 응답은 여기 오지 않는다 — 클라이언트가 스키마 오류로 던져 항목 실패가 된다 (H3)
       await saveFullNoData(db, key, clock.now());
       items.push({ ...item, outcome: 'no_data', errorClass: null });
       logger.info('fin_full.item_empty', {

@@ -253,6 +253,33 @@ flowchart LR
 - 방문자 요청은 OpenDART·LLM 호출과 작업 생성을 하지 않는다(P3-14). 관리자 컨트롤은 서버 세션 게이트로만 렌더되어 방문자 HTML·RSC에 없다([ADR-047](DECISIONS.md), P3-15c).
 - 성능: 모든 읽기는 기본키 조회다(`fin_full_statement_pk`, `fin_key_account_pk` 앞부분, `jobs_dedupe_key_active_uq`). 테스트 시드 스냅숏 2,000개에서 `getFullStatements` p95 약 11.9 ms. 새 보조 인덱스는 없다([ADR-103](DECISIONS.md)).
 
+### 비교 CSV 내보내기와 추세 차트, 골든 평가 (P3-M4, 2026-12-16, [ADR-108](DECISIONS.md) ~ [ADR-113](DECISIONS.md))
+
+```mermaid
+flowchart LR
+  V[방문자 / 관리자 브라우저] -->|GET /compare?a&b&unit&basis&metric| PAGE[app/compare/page.tsx RSC]
+  PAGE --> GC[server/queries/compare getCompare]
+  GC -->|REPEATABLE READ READ ONLY| DB[(fin_key_account 등)]
+  PAGE --> BT[lib/compare-metrics buildCompareTable]
+  BT --> VIEW[CompareTableView 값 셀: text, exact, measure]
+  VIEW --> TBL[CompareTable]
+  VIEW --> CH[lib/compare-chart buildCompareChart BigInt 좌표]
+  CH --> CC[CompareChart 서버 컴포넌트 SVG]
+  PAGE -->|CSV 내려받기 링크| EXP[GET /api/compare/export 공개 assertSameOrigin]
+  EXP --> GC
+  EXP --> BT
+  VIEW --> CSV[lib/compare-csv buildCompareCsv]
+  EXP --> CSV
+```
+
+- 단일 출처: `CompareCell`의 값 셀이 `text`(화면), `exact`(정확한 정수 또는 소수 첫째 자리 문자열), `measure`를 함께 가져 화면·CSV·차트가 같은 `Result`에서 나온다. `formatAmountBig(exact, unit)`이 `text`와 같다는 것이 테스트로 고정된다.
+- CSV 내보내기: `GET /api/compare/export`는 `runRoute` → `assertSameOrigin(req)` → `parseCompareQuery` → `getCompare`(한 스냅샷) → `buildCompareTable` → `buildCompareCsv`다. 쓰기·잡·원장·외부 호출이 없고 요청 제한은 프록시/WAF에 맡긴다. 응답은 `new Response`로 만들고(BOM + CRLF, `attachment`, `no-store`, `nosniff`), 파일 이름은 검증된 코드와 `basis`로만 만든다. 라우트 파일 수는 25 → 26개이며 `no-outbound-static`의 공개 라우트 허용 목록에 포함된다.
+- 차트: 서버 렌더 SVG이고 클라이언트 JS가 없다. 지표는 URL `metric`(18개, 기본 `revenue`)이며 표의 같은 행을 읽어 기준·통화·빈 셀 사유를 표와 공유한다. 좌표는 BigInt 고정소수이고(`Number(` 등 금지, `compare-static` 테스트), `style=` 속성이 없고 색에만 의존하지 않는다. 금액 지표는 통화가 섞이면 그리지 않는다([ADR-109](DECISIONS.md)).
+- 모듈 경계: `compare-csv.ts`와 `compare-chart.ts`는 `compare-metrics`·`compare-format`·`compare-query`만 임포트하는 동형 순수 코드다(서버·워커 모듈 없음). `compare-query.ts`는 `metric`을 문자열 리터럴로 정의해 `compare-metrics`를 임포트하지 않는다. `/compare/statements`로 이동하면 `metric`은 버려진다.
+- 오류 처리: CSV 라우트는 입력 오류(회사 코드 형식, 같은 회사, 표 없음)를 `400 invalid_input`, 교차 출처를 `403 forbidden`으로 돌려주고 5xx는 입력 때문에 나지 않는다. 페이지는 기존대로 항상 200이다.
+- 전체 재무제표 클라이언트: `fnlttSinglAcntAll`의 `000` + `list` 키 없음은 `DartInvalidResponseError`이며 `fetch-full`이 항목 실패(`invalid_response`)로 처리해 기존 스냅숏을 지킨다([ADR-111](DECISIONS.md)). `/compare/statements`는 원화가 아닌 열의 `rejectedCount > 0`이면 `fraction_rejected` 안내를 일반 안내 반복문으로 보인다([ADR-112](DECISIONS.md)).
+- 골든 평가(`pnpm eval:fin`, 로컬 전용, CI 아님): `scripts/eval/fin-golden.ts`(단계 fetch·extract·compare·crosscheck·drop)와 순수 함수 `scripts/eval/fin-golden-lib.ts`. 개발 DB `dart_api`는 `finGoldenReadUrl`(localhost:54339, DB 이름 정확히 `dart_api`, 쿼리 매개변수 `sslmode`·`application_name`만) + 읽기 전용 세션·트랜잭션 + `assertSelectOnly`로만 읽고, OpenDART 호출과 원장은 `dart_api_eval`로 한정한다(호출 상한 10회). `fetch` 이외의 단계는 `globalThis.fetch`를 항상 거부하는 함수로 바꾼다. 결과는 [연구 문서](research/2026-12-16-p3-m4-fin-golden.md)와 [ADR-110](DECISIONS.md).
+
 ### Slack 전송 (최대 1회, M4 구현, [ADR-040](DECISIONS.md))
 
 ```mermaid

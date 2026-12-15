@@ -340,6 +340,14 @@ export type CompareTransition = '흑자전환' | '적자전환' | '적자지속'
 // 뷰 모델
 // ---------------------------------------------------------------------------
 
+/**
+ * 값 셀의 정확값 종류 (P3-M4, CSV·차트 공용)
+ *   amount         보고 통화의 정수 금액 (KRW 면 원). exact 는 '-?\d+' (예: '-123456789')
+ *   percent        1/10 % 로 반올림한 화면 값. exact 는 '-?\d+\.\d' (예: '12.3', '-4.0')
+ *   percent_point  1/10 %p 로 반올림한 화면 값 (비율 차이 열). exact 형식은 percent 와 같다
+ */
+export type CompareMeasure = 'amount' | 'percent' | 'percent_point';
+
 /** 표 셀. 모든 필드는 문자열·불리언 (bigint 없음) */
 export type CompareCell =
   | {
@@ -347,6 +355,12 @@ export type CompareCell =
       /** 표시 문자열 (예: '3,336,059.4', '-4.0%', '+12.3%') */
       text: string;
       negative: boolean;
+      /**
+       * 정확값 문자열 (P3-M4). 그룹 구분·단위·'+' 부호 없음. measure 참고.
+       * 금액이면 formatAmountBig(BigInt(exact), unit) === text (차이 열은 signed=true)
+       */
+      exact: string;
+      measure: CompareMeasure;
     }
   | {
       kind: 'transition';
@@ -645,19 +659,44 @@ function emptyCell(reason: CompareReason): CompareCell {
   return { kind: 'empty', text: '—', reason, reasonShort: l.short, srLabel: l.full };
 }
 
+/** 1/10 단위 정수 → 그룹 구분·'+' 없는 소수 문자열 (예: 123n → '12.3', -40n → '-4.0', -4n → '-0.4') */
+function plainTenths(tenths: bigint): string {
+  const abs = tenths < 0n ? -tenths : tenths;
+  return `${tenths < 0n ? '-' : ''}${abs / 10n}.${abs % 10n}`;
+}
+
 function toCell(r: Result, unit: CompareUnit): CompareCell {
   switch (r.t) {
     case 'amount': {
       const text = formatAmountBig(r.v, unit);
-      return { kind: 'value', text, negative: text.startsWith('-') };
+      return {
+        kind: 'value',
+        text,
+        negative: text.startsWith('-'),
+        exact: r.v.toString(),
+        measure: 'amount',
+      };
     }
     case 'ratio': {
-      const text = formatPercentTenths(percentTenths(r.num, r.den));
-      return { kind: 'value', text, negative: text.startsWith('-') };
+      const tenths = percentTenths(r.num, r.den);
+      const text = formatPercentTenths(tenths);
+      return {
+        kind: 'value',
+        text,
+        negative: text.startsWith('-'),
+        exact: plainTenths(tenths),
+        measure: 'percent',
+      };
     }
     case 'pct': {
       const text = formatPercentTenths(r.tenths, true);
-      return { kind: 'value', text, negative: text.startsWith('-') };
+      return {
+        kind: 'value',
+        text,
+        negative: text.startsWith('-'),
+        exact: plainTenths(r.tenths),
+        measure: 'percent',
+      };
     }
     case 'transition':
       return { kind: 'transition', text: r.label, negative: r.negative };
@@ -678,8 +717,15 @@ function diffCell(
   if (blocked) return emptyCell(blocked);
   if (def.kind === 'amount') {
     if (a.t !== 'amount' || b.t !== 'amount') return emptyCell('missing');
-    const text = formatAmountBig(a.v - b.v, unit, true);
-    return { kind: 'value', text, negative: text.startsWith('-') };
+    const diff = a.v - b.v;
+    const text = formatAmountBig(diff, unit, true);
+    return {
+      kind: 'value',
+      text,
+      negative: text.startsWith('-'),
+      exact: diff.toString(),
+      measure: 'amount',
+    };
   }
   if (a.t !== 'ratio' || b.t !== 'ratio') {
     const missing =
@@ -689,7 +735,13 @@ function diffCell(
   // a.num/a.den − b.num/b.den (%p, 1/10 단위)
   const tenths = roundDivHalfAwayFromZero((a.num * b.den - b.num * a.den) * 1000n, a.den * b.den);
   const text = formatPercentPointTenths(tenths);
-  return { kind: 'value', text, negative: text.startsWith('-') };
+  return {
+    kind: 'value',
+    text,
+    negative: text.startsWith('-'),
+    exact: plainTenths(tenths),
+    measure: 'percent_point',
+  };
 }
 
 function joinYears(years: number[]): string {
@@ -937,14 +989,15 @@ export function buildCompareTable(
       }
     }
     if (companyCols.some((c) => c.currencyBadge !== null)) {
-      notices.push({
-        code: 'non_krw',
-        level: 'info',
-        field: null,
-        message: withDiff
-          ? '원화가 아닌 통화로 보고한 열이 있습니다. 통화가 다른 회사는 차이를 계산하지 않습니다 (환산 없음).'
-          : '원화가 아닌 통화로 보고한 열이 있습니다 (환산 없음).',
-      });
+      // H19 (ADR-101): 차이 열은 가장 최근 연도의 A·B 열 통화로만 막힌다. 안내도 그 규칙대로 쓴다
+      const base = '원화가 아닌 통화로 보고한 열이 있습니다 (환산 없음).';
+      let message = base;
+      if (diffBlocked === 'currency_mismatch') {
+        message = `${base} 가장 최근 연도의 두 회사 중 원화가 아닌 열이 있어 ${COMPARE_DIFF_LABEL} 열은 계산하지 않습니다.`;
+      } else if (withDiff) {
+        message = `${base} ${COMPARE_DIFF_LABEL} 열은 가장 최근 연도의 두 회사가 모두 원화일 때만 계산합니다.`;
+      }
+      notices.push({ code: 'non_krw', level: 'info', field: null, message });
     }
 
     // 영업이익 원문 계정 각주 (U2)

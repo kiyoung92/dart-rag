@@ -5,11 +5,10 @@ import { sql } from 'drizzle-orm';
 import type { Db } from '../../../src/db/client';
 import { C, rceptOf } from './compare-data';
 import { addFiling } from './feed-data';
+import { latestFullYear } from './years';
 
-/** 서버와 같은 최신 사업연도 L = KST 연도 - 1 (src/server/queries/full-statements.ts fullStatementWindow) */
-export function latestFullYear(now: Date = new Date()): number {
-  return new Date(now.getTime() + 9 * 3_600_000).getUTCFullYear() - 1;
-}
+// 서버와 같은 최신 사업연도 L = KST 연도 - 1 (P3-M4 H1: 계산은 support/years.ts 한 곳에 둔다)
+export { latestFullYear };
 export const L = latestFullYear();
 
 export const NON_STD = '-표준계정코드 미사용-';

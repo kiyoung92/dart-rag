@@ -1,16 +1,18 @@
 // 재무 비교 (P3-M2, P3-7~13/17/21). 공개 화면이며 DB 읽기만 한다 (P3-14).
-// - URL 쿼리(a, b, unit, basis)가 상태의 기준이다. 잘못된 값은 리디렉트하지 않고 연 URL 그대로 인라인 안내를 보여 준다 (S10).
+// - URL 쿼리(a, b, unit, basis, metric)가 상태의 기준이다. 잘못된 값은 리디렉트하지 않고 연 URL 그대로 인라인 안내를 보여 준다 (S10).
 // - 입력 오류로 예외를 던지지 않는다 (5xx·notFound·ResultDialog 없음).
 // - 표는 서버 컴포넌트로 그린다. 클라이언트 선택기에는 문자열·null 만 넘긴다 (bigint 가 RSC 경계를 넘지 않음).
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { CompareChart } from '@/components/compare/CompareChart';
 import { CompareOptions } from '@/components/compare/CompareOptions';
 import { CompareSelector } from '@/components/compare/CompareSelector';
 import { CompareTable } from '@/components/compare/CompareTable';
 import { PageHeader } from '@/components/PageHeader';
 import { Notice } from '@/components/ui/Notice';
+import { buildCompareChart } from '@/lib/compare-chart';
 import { buildCompareTable, type CompareNotice } from '@/lib/compare-metrics';
-import { parseCompareQuery } from '@/lib/compare-query';
+import { compareExportHref, parseCompareQuery } from '@/lib/compare-query';
 import { fullStatementsHref } from '@/lib/full-statement-query';
 import { getSession } from '@/server/auth/session';
 import { SOURCE_ATTRIBUTION } from '@/server/contracts';
@@ -39,6 +41,8 @@ export default async function ComparePage({
   const { query, problems } = parseCompareQuery(sp);
   const data = await getCompare(query);
   const view = buildCompareTable(data, query, problems);
+  // 추세 차트는 표와 같은 뷰 모델에서 만든다 (같은 값·같은 기준)
+  const chart = view.showTable ? buildCompareChart(view) : null;
 
   const a = slotProblem(view.notices, 'a');
   const b = slotProblem(view.notices, 'b');
@@ -71,6 +75,7 @@ export default async function ComparePage({
         bName={view.slots.b?.corpName ?? null}
         unit={query.unit}
         basis={query.basis}
+        metric={query.metric}
         swapHref={view.links.swap}
         clearAHref={view.links.clearA}
         clearBHref={view.links.clearB}
@@ -123,7 +128,13 @@ export default async function ComparePage({
         </p>
       ) : null}
 
-      <CompareOptions a={query.a} b={query.b} unit={query.unit} basis={query.basis} />
+      <CompareOptions
+        a={query.a}
+        b={query.b}
+        unit={query.unit}
+        basis={query.basis}
+        metric={query.metric}
+      />
 
       {pageNotices.length > 0 ? (
         <div className="mb-4 space-y-2" data-testid="compare-notices">
@@ -146,9 +157,20 @@ export default async function ComparePage({
 
       {view.showTable ? (
         <section aria-labelledby="compare-table-heading" className="mb-6">
-          <h2 id="compare-table-heading" className="mb-3 text-lg font-semibold">
-            비교 표
-          </h2>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <h2 id="compare-table-heading" className="text-lg font-semibold">
+              비교 표
+            </h2>
+            {/* CSV 는 단위 선택과 무관하게 정확한 금액을 담는다 (P3-M4 D10). API 경로라 Link 가 아닌 a 를 쓴다 */}
+            <a
+              href={compareExportHref(query)}
+              download
+              className="inline-flex min-h-9 items-center rounded-md px-2 text-sm font-medium text-brand-800 underline underline-offset-2 hover:bg-slate-100"
+              data-testid="compare-export-link"
+            >
+              CSV 내려받기 (정확한 금액)
+            </a>
+          </div>
           <CompareTable view={view} />
           {view.footnotes.length > 0 ? (
             <ul className="mt-3 space-y-1 text-xs text-slate-700" data-testid="compare-footnotes">
@@ -158,6 +180,10 @@ export default async function ComparePage({
             </ul>
           ) : null}
         </section>
+      ) : null}
+
+      {chart ? (
+        <CompareChart chart={chart} a={query.a} b={query.b} unit={query.unit} basis={query.basis} />
       ) : null}
 
       <section aria-labelledby="compare-formula-heading" className="mb-6">

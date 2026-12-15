@@ -1,11 +1,13 @@
 // 재무 비교 표시 옵션 (P3-10, D8). JavaScript 없이 동작하는 GET 폼이며 단위·재무제표 기준은 URL 쿼리로 보존된다.
-// - 선택한 회사(a, b)는 숨은 입력으로 함께 제출한다.
+// - 선택한 회사(a, b)와 추세 차트 지표(metric, 기본값이 아닐 때)는 숨은 입력으로 함께 제출한다.
 // - 파라미터 이름·값은 src/lib/compare-query.ts 규약을 따른다 (unit: eok|mil|won, basis: auto|cfs|ofs).
 import { COMPARE_BASIS_LABELS, COMPARE_UNIT_LABELS } from '@/lib/compare-metrics';
 import {
   COMPARE_BASES,
   COMPARE_UNITS,
+  DEFAULT_COMPARE_METRIC,
   type CompareBasis,
+  type CompareChartMetric,
   type CompareUnit,
 } from '@/lib/compare-query';
 import { buttonClassName } from '../ui/Button';
@@ -19,11 +21,13 @@ export function CompareOptions({
   b,
   unit,
   basis,
+  metric,
 }: {
   a: string | null;
   b: string | null;
   unit: CompareUnit;
   basis: CompareBasis;
+  metric: CompareChartMetric;
 }) {
   return (
     <section
@@ -43,6 +47,9 @@ export function CompareOptions({
       >
         {a ? <input type="hidden" name="a" value={a} /> : null}
         {b ? <input type="hidden" name="b" value={b} /> : null}
+        {metric !== DEFAULT_COMPARE_METRIC ? (
+          <input type="hidden" name="metric" value={metric} />
+        ) : null}
         <fieldset className="min-w-0">
           <legend className={legendClass}>단위</legend>
           <div className="flex flex-wrap gap-x-4">

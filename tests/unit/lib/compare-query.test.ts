@@ -1,15 +1,21 @@
 // P3-13 (단위): 재무 비교 URL 쿼리 파싱/직렬화 — 형식 오류·같은 회사는 problems 로, unit/basis 는 조용히 기본값
 import { describe, expect, it } from 'vitest';
 import {
+  COMPARE_CHART_METRICS,
+  COMPARE_EXPORT_PATH,
   COMPARE_RAW_MAX,
+  DEFAULT_COMPARE_METRIC,
   DEFAULT_COMPARE_QUERY,
+  compareExportHref,
   compareHref,
   isCompareBasis,
+  isCompareChartMetric,
   isCompareUnit,
   isCorpCode,
   parseCompareQuery,
   serializeCompareQuery,
 } from '@/lib/compare-query';
+import { COMPARE_ROWS } from '@/lib/compare-metrics';
 
 const sp = (s: string) => new URLSearchParams(s);
 
@@ -22,7 +28,14 @@ describe('parseCompareQuery', () => {
 
   it('a, b, unit, basis 를 모두 읽는다', () => {
     const r = parseCompareQuery(sp('a=00126380&b=00164779&unit=mil&basis=cfs'));
-    expect(r.query).toEqual({ a: '00126380', b: '00164779', unit: 'mil', basis: 'cfs' });
+    // P3-M4: metric 은 기본값(revenue)으로 채워진다
+    expect(r.query).toEqual({
+      a: '00126380',
+      b: '00164779',
+      unit: 'mil',
+      basis: 'cfs',
+      metric: 'revenue',
+    });
     expect(r.problems).toEqual([]);
   });
 
@@ -82,7 +95,13 @@ describe('parseCompareQuery', () => {
 
   it('a 와 b 가 같으면 a 만 남기고 same_company 문제', () => {
     const r = parseCompareQuery(sp('a=00126380&b=00126380&unit=won'));
-    expect(r.query).toEqual({ a: '00126380', b: null, unit: 'won', basis: 'auto' });
+    expect(r.query).toEqual({
+      a: '00126380',
+      b: null,
+      unit: 'won',
+      basis: 'auto',
+      metric: 'revenue',
+    });
     expect(r.problems).toEqual([{ code: 'same_company' }]);
   });
 
@@ -154,10 +173,10 @@ describe('serializeCompareQuery / compareHref', () => {
 
   it('왕복: parse(serialize(q)) 는 q 를 복원한다 (정규형)', () => {
     const cases = [
-      { a: '00126380', b: '00164779', unit: 'won', basis: 'ofs' },
-      { a: '00126380', b: null, unit: 'eok', basis: 'cfs' },
-      { a: null, b: '00164779', unit: 'mil', basis: 'auto' },
-      { a: null, b: null, unit: 'eok', basis: 'auto' },
+      { a: '00126380', b: '00164779', unit: 'won', basis: 'ofs', metric: 'revenue' },
+      { a: '00126380', b: null, unit: 'eok', basis: 'cfs', metric: 'debt_ratio' },
+      { a: null, b: '00164779', unit: 'mil', basis: 'auto', metric: 'total_assets' },
+      { a: null, b: null, unit: 'eok', basis: 'auto', metric: 'revenue' },
     ] as const;
     for (const q of cases) {
       const r = parseCompareQuery(sp(serializeCompareQuery(q)));
@@ -188,5 +207,109 @@ describe('타입 가드', () => {
     for (const b of ['auto', 'cfs', 'ofs']) expect(isCompareBasis(b)).toBe(true);
     expect(isCompareUnit('EOK')).toBe(false);
     expect(isCompareBasis(undefined)).toBe(false);
+  });
+});
+
+// P3-M4 D8: 추세 차트 지표 (metric) URL 상태
+describe('metric (추세 차트 지표)', () => {
+  it('기본값은 revenue 이고 DEFAULT_COMPARE_QUERY 에 들어 있다', () => {
+    expect(DEFAULT_COMPARE_METRIC).toBe('revenue');
+    expect(DEFAULT_COMPARE_QUERY.metric).toBe('revenue');
+    expect(parseCompareQuery(sp('')).query.metric).toBe('revenue');
+  });
+
+  it('선택 가능한 지표는 정확히 18개: 금액 12 + 비율 6, 증감률·전환은 없다', () => {
+    expect(COMPARE_CHART_METRICS).toHaveLength(18);
+    expect(new Set(COMPARE_CHART_METRICS).size).toBe(18);
+    const byKey = new Map(COMPARE_ROWS.map((r) => [r.key, r.kind] as const));
+    const kinds = COMPARE_CHART_METRICS.map((k) => byKey.get(k));
+    expect(kinds.filter((k) => k === 'amount')).toHaveLength(12);
+    expect(kinds.filter((k) => k === 'ratio')).toHaveLength(6);
+    expect(kinds.every((k) => k === 'amount' || k === 'ratio')).toBe(true);
+  });
+
+  it('차트 지표는 모두 표의 행 키이고 순서는 표의 행 순서와 같다', () => {
+    const rowKeys: string[] = COMPARE_ROWS.map((r) => r.key);
+    for (const m of COMPARE_CHART_METRICS) expect(rowKeys).toContain(m);
+    const positions = COMPARE_CHART_METRICS.map((m) => rowKeys.indexOf(m));
+    expect(positions).toEqual([...positions].sort((x, y) => x - y));
+  });
+
+  it.each(COMPARE_CHART_METRICS)('metric=%s 를 읽는다', (m) => {
+    const r = parseCompareQuery(sp(`a=00126380&metric=${m}`));
+    expect(r.query.metric).toBe(m);
+    expect(r.problems).toEqual([]);
+  });
+
+  it.each([['kor'], ['REVENUE'], [''], ['revenue_yoy'], ['operating_income_yoy'], ['%20'], ['1']])(
+    '알 수 없는 metric=%s 는 조용히 기본값(revenue)이고 문제가 없다 (ADR-096)',
+    (v) => {
+      const r = parseCompareQuery(sp(`metric=${v}`));
+      expect(r.query.metric).toBe('revenue');
+      expect(r.problems).toEqual([]);
+    },
+  );
+
+  it('Next searchParams 객체 형태(문자열 배열)도 첫 값만 읽는다', () => {
+    expect(parseCompareQuery({ metric: ['roe', 'revenue'] }).query.metric).toBe('roe');
+  });
+
+  it('직렬화: 순서는 a, b, unit, basis, metric 이고 기본값 metric 은 생략한다', () => {
+    expect(
+      serializeCompareQuery({
+        metric: 'debt_ratio',
+        basis: 'ofs',
+        unit: 'mil',
+        b: '00000002',
+        a: '00000001',
+      }),
+    ).toBe('a=00000001&b=00000002&unit=mil&basis=ofs&metric=debt_ratio');
+    expect(serializeCompareQuery({ a: '00000001', metric: 'revenue' })).toBe('a=00000001');
+    expect(serializeCompareQuery({ metric: 'roe' })).toBe('metric=roe');
+  });
+
+  it('잘못된 metric 은 직렬화하지 않는다', () => {
+    expect(serializeCompareQuery({ a: '00000001', metric: 'xx' as never })).toBe('a=00000001');
+    expect(serializeCompareQuery({ metric: 'revenue_yoy' as never })).toBe('');
+  });
+
+  it('compareHref 는 metric 을 유지한다', () => {
+    expect(compareHref({ a: '00000001', b: '00000002', metric: 'net_margin' })).toBe(
+      '/compare?a=00000001&b=00000002&metric=net_margin',
+    );
+  });
+
+  it('isCompareChartMetric: 18개만 true', () => {
+    for (const m of COMPARE_CHART_METRICS) expect(isCompareChartMetric(m)).toBe(true);
+    expect(isCompareChartMetric('revenue_yoy')).toBe(false);
+    expect(isCompareChartMetric('Revenue')).toBe(false);
+    expect(isCompareChartMetric(null)).toBe(false);
+    expect(isCompareChartMetric(1)).toBe(false);
+  });
+});
+
+describe('compareExportHref (CSV 링크)', () => {
+  it('경로는 /api/compare/export 이고 a, b, basis 만 담는다', () => {
+    expect(COMPARE_EXPORT_PATH).toBe('/api/compare/export');
+    expect(compareExportHref({ a: '00126380', b: '00164779', basis: 'cfs' })).toBe(
+      '/api/compare/export?a=00126380&b=00164779&basis=cfs',
+    );
+  });
+
+  it('unit 과 metric 은 넘기지 않고, 기본 basis(auto)는 생략한다', () => {
+    expect(
+      compareExportHref({
+        a: '00126380',
+        b: '00164779',
+        unit: 'won',
+        basis: 'auto',
+        metric: 'roe',
+      }),
+    ).toBe('/api/compare/export?a=00126380&b=00164779');
+  });
+
+  it('회사 하나만 있어도, 아무것도 없어도 경로를 돌려준다', () => {
+    expect(compareExportHref({ a: '00126380' })).toBe('/api/compare/export?a=00126380');
+    expect(compareExportHref({})).toBe('/api/compare/export');
   });
 });

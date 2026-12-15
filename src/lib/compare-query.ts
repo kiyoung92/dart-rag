@@ -4,10 +4,11 @@
 //   a, b   8자리 corp_code (회사 A, 회사 B)
 //   unit   eok(억원, 기본) | mil(백만원) | won(원)
 //   basis  auto(연결 우선, 기본) | cfs(연결만) | ofs(별도만)
+//   metric 추세 차트 지표 (P3-M4 D8). 금액 12 + 비율 6 = 18개, 기본 revenue(매출액). 증감률은 고를 수 없다
 //
 // 파싱은 오류를 던지지 않는다. 피드와 달리 a/b 의 형식 오류·같은 회사는 problems 로 돌려주어
 // 화면이 연 URL 그대로 인라인 안내를 표시하게 한다 (정규 URL 로 리디렉트하지 않음).
-// unit/basis 의 알 수 없는 값은 조용히 기본값을 쓴다.
+// unit/basis/metric 의 알 수 없는 값은 조용히 기본값을 쓴다 (ADR-096).
 // 서버 모듈을 import 하지 않는다.
 
 import type { SearchParamsInput } from './feed-query';
@@ -18,6 +19,33 @@ export type CompareUnit = (typeof COMPARE_UNITS)[number];
 export const COMPARE_BASES = ['auto', 'cfs', 'ofs'] as const;
 export type CompareBasis = (typeof COMPARE_BASES)[number];
 
+/**
+ * 추세 차트로 고를 수 있는 지표 (P3-M4 D8, 사용자 결정 6): 금액 12 + 비율 6.
+ * compare-metrics.ts 의 CompareRowKey 부분집합이어야 한다 (이 모듈은 compare-metrics 를 import 하지 않으므로
+ * 문자열 리터럴로 따로 둔다. 부분집합 여부는 타입 테스트가 확인한다). 순서는 표의 행 순서와 같다
+ */
+export const COMPARE_CHART_METRICS = [
+  'revenue',
+  'operating_income',
+  'net_income',
+  'total_assets',
+  'current_assets',
+  'non_current_assets',
+  'total_liabilities',
+  'current_liabilities',
+  'non_current_liabilities',
+  'total_equity',
+  'capital_stock',
+  'retained_earnings',
+  'operating_margin',
+  'net_margin',
+  'debt_ratio',
+  'current_ratio',
+  'equity_ratio',
+  'roe',
+] as const;
+export type CompareChartMetric = (typeof COMPARE_CHART_METRICS)[number];
+
 export type CompareSlot = 'a' | 'b';
 
 export interface CompareQueryShape {
@@ -25,6 +53,8 @@ export interface CompareQueryShape {
   b: string | null;
   unit: CompareUnit;
   basis: CompareBasis;
+  /** 추세 차트 지표 (기본 revenue) */
+  metric: CompareChartMetric;
 }
 
 /**
@@ -40,6 +70,10 @@ export type CompareQueryProblem =
 
 export const DEFAULT_COMPARE_UNIT: CompareUnit = 'eok';
 export const DEFAULT_COMPARE_BASIS: CompareBasis = 'auto';
+export const DEFAULT_COMPARE_METRIC: CompareChartMetric = 'revenue';
+
+/** CSV 내려받기 경로 (P3-M4 D10, GET 전용 공개 라우트) */
+export const COMPARE_EXPORT_PATH = '/api/compare/export';
 
 /** 문제 메시지에 되돌려 보여 줄 원래 입력의 최대 길이 */
 export const COMPARE_RAW_MAX = 20;
@@ -49,6 +83,7 @@ export const DEFAULT_COMPARE_QUERY: Readonly<CompareQueryShape> = Object.freeze(
   b: null,
   unit: DEFAULT_COMPARE_UNIT,
   basis: DEFAULT_COMPARE_BASIS,
+  metric: DEFAULT_COMPARE_METRIC,
 });
 
 const CORP_CODE_RE = /^[0-9]{8}$/;
@@ -63,6 +98,10 @@ export function isCompareUnit(value: unknown): value is CompareUnit {
 
 export function isCompareBasis(value: unknown): value is CompareBasis {
   return typeof value === 'string' && (COMPARE_BASES as readonly string[]).includes(value);
+}
+
+export function isCompareChartMetric(value: unknown): value is CompareChartMetric {
+  return typeof value === 'string' && (COMPARE_CHART_METRICS as readonly string[]).includes(value);
 }
 
 /** 첫 번째 값 (앞뒤 공백 제거). 없으면 null */
@@ -104,19 +143,21 @@ export function parseCompareQuery(input: SearchParamsInput): {
 
   const unitRaw = getFirst(input, 'unit');
   const basisRaw = getFirst(input, 'basis');
+  const metricRaw = getFirst(input, 'metric');
   return {
     query: {
       a,
       b,
       unit: isCompareUnit(unitRaw) ? unitRaw : DEFAULT_COMPARE_UNIT,
       basis: isCompareBasis(basisRaw) ? basisRaw : DEFAULT_COMPARE_BASIS,
+      metric: isCompareChartMetric(metricRaw) ? metricRaw : DEFAULT_COMPARE_METRIC,
     },
     problems,
   };
 }
 
 /**
- * CompareQuery → URL 쿼리 문자열 ('?' 제외). 순서는 a, b, unit, basis 로 고정하고 기본값·잘못된 값은 생략한다.
+ * CompareQuery → URL 쿼리 문자열 ('?' 제외). 순서는 a, b, unit, basis, metric 으로 고정하고 기본값·잘못된 값은 생략한다.
  * 예: serializeCompareQuery({ a: '00126380', unit: 'mil' }) → 'a=00126380&unit=mil'
  */
 export function serializeCompareQuery(q: Partial<CompareQueryShape>): string {
@@ -126,6 +167,9 @@ export function serializeCompareQuery(q: Partial<CompareQueryShape>): string {
   if (isCorpCode(q.b) && q.b !== q.a) params.set('b', q.b);
   if (isCompareUnit(q.unit) && q.unit !== DEFAULT_COMPARE_UNIT) params.set('unit', q.unit);
   if (isCompareBasis(q.basis) && q.basis !== DEFAULT_COMPARE_BASIS) params.set('basis', q.basis);
+  if (isCompareChartMetric(q.metric) && q.metric !== DEFAULT_COMPARE_METRIC) {
+    params.set('metric', q.metric);
+  }
   return params.toString();
 }
 
@@ -133,4 +177,13 @@ export function serializeCompareQuery(q: Partial<CompareQueryShape>): string {
 export function compareHref(q: Partial<CompareQueryShape>, basePath = '/compare'): string {
   const qs = serializeCompareQuery(q);
   return qs ? `${basePath}?${qs}` : basePath;
+}
+
+/**
+ * CSV 내려받기 링크 (P3-M4 D10). CSV 는 항상 정확한 금액을 담으므로 unit 과 차트 지표(metric)는 넘기지 않는다.
+ * 예: compareExportHref({ a: '00126380', b: '00164779', basis: 'cfs' })
+ *     → '/api/compare/export?a=00126380&b=00164779&basis=cfs'
+ */
+export function compareExportHref(q: Partial<CompareQueryShape>): string {
+  return compareHref({ a: q.a, b: q.b, basis: q.basis }, COMPARE_EXPORT_PATH);
 }
