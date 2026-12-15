@@ -4,7 +4,7 @@
 
 ## 개요
 
-상태: 진행 중 (이슈 #78 "Phase 3: 회사 간 재무 비교". 2026-12-15 사용자가 product-analyst 권장안 12개를 모두 채택해 제품 결정 D1–D12가 확정되었다. P3-M0 스파이크(이슈 #81)는 병합을 마쳤다(develop `626fade` PR #82, main `bffa2b9` 릴리스 PR #83). P3-M1 주요계정 일괄 적재(이슈 #84)는 병합을 마쳤다(develop `5df517e` PR #85, main `b62f867` 릴리스 PR #86, 개발 DB 마이그레이션 `0011` 적용). P3-M2 비교 읽기 모델과 UI(이슈 #87)는 병합을 마쳤다(feature `dc0b278` → develop 스쿼시 `d2ecb28` PR #88 → 릴리스 PR #89로 main `5cdc556`). P3-M3 전체 재무제표 조회(이슈 #90, 브랜치 `feature/90-p3m3-full-statements`)는 구현·검증·리뷰를 마쳤고 병합을 기다린다(2026-12-16). 다음은 P3-M4 계획이다.)
+상태: 진행 중 (이슈 #78 "Phase 3: 회사 간 재무 비교". 2026-12-15 사용자가 product-analyst 권장안 12개를 모두 채택해 제품 결정 D1–D12가 확정되었다. P3-M0 스파이크(이슈 #81)는 병합을 마쳤다(develop `626fade` PR #82, main `bffa2b9` 릴리스 PR #83). P3-M1 주요계정 일괄 적재(이슈 #84)는 병합을 마쳤다(develop `5df517e` PR #85, main `b62f867` 릴리스 PR #86, 개발 DB 마이그레이션 `0011` 적용). P3-M2 비교 읽기 모델과 UI(이슈 #87)는 병합을 마쳤다(feature `dc0b278` → develop 스쿼시 `d2ecb28` PR #88 → 릴리스 PR #89로 main `5cdc556`). P3-M3 전체 재무제표 조회(이슈 #90, 브랜치 `feature/90-p3m3-full-statements`)는 병합을 마쳤다(feature `dc07b9c` → develop 스쿼시 `732d045` PR #91 → 릴리스 PR #92로 main `ffb1186`, 2026-12-16). 병합 후 개발 DB `0012` 적용과 U12 실호출 재측정도 마쳤다([재측정 문서](../research/2026-12-16-p3-m3-full-statement-remeasure.md), 이슈 #93). 다음은 P3-M4 계획이다.)
 
 앱을 실행하는 누구나 상장사 두 곳을 골라 최근 회계연도의 주요계정과 몇 가지 파생 비율을 나란히 본다. 모든 숫자는 출처 DART 공시로 추적할 수 있다. 관심 회사에 대해서는 전체 재무제표도 볼 수 있다.
 
@@ -139,7 +139,7 @@
 | P3-M0    | 스파이크(제품 코드 없음). 아래 체크리스트의 모든 [SPIKE] 항목. OpenDART 호출 예산 ≤150회(실제 99회). 결과는 [스파이크 문서](../research/2026-12-15-p3-m0-spike.md)와 ADR-087~090 | 완료 (병합됨, 이슈 #81) |
 | P3-M1    | 주요계정 일괄 적재. 마이그레이션(`fin_*` 테이블), `fin.bulk_load` 작업(배치, 상한·중단 시 재개, 정정 처리), 새 원장 목적, 스케줄러 갱신과 관리자 갱신 라우트, `/status` 현황 | 완료 (병합됨, 이슈 #84, PR #85·#86) |
 | P3-M2    | 비교 읽기 모델과 UI. 비율·YoY 엔진, `/compare` 페이지, 선택기, URL 상태, 단위, 기준, 누락 데이터, 출처 링크, axe 1280/375, 전체 모집단 데이터 성능 점검                      | 완료 (병합됨, 이슈 #87, PR #88·#89) |
-| P3-M3    | 전체 재무제표 조회. `fin.fetch_full` 작업, D7의 트리거(관심 회사 자동 선적재 + 관리자 버튼), `account_id` 정렬 보기, 원본 저장(ADR-007의 `fin_raw_statement`)                | 완료 (병합 대기, 이슈 #90) |
+| P3-M3    | 전체 재무제표 조회. `fin.fetch_full` 작업, D7의 트리거(관심 회사 자동 선적재 + 관리자 버튼), `account_id` 정렬 보기, 원본 저장(ADR-007의 `fin_raw_statement`)                | 완료 (병합됨, 이슈 #90, PR #91·#92) |
 | P3-M4    | 내보내기·차트·평가·하드닝. CSV와 SVG 차트(D8, D10), 실제 보고서 대비 골든값 평가, 새 표면 보안 리뷰, README와 문서                                                         | 계획 |
 
 ### P3-M1 구현 계획 (이슈 #84, 2026-12-15)
@@ -181,7 +181,7 @@
 | U9  | IS·CIS | 한 탭으로 합쳐 정렬 |
 | U10 | `/status` | 변경 없음 |
 | U11 | 표시 규칙 | 값만(차이 열·비율 없음), 회사별 통화·단위 라벨, 같은 단위·기준 선택기, 기본 연도는 데이터가 있는 최근 연도 |
-| U12 | 병합 후 실호출 | 비표준 `account_id` 비중 재측정과 스모크 테스트용 약 20회 승인(병합 후 예정) |
+| U12 | 병합 후 실호출 | 비표준 `account_id` 비중 재측정과 스모크 테스트용 약 20회 승인. 2026-12-16 14회 실행 완료([재측정 문서](../research/2026-12-16-p3-m3-full-statement-remeasure.md)) |
 
 - 계획 기본값: 새 원장 목적 `fin_full`(`SOFT_CAP_PURPOSES`), `FIN_FULL_ENABLED` 기본 true(자동 등록만 끔, 핸들러는 항상 등록), 큐 우선순위 −10, 디듀프 키 `fin.fetch_full:<corpCode>`, 오류 계약 400/404/409/202.
 - 소유: backend-developer(클라이언트·스키마·마이그레이션·`src/core/financials/full-*`·`fetch-full.ts`·큐·핸들러·스케줄러·라우트·`src/lib/full-statement-*`·`src/lib/fin-full.ts`·`src/server/queries/full-statements.ts`·README·`DATA_MODEL.md` 롤백 블록), frontend-developer(`/compare/statements` 페이지, `FullStatementTable`, `FullStatementFetchButton`, `FullStatementPoller`, `/compare` 링크), test-engineer(테스트·픽스처·행렬).
@@ -206,7 +206,7 @@
 - 해결: 정정 이력 → 최신 `rcept_no`와 값만 유지한다([ADR-089](../DECISIONS.md)).
 - 해결(P3-M1): `당기순이익(손실)` 두 행은 `ord` 순서대로 `net_income`/`net_income_secondary`로 저장한다([ADR-093](../DECISIONS.md)). 원본 응답은 P3-M1에서 저장하지 않는다([ADR-094](../DECISIONS.md)). HTML-200 배치는 분할 재시도로 우회한다([ADR-092](../DECISIONS.md)).
 - 해결(P3-M2): `영업이익`/`영업이익(손실)` 지표 묶기 → `operating_income_loss`를 먼저 쓰고 금액이 없으면 `operating_income`을 쓰며 각주를 단다([ADR-097](../DECISIONS.md)).
-- 해결(P3-M3): 원본 응답 보존 → `fin_raw_statement`에 `rcept_no`별 jsonb로 무기한 저장, 화면 노출 없음([ADR-103](../DECISIONS.md)). 전체 재무제표의 비표준 `account_id` 비중 재측정은 병합 후 실호출(U12)로 남아 있다.
+- 해결(P3-M3): 원본 응답 보존 → `fin_raw_statement`에 `rcept_no`별 jsonb로 무기한 저장, 화면 노출 없음([ADR-103](../DECISIONS.md)). 전체 재무제표의 비표준 `account_id` 비중 재측정(U12, 2026-12-16)은 집계 6.9%로 [ADR-090](../DECISIONS.md) 기준 20% 미만이다(사용자 결정: 기준은 주요 재무제표 집계 비중, 회사별 최대 21.3%는 기록만, [연구 문서](../research/2026-12-16-p3-m3-full-statement-remeasure.md)).
 - 열림: HTML-200 배치 실패의 원인.
 
 ## 구현 내역
@@ -316,7 +316,7 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
 #### 성능과 측정
 
 - 테스트(`full-statements-perf.test.ts`): 회사 200곳 × 5년 × 기준 2개 = 스냅숏 2,000개(행 230개짜리 jsonb)를 시드하고 실제 SQL의 `EXPLAIN`을 확인했다. `fin_full_statement`와 `fin_key_account`에 `Seq Scan` 없음, `fin_full_statement`의 인덱스는 `fin_full_statement_pk` 하나뿐, `getFullStatements` p95 약 11.9 ms(한도 200 ms, `P95_LIMIT_MS`를 명시해 전달).
-- 개발 DB `EXPLAIN ANALYZE`와 `fin_raw_statement` 실제 크기 측정은 병합 후 `0012` 적용·적재 뒤로 예정이다.
+- 개발 DB `EXPLAIN ANALYZE`와 `fin_raw_statement` 실제 크기 측정(2026-12-16, 10곳 적재 뒤): `fin_full_statement` 160 kB, `fin_raw_statement` 216 kB, 읽기 모델 쿼리 실행 0.08~0.61 ms(`fin_full_statement_pk` 사용). 행이 14개뿐이라 확장성은 보여주지 않는다.
 
 ### P3-M2 비교 읽기 모델과 UI (이슈 #87, 2026-12-15)
 
@@ -439,13 +439,15 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
 - 이슈 #81 P3-M0 스파이크(브랜치 `feature/81-p3m0-spike`): 병합됨. feature 커밋 `5d7a670` → develop 스쿼시 `626fade`(PR #82, `Refs #81`) → 릴리스 PR #83으로 main `bffa2b9`(`Closes #81`).
 - 이슈 #84 P3-M1 주요계정 일괄 적재(브랜치 `feature/84-p3m1-bulk-load`): 병합됨. feature 커밋 `dee8d10` → develop 스쿼시 `5df517e`(PR #85, `Refs #84`) → 릴리스 PR #86으로 main `b62f867`(`Closes #84`). 개발 DB `dart_api`에 마이그레이션 `0011`을 `pg_dump` 백업(`dart_api-pre0011.dump`, 저장소 밖) 뒤 적용했다.
 - 이슈 #87 P3-M2 비교 읽기 모델과 UI(브랜치 `feature/87-p3m2-compare`): 병합됨. feature 커밋 `dc0b278` → develop 스쿼시 `d2ecb28`(PR #88, `Refs #87`) → 릴리스 PR #89로 main `5cdc556`(`Closes #87`).
-- 이슈 #90 P3-M3 전체 재무제표 조회(브랜치 `feature/90-p3m3-full-statements`): 병합 후 기록(커밋 해시, PR 번호). 개발 DB `dart_api`에 마이그레이션 `0012` 적용: 병합 후 적용 예정(`pg_dump` 백업 먼저, 웹/워커 중지 → `pnpm db:migrate` → 시작). U12 실호출 재측정: 병합 후 예정.
+- 이슈 #90 P3-M3 전체 재무제표 조회(브랜치 `feature/90-p3m3-full-statements`): 병합됨. feature 커밋 `dc07b9c` → develop 스쿼시 `732d045`(PR #91, `Refs #90`) → 릴리스 PR #92로 main `ffb1186`(`Closes #90`, 이슈 종료 2026-12-16). 개발 DB `dart_api`에 마이그레이션 `0012`를 2026-12-16 `pg_dump` 백업(`dart_api-pre0012.dump`, 저장소 밖) 뒤 적용했다(이력 13행, `fin_key_account` 339,931행 유지). U12 실호출 재측정: 2026-12-16 완료(14회, [재측정 문서](../research/2026-12-16-p3-m3-full-statement-remeasure.md)). 병합 후 기록 문서 변경은 이슈 #93.
 
 ## 후속 작업
 
 - 다음: P3-M4(내보내기·차트·평가·하드닝) 계획. 보조 인덱스는 P3-M2 측정으로 불필요함이 확인되었다([ADR-102](../DECISIONS.md)).
-- P3-M3 병합 후 할 일: ① 개발 DB `0012` 적용(`pg_dump` 먼저) ② 관심 회사 추가 또는 관리자 버튼으로 실제 조회(사용자 승인 U12, 약 20회: 소형주·금융업 포함 약 10곳의 최신 연도) ③ 비표준 `account_id` 비중 재측정을 `docs/research/`에 기록하고 20%를 넘으면 새 ADR([ADR-090](../DECISIONS.md)) ④ 개발 DB `EXPLAIN ANALYZE`와 `fin_raw_statement` 크기 측정 ⑤ 개발 DB는 관심 회사가 0곳이라 자동 선적재는 회사를 추가해야 관찰된다.
+- 대체됨 (2026-12-16): ~~P3-M3 병합 후 할 일 ①~⑤~~ ①~④ 완료(위 "커밋"과 재측정 문서), ⑤는 관찰 사항으로 남는다. 이전 문구 — P3-M3 병합 후 할 일: ① 개발 DB `0012` 적용(`pg_dump` 먼저) ② 관심 회사 추가 또는 관리자 버튼으로 실제 조회(사용자 승인 U12, 약 20회: 소형주·금융업 포함 약 10곳의 최신 연도) ③ 비표준 `account_id` 비중 재측정을 `docs/research/`에 기록하고 20%를 넘으면 새 ADR([ADR-090](../DECISIONS.md)) ④ 개발 DB `EXPLAIN ANALYZE`와 `fin_raw_statement` 크기 측정 ⑤ 개발 DB는 관심 회사가 0곳이라 자동 선적재는 회사를 추가해야 관찰된다.
 - P3-M3 이월 항목(수용·관찰, 2026-12-16, 이슈 #90):
+  - 재측정 관찰(이슈 #93): 외화(USD) 보고 회사의 EPS는 소수 금액이라 `amt = null`·`rejected_count`로 저장되어 화면에 값 없음으로 보인다(코오롱티슈진 CIS 2행). 규칙대로의 동작이며 표시 개선 여부는 P3-M4에서 결정한다.
+  - 재측정 관찰: 회사별 비표준 비중이 20%를 넘는 회사가 있다(아센디오 21.3%, CF 34.6%). 기준은 집계이므로 새 ADR 없음. 재측정한 10곳의 데이터는 개발 DB에 남고 자동 갱신되지 않는다.
   - DB 2라운드 LOW 1: `000`이지만 `list` 키가 없는 응답은 `[]`로 파싱되어 `no_data`가 되고 기존 `ok` 스냅숏을 덮어쓸 수 있다.
   - DB 2라운드 LOW 2: 행이 아닌 본문 필드(예: `message`)의 `\u0000`도 항목 전체를 `unstorable_response`로 실패시킨다(유효 행은 저장되지 않음).
   - CR 2라운드 메모: 관심 회사 힌트("자동으로 불러옵니다")는 활성 `workspace_member`만으로 정해져서 상장폐지된 관심 회사나 `FIN_FULL_ENABLED=false`에서도 보인다.
@@ -479,6 +481,6 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
 
 ## 미해결 질문
 
-- 전체 재무제표의 비표준 `account_id` 비중이 소형주·금융업에서 20%를 넘는지는 병합 후 실호출 재측정(U12) 전까지 미해결이다(단일 응답 하나는 31.7%로 20%를 넘었다, 집계는 10.8%).
+- 해결됨 (2026-12-16): 전체 재무제표의 비표준 `account_id` 비중은 소형주 6곳·금융업 4곳 재측정에서 집계 6.9%(기준 20% 미만)다. 회사별 최대 21.3%(아센디오)는 기록만 하기로 사용자가 결정했다([연구 문서](../research/2026-12-16-p3-m3-full-statement-remeasure.md), [ADR-090 보완](../DECISIONS.md)). 이전 문구: 병합 후 실호출 재측정(U12) 전까지 미해결(단일 응답 하나는 31.7%, 집계 10.8%).
 - HTML-200 배치 실패의 원인과 `당기순이익(손실)` 두 행의 의미는 미해결([스파이크 문서 12절](../research/2026-12-15-p3-m0-spike.md#12-남은-질문)).
 - 2025 커버리지에서 배치 29(100곳, 이 중 데이터가 있는 곳은 미측정)가 빠졌다.
