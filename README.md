@@ -278,6 +278,9 @@ cross-origin `Origin` / `Sec-Fetch-Site`). Every non-GET/HEAD request to the adm
 web UI does this automatically; with curl add `-H 'X-Requested-With: fetch'`. Errors are
 `{"error":{"code","message"}}` with Korean messages.
 
+Public route: `GET /api/compare/companies/search` (the `/compare` company picker) needs no session, only a
+same-origin request, and returns only companies with loaded key-account data.
+
 Admin-only data: the status page hides diagnostics (error details, Slack delivery issues, admin actions) from
 visitors; the server strips them before rendering, so they are not in the HTML or RSC payload either.
 
@@ -292,6 +295,7 @@ as 423 / 409). GET routes are not limited.
 | `POST /api/auth/logout`                                                 | 204                                     | –                                                                                                      |
 | `GET /api/auth/session`                                                 | 200 `{authenticated}`                   | –                                                                                                      |
 | `GET /api/admin/companies/search?q=&limit=`                             | 200 `{items}`                           | 400, 401, 403                                                                                          |
+| `GET /api/compare/companies/search?q=&limit=` (public, no session)      | 200 `{items}` (companies with data)     | 400 `invalid_input`, 403 (cross-site)                                                                  |
 | `POST /api/admin/workspace/companies`                                   | 201 workspace                           | 404 `corp_not_found`, 409 `already_watched` / `watchlist_limit_reached` / `conflict`                   |
 | `DELETE /api/admin/workspace/companies/{corpCode}`                      | 200 workspace                           | 400, 404 `not_watched`                                                                                 |
 | `PATCH /api/admin/workspace/companies/{corpCode}` `{largeHoldingAlert}` | 200 workspace (idempotent)              | 400, 404 `not_watched`                                                                                 |

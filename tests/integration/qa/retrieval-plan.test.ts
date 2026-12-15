@@ -10,13 +10,13 @@
 //   (회사 80% / 주요 40% / 매출액 10% / 그 밖 1~3%). P8 키워드 8개 탐침, 워밍업 3회 + 측정 20회 블록(최대 3블록), 키워드 다리 p95 < 200 ms
 // 청크는 한 트랜잭션 안에서 만들고 마지막에 ROLLBACK 한다 (테스트 DB 에 남지 않는다). 보고서 행 40건은 afterAll 에서 비운다.
 // 데이터는 결정적이다 (난수 없음): 실제 키워드 3개가 각각 정확히 3% 의 청크에 들어 있어 실제 질문 수준의 선택도를 재현한다.
-import { loadavg } from 'node:os';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keywordLeg, keywordLegQuery, vectorLeg, vectorLegQuery } from '@/core/qa/retrieve';
 import type { Db } from '@/db/client';
 import { createFakeClock } from '../../support/clock';
 import { createTestDb, truncateAll } from '../../support/db';
+import { loadNote, measureBlocks, type BlockMeasure } from '../../support/measure';
 import { REPORT_START, fakeVector, seedQaReport } from '../../support/qa';
 
 const { db, close } = createTestDb({ max: 5 });
@@ -115,36 +115,6 @@ async function explain(tx: Db, query: ReturnType<typeof sql>): Promise<PlanNode[
   const parsed =
     typeof row['QUERY PLAN'] === 'string' ? JSON.parse(row['QUERY PLAN']) : row['QUERY PLAN'];
   return flatten((parsed as Array<{ Plan: PlanNode }>)[0]!.Plan);
-}
-/** 지연 단언 실패 메시지용: 호스트 부하(1·5·15분 평균)를 같이 보여 부하 탓 실패인지 가려낸다 (한도는 그대로) */
-const loadNote = () =>
-  `(호스트 loadavg 1/5/15분: ${loadavg()
-    .map((x) => x.toFixed(2))
-    .join(' / ')})`;
-const p95 = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.ceil(0.95 * xs.length) - 1]!;
-
-interface BlockMeasure {
-  /** 실행한 블록마다의 p95 (ms) */
-  p95s: number[];
-  /** 블록 p95 중 최솟값 */
-  best: number;
-}
-/**
- * 지연 측정 블록을 최대 maxBlocks 번 반복한다. 어떤 블록의 p95 가 limit 아래면 거기서 멈춘다 (조용한 호스트는 1블록).
- * 호스트 부하는 지연을 더하기만 하므로 한 블록의 통과는 제품 쿼리가 목표를 지킨다는 직접 증거이고,
- * 실제 회귀는 모든 블록을 느리게 해 계속 실패한다. runOnce 의 정확성 단언은 매 블록 실행된다.
- */
-async function measureBlocks(
-  maxBlocks: number,
-  runOnce: () => Promise<number[]>,
-  limit = P95_LIMIT_MS,
-): Promise<BlockMeasure> {
-  const p95s: number[] = [];
-  for (let b = 0; b < maxBlocks; b++) {
-    p95s.push(p95(await runOnce()));
-    if (p95s[b]! < limit) break;
-  }
-  return { p95s, best: Math.min(...p95s) };
 }
 /** 실패 메시지용: 모든 블록의 p95 와 호스트 부하 */
 const blocksNote = (label: string, m: BlockMeasure) =>
