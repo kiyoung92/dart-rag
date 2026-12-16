@@ -977,3 +977,87 @@ describe('입력 문제와 선택 안내', () => {
     expect(v.columns[0]).toMatchObject({ state: 'none', yearLabel: '' });
   });
 });
+
+describe('회사 선택기 대상(selection)과 바꾸기·지우기 링크 (#108, D1-a)', () => {
+  it('URL 이 명시한 창 안 연도·탭·단위·기준을 유지한다 (a/b 는 선택기가 채운다)', () => {
+    const v = build(data(), query({ year: 2024, sj: 'pl', unit: 'won', basis: 'cfs' }));
+    expect(v.selection).toEqual({
+      path: '/compare/statements',
+      preserved: 'year=2024&sj=pl&unit=won&basis=cfs',
+    });
+  });
+
+  it('연도가 URL 에 없으면 표시(기본) 연도를 넣지 않는다: 새 회사 조합이 기본 연도를 다시 고른다', () => {
+    const v = build(okData(aPl, bPl, { year: 2025 }), query({ year: null, sj: 'pl' }));
+    expect(v.year).toBe(2025);
+    expect(v.selection.preserved).toBe('sj=pl');
+    expect(v.links.swap).toBe(`/compare/statements?a=${B}&b=${A}&sj=pl`);
+    expect(v.links.clearA).toBe(`/compare/statements?b=${B}&sj=pl`);
+    expect(v.links.clearB).toBe(`/compare/statements?a=${A}&sj=pl`);
+  });
+
+  it('창 밖 연도는 버린다 (표시 연도가 대체되어도 선택·바꾸기·지우기에 들어가지 않는다)', () => {
+    const v = build(data(), query({ year: 2010, sj: 'cf' }));
+    expect(v.selection.preserved).toBe('sj=cf');
+    expect(v.links.swap).not.toContain('year=');
+    expect(v.links.clearA).not.toContain('year=');
+    expect(v.links.clearB).not.toContain('year=');
+  });
+
+  it('창 안 연도는 창의 가장자리 연도(최신·가장 오래된)도 유지한다', () => {
+    expect(build(data(), query({ year: 2025 })).selection.preserved).toBe('year=2025');
+    expect(build(data(), query({ year: 2021 })).selection.preserved).toBe('year=2021');
+    expect(build(data(), query({ year: 2020 })).selection.preserved).toBe('');
+  });
+
+  it('창이 비어 있으면 연도를 유지하지 않는다', () => {
+    const v = build(data({ years: [], year: null }), query({ year: 2024 }));
+    expect(v.selection.preserved).toBe('');
+  });
+
+  it('바꾸기는 두 회사가 모두 있을 때만, 연도·탭·단위·기준을 유지한다', () => {
+    const v = build(data(), query({ year: 2023, sj: 'cf', unit: 'mil', basis: 'ofs' }));
+    expect(v.links.swap).toBe(
+      `/compare/statements?a=${B}&b=${A}&year=2023&sj=cf&unit=mil&basis=ofs`,
+    );
+    expect(build(data(), query({ b: null })).links.swap).toBeNull();
+    expect(build(data(), query({ a: null })).links.swap).toBeNull();
+    expect(build(data({ companies: [] }), query({ a: null, b: null })).links.swap).toBeNull();
+  });
+
+  it('지우기는 해당 슬롯이 있을 때만 그 슬롯만 비우고 나머지 상태를 유지한다', () => {
+    const v = build(data(), query({ year: 2023, sj: 'pl', unit: 'won' }));
+    expect(v.links.clearA).toBe(`/compare/statements?b=${B}&year=2023&sj=pl&unit=won`);
+    expect(v.links.clearB).toBe(`/compare/statements?a=${A}&year=2023&sj=pl&unit=won`);
+    const onlyA = build(data({ companies: [company(A, '가나다')] }), query({ b: null }));
+    expect(onlyA.links.clearA).toBe('/compare/statements');
+    expect(onlyA.links.clearB).toBeNull();
+    const none = build(data({ companies: [] }), query({ a: null, b: null }));
+    expect(none.links).toEqual({ swap: null, clearA: null, clearB: null });
+  });
+
+  it('corp 에 없는 코드(unknown_company)라도 URL 의 슬롯이면 지우기·바꾸기가 가능하다', () => {
+    const v = build(data({ companies: [company(A, '가나다')] }));
+    expect(v.slots.b).toBeNull();
+    expect(v.links.clearB).toBe(`/compare/statements?a=${A}`);
+    expect(v.links.swap).toBe(`/compare/statements?a=${B}&b=${A}`);
+  });
+
+  it('탭·연도 링크는 표시 연도를 URL 에 쓴다 (기존 동작: 한 번 누르면 연도가 명시된다)', () => {
+    const v = build(okData(aPl, bPl), query({ year: null }));
+    expect(v.tabs.every((t) => t.href.includes('year=2025'))).toBe(true);
+  });
+
+  it('selection·links 는 문자열·null 뿐이라 RSC 경계를 넘길 수 있다 (bigint·함수 없음)', () => {
+    const v = build(okData(aPl, bPl), query({ year: 2024, sj: 'pl' }));
+    for (const val of [v.selection.path, v.selection.preserved, ...Object.values(v.links)]) {
+      expect(val === null || typeof val === 'string').toBe(true);
+    }
+    expect(() => JSON.stringify({ selection: v.selection, links: v.links })).not.toThrow();
+  });
+
+  it('compareHref(뒤로 가기 링크)는 연도·탭을 버리고 a/b/단위/기준만 가진다 (변경 없음)', () => {
+    const v = build(data(), query({ year: 2024, sj: 'pl', unit: 'won', basis: 'cfs' }));
+    expect(v.compareHref).toBe(`/compare?a=${A}&b=${B}&unit=won&basis=cfs`);
+  });
+});

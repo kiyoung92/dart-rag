@@ -188,6 +188,45 @@ describe('재무 비교 모듈 정적 가드 (P3-14)', () => {
     expect(code).not.toMatch(/\bfetch\s*\(/);
   });
 
+  // #108: 회사 선택기(클라이언트)는 화면별 직렬화 모듈을 import 하지 않는다 — fin-full 이 zod 를 끌고 와 번들이 커진다
+  it('클라이언트 회사 선택기는 full-statement-query·fin-full·zod 를 import 하지 않고 compare-query 만 쓴다', () => {
+    const raw = readFileSync(path.join(ROOT, 'src/components/compare/CompareSelector.tsx'), 'utf8');
+    expect(raw).toMatch(/^['"]use client['"]/);
+    const code = strip(raw);
+    const imports = [...code.matchAll(/(?:from|import)\s+['"]([^'"]+)['"]/g)].map((m) => m[1]!);
+    expect(imports.filter((i) => /full-statement|fin-full|zod/.test(i))).toEqual([]);
+    expect(imports.filter((i) => i.startsWith('@/lib/'))).toEqual(['@/lib/compare-query']);
+    expect(code).not.toMatch(/\bfetch\s*\(/);
+  });
+
+  it('compare-query 는 zod·fin-full·full-statement 모듈을 import 하지 않는다 (선택기 번들 보호)', () => {
+    const code = read(path.join(ROOT, 'src/lib/compare-query.ts'));
+    expect(code).not.toMatch(
+      /from\s+['"](?:zod|\.\/fin-full|\.\/full-statement|@\/lib\/(?:fin-full|full-statement))/,
+    );
+  });
+
+  // #108 fix 1: 대기 문구는 이동할 화면에 맞춘다 (/compare 문구는 그대로)
+  it('선택기 대기 문구는 이동 경로별이다: statements 는 전체 재무제표, /compare 는 기존 비교 문구', () => {
+    const raw = readFileSync(path.join(ROOT, 'src/components/compare/CompareSelector.tsx'), 'utf8');
+    expect(raw).toMatch(
+      /props\.target\.path === '\/compare\/statements'\s*\?\s*'전체 재무제표 화면을 불러오는 중…'\s*:\s*'비교 화면을 불러오는 중…'/,
+    );
+  });
+
+  // #108 fix 1 (D1-a): 표가 없어 연도가 보이지 않는 화면은 옵션 폼에 연도를 싣지 않는다
+  it('statements 페이지는 표(columns)가 있을 때만 표시 연도를 옵션 폼에 싣는다', () => {
+    const code = read(path.join(ROOT, 'src/app/compare/statements/page.tsx'));
+    expect(code).toMatch(
+      /year:\s*view\.columns\.length\s*>\s*0\s*\?\s*view\.query\.year\s*:\s*null/,
+    );
+  });
+
+  it('옵션 폼은 서버 컴포넌트다 (use client 없음)', () => {
+    const raw = readFileSync(path.join(ROOT, 'src/components/compare/CompareOptions.tsx'), 'utf8');
+    expect(raw).not.toMatch(/['"]use client['"]/);
+  });
+
   it('실제 파일이 웹 경계 ESLint 규칙(no-restricted-imports 등)을 통과한다', async () => {
     const eslint = new ESLint({ cwd: ROOT });
     const results = await eslint.lintFiles(FILES.map((f) => path.relative(ROOT, f)));

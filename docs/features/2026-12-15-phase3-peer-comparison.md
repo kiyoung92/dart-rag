@@ -253,7 +253,7 @@
 - API: `POST /api/admin/financials/full-statements`(202/400/404/409, [API.md](../API.md), [ADR-105](../DECISIONS.md)). 라우트 파일 수 24 → 25.
 - 읽기 모델: `src/lib/full-statement-query.ts`(URL), `src/lib/full-statement-view.ts`(순수 정렬·포맷·뷰 모델), `src/server/queries/full-statements.ts`(`getFullStatements`, `REPEATABLE READ READ ONLY`, 관리자 전용 열은 방문자에게 SQL에서 NULL). `src/server/contracts.ts`에 메시지 상수 3개와 타입 재노출.
 - 화면: 공개 페이지 `/compare/statements`(`src/app/compare/statements/page.tsx`), `src/components/compare/{FullStatementTable,FullStatementFetchButton,FullStatementPoller}.tsx`, `/compare`의 "전체 재무제표 보기" 링크. 정렬·표시 규칙은 [ADR-106](../DECISIONS.md), 항목 실패 분류는 [ADR-107](../DECISIONS.md).
-- 프런트엔드 편차(수용): `/compare/statements`에는 회사 선택기가 없다(`CompareSelector`가 `/compare`로만 이동하고 프런트엔드 소유 범위 밖). 단위·기준 폼은 `CompareOptions`를 재사용하지 못해 페이지 안에 같은 모양의 로컬 GET 폼을 두었다(중복).
+- 대체됨 (2026-12-16, 이슈 #108, [ADR-119](../DECISIONS.md)): ~~프런트엔드 편차(수용): `/compare/statements`에는 회사 선택기가 없다~~ 해결됨. 이전 문구: `/compare/statements`에는 회사 선택기가 없다(`CompareSelector`가 `/compare`로만 이동하고 프런트엔드 소유 범위 밖). 단위·기준 폼은 `CompareOptions`를 재사용하지 못해 페이지 안에 같은 모양의 로컬 GET 폼을 두었다(중복).
 - 문서: `README.md`(관리자 API 행, 워커 설명, 작업 절차, `0012` 업그레이드, 롤백 순서 `0012 →`), `.env.example`(`FIN_FULL_ENABLED`, 5개 연도 보기 주석), `docs/DATA_MODEL.md`(전체 재무제표 절, `rollback-0012` 블록).
 - 수정 1회차(리뷰 반영, 아래 검증 이력): `fetch-full.ts`가 `000`이지만 모든 행이 거부된 응답을 `all_rows_rejected` 항목 실패로 처리하고(기존 스냅숏 보존), 저장 시 데이터 예외(22P05·22P02·22021)를 `unstorable_response` 항목 실패로 분류하며, 관심 회사 여부에 따라 안내 문구를 나누고, README·`.env.example`에 5개 연도 보기를 문서화했다.
 
@@ -535,7 +535,7 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
   - QA N3: 아주 작은 금액(예: 1원)은 억원 단위에서 `0.0`으로 보인다(반올림 규칙, 원 단위로 전환하면 보임).
   - `fin.fetch_full`을 실제 워커 루프(claim → handler → DB)로 도는 스모크 테스트가 없다(핸들러·함수 수준과 E2E 시드로만 검증).
   - 해결됨 (2026-12-16, P3-M4 H1, [ADR-113](../DECISIONS.md)): ~~`/compare` E2E 스펙이 2021–2025를 하드코딩해서 2027-01-01(KST)에 깨진다~~ 연도 하드코딩을 제거했다(깨짐 메커니즘은 재현되지 않음).
-  - 프런트엔드 편차: `/compare/statements`에 회사 선택기가 없고 단위·기준 폼이 `CompareOptions`와 중복이다([ADR-106](../DECISIONS.md)).
+  - 해결됨 (2026-12-16, 이슈 #108, [ADR-119](../DECISIONS.md)): ~~프런트엔드 편차: `/compare/statements`에 회사 선택기가 없고 단위·기준 폼이 `CompareOptions`와 중복이다([ADR-106](../DECISIONS.md))~~ 두 화면이 같은 `CompareSelector`·`CompareOptions`를 쓴다. 아래 "/compare/statements 회사 선택기·폼 통합 (#108)" 참고.
   - `fin_raw_statement` 증가 모니터링: 병합 후 적재 뒤 크기를 측정하고, 필요하면 비활성 회사·오래된 버전을 지우는 수동 SQL을 추가한다(지금은 보존 작업 없음, [ADR-103](../DECISIONS.md)).
   - 소프트 상한·중단 중 관심 회사가 아닌 회사의 수동 조회는 자동으로 다시 등록되지 않는다(관심 회사는 스윕이 다시 등록, [ADR-104](../DECISIONS.md)).
 - P3-M2 이월 항목(수용·관찰):
@@ -573,7 +573,7 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
 
 - 해결됨: 차트 y 눈금 라벨 숨김, CR F3 검색 안내, `\u0000` 본문 필드, `assertSelectOnly` 강화, 상장 코드 없는 관심 회사 안내.
 - 수용 유지: 정규형이 아닌 GET 폼 URL(길어질 뿐 서버·화면 동일), `pnpm test:integration` 수 임계값 단언(깨지기 쉬움), 알림 E2E 교착, `net_income` `ord`(ADR-093), `retry`의 연도 전체 재실행, `FIN_FULL_ENABLED=false`에서의 안내(웹이 값을 읽지 않음), CR F1(같은 `corpName` 병합, 표시만).
-- Phase 4로 이동: `/compare/statements` 회사 선택기와 폼 중복 제거(프런트엔드 리팩터, UX 결정), DB F2 `rcept_no` 혼합(H6 스키마 변경 필요), `fin.fetch_full` 워커 루프 스모크 테스트.
+- Phase 4로 이동(`/compare/statements` 회사 선택기와 폼 중복 제거는 해결됨, 2026-12-16, 이슈 #108): DB F2 `rcept_no` 혼합(H6 스키마 변경 필요), `fin.fetch_full` 워커 루프 스모크 테스트.
 
 검증(`## 검증 이력`의 별도 회차로 둔다):
 
@@ -588,6 +588,32 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
 | 최종 델타 재검토 | security `No security blockers`(발견 없음), code `No blocking findings`(문서 LOW 1건: 이 기록의 이월 목록 해결 표시 누락 → 반영) |
 
 테스트 변경: 신규 `tests/unit/financials/full-persist-body.test.ts`(11개, 봉투 정리), `tests/unit/components/company-search-hint.test.ts`, 갱신 `tests/unit/lib/compare-chart.test.ts`, `compare-chart-render.test.ts`(근접 0 눈금선 하나, 키 중복 회귀), `full-statement-view.test.ts`(`stockCode: null`), `tests/unit/eval/fin-golden-lib.test.ts`(`INTO`·`set_config`·`pg_sleep*` 거부), `tests/integration/financials/fetch-full.test.ts`(봉투 `\u0000` → `ok`, 행 `\u0000` → `unstorable_response`), `tests/e2e/compare.spec.ts`(새 안내 문구).
+
+### /compare/statements 회사 선택기·폼 통합 (#108)
+
+이슈 #108(브랜치 `feature/108-statements-selector`, 2026-12-16). P3-M3에서 이월한 "회사 선택기 없음·단위·기준 폼 중복"을 해결했다. 스키마·마이그레이션·새 의존성·OpenDART 호출·API 변경 없음. 결정은 [ADR-119](../DECISIONS.md). 커밋·PR은 병합 후 기록.
+
+- 선택기: `CompareSelector`가 `unit`/`basis`/`metric` 대신 `target: CompareSelectionTarget`(`{path, preserved}` 문자열)을 받는다. 이동 주소는 `compareSelectionHref`(`src/lib/compare-query.ts`)가 만든다. 클라이언트 번들에 zod가 들어가지 않도록 선택기는 `compare-query`만 임포트한다(`fullStatementsSelectionTarget`은 서버에서 만든다).
+- 옵션 폼: `CompareOptions`(서버 컴포넌트)가 `target: {kind:'compare', metric} | {kind:'statements', year, sj}`로 두 화면을 처리한다. 로컬 `FullStatementOptions`와 `full-select-companies-link`는 삭제했다.
+- 연도 규칙(D1-a): 선택·바꾸기·지우기 링크는 URL에 명시한 창 안 연도만 유지하고, 명시하지 않은 연도는 새 회사 쌍에 맞게 다시 정한다. 옵션 폼은 표(열)가 보일 때만 표시 중인 연도를 보낸다(보이지 않는 연도를 URL에 고정하지 않음). `sj`·`unit`·`basis`는 항상 유지한다.
+- 안내(D2): 슬롯에 묶인 안내(`select_second`·`invalid_format`·`unknown_company`·`same_company`)는 선택기 아래 `compare-slot-problem-a|b`에 인라인으로 보인다. 페이지 안내 목록에는 `field === null`만 남는다. 공유 도우미 `selectorSlotProblem`을 `compare-metrics.ts`로 옮겼다.
+- 화면 순서: 돌아가기 링크 → 선택기 → 옵션 폼(회사가 없는 화면·입력 오류 화면에도 보임) → 페이지 안내 → 상태 카드 → 탭·연도 → 표. 선택기 대기 문구는 경로별이다(`/compare/statements`: "전체 재무제표 화면을 불러오는 중…", `/compare`: 기존 "비교 화면을 불러오는 중…").
+- 동작 변경: 옵션 폼이 기본값 `sj=bs`를 보내지 않는다(파싱 결과 동일). 모델 `FullStatementView`에 `selection`과 `links`(`swap`, `clearA`, `clearB`)를 추가했다.
+- 변경 파일: `src/lib/{compare-query,full-statement-query,full-statement-view,compare-metrics}.ts`, `src/components/compare/{CompareSelector,CompareOptions}.tsx`, `src/app/compare/page.tsx`, `src/app/compare/statements/page.tsx`와 테스트 9개.
+
+검증:
+
+| 항목 | 결과 |
+| --- | --- |
+| 테스트 1회차 | 단위 2912, 통합 3025, E2E 전체 1092 통과(`Sufficient automated evidence`) |
+| 수정 1회차 이후(코드 리뷰 지적 반영) | 단위 2914(95개 파일), 통합 3025(120개 파일), 영향 E2E(`compare-statements compare a11y responsive`) 데스크톱·모바일 각 122, `typecheck`·`lint`·`format:check`·`build` 통과 |
+| QA | `PASS`(시나리오 20개 중 19개 관찰, Q20 1280px·axe는 이 브라우저에서 관찰 불가라 E2E가 대체. Chrome 창이 500px로 고정되어 375px는 에뮬레이션) |
+| code-reviewer | `No blocking findings`(MEDIUM 1: 표 없는 화면에서 옵션 폼이 보이지 않는 연도를 고정, LOW 1: 선택기 대기 문구가 `/compare` 문구 재사용. 둘 다 수정) |
+| security-reviewer | `No security blockers`(발견 없음) |
+| 최종 델타 재검토 | code `No blocking findings`(LOW 1: 문서의 대기 표기 → 반영), security `No security blockers`(발견 없음) |
+| QA 재확인(수정 뒤) | `PASS`(Q1~Q10). 375px는 창 크기 변경이 안 되어 이번 재확인에서 관찰하지 못했고 모바일 E2E로 대체 |
+
+테스트 변경: 신규 `tests/unit/components/compare-options-render.test.ts`(10), 갱신 `compare-query`·`full-statement-query`·`full-statement-view`·`compare-metrics` 단위 테스트, `compare-static.test.ts`(선택기 zod·`fetch` 없음, `compare-query` zod 없음, 옵션 서버 컴포넌트, 연도 게이트, 경로별 대기 문구), E2E `compare-statements.spec.ts`(#108 블록, 인라인 안내 핀 갱신)와 `compare.spec.ts`(회귀 1개), `support/full-statement-data.ts`(`seedSelectorSearchable`).
 
 ## 미해결 질문
 

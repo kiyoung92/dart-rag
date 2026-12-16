@@ -12,7 +12,7 @@ import {
   expectNoSeriousAxe,
   loginAsAdminApi,
 } from './support/audit';
-import { rceptOf } from './support/compare-data';
+import { C, rceptOf } from './support/compare-data';
 import { E2E_ADMIN_PASSWORD } from './support/env';
 import { addMember, resetFeedData } from './support/feed-data';
 import {
@@ -27,6 +27,7 @@ import {
   fullSideEffectCounts,
   seedFullStatements,
   seedPendingJob,
+  seedSelectorSearchable,
   seedSnapshot,
   rowsA,
 } from './support/full-statement-data';
@@ -342,31 +343,48 @@ test.describe('P3-16: 상태·입력 안내 (인라인, 상태 200, 리디렉트
     await expect(page.getByTestId('full-notice-intro')).toContainText(
       '비교할 회사 두 곳을 선택하세요',
     );
-    await expect(page.getByTestId('full-select-companies-link')).toHaveAttribute(
-      'href',
-      /\/compare/,
-    );
+    // #108: 회사 선택은 이 화면의 선택기에서 한다 (/compare 로 보내는 링크가 없다)
+    await expect(page.getByTestId('compare-slot-a')).toBeVisible();
+    await expect(page.getByTestId('compare-slot-b')).toBeVisible();
+    await expect(page.getByTestId('full-select-companies-link')).toHaveCount(0);
     await expect(page.getByTestId('full-table')).toHaveCount(0);
 
     resp = await page.goto(`/compare/statements?a=${A}&unit=won`);
     expect(resp?.status()).toBe(200);
-    await expect(page.getByTestId('full-notice-select_second')).toContainText('두 번째 회사');
+    // select_second 는 안내(info) 수준으로 B 슬롯 아래에 인라인으로 나온다 (오류 라벨 아님)
+    const second = page.getByTestId('compare-slot-problem-b');
+    await expect(second).toContainText('비교할 두 번째 회사를 선택하세요.');
+    await expect(second).toContainText('안내');
+    await expect(second).not.toContainText('오류');
+    await expect(page.getByTestId('full-notice-select_second')).toHaveCount(0);
     await expect(page.getByTestId('full-col-a')).toContainText('엘앤에프'); // 한 회사만으로도 표가 나온다
     await expect(page.getByTestId('full-col-b')).toHaveCount(0);
 
     resp = await page.goto(`/compare/statements?a=abc&b=99999999&year=zz&sj=zz&unit=zz&basis=zz`);
     expect(resp?.status()).toBe(200);
     expect(new URL(page.url()).search).toBe('?a=abc&b=99999999&year=zz&sj=zz&unit=zz&basis=zz');
-    await expect(page.getByTestId('full-notice-invalid_format')).toContainText('회사 A');
-    await expect(page.getByTestId('full-notice-invalid_format')).toContainText('abc');
-    await expect(page.getByTestId('full-notice-unknown_company')).toContainText('99999999');
-    await expect(page.getByTestId('full-notices')).toContainText('오류');
+    const slotA = page.getByTestId('compare-slot-problem-a');
+    await expect(slotA).toContainText('회사 A');
+    await expect(slotA).toContainText('abc');
+    await expect(slotA).toContainText('오류');
+    const slotB = page.getByTestId('compare-slot-problem-b');
+    await expect(slotB).toContainText('99999999');
+    await expect(slotB).toContainText('오류');
+    // 슬롯에 묶인 안내는 페이지 안내 목록에 중복해서 나오지 않는다 (이 URL 의 모든 안내가 슬롯 안내라 목록 자체가 없다)
+    await expect(page.getByTestId('full-notice-invalid_format')).toHaveCount(0);
+    await expect(page.getByTestId('full-notice-unknown_company')).toHaveCount(0);
+    await expect(page.getByTestId('full-notices')).toHaveCount(0);
+    // 선택기와 옵션 폼은 입력 오류 상태에서도 그대로 보인다
+    await expect(page.getByTestId('compare-slot-a')).toBeVisible();
+    await expect(page.getByTestId('full-options')).toBeVisible();
 
     resp = await page.goto(`/compare/statements?a=${A}&b=${A}`);
     expect(resp?.status()).toBe(200);
-    await expect(page.getByTestId('full-notice-same_company')).toContainText(
-      '같은 회사를 두 번 선택할 수 없습니다',
-    );
+    expect(new URL(page.url()).search).toBe(`?a=${A}&b=${A}`);
+    const same = page.getByTestId('compare-slot-problem-b');
+    await expect(same).toContainText('같은 회사를 두 번 선택할 수 없습니다');
+    await expect(same).toContainText('오류');
+    await expect(page.getByTestId('full-notice-same_company')).toHaveCount(0);
   });
 
   test('/compare 에는 선택한 회사·옵션을 담은 "전체 재무제표 보기" 링크가 있고 누르면 이 화면으로 온다', async ({
@@ -428,6 +446,7 @@ test.describe('P3-14: 방문해도 아무것도 만들지 않는다', () => {
   test('탭·연도·옵션 이동과 잘못된 입력 후에도 작업·원장·LLM 호출·감사·상한 버킷·스냅숏이 같고 외부 요청이 없다', async ({
     page,
   }) => {
+    await seedSelectorSearchable(db, [B]); // 선택기 검색은 재무 데이터가 있는 회사만 돌려준다
     const before = await fullSideEffectCounts(db);
     const external: string[] = [];
     page.on('request', (r) => {
@@ -449,6 +468,22 @@ test.describe('P3-14: 방문해도 아무것도 만들지 않는다', () => {
     await page.goto('/compare/statements?a=abc&b=99999999');
     await page.goto('/compare/statements');
     await expect(page.getByRole('heading', { level: 1, name: '전체 재무제표 비교' })).toBeVisible();
+    // #108: 선택기로 검색하고 고르는 것(공개 읽기 전용 검색 + 화면 이동)도 아무것도 만들지 않는다
+    const comboA = page.getByRole('combobox', { name: '회사 A' });
+    await waitForHydrated(comboA);
+    await comboA.fill(F.A.name);
+    await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(1);
+    await comboA.press('ArrowDown');
+    await comboA.press('Enter');
+    await expect(page).toHaveURL(new RegExp(`/compare/statements\\?a=${A}$`));
+    const comboB = page.getByRole('combobox', { name: '회사 B' });
+    await waitForHydrated(comboB);
+    await comboB.fill(F.B.name);
+    await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(1);
+    await comboB.press('ArrowDown');
+    await comboB.press('Enter');
+    await expect(page).toHaveURL(new RegExp(`a=${A}&b=${B}`));
+    await expect(page.getByTestId('full-table')).toBeVisible();
     // 폴러가 돌 일도 없다 (조회 중인 회사가 없다)
     await page.waitForTimeout(1200);
     expect(external, '외부 도메인으로 나간 요청').toEqual([]);
@@ -809,6 +844,7 @@ test.describe('P3-21: 접근성·반응형 구조', () => {
       `/compare/statements?a=${F.NODATA.code}&b=${F.FAILED.code}`,
       `/compare/statements?a=${F.NONE.code}&b=${F.NONE2.code}`,
       '/compare/statements?a=abc&b=99999999&year=zz&sj=zz',
+      `/compare/statements?a=${A}&b=${A}`, // #108: 같은 회사 입력 오류가 선택기 아래 인라인으로 나온다
     ]) {
       await page.goto(url);
       await expect(
@@ -833,5 +869,354 @@ test.describe('P3-21: 접근성·반응형 구조', () => {
     ).toBeDisabled();
     await expectNoHorizontalScroll(page, '관리자 전체 재무제표');
     await expectNoSeriousAxe(page, '전체 재무제표 (관리자)');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #108: /compare/statements 의 회사 선택기와 공용 표시 옵션 폼
+// ---------------------------------------------------------------------------
+test.describe('#108: 전체 재무제표 회사 선택기와 표시 옵션', () => {
+  const ECO = C.ECO_BM.code;
+  const ECO_NAME = C.ECO_BM.name;
+  const paramsOf = (page: Page) => Object.fromEntries(new URL(page.url()).searchParams);
+
+  test.beforeEach(async () => {
+    // 검색은 fin_key_account 가 있는 회사만 돌려준다: A 는 시드에 있고 B, 에코프로비엠(별도 전용)을 더한다
+    await seedSelectorSearchable(db, [B, ECO]);
+  });
+
+  /** 콤보박스에서 검색어로 회사를 하나 골라 Enter 로 선택한다 (키보드만) */
+  async function pick(page: Page, slot: 'A' | 'B', query: string) {
+    const combo = page.getByRole('combobox', { name: `회사 ${slot}` });
+    await waitForHydrated(combo);
+    await combo.focus();
+    await combo.fill(query);
+    await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(1);
+    await combo.press('ArrowDown');
+    await expect(page.getByRole('listbox').getByRole('option').first()).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await combo.press('Enter');
+  }
+
+  test('AC1/AC9: 회사가 없는 화면에서 키보드만으로 A, B 를 고르면 같은 화면(경로)에 정규 URL 로 이동하고 새로고침해도 복원된다', async ({
+    page,
+  }) => {
+    await page.goto(`/compare/statements?sj=pl&unit=won&year=${L - 1}`);
+    await expect(page.getByTestId('compare-slot-a')).toBeVisible();
+    await pick(page, 'A', F.A.name);
+    // 경로는 /compare/statements 이고 /compare 로 가지 않는다. 연도·탭·단위가 유지된다 (정규형 순서)
+    await expect(page).toHaveURL(
+      new RegExp(`/compare/statements\\?a=${A}&year=${L - 1}&sj=pl&unit=won$`),
+    );
+    await expect(page.getByText('선택됨: 엘앤에프')).toBeVisible();
+    await pick(page, 'B', F.B.name);
+    await expect(page).toHaveURL(
+      new RegExp(`/compare/statements\\?a=${A}&b=${B}&year=${L - 1}&sj=pl&unit=won$`),
+    );
+    await expect(page.getByTestId('full-col-a')).toContainText('엘앤에프');
+    await expect(page.getByTestId('full-col-b')).toContainText('포스코퓨처엠');
+
+    await page.reload();
+    await expect(page.getByRole('combobox', { name: '회사 A' })).toHaveValue('엘앤에프');
+    await expect(page.getByRole('combobox', { name: '회사 B' })).toHaveValue('포스코퓨처엠');
+    await expect(page.getByRole('radio', { name: '원', exact: true })).toBeChecked();
+    await expect(page.getByTestId('full-years').locator('[aria-current="page"]')).toHaveText(
+      `${L - 1}년`,
+    );
+    await expect(page.getByRole('link', { name: '손익계산서' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+  });
+
+  test('AC2: 다른 슬롯에서 고른 회사는 결과에서 빠지고 안내가 보인다. URL 로 직접 입력한 같은 회사는 인라인 오류이며 상태 200 이다', async ({
+    page,
+  }) => {
+    await page.goto(`/compare/statements?a=${A}`);
+    const comboB = page.getByRole('combobox', { name: '회사 B' });
+    await waitForHydrated(comboB);
+    await comboB.fill(F.A.name);
+    const excludedHint = '회사 A에서 이미 고른 회사입니다. 다른 회사를 검색하세요.';
+    await expect(page.getByText(excludedHint).first()).toBeVisible();
+    await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(0);
+    expect(new URL(page.url()).search).toBe(`?a=${A}`); // 이동하지 않았다
+
+    const resp = await page.goto(`/compare/statements?a=${A}&b=${A}`);
+    expect(resp?.status()).toBe(200);
+    expect(new URL(page.url()).search).toBe(`?a=${A}&b=${A}`); // 리디렉트 없음 (ADR-096)
+    await expect(page.getByTestId('compare-slot-problem-b')).toContainText(
+      '같은 회사를 두 번 선택할 수 없습니다',
+    );
+  });
+
+  test('AC3: URL 이 명시한 연도·탭·단위는 B 를 바꿔도 유지된다', async ({ page }) => {
+    await page.goto(`${pair}&year=${L - 1}&sj=pl&unit=won`);
+    await expect(page.getByTestId('full-years').locator('[aria-current="page"]')).toHaveText(
+      `${L - 1}년`,
+    );
+    await pick(page, 'B', ECO_NAME);
+    await expect(page).toHaveURL(
+      new RegExp(`/compare/statements\\?a=${A}&b=${ECO}&year=${L - 1}&sj=pl&unit=won$`),
+    );
+    await expect(page.getByTestId('full-years').locator('[aria-current="page"]')).toHaveText(
+      `${L - 1}년`,
+    );
+    await expect(page.getByRole('link', { name: '손익계산서' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+  });
+
+  test('AC3: A 를 바꿀 때도 유지되고, 별도 전용 회사로 바꿔도 기준 설정(basis)이 유지된다', async ({
+    page,
+  }) => {
+    await page.goto(`${pair}&year=${L}&sj=cf&unit=mil&basis=ofs`);
+    await pick(page, 'A', ECO_NAME);
+    await expect(page).toHaveURL(new RegExp(`a=${ECO}&b=${B}&year=${L}&sj=cf&unit=mil&basis=ofs$`));
+  });
+
+  test('AC3: URL 에 연도가 없으면 표시 중인 기본 연도를 넣지 않고(새 조합이 기본 연도를 다시 고른다) 탭·단위는 유지한다', async ({
+    page,
+  }) => {
+    await page.goto(`${pair}&sj=pl&unit=won`);
+    await pick(page, 'B', ECO_NAME);
+    await expect(page).toHaveURL(
+      new RegExp(`/compare/statements\\?a=${A}&b=${ECO}&sj=pl&unit=won$`),
+    );
+    expect(paramsOf(page)).not.toHaveProperty('year');
+  });
+
+  test('AC3: 창 밖(잘못된) 연도는 이동 URL 에 실리지 않는다', async ({ page }) => {
+    await page.goto(`${pair}&year=1999&sj=pl`);
+    await pick(page, 'B', ECO_NAME);
+    await expect(page).toHaveURL(new RegExp(`/compare/statements\\?a=${A}&b=${ECO}&sj=pl$`));
+  });
+
+  test('AC3: 바꾸기·지우기 링크도 연도·탭·단위·기준을 유지하고 두 회사가 모두 있을 때만 바꾸기가 있다', async ({
+    page,
+  }) => {
+    await page.goto(`${pair}&year=${L - 1}&sj=pl&unit=won&basis=cfs`);
+    const tail = `year=${L - 1}&sj=pl&unit=won&basis=cfs`;
+    await expect(page.getByTestId('compare-swap')).toHaveAttribute(
+      'href',
+      `/compare/statements?a=${B}&b=${A}&${tail}`,
+    );
+    await page.getByTestId('compare-swap').click();
+    await expect(page).toHaveURL(new RegExp(`a=${B}&b=${A}&${tail}$`));
+
+    await page.getByRole('link', { name: /지우기\s*:\s*회사 A/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/compare/statements\\?b=${A}&${tail}$`));
+    await expect(page.getByTestId('compare-swap')).toHaveCount(0); // 한 회사만 남으면 바꾸기가 없다
+    await expect(page.getByTestId('compare-slot-problem-a')).toContainText('안내');
+
+    await page.getByRole('link', { name: /지우기\s*:\s*회사 B/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/compare/statements\\?${tail}$`));
+    await expect(page.getByTestId('full-notice-intro')).toBeVisible();
+    await expect(page.getByRole('link', { name: /지우기/ })).toHaveCount(0);
+  });
+
+  test('AC3: 탭·연도 링크를 한 번 누르면 연도가 URL 에 명시되어 이후 회사를 바꿔도 유지된다', async ({
+    page,
+  }) => {
+    await page.goto(pair);
+    await page
+      .getByTestId('full-years')
+      .getByRole('link', { name: `${L - 1}년` })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`year=${L - 1}`));
+    await pick(page, 'B', ECO_NAME);
+    await expect(page).toHaveURL(new RegExp(`a=${A}&b=${ECO}&year=${L - 1}$`));
+  });
+
+  test('AC4: 표시 옵션 제출은 회사·표시 연도·탭을 유지한다 (공용 옵션 폼, 같은 화면으로 제출)', async ({
+    page,
+  }) => {
+    await page.goto(`${pair}&sj=cf&year=${L - 1}`);
+    const form = page.getByRole('form', { name: '전체 재무제표 표시 옵션' });
+    await expect(form).toBeVisible();
+    await expect(page.getByTestId('full-options')).toBeVisible();
+    await expect(page.getByTestId('compare-options')).toHaveCount(0);
+    await page.getByRole('radio', { name: '원', exact: true }).check();
+    await page.getByRole('radio', { name: '별도만' }).check();
+    await page.getByRole('button', { name: '적용' }).click();
+    await expect.poll(() => new URL(page.url()).pathname).toBe('/compare/statements');
+    await expect
+      .poll(() => paramsOf(page))
+      .toMatchObject({ a: A, b: B, year: String(L - 1), sj: 'cf', unit: 'won', basis: 'ofs' });
+    await expect(page.getByTestId('full-years').locator('[aria-current="page"]')).toHaveText(
+      `${L - 1}년`,
+    );
+    await expect(page.getByRole('radio', { name: '원', exact: true })).toBeChecked();
+    await expect(page.getByRole('radio', { name: '별도만' })).toBeChecked();
+  });
+
+  test('AC4: URL 에 연도가 없어도 옵션 제출은 화면에 보이는 연도를 유지하고, 기본 탭(재무상태표)은 sj 를 보내지 않는다', async ({
+    page,
+  }) => {
+    await page.goto(pair);
+    await page.getByRole('radio', { name: '백만원' }).check();
+    await page.getByRole('button', { name: '적용' }).click();
+    await expect
+      .poll(() => paramsOf(page))
+      .toMatchObject({ a: A, b: B, unit: 'mil', year: String(L) });
+    expect(paramsOf(page)).not.toHaveProperty('sj');
+    expect(paramsOf(page)).not.toHaveProperty('metric');
+  });
+
+  test('AC4: 옵션 폼은 회사가 없는 화면·입력 오류 화면에도 보이고 제출해도 오류 없이 200 이다. 보이지 않는 연도는 URL 에 고정되지 않는다 (D1-a)', async ({
+    page,
+  }) => {
+    // 안내(intro) 화면: 표시 중인 연도가 없으므로 제출해도 year 가 실리지 않는다
+    await page.goto('/compare/statements');
+    await expect(page.getByTestId('full-options')).toBeVisible();
+    await expect(page.getByTestId('full-years')).toHaveCount(0);
+    await page.getByRole('radio', { name: '원', exact: true }).check();
+    await page.getByRole('button', { name: '적용' }).click();
+    await expect.poll(() => paramsOf(page)).toMatchObject({ unit: 'won' });
+    expect(paramsOf(page)).not.toHaveProperty('a');
+    expect(paramsOf(page)).not.toHaveProperty('year');
+    await expect(page.getByTestId('full-notice-intro')).toBeVisible();
+    // 이어서 회사를 고르면 기본 연도가 다시 정해진다 (year 가 고정되지 않는다)
+    await pick(page, 'A', F.A.name);
+    await expect(page).toHaveURL(new RegExp(`/compare/statements\\?a=${A}&unit=won$`));
+    expect(paramsOf(page)).not.toHaveProperty('year');
+
+    // 두 슬롯이 모두 잘못된 화면도 같다
+    const resp = await page.goto('/compare/statements?a=abc&b=99999999');
+    expect(resp?.status()).toBe(200);
+    await expect(page.getByTestId('full-options')).toBeVisible();
+    await expect(page.getByTestId('full-years')).toHaveCount(0);
+    await page.getByRole('radio', { name: '원', exact: true }).check();
+    await page.getByRole('button', { name: '적용' }).click();
+    await expect.poll(() => paramsOf(page)).toMatchObject({ unit: 'won' });
+    expect(paramsOf(page)).not.toHaveProperty('year');
+    await pick(page, 'A', F.A.name);
+    await expect(page).toHaveURL(new RegExp(`a=${A}`));
+    expect(paramsOf(page)).not.toHaveProperty('year');
+  });
+
+  test('AC4: 연도 링크가 없는 화면(입력 오류)에서는 URL 의 유효한 연도도 옵션 제출로 이어지지 않고, 표가 있는 화면은 표시 연도를 유지한다', async ({
+    page,
+  }) => {
+    await page.goto(`/compare/statements?a=abc&b=99999999&year=${L - 1}`);
+    await expect(page.getByTestId('full-years')).toHaveCount(0);
+    await page.getByRole('radio', { name: '백만원' }).check();
+    await page.getByRole('button', { name: '적용' }).click();
+    await expect.poll(() => paramsOf(page)).toMatchObject({ unit: 'mil' });
+    expect(paramsOf(page)).not.toHaveProperty('year');
+
+    // 표가 보이는 화면은 화면에 보이는 연도가 유지된다 (연도 링크가 있다)
+    await page.goto(`${pair}&year=${L - 1}`);
+    await expect(page.getByTestId('full-years').locator('[aria-current="page"]')).toHaveText(
+      `${L - 1}년`,
+    );
+    await page.getByRole('radio', { name: '백만원' }).check();
+    await page.getByRole('button', { name: '적용' }).click();
+    await expect
+      .poll(() => paramsOf(page))
+      .toMatchObject({ a: A, b: B, unit: 'mil', year: String(L - 1) });
+  });
+
+  test('AC6: 선택을 바꾸면 "재무 비교로 돌아가기" 링크가 새 회사 쌍과 단위·기준을 따라가고 /compare 로 일관되게 오간다', async ({
+    page,
+  }) => {
+    await page.goto(`${pair}&unit=won&year=${L - 1}&sj=pl`);
+    await expect(page.getByTestId('full-compare-link')).toHaveAttribute(
+      'href',
+      `/compare?a=${A}&b=${B}&unit=won`,
+    );
+    await pick(page, 'B', ECO_NAME);
+    await expect(page).toHaveURL(new RegExp(`b=${ECO}`));
+    await expect(page.getByTestId('full-compare-link')).toHaveAttribute(
+      'href',
+      `/compare?a=${A}&b=${ECO}&unit=won`,
+    );
+    await page.getByTestId('full-compare-link').click();
+    await expect(page).toHaveURL(new RegExp(`/compare\\?a=${A}&b=${ECO}&unit=won$`));
+    await expect(page.getByTestId('compare-full-statements-link')).toHaveAttribute(
+      'href',
+      `/compare/statements?a=${A}&b=${ECO}&unit=won`,
+    );
+  });
+
+  test('AC8: 선택·옵션 제출·바꾸기·지우기를 해도 작업·원장·감사·스냅숏이 늘지 않는다', async ({
+    page,
+  }) => {
+    const before = await fullSideEffectCounts(db);
+    await page.goto(`${pair}&year=${L - 1}`);
+    await pick(page, 'B', ECO_NAME);
+    await expect(page).toHaveURL(new RegExp(`b=${ECO}`));
+    await page.getByTestId('compare-swap').click();
+    await page.getByRole('link', { name: /지우기\s*:\s*회사 B/ }).click();
+    await page.getByRole('button', { name: '적용' }).click();
+    await expect(page).toHaveURL(/unit=eok/);
+    await page.waitForTimeout(800);
+    expect(await fullSideEffectCounts(db)).toEqual(before);
+    expect(await fullJobs(db)).toEqual([]);
+  });
+
+  test('AC9: 키보드만으로 옵션을 바꾼다: 라디오 포커스 → Space → Tab ×2 → 적용 → Enter', async ({
+    page,
+  }) => {
+    await page.goto(`${pair}&sj=pl`);
+    const won = page.getByRole('radio', { name: '원', exact: true });
+    await waitForHydrated(page.getByRole('combobox', { name: '회사 A' }));
+    await won.focus();
+    await page.keyboard.press('Space');
+    await expect(won).toBeChecked();
+    await page.keyboard.press('Tab'); // 재무제표 기준 그룹(현재 선택 항목)
+    await expect(page.getByRole('radio', { name: '자동 (연결 우선)' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: '적용' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => paramsOf(page)).toMatchObject({ a: A, b: B, sj: 'pl', unit: 'won' });
+  });
+
+  test('선택기는 안내/오류 수준을 텍스트 라벨로 전한다 (select_second 는 안내, 형식 오류는 오류)', async ({
+    page,
+  }) => {
+    await page.goto(`/compare/statements?a=${A}`);
+    await expect(page.getByTestId('compare-slot-problem-b')).toContainText('안내');
+    await page.goto('/compare/statements?a=abc');
+    await expect(page.getByTestId('compare-slot-problem-a')).toContainText('오류');
+  });
+
+  test('슬롯 안내가 아닌 안내(예: 통화 혼합·기준 혼합)는 페이지 안내 목록에 그대로 나온다', async ({
+    page,
+  }) => {
+    await page.goto(`/compare/statements?a=${A}&b=${F.USD.code}`);
+    await expect(page.getByTestId('full-notices')).toBeVisible();
+    await expect(page.getByTestId('full-notice-currency_mismatch')).toBeVisible();
+    await expect(page.getByTestId('compare-slot-problem-a')).toHaveCount(0);
+    await expect(page.getByTestId('compare-slot-problem-b')).toHaveCount(0);
+  });
+
+  test('화면 순서: 돌아가기 링크 → 선택기 → 표시 옵션 → 상태 카드 (DOM 순서)', async ({ page }) => {
+    await page.goto(pair);
+    const order = await page.evaluate(() => {
+      const ids = ['full-compare-link', 'compare-slot-a', 'full-options', 'full-company-a'];
+      const nodes = ids.map((id) => document.querySelector(`[data-testid="${id}"]`));
+      return nodes.map((n, i) => (n ? i : -1)).every((v) => v >= 0)
+        ? nodes.every(
+            (n, i) =>
+              i === 0 ||
+              Boolean(nodes[i - 1]!.compareDocumentPosition(n!) & Node.DOCUMENT_POSITION_FOLLOWING),
+          )
+        : false;
+    });
+    expect(order).toBe(true);
+  });
+
+  test('선택기·옵션이 있는 화면도 axe 심각·치명 위반이 없고 가로로 넘치지 않는다 (선택 후 상태 포함)', async ({
+    page,
+  }) => {
+    await page.goto(`${pair}&year=${L - 1}&sj=pl`);
+    await expectNoHorizontalScroll(page, '전체 재무제표 선택기');
+    await expectNoSeriousAxe(page, '전체 재무제표 선택기 (선택됨)');
+    await page.goto('/compare/statements');
+    await expectNoHorizontalScroll(page, '전체 재무제표 선택기 (빈 선택)');
+    await expectNoSeriousAxe(page, '전체 재무제표 선택기 (빈 선택)');
   });
 });

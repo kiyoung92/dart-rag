@@ -11,8 +11,8 @@ import { CompareTable } from '@/components/compare/CompareTable';
 import { PageHeader } from '@/components/PageHeader';
 import { Notice } from '@/components/ui/Notice';
 import { buildCompareChart } from '@/lib/compare-chart';
-import { buildCompareTable, type CompareNotice } from '@/lib/compare-metrics';
-import { compareExportHref, parseCompareQuery } from '@/lib/compare-query';
+import { buildCompareTable, selectorSlotProblem } from '@/lib/compare-metrics';
+import { compareExportHref, compareSelectionTarget, parseCompareQuery } from '@/lib/compare-query';
 import { fullStatementsHref } from '@/lib/full-statement-query';
 import { getSession } from '@/server/auth/session';
 import { SOURCE_ATTRIBUTION } from '@/server/contracts';
@@ -21,16 +21,6 @@ import { getCompare } from '@/server/queries/compare';
 export const metadata: Metadata = { title: '재무 비교' };
 
 type SearchParams = Record<string, string | string[] | undefined>;
-
-/** 슬롯 문제는 선택기 옆에 보여 줄 수 있는 수준만 넘긴다 */
-function slotProblem(notices: CompareNotice[], slot: 'a' | 'b') {
-  const n = notices.find((x) => x.field === slot);
-  if (!n) return { message: null, level: null };
-  // 안내(info)는 오류로 올리지 않는다 (예: select_second 는 '두 번째 회사를 선택하세요' 안내)
-  const level: 'info' | 'warning' | 'error' =
-    n.level === 'info' || n.level === 'warning' ? n.level : 'error';
-  return { message: n.message, level };
-}
 
 export default async function ComparePage({
   searchParams,
@@ -44,8 +34,9 @@ export default async function ComparePage({
   // 추세 차트는 표와 같은 뷰 모델에서 만든다 (같은 값·같은 기준)
   const chart = view.showTable ? buildCompareChart(view) : null;
 
-  const a = slotProblem(view.notices, 'a');
-  const b = slotProblem(view.notices, 'b');
+  // 슬롯 문제는 선택기 옆에 인라인으로 보여 준다 (안내는 오류로 올리지 않는다)
+  const a = selectorSlotProblem(view.notices, 'a');
+  const b = selectorSlotProblem(view.notices, 'b');
   // 슬롯에 묶이지 않은 안내만 페이지 안내 영역에 보여 준다
   const pageNotices = view.notices.filter((n) => n.field === null);
   const noYears = view.notices.some((n) => n.code === 'no_years');
@@ -73,9 +64,7 @@ export default async function ComparePage({
         aName={view.slots.a?.corpName ?? null}
         bCode={view.slots.b?.corpCode ?? query.b}
         bName={view.slots.b?.corpName ?? null}
-        unit={query.unit}
-        basis={query.basis}
-        metric={query.metric}
+        target={compareSelectionTarget(query)}
         swapHref={view.links.swap}
         clearAHref={view.links.clearA}
         clearBHref={view.links.clearB}
@@ -133,7 +122,7 @@ export default async function ComparePage({
         b={query.b}
         unit={query.unit}
         basis={query.basis}
-        metric={query.metric}
+        target={{ kind: 'compare', metric: query.metric }}
       />
 
       {pageNotices.length > 0 ? (

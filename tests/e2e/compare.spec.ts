@@ -904,6 +904,30 @@ test.describe('P3-M4 D8: 추세 차트', () => {
     await expect(metricSelect(page)).toHaveValue('roe');
   });
 
+  test('#108 회귀: 회사 선택기로 B 를 바꿔도 단위·기준·metric 이 유지되고 /compare 에 머문다', async ({
+    page,
+  }) => {
+    await page.goto(`/compare?a=${A}&unit=mil&basis=cfs&metric=debt_ratio`);
+    const comboB = page.getByRole('combobox', { name: '회사 B' });
+    await waitForHydrated(comboB);
+    await comboB.focus();
+    await comboB.fill('포스코퓨처엠');
+    await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(1);
+    await comboB.press('ArrowDown');
+    await comboB.press('Enter');
+    await expect(page).toHaveURL(
+      new RegExp(`/compare\\?a=${A}&b=${B}&unit=mil&basis=cfs&metric=debt_ratio$`),
+    );
+    await expect(metricSelect(page)).toHaveValue('debt_ratio');
+    // 옵션 폼 마크업에 화면 식별자(data-testid)가 있고 /compare 로 제출한다
+    await expect(page.getByTestId('compare-options')).toBeVisible();
+    await expect(page.getByTestId('full-options')).toHaveCount(0);
+    await expect(page.getByRole('form', { name: '재무 비교 표시 옵션' })).toHaveAttribute(
+      'action',
+      '/compare',
+    );
+  });
+
   test('알 수 없는 metric 은 조용히 기본값(매출액)이다: 오류·결과 대화상자 없음', async ({
     page,
   }) => {
