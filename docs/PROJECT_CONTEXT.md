@@ -88,7 +88,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (818, 회귀만, P2-M5 2026-12-14. 데스크톱 1280 + 모바일 375 + `no-encryption-key` 프로젝트(포트 3101)) |
 | 로컬 평가(Q&A, CI 아님) | `pnpm eval:qa --phase=<단계>`(단계: index, restore, measure, retrieval, answer, drop) (실제 OpenDART 2회, 로컬 Ollama `bge-m3`·`qwen3:8b`, 일회용 `dart_api_eval`. [테스트 전략](TESTING.md)의 "P2-M5 평가 실행") | 검증됨 (2026-12-13~14 실행, [평가 결과](research/2026-12-14-p2-m5-qa-eval.md)) |
 | 로컬 평가(재무 수치 골든, CI 아님) | `pnpm eval:fin --phase=<단계>`(단계: fetch, extract, compare, crosscheck, drop. `compare`는 `--truth`와 `--expect-sha256` 필요) (실제 OpenDART `document.xml` 최대 10회·실제 8회, 개발 DB `dart_api` 읽기 전용, 일회용 `dart_api_eval`. [테스트 전략](TESTING.md)의 "P3-M4 골든 평가 실행") | 검증됨 (2026-12-16 실행, [평가 결과](research/2026-12-16-p3-m4-fin-golden.md)) |
-| 스파이크(실제 API 사용, `.env` 필요) | `pnpm spike:corpcode`, `pnpm spike:list`, `pnpm spike:document`, `pnpm spike:llm`, `pnpm spike:fin` | `spike:fin`은 2026-12-15 P3-M0로 실행됨(호출 99회, 누적 예산 150회, 캐시로 재실행 무비용, [결과](research/2026-12-15-p3-m0-spike.md)). `spike:corpcode/list/document`는 2026-12-02 실행됨. S5(LLM)는 2026-12-09 로컬 Ollama로 1회 실행(스크립트 임시 변형, 아래 "S5" 참고) |
+| 스파이크(실제 API 사용, `.env` 필요) | `pnpm spike:corpcode`, `pnpm spike:list`, `pnpm spike:document`, `pnpm spike:llm`, `pnpm spike:fin`, `pnpm spike:ownership` | `spike:ownership`은 2026-12-16 P4-M0로 실행됨(호출 68회, 예산 100회, 단계 `--phase=corp\|db\|ds004\|ds002\|periods\|nodata\|list\|join\|analyze`, `--with-db`는 읽기 전용 개발 DB, [결과](research/2026-12-16-p4-m0-spike.md)). `spike:fin`은 2026-12-15 P3-M0로 실행됨(호출 99회, 누적 예산 150회, 캐시로 재실행 무비용, [결과](research/2026-12-15-p3-m0-spike.md)). `spike:corpcode/list/document`는 2026-12-02 실행됨. S5(LLM)는 2026-12-09 로컬 Ollama로 1회 실행(스크립트 임시 변형, 아래 "S5" 참고) |
 
 참고: `docs/`는 `.prettierignore`에 등록되었다(과거 prettier가 문서를 재포맷한 적이 있음).
 
@@ -185,8 +185,8 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | G11 | DART 뷰어 URL 형식                                                   | 해결(2026-12-02): `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>` 유효하면 공시 페이지, 무효하면 "거부". `DART_VIEWER_URL_TEMPLATE`로 템플릿화 |
 | G14 | 페이징 중 정렬 안정성                                                | 스파이크 S2. 겹치는 조회 기간 + 멱등 upsert + `total_count` 변동 시 1페이지 재조회                          |
 | G16 | 대형 공시의 LLM 컨텍스트/비용                                        | 부분 해결(2026-12-09, 실행됨: Ollama `qwen3:8b`, 공시 3건, [결과](research/2026-12-09-s5-llm-spike.md)). 한 요약 66–99초, 인용 정확 19/22, `think:false` 필요. Anthropic/OpenAI 형태는 미검증. `LLM_MAX_INPUT_CHARS` 절단, 일일 상한 유지 |
-| G8  | 최대주주 변동이 `list.json`에 거래소공시(`pblntf_ty` I)로 나타나는지 | 미해결 (Phase 4 전 확인)                                                                                    |
-| G9  | DS004/DS002 파라미터와 응답 형태                                     | 미해결 (Phase 4)                                                                                            |
+| G8  | 최대주주 변동이 `list.json`에 거래소공시(`pblntf_ty` I)로 나타나는지 | 해결(정보용, P4-M0): [연구 §3.12](research/2026-12-16-p4-m0-spike.md)                                       |
+| G9  | DS004/DS002 파라미터와 응답 형태                                     | 해결(2026-12-16 P4-M0): 네 엔드포인트 이름·파라미터 확인, `majorstock`은 약 2년 창([ADR-116](DECISIONS.md), [결과](research/2026-12-16-p4-m0-spike.md)) |
 | G12 | 인증키 IP 제한 가능 여부(012)와 배포 IP에 대한 영향                  | 미해결                                                                                                      |
 | G13 | DART 공시/게시의 통상 시간대(폴링 튜닝용)                            | 미해결                                                                                                      |
 | G15 | 향후 호스트의 스케줄러 주기/타임아웃 제한                            | 미해결                                                                                                      |
