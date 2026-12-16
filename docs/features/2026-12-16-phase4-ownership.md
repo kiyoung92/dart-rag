@@ -4,7 +4,7 @@
 
 ## 개요
 
-상태: 진행 중 (P4-M0 스파이크 이슈 #105 완료, 병합 대기. 브랜치 `feature/105-p4m0-ownership-spike`. 이슈 #102 계획 문서는 병합됨. 아래 "D3 조정"과 "구현 내역" 참고. 이하 원 계획 상태: 이슈 #102 "Phase 4 계획", 브랜치 `feature/102-phase4-plan`, develop `43ba343`에서 분기. 2026-12-16 product-analyst 분석 뒤 사용자가 결정 D1–D11을 모두 권장안으로 승인했다. 구현은 시작하지 않았고 다음은 P4-M0 스파이크다.)
+상태: 진행 중 (P4-M0 스파이크 이슈 #105 완료·병합됨. 브랜치 `feature/105-p4m0-ownership-spike`. 대체됨 (2026-12-16): ~~병합 대기~~ 병합됨(feature `75f777f` → develop `0f594b6` PR #106 → main `8b51da1` PR #107). D11-a 이슈 #108(`/compare/statements` 선택기·폼 통합)은 구현·검증을 마쳤고 병합 후 기록 대기. 이슈 #102 계획 문서는 병합됨. 아래 "D3 조정"과 "구현 내역" 참고. 이하 원 계획 상태: 이슈 #102 "Phase 4 계획", 브랜치 `feature/102-phase4-plan`, develop `43ba343`에서 분기. 2026-12-16 product-analyst 분석 뒤 사용자가 결정 D1–D11을 모두 권장안으로 승인했다. 구현은 시작하지 않았고 다음은 P4-M0 스파이크다.)
 
 관심 회사(최대 11곳)마다 누가 회사를 보유하고 있고 그 구성이 어떻게 바뀌는지 숫자로 보여 준다. 대상은 5% 대량보유자의 진입·이탈, 최대주주와 특수관계인 지분율의 변화, 주식의 총수다. 숫자마다 출처 공시로 이동할 수 있게 하며, 방문자는 외부 호출이나 작업을 일으키지 않는다.
 
@@ -160,7 +160,7 @@ P4-M0 스파이크는 끝났다. P4-M1 이후의 solution-planner 계획은 아�
 | P4-M2    | 읽기 모델과 화면: `/ownership`, `/ownership/{corpCode}`, 표, 출처, 빈 상태, 내비게이션, 접근성, 성능                                                                                                              | P4-10~P4-16, P4-18, P4-23                  | 보안 필요, DB 가볍게, QA 필요             | 계획 |
 | P4-M3    | 차트, CSV, 공시·알림 링크(D6-A), 실제 보고서 대조 평가, 하드닝, README·문서                                                                                                                                         | P4-17, P4-20, P4-24, P4-27, P4-28          | 보안 필요, DB 가볍게, QA 필요             | 계획 |
 
-별도 이슈(Phase 4 UI 전, D11-a): `/compare/statements`의 회사 선택기와 단위·기준 폼 중복 제거(작은 프런트엔드 이슈). 새 이슈 번호는 생성 시 기록한다.
+별도 이슈(Phase 4 UI 전, D11-a): `/compare/statements`의 회사 선택기와 단위·기준 폼 중복 제거(작은 프런트엔드 이슈). 이슈 #108(브랜치 `feature/108-statements-selector`)로 구현·검증을 마쳤고 병합 후 기록 대기다([Phase 3 기록](2026-12-15-phase3-peer-comparison.md)의 "/compare/statements 회사 선택기·폼 통합 (#108)", [ADR-119](../DECISIONS.md)).
 
 ### P4-M0 스파이크 질문과 호출 예산
 
@@ -213,12 +213,14 @@ P4-M0 스파이크는 끝났다. P4-M1 이후의 solution-planner 계획은 아�
 
 ## 커밋
 
-- 이슈 #105 P4-M0 스파이크(브랜치 `feature/105-p4m0-ownership-spike`): 병합 후 기록(feature 커밋, develop 스쿼시 PR, 릴리스 PR과 main 해시).
+- 이슈 #105 P4-M0 스파이크(브랜치 `feature/105-p4m0-ownership-spike`): feature `75f777f` → develop 스쿼시 `0f594b6`(PR #106, `Refs #105`) → 릴리스 PR #107로 main `8b51da1`(`Closes #105`). 대체됨 (2026-12-16): ~~병합 후 기록~~ 기록 완료.
+- 이슈 #108 D11-a `/compare/statements` 선택기·폼 통합(브랜치 `feature/108-statements-selector`): 병합 후 기록(feature 커밋, develop 스쿼시 PR, 릴리스 PR과 main 해시). 상세는 Phase 3 기록 참고.
 - 이슈 #102 Phase 4 계획 문서(브랜치 `feature/102-phase4-plan`): feature `b77a01c` → develop 스쿼시 `5b7aec0`(PR #103) → main 병합 커밋 `43b67b0`(PR #104).
 
 ## 후속 작업
 
-- 다음: `/compare/statements` 회사 선택기·폼 중복 제거 소형 이슈(D11-a)를 먼저 하고, 그다음 P4-M1(적재, 마이그레이션은 사용자 승인과 `pg_dump` 백업 필요).
+- 대체됨 (2026-12-16): ~~다음: `/compare/statements` 회사 선택기·폼 중복 제거 소형 이슈(D11-a)를 먼저 하고~~ D11-a는 이슈 #108로 구현·검증 완료(병합 후 기록 대기).
+- 다음: P4-M1 계획(적재, 마이그레이션은 사용자 승인과 `pg_dump` 백업 필요).
 - 개발 DB에 `filing`·관심 회사 데이터가 생기면 캐시로 `rcept_no` 조인과 관심 회사 규모를 0회 호출로 재측정한다.
 - 후속 실행으로 `majorstock` 창이 이동 창인지 확인한다.
 - P4-M1에서 `fin.fetch_full`과 새 지분 작업을 함께 덮는 워커 루프 스모크 테스트를 만든다(D11-c).

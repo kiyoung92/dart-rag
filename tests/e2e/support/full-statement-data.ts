@@ -216,6 +216,23 @@ export async function seedFullStatements(db: Db, opts: { filing?: boolean } = {}
   });
 }
 
+/**
+ * 회사 선택기 검색 대상으로 만든다 (#108). 검색은 fin_key_account 행이 있는 회사만 돌려준다 (ADR-088).
+ * period_end 는 비워 두므로 전체 재무제표 화면의 결산일 표시("결산일 정보 없음")는 바뀌지 않는다.
+ * seedFullStatements 에 넣지 않는 이유: 다른 스펙·매트릭스의 시드 상태를 바꾸지 않기 위해 선택기 시나리오에서만 부른다
+ */
+export async function seedSelectorSearchable(db: Db, corps: readonly string[]): Promise<void> {
+  for (const corp of corps) {
+    await db.execute(sql`
+      INSERT INTO fin_key_account (corp_code, bsns_year, reprt_code, fs_div, account_key, sj_div, account_nm, ord,
+                                   currency, rcept_no, thstrm_dt, period_end, thstrm_amount, updated_at)
+      VALUES (${corp}, ${L}, '11011', 'CFS', 'total_assets', 'BS', '자산총계', 1, 'KRW', ${rceptOf(corp, L)},
+              ${`${L}.12.31 현재`}, NULL, 1, now())
+      ON CONFLICT (corp_code, bsns_year, reprt_code, fs_div, account_key) DO NOTHING
+    `);
+  }
+}
+
 /** 비신뢰 계정명(XSS) 스냅숏: XSS 회사(연결) 와 A 를 나란히 본다 */
 export async function seedFullStatementXss(db: Db): Promise<void> {
   await seedSnapshot(db, {

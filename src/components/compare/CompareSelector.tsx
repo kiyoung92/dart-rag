@@ -1,8 +1,10 @@
 'use client';
 
-// 재무 비교 회사 선택기 (P3-13).
+// 재무 비교 회사 선택기 (P3-13). /compare 와 /compare/statements 가 함께 쓴다 (#108).
 // - 회사 A·B 두 개의 콤보박스로 공개 검색(/api/compare/companies/search, 재무 데이터가 있는 회사만)을 쓴다.
-// - 선택하면 compareHref 로 만든 정규 URL 로 이동한다 (단위·기준·차트 지표 유지). 새로고침하면 URL 에서 상태가 복원된다.
+// - 선택하면 서버가 넘긴 target(이동할 화면 + 보존할 정규 쿼리)으로 만든 정규 URL 로 이동한다
+//   (/compare: 단위·기준·차트 지표, /compare/statements: 연도·탭·단위·기준 유지). 새로고침하면 URL 에서 상태가 복원된다.
+// - 화면별 직렬화 모듈(full-statement-query → fin-full → zod)을 import 하지 않는다 (클라이언트 번들에 zod 를 넣지 않음).
 // - 같은 회사 방지: 다른 슬롯의 회사는 결과에서 빼고, 그래도 고르면 이동하지 않고 오류를 알린다.
 //   검색 결과가 다른 슬롯의 회사뿐이면 '회사 X에서 이미 고른 회사입니다…' 안내를 보여 준다.
 // - RSC 에서 문자열·null 만 받는다 (bigint·뷰 모델 객체 없음).
@@ -11,12 +13,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import type { CompanySearchItem } from '@/server/contracts';
-import {
-  compareHref,
-  type CompareBasis,
-  type CompareChartMetric,
-  type CompareUnit,
-} from '@/lib/compare-query';
+import { compareSelectionHref, type CompareSelectionTarget } from '@/lib/compare-query';
 import { CompanySearch } from '../CompanySearch';
 import { Notice } from '../ui/Notice';
 
@@ -35,10 +32,8 @@ export interface CompareSelectorProps {
   aName: string | null;
   bCode: string | null;
   bName: string | null;
-  unit: CompareUnit;
-  basis: CompareBasis;
-  /** 추세 차트 지표 (P3-M4). 회사를 바꿔도 유지한다 */
-  metric: CompareChartMetric;
+  /** 선택 시 이동할 화면과 유지할 쿼리 (서버가 compareSelectionTarget·fullStatementsSelectionTarget 으로 만든다) */
+  target: CompareSelectionTarget;
   /** 'A·B 바꾸기' 링크 (두 회사가 모두 있을 때만) */
   swapHref: string | null;
   clearAHref: string | null;
@@ -58,14 +53,6 @@ export function CompareSelector(props: CompareSelectorProps) {
   const [pending, startTransition] = useTransition();
   const [guardError, setGuardError] = useState<{ slot: Slot; message: string } | null>(null);
 
-  const current = {
-    a: props.aCode,
-    b: props.bCode,
-    unit: props.unit,
-    basis: props.basis,
-    metric: props.metric,
-  };
-
   function handleSelect(slot: Slot, item: CompanySearchItem) {
     const other = slot === 'a' ? props.bCode : props.aCode;
     // 같은 회사는 이동하지 않는다 (서버의 same_company 문제는 직접 입력한 URL 용)
@@ -74,7 +61,11 @@ export function CompareSelector(props: CompareSelectorProps) {
       return;
     }
     setGuardError(null);
-    const href = compareHref({ ...current, [slot]: item.corpCode });
+    const href = compareSelectionHref(props.target, {
+      a: props.aCode,
+      b: props.bCode,
+      [slot]: item.corpCode,
+    });
     startTransition(() => {
       router.push(href);
     });
@@ -156,7 +147,12 @@ export function CompareSelector(props: CompareSelectorProps) {
           </Link>
         ) : null}
         <p role="status" className="text-sm text-slate-600">
-          {pending ? '비교 화면을 불러오는 중…' : ''}
+          {/* 이동할 화면에 맞춘 대기 문구 (/compare 는 기존 문구 그대로) */}
+          {pending
+            ? props.target.path === '/compare/statements'
+              ? '전체 재무제표 화면을 불러오는 중…'
+              : '비교 화면을 불러오는 중…'
+            : ''}
         </p>
       </div>
     </section>

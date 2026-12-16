@@ -8,6 +8,8 @@ import {
   DEFAULT_COMPARE_QUERY,
   compareExportHref,
   compareHref,
+  compareSelectionHref,
+  compareSelectionTarget,
   isCompareBasis,
   isCompareChartMetric,
   isCompareUnit,
@@ -311,5 +313,75 @@ describe('compareExportHref (CSV 링크)', () => {
   it('회사 하나만 있어도, 아무것도 없어도 경로를 돌려준다', () => {
     expect(compareExportHref({ a: '00126380' })).toBe('/api/compare/export?a=00126380');
     expect(compareExportHref({})).toBe('/api/compare/export');
+  });
+});
+
+describe('compareSelectionTarget / compareSelectionHref (#108 회사 선택기 대상)', () => {
+  const A = '00126380';
+  const B = '00164779';
+
+  it('/compare 대상은 단위·기준·지표를 정규형으로 보존하고 a/b 는 넣지 않는다', () => {
+    expect(compareSelectionTarget({ unit: 'eok', basis: 'auto', metric: 'revenue' })).toEqual({
+      path: '/compare',
+      preserved: '',
+    });
+    expect(compareSelectionTarget({ unit: 'mil', basis: 'cfs', metric: 'debt_ratio' })).toEqual({
+      path: '/compare',
+      preserved: 'unit=mil&basis=cfs&metric=debt_ratio',
+    });
+  });
+
+  it('보존할 쿼리가 없고 a/b 도 없으면 경로만 돌려준다', () => {
+    expect(compareSelectionHref({ path: '/compare', preserved: '' }, { a: null, b: null })).toBe(
+      '/compare',
+    );
+    expect(
+      compareSelectionHref({ path: '/compare/statements', preserved: '' }, { a: null, b: null }),
+    ).toBe('/compare/statements');
+  });
+
+  it('a/b 가 먼저 오고 보존 쿼리가 뒤따른다 (한쪽만 있어도 동작)', () => {
+    const t = { path: '/compare', preserved: 'unit=mil' } as const;
+    expect(compareSelectionHref(t, { a: A, b: null })).toBe(`/compare?a=${A}&unit=mil`);
+    expect(compareSelectionHref(t, { a: null, b: B })).toBe(`/compare?b=${B}&unit=mil`);
+    expect(compareSelectionHref(t, { a: A, b: B })).toBe(`/compare?a=${A}&b=${B}&unit=mil`);
+    expect(compareSelectionHref(t, { a: null, b: null })).toBe('/compare?unit=mil');
+  });
+
+  it('선택기 URL 은 /compare 에서 compareHref 와 모든 조합에서 같다 (a/b/unit/basis/metric)', () => {
+    const codes = [null, A, B];
+    for (const unit of ['eok', 'mil', 'won'] as const) {
+      for (const basis of ['auto', 'cfs', 'ofs'] as const) {
+        for (const metric of COMPARE_CHART_METRICS) {
+          const target = compareSelectionTarget({ unit, basis, metric });
+          for (const a of codes) {
+            for (const b of codes) {
+              expect(compareSelectionHref(target, { a, b })).toBe(
+                compareHref({ a, b, unit, basis, metric }),
+              );
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('같은 회사 b 와 형식 오류 코드는 직렬화 규칙대로 생략되어 compareHref 와 같다', () => {
+    const target = compareSelectionTarget({ unit: 'won', basis: 'ofs', metric: 'revenue' });
+    expect(compareSelectionHref(target, { a: A, b: A })).toBe(
+      compareHref({ a: A, b: A, unit: 'won', basis: 'ofs' }),
+    );
+    expect(compareSelectionHref(target, { a: A, b: A })).toBe(`/compare?a=${A}&unit=won&basis=ofs`);
+    expect(compareSelectionHref(target, { a: 'abc', b: B })).toBe(
+      `/compare?b=${B}&unit=won&basis=ofs`,
+    );
+  });
+
+  it('결과를 다시 파싱하면 선택한 상태가 복원된다 (왕복)', () => {
+    const target = compareSelectionTarget({ unit: 'mil', basis: 'cfs', metric: 'roe' });
+    const href = compareSelectionHref(target, { a: A, b: B });
+    const r = parseCompareQuery(new URLSearchParams(href.split('?')[1]));
+    expect(r.query).toEqual({ a: A, b: B, unit: 'mil', basis: 'cfs', metric: 'roe' });
+    expect(r.problems).toEqual([]);
   });
 });

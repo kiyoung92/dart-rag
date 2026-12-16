@@ -17,6 +17,7 @@ import {
   DEFAULT_COMPARE_UNIT,
   type CompareQueryProblem,
   type CompareQueryShape,
+  type CompareSelectionTarget,
 } from './compare-query';
 import type { SearchParamsInput } from './feed-query';
 import { isFullSjGroup, type FullSjGroup } from './fin-full';
@@ -92,4 +93,23 @@ export function serializeFullStatementQuery(q: Partial<FullStatementQueryShape>)
 export function fullStatementsHref(q: Partial<FullStatementQueryShape>): string {
   const qs = serializeFullStatementQuery(q);
   return qs ? `${FULL_STATEMENTS_PATH}?${qs}` : FULL_STATEMENTS_PATH;
+}
+
+/**
+ * /compare/statements 화면의 회사 선택기 대상 (#108). a/b 를 뺀 year·sj·unit·basis 를 정규형으로 보존한다.
+ * compareSelectionHref(fullStatementsSelectionTarget(q), { a, b }) 는 fullStatementsHref({ ...q, a, b }) 와 같다
+ * (두 직렬화 모두 a, b 를 먼저 쓴다). metric 은 이 화면의 파라미터가 아니므로 넣지 않는다
+ */
+export function fullStatementsSelectionTarget(
+  q: Pick<FullStatementQueryShape, 'year' | 'sj' | 'unit' | 'basis'>,
+): CompareSelectionTarget {
+  return {
+    path: FULL_STATEMENTS_PATH,
+    preserved: serializeFullStatementQuery({
+      year: q.year,
+      sj: q.sj,
+      unit: q.unit,
+      basis: q.basis,
+    }),
+  };
 }

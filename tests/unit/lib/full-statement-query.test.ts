@@ -4,10 +4,12 @@ import {
   DEFAULT_FULL_SJ,
   FULL_STATEMENTS_PATH,
   fullStatementsHref,
+  fullStatementsSelectionTarget,
   isFullYear,
   parseFullStatementQuery,
   serializeFullStatementQuery,
 } from '@/lib/full-statement-query';
+import { compareSelectionHref } from '@/lib/compare-query';
 
 const sp = (s: string) => new URLSearchParams(s);
 
@@ -184,5 +186,75 @@ describe('isFullYear', () => {
     for (const v of [1999, 2101, 2025.5, NaN, Infinity, '2025', null, undefined]) {
       expect(isFullYear(v)).toBe(false);
     }
+  });
+});
+
+describe('fullStatementsSelectionTarget (#108 회사 선택기 대상)', () => {
+  const A = '00126380';
+  const B = '00164779';
+
+  it('경로는 /compare/statements 이고 year·sj·unit·basis 만 정규형으로 보존한다 (기본값 생략)', () => {
+    expect(
+      fullStatementsSelectionTarget({ year: null, sj: 'bs', unit: 'eok', basis: 'auto' }),
+    ).toEqual({ path: '/compare/statements', preserved: '' });
+    expect(
+      fullStatementsSelectionTarget({ year: 2024, sj: 'pl', unit: 'won', basis: 'cfs' }),
+    ).toEqual({
+      path: '/compare/statements',
+      preserved: 'year=2024&sj=pl&unit=won&basis=cfs',
+    });
+  });
+
+  it('a/b 와 metric 은 preserved 에 들어가지 않는다 (metric 은 이 화면의 파라미터가 아니다)', () => {
+    const q = parseFullStatementQuery(sp(`a=${A}&b=${B}&metric=roe&year=2023&sj=cf`)).query;
+    const t = fullStatementsSelectionTarget(q);
+    expect(t.preserved).toBe('year=2023&sj=cf');
+    expect(t.preserved).not.toMatch(/(^|&)[ab]=|metric/);
+  });
+
+  it('선택기 URL 은 fullStatementsHref 와 모든 조합에서 같다 (a/b/year/sj/unit/basis)', () => {
+    const codes = [null, A, B];
+    for (const year of [null, 2022, 2025]) {
+      for (const sj of ['bs', 'pl', 'cf'] as const) {
+        for (const unit of ['eok', 'mil', 'won'] as const) {
+          for (const basis of ['auto', 'cfs', 'ofs'] as const) {
+            const target = fullStatementsSelectionTarget({ year, sj, unit, basis });
+            for (const a of codes) {
+              for (const b of codes) {
+                expect(compareSelectionHref(target, { a, b })).toBe(
+                  fullStatementsHref({ a, b, year, sj, unit, basis }),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('범위 밖 연도·같은 회사·형식 오류 코드도 직렬화 규칙 그대로 fullStatementsHref 와 같다', () => {
+    const target = fullStatementsSelectionTarget({
+      year: 1999,
+      sj: 'pl',
+      unit: 'eok',
+      basis: 'auto',
+    });
+    expect(compareSelectionHref(target, { a: A, b: A })).toBe(
+      fullStatementsHref({ a: A, b: A, year: 1999, sj: 'pl' }),
+    );
+    expect(compareSelectionHref(target, { a: A, b: A })).toBe(`/compare/statements?a=${A}&sj=pl`);
+    expect(compareSelectionHref(target, { a: 'abc', b: B })).toBe(
+      `/compare/statements?b=${B}&sj=pl`,
+    );
+  });
+
+  it('결과를 다시 파싱하면 선택한 상태가 복원된다 (왕복)', () => {
+    const href = compareSelectionHref(
+      fullStatementsSelectionTarget({ year: 2023, sj: 'cf', unit: 'mil', basis: 'ofs' }),
+      { a: A, b: B },
+    );
+    const r = parseFullStatementQuery(sp(href.split('?')[1]!));
+    expect(r.query).toMatchObject({ a: A, b: B, year: 2023, sj: 'cf', unit: 'mil', basis: 'ofs' });
+    expect(r.problems).toEqual([]);
   });
 });

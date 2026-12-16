@@ -6,6 +6,7 @@ import {
   COMPARE_ACCOUNT_KEYS,
   COMPARE_ROWS,
   buildCompareTable,
+  selectorSlotProblem,
   type CompareCell,
   type CompareColumn,
   type CompareCompanyColumn,
@@ -1643,6 +1644,52 @@ describe('빠른 선택·바꾸기·지우기 링크', () => {
     expect(v.links.clearB).toBe(`/compare?a=${A}`);
     const only = build({}, { b: null });
     expect(only.links.clearB).toBeNull();
+  });
+});
+
+describe('selectorSlotProblem (#108 슬롯 안내 → 선택기 인라인 문제)', () => {
+  const n = (field: 'a' | 'b' | null, level: 'info' | 'warning' | 'error', message: string) => ({
+    field,
+    level,
+    message,
+  });
+
+  it('해당 슬롯 안내가 없으면 message·level 이 모두 null 이다', () => {
+    expect(selectorSlotProblem([], 'a')).toEqual({ message: null, level: null });
+    expect(selectorSlotProblem([n('b', 'error', 'x'), n(null, 'info', 'y')], 'a')).toEqual({
+      message: null,
+      level: null,
+    });
+  });
+
+  it('info 와 warning 은 그 수준 그대로 둔다 (오류로 올리지 않는다)', () => {
+    expect(selectorSlotProblem([n('b', 'info', '두 번째 회사를 선택하세요.')], 'b')).toEqual({
+      message: '두 번째 회사를 선택하세요.',
+      level: 'info',
+    });
+    expect(selectorSlotProblem([n('a', 'warning', '주의')], 'a')).toEqual({
+      message: '주의',
+      level: 'warning',
+    });
+  });
+
+  it('error 는 error 이고 알 수 없는 수준 값도 error 로 취급한다', () => {
+    expect(selectorSlotProblem([n('a', 'error', '형식 오류')], 'a')).toEqual({
+      message: '형식 오류',
+      level: 'error',
+    });
+    expect(
+      selectorSlotProblem([{ field: 'a', level: 'fatal' as never, message: 'z' }], 'a'),
+    ).toEqual({ message: 'z', level: 'error' });
+  });
+
+  it('슬롯의 첫 안내만 쓰고 field null 안내는 무시한다', () => {
+    expect(
+      selectorSlotProblem(
+        [n(null, 'error', '전역'), n('b', 'info', '첫째'), n('b', 'error', '둘째')],
+        'b',
+      ),
+    ).toEqual({ message: '첫째', level: 'info' });
   });
 });
 
