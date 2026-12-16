@@ -1,6 +1,6 @@
 // D11-c: 같은 dart 레인(동시성 1)을 공유하는 fin.fetch_full 과 ownership.refresh 를 실제 createRunner 루프와 진짜 createHandlers 로 통과시킨다.
 // 가짜 fetch 가 fnlttSinglAcntAll 과 지분 엔드포인트를 함께 제공한다. 두 작업 모두 성공하고, 동시에 실행되는 핸들러는 1개이며,
-// 용도별 원장 행 수(fin_full 10, ownership 15)가 맞고 알림 행이 없으며 루프가 깨끗이 멈춘다. 실제 OpenDART 는 호출하지 않는다.
+// 용도별 원장 행 수(fin_full 10, ownership 17)가 맞고 알림 행이 없으며 루프가 깨끗이 멈춘다. 실제 OpenDART 는 호출하지 않는다.
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { enqueueJob, queueDefinitions } from '@/core/jobs/queues';
@@ -88,7 +88,7 @@ describe('D11-c 워커 루프 스모크', () => {
     // 저장
     expect((await fullStatements(db)).length).toBe(10);
     expect((await ownMajors(db)).length).toBeGreaterThan(0);
-    expect((await ownPeriods(db)).filter((p) => p.status === 'ok')).toHaveLength(13);
+    expect((await ownPeriods(db)).filter((p) => p.status === 'ok')).toHaveLength(15);
     expect((await ownSourceStates(db)).every((s) => s.status === 'ok')).toBe(true);
 
     // 용도별 원장
@@ -97,9 +97,9 @@ describe('D11-c 워커 루프 스모크', () => {
     );
     expect(byPurpose.rows).toEqual([
       { purpose: 'fin_full', n: 10 },
-      { purpose: 'ownership', n: 15 },
+      { purpose: 'ownership', n: 17 },
     ]);
-    expect(await ownershipLedgerCount(db)).toBe(15);
+    expect(await ownershipLedgerCount(db)).toBe(17);
 
     // 알림은 만들지 않는다 (P4-20)
     expect(await alertCounts(db)).toEqual({ alerts: 0, deliveries: 0 });
@@ -123,7 +123,7 @@ describe('D11-c 워커 루프 스모크', () => {
     expect((await db.select().from(jobs)).every((r) => r.status === 'succeeded')).toBe(true);
     expect(probe.started).toHaveLength(6);
     expect(probe.maxActive).toBe(1);
-    expect(await ownershipLedgerCount(db)).toBe(3 * 15);
+    expect(await ownershipLedgerCount(db)).toBe(3 * 17);
   });
 
   it('지분 작업이 항목 실패(HTML 200)를 만나도 큐 작업은 succeeded 이고 루프는 계속 돈다 (항목 상태에만 실패 기록)', async () => {

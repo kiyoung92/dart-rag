@@ -4,7 +4,7 @@
 import { sql } from 'drizzle-orm';
 import type { Db } from '../../../src/db/client';
 import { C } from './compare-data';
-import { FORMER, LNF, OUTSIDER, addFiling } from './feed-data';
+import { CAND, FORMER, LNF, OUTSIDER, addFiling } from './feed-data';
 import { OWN_ADMIN_ONLY, resetStatusData } from './status-data';
 import { latestFullYear } from './years';
 
@@ -28,7 +28,23 @@ export const O = {
   FORMER_EMPTY: { code: C.IPO.code, name: C.IPO.name },
   /** 한 번도 관심 회사가 아니었고 지분 데이터도 없음 */
   OUTSIDER: { code: OUTSIDER.code, name: OUTSIDER.name },
+  /** P4-M3 차트: 한 번도 관심 회사가 아니지만 지분 데이터가 있다(화면·링크 대상). L-2·L 두 점과 L-1 모호(빈 칸) + 수식 문자 이름 */
+  CHART: { code: CAND(10).code, name: CAND(10).name },
+  /** P4-M3 차트: 한 해뿐이고 합계 지분율이 0 (한 점, 0 기준선) */
+  SINGLE: { code: CAND(11).code, name: CAND(11).name },
+  /** P4-M3 차트: 보고는 있지만 합계 행이 없어 그릴 점이 없다 (no_points) */
+  NOPOINTS: { code: CAND(12).code, name: CAND(12).name },
 } as const;
+
+/** 수식으로 해석될 수 있는 보유자 이름·관계·비고 (CSV 중화 점검, ADR-108) */
+export const HOSTILE = {
+  name: '=HYPERLINK("http://evil.example","x")',
+  relate: '@SUM(1)',
+  rm: '+cmd|calc',
+} as const;
+
+/** CHART 회사의 추세 값 (정확 문자열, 보고된 자릿수 그대로). 사업연도 → 기말 합계 지분율 */
+export const CHART_RATES = { oldest: '51.230', latest: '52.000' } as const;
 
 /** 서버와 같은 KST 기준 'YYYY-MM-DD' (오늘 + offset 일) */
 export function kstDay(offsetDays = 0): string {
@@ -432,6 +448,95 @@ export async function seedOwnershipRows(db: Db): Promise<void> {
     corpName: O.FULL.name,
     reportNm: `사업보고서 (${L}.12)`,
     rceptDt: `${L + 1}-03-15`,
+  });
+
+  // ── CHART (P4-M3: 추세 차트·CSV·링크, 한 번도 관심 회사가 아니지만 지분 데이터가 있다) ──
+  const ch = O.CHART.code;
+  await sourceState(db, ch, 'majorstock', 'ok');
+  await period(db, { corp: ch, source: 'hyslr', year: L });
+  await holder(db, {
+    corp: ch,
+    year: L,
+    seq: 0,
+    nm: HOSTILE.name,
+    relate: HOSTILE.relate,
+    bsisCo: SEED.bigHolder,
+    bsisRt: '9.000',
+    trmendCo: SEED.bigHolder,
+    trmendRt: '9.000',
+    rm: HOSTILE.rm,
+  });
+  await holder(db, {
+    corp: ch,
+    year: L,
+    seq: 1,
+    nm: '계',
+    stockKnd: '보통주',
+    isTotal: true,
+    bsisCo: '1',
+    bsisRt: '50.000',
+    trmendCo: '2',
+    trmendRt: CHART_RATES.latest,
+  });
+  // L-1: 보통주 합계 행이 둘 → 하나를 고를 수 없다 (빈 칸, 선이 끊긴다)
+  await period(db, { corp: ch, source: 'hyslr', year: L - 1 });
+  for (const [seq, rate] of [
+    [0, '10.000'],
+    [1, '12.000'],
+  ] as const) {
+    await holder(db, {
+      corp: ch,
+      year: L - 1,
+      seq,
+      nm: '계',
+      stockKnd: '보통주',
+      isTotal: true,
+      trmendCo: '3',
+      trmendRt: rate,
+    });
+  }
+  await period(db, { corp: ch, source: 'hyslr', year: L - 2 });
+  await holder(db, {
+    corp: ch,
+    year: L - 2,
+    seq: 0,
+    nm: '계',
+    stockKnd: '보통주',
+    isTotal: true,
+    bsisCo: '1',
+    bsisRt: '50.000',
+    trmendCo: '4',
+    trmendRt: CHART_RATES.oldest,
+  });
+
+  // ── SINGLE (한 해, 합계 지분율 0) ───────────────────────────────────
+  await sourceState(db, O.SINGLE.code, 'majorstock', 'ok');
+  await period(db, { corp: O.SINGLE.code, source: 'hyslr', year: L });
+  await holder(db, {
+    corp: O.SINGLE.code,
+    year: L,
+    seq: 0,
+    nm: '계',
+    stockKnd: '보통주',
+    isTotal: true,
+    bsisCo: '0',
+    bsisRt: '0.00',
+    trmendCo: '0',
+    trmendRt: '-0.00',
+  });
+
+  // ── NOPOINTS (합계 행 없음 → 그릴 점이 없다) ─────────────────────────
+  await sourceState(db, O.NOPOINTS.code, 'majorstock', 'ok');
+  await period(db, { corp: O.NOPOINTS.code, source: 'hyslr', year: L });
+  await holder(db, {
+    corp: O.NOPOINTS.code,
+    year: L,
+    seq: 0,
+    nm: '개인주주',
+    bsisCo: '10',
+    bsisRt: '1.000',
+    trmendCo: '10',
+    trmendRt: '1.000',
   });
 
   // ── NODATA ─────────────────────────────────────────────────────────

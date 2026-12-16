@@ -26,6 +26,19 @@ afterEach(() => uninstallWebDeps());
 afterAll(async () => close());
 
 describe('getFilingDetail', () => {
+  it('P4-28: 현재 관심 회사의 공시는 지분 현황 링크가 있고, 구성원 이력이 없는 회사의 공시는 없다', async () => {
+    const watched = await seedAlert(db, clock, { corpCode: '00000001' });
+    const other = await seedAlert(db, clock, { corpCode: '00000002' });
+    expect((await getFilingDetail(watched.rceptNo, admin))!.ownershipHref).toBe(
+      '/ownership/00000001',
+    );
+    expect((await getFilingDetail(other.rceptNo, admin))!.ownershipHref).toBeNull();
+    // 방문자도 같다 (공개 정보)
+    expect((await getFilingDetail(watched.rceptNo, visitor))!.ownershipHref).toBe(
+      '/ownership/00000001',
+    );
+  });
+
   it('알림이 있는 공시: filing(피드 항목) + alert{id,createdAt,readAt}, summary 는 null', async () => {
     const a = await seedAlert(db, clock, {
       corpCode: '00000001',

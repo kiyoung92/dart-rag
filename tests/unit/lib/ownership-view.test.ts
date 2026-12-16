@@ -7,9 +7,15 @@ import {
   buildOwnershipOverviewView,
   groupHolders,
   isCommonStockKind,
+  isPreferredStockKind,
+  okPeriodReports,
   OWNERSHIP_COPY,
   OWNERSHIP_TIMELINE_LIMIT,
+  OWNERSHIP_TREND_COPY,
+  ownershipMetaRowLabel,
   ownershipSectionState,
+  ownershipTimelineEntries,
+  ownershipTrendPointText,
   pickGroupTotal,
   RATE_BASIS_NOTE,
   RATE_LABEL_LARGE,
@@ -165,6 +171,79 @@ describe('isCommonStockKind', () => {
   });
 });
 
+describe('isCommonStockKind: 의결권 있는 보통주 (결정 9, ADR-124)', () => {
+  it('NFKC·공백 제거 후 의결권있는보통주 는 보통주다 (줄바꿈·전각 공백·전각 문자 포함)', () => {
+    expect(isCommonStockKind('의결권 있는 보통주')).toBe(true);
+    expect(isCommonStockKind('의결권있는보통주')).toBe(true);
+    expect(isCommonStockKind(' 의결권  있는\t보통주 ')).toBe(true);
+    expect(isCommonStockKind('의결권\n있는\n보통주')).toBe(true);
+    expect(isCommonStockKind('의결권\u3000있는\u3000보통주')).toBe(true);
+    expect(isCommonStockKind('의결권\u00a0있는\u00a0보통주')).toBe(true);
+  });
+
+  it('그 밖의 변형은 보통주가 아니다 (의결권 없는 우선주, 보통주 외, 짝이 맞지 않는 수식어)', () => {
+    for (const k of [
+      '의결권 있는 우선주',
+      '의결권 없는 우선주',
+      '의결권 없는 보통주',
+      '의결권 있는',
+      '의결권',
+      '보통주 외',
+      '의결권 있는 보통주 외',
+      '무의결권 보통주',
+      '의결권 있는 종류주식',
+    ]) {
+      expect(isCommonStockKind(k), k).toBe(false);
+    }
+  });
+});
+
+describe('isPreferredStockKind (결정 9, ADR-124)', () => {
+  it('우선주·우선주식·의결권 없는 우선주(공백·줄바꿈·전각 차이 포함)만 우선주다', () => {
+    expect(isPreferredStockKind('우선주')).toBe(true);
+    expect(isPreferredStockKind('우선주식')).toBe(true);
+    expect(isPreferredStockKind(' 우선 주 ')).toBe(true);
+    expect(isPreferredStockKind('우선주\n')).toBe(true);
+    expect(isPreferredStockKind('의결권 없는 우선주')).toBe(true);
+    expect(isPreferredStockKind('의결권없는우선주')).toBe(true);
+    expect(isPreferredStockKind('의결권 없는\n우선주')).toBe(true);
+    expect(isPreferredStockKind('의결권\u3000없는\u3000우선주')).toBe(true);
+  });
+
+  it('보통주 계열·짝이 맞지 않는 수식어·그 밖의 라벨·비어 있는 값은 우선주가 아니다', () => {
+    for (const k of [
+      '보통주',
+      '보통주식',
+      '의결권 있는 보통주',
+      '의결권 있는 우선주',
+      '의결권 없는 보통주',
+      '우선주 외',
+      '의결권 없는 우선주 외',
+      '종류주식',
+      '',
+      '  ',
+    ]) {
+      expect(isPreferredStockKind(k), k).toBe(false);
+    }
+    expect(isPreferredStockKind(null)).toBe(false);
+    expect(isPreferredStockKind(undefined)).toBe(false);
+  });
+
+  it('보통주와 우선주 판정은 서로 겹치지 않는다', () => {
+    for (const k of [
+      '보통주',
+      '보통주식',
+      '의결권 있는 보통주',
+      '우선주',
+      '우선주식',
+      '의결권 없는 우선주',
+    ]) {
+      expect(isCommonStockKind(k) && isPreferredStockKind(k), k).toBe(false);
+      expect(isCommonStockKind(k) || isPreferredStockKind(k), k).toBe(true);
+    }
+  });
+});
+
 describe('pickGroupTotal: 보고된 합계(계) 행 하나만 고르고 더하지 않는다', () => {
   const t = (
     stockKnd: string | null,
@@ -212,6 +291,34 @@ describe('pickGroupTotal: 보고된 합계(계) 행 하나만 고르고 더하�
     if (!twoCommon.picked) expect(twoCommon.reasonLabel).toBe('합계 행이 여러 개');
     const twoOther = pickGroupTotal([t('우선주', '1'), t('종류주', '2')]);
     expect(twoOther).toMatchObject({ picked: false, rate: null, reason: 'ambiguous' });
+  });
+
+  it('의결권 있는 보통주 + 의결권 없는 우선주 합계 행이면 보통주 행을 고른다 (결정 9, 신한지주 형태)', () => {
+    const p = pickGroupTotal([t('의결권 있는 보통주', '12.34'), t('의결권 없는 우선주', '0.56')]);
+    expect(p).toMatchObject({ picked: true, rate: '12.34', isCommonStock: true });
+    if (p.picked) expect(p.stockKindLabel).toBe('의결권 있는 보통주'); // 화면에는 보고된 문자열 그대로
+    // 순서와 줄바꿈·전각 차이가 있어도 같다
+    const q = pickGroupTotal([
+      t('의결권 없는\n우선주', '0.56'),
+      t('의결권\u3000있는 보통주', '12.34'),
+    ]);
+    expect(q).toMatchObject({ picked: true, rate: '12.34', isCommonStock: true });
+    expect(JSON.stringify(p)).not.toContain('12.9'); // 합산하지 않는다
+  });
+
+  it('의결권 있는 보통주 합계 행 하나만 있어도 보통주로 표시한다', () => {
+    const p = pickGroupTotal([t('의결권 있는 보통주', '7')]);
+    expect(p).toMatchObject({ picked: true, rate: '7', isCommonStock: true });
+  });
+
+  it('보통주와 의결권 있는 보통주 합계 행이 함께 있으면 둘 다 보통주라 ambiguous 이다', () => {
+    const p = pickGroupTotal([t('보통주', '10'), t('의결권 있는 보통주', '12')]);
+    expect(p).toMatchObject({ picked: false, rate: null, reason: 'ambiguous' });
+  });
+
+  it('의결권 있는 우선주 + 의결권 없는 보통주 같은 짝 없는 수식어는 보통주로 보지 않아 ambiguous 이다', () => {
+    const p = pickGroupTotal([t('의결권 있는 우선주', '3'), t('의결권 없는 보통주', '4')]);
+    expect(p).toMatchObject({ picked: false, rate: null, reason: 'ambiguous' });
   });
 
   it('고른 행의 기말 지분율이 null 이면 그대로 null 이다 (0 으로 바꾸지 않는다)', () => {
@@ -1132,5 +1239,297 @@ describe('뷰 모델에 관리자 진단·내부 값이 없다 (P4-9)', () => {
 
   it('방문자 상세 뷰 모델에는 갱신 버튼 노출 플래그가 꺼져 있다', () => {
     expect(okView(found(), false).header.showRefreshButton).toBe(false);
+  });
+});
+
+// ─── P4-M3 추세 차트 점 (P4-17): 합계 표와 같은 pickGroupTotal 결과 ──────────────
+
+describe('추세 차트 점 trend (P4-17)', () => {
+  const period = (year: number, status: 'ok' | 'no_data' | 'failed' = 'ok') =>
+    ({
+      source: 'hyslr',
+      bsnsYear: year,
+      status,
+      rceptNo: status === 'ok' ? `${year + 1}0315000001` : null,
+      stlmDt: `${year}-12-31`,
+      fetchedAt: '2026-12-16T03:30:00.000Z',
+      link: status === 'ok' ? filingRef(`${year + 1}0315000001`) : null,
+    }) as Found['periodReports'][number];
+  const total = (year: number, seq: number, over: Partial<Found['holders'][number]> = {}) => ({
+    bsnsYear: year,
+    seq,
+    nm: '계',
+    nmKey: '계',
+    relate: null,
+    stockKnd: '보통주',
+    isTotal: true,
+    bsisCount: '100',
+    bsisRate: '50.00',
+    trmendCount: '100',
+    trmendRate: '52.00',
+    rm: null,
+    ...over,
+  });
+  const trendOf = (dto: Found) => okView(dto).major.trend;
+
+  it('ok 인 사업보고서마다 점이 하나이고 사업연도 오름차순이다 (no_data·failed 보고는 점이 없다)', () => {
+    const t = trendOf(
+      found({
+        periodReports: [
+          period(2025),
+          period(2024, 'no_data'),
+          period(2023),
+          period(2022, 'failed'),
+        ],
+        holders: [total(2025, 0), total(2023, 0, { trmendRate: '51.23' })],
+      }),
+    );
+    expect(t.map((p) => p.bsnsYear)).toEqual([2023, 2025]);
+    expect(t.map((p) => p.stlmDt)).toEqual(['2023-12-31', '2025-12-31']);
+  });
+
+  it('그리는 점의 rate 는 합계 표 기말 칸의 정확 문자열이고 rateText 는 표 칸 문자열과 같다', () => {
+    const v = okView(
+      found({
+        periodReports: [period(2025), period(2023)],
+        holders: [total(2025, 0, { trmendRate: '52.00' }), total(2023, 0, { trmendRate: '51.2' })],
+      }),
+    );
+    for (const row of v.major.summary) {
+      const p = v.major.trend.find((x) => String(x.bsnsYear) === row.bsnsYear)!;
+      expect(p.rateText).toBe(text(row.trmendRate));
+      expect(p.gapReason).toBeNull();
+    }
+    expect(v.major.trend.map((p) => p.rate)).toEqual(['51.2', '52.00']);
+    expect(v.major.trend.map((p) => p.rateText)).toEqual(['51.2%', '52.00%']);
+    expect(v.major.trend.every((p) => p.isCommonStock && p.stockKindLabel === '보통주')).toBe(true);
+  });
+
+  it('기초 지분율로는 점을 만들지 않는다 (기말 값만, ADR-124)', () => {
+    const t = trendOf(
+      found({
+        periodReports: [period(2025)],
+        holders: [total(2025, 0, { bsisRate: '49.10', trmendRate: '52.00' })],
+      }),
+    );
+    expect(t).toHaveLength(1);
+    expect(JSON.stringify(t)).not.toContain('49.10');
+  });
+
+  it('합계 행이 없으면 빈 칸(합계 행 없음), 여러 개면 빈 칸(합계 행이 여러 개) 이고 합계 표와 같은 사유다', () => {
+    const v = okView(
+      found({
+        periodReports: [period(2025), period(2024), period(2023)],
+        holders: [
+          total(2025, 0, { isTotal: false, nm: '개인' }),
+          total(2024, 0, { stockKnd: '보통주', trmendRate: '10' }),
+          total(2024, 1, { stockKnd: '보통주식', trmendRate: '12' }),
+          total(2023, 0),
+        ],
+      }),
+    );
+    const byYear = new Map(v.major.trend.map((p) => [p.bsnsYear, p]));
+    expect(byYear.get(2025)).toMatchObject({
+      rate: null,
+      rateText: null,
+      stockKindLabel: null,
+      isCommonStock: false,
+      gapReason: '합계 행 없음',
+    });
+    expect(byYear.get(2024)).toMatchObject({ rate: null, gapReason: '합계 행이 여러 개' });
+    expect(byYear.get(2023)).toMatchObject({ rate: '52.00', gapReason: null });
+    // 합계를 더해 만들지 않는다 (2024 의 두 합계 행 10 + 12 = 22 가 어디에도 없다)
+    expect(v.major.trend.map((p) => p.rate)).toEqual(['52.00', null, null]);
+    for (const row of v.major.summary) {
+      const p = byYear.get(Number(row.bsnsYear))!;
+      if (p.gapReason !== null) expect(text(row.trmendRate)).toBe(`EMPTY(${p.gapReason})`);
+    }
+  });
+
+  it('고른 합계 행의 기말 지분율이 비어 있으면 빈 칸(데이터 없음)이다 (0 으로 바꾸지 않는다)', () => {
+    const t = trendOf(
+      found({ periodReports: [period(2025)], holders: [total(2025, 0, { trmendRate: null })] }),
+    );
+    expect(t[0]).toMatchObject({ rate: null, rateText: null, gapReason: '데이터 없음' });
+  });
+
+  it('기말 지분율 형식이 틀려도 빈 칸(데이터 없음)이다 (NaN 이 아니다)', () => {
+    const t = trendOf(
+      found({ periodReports: [period(2025)], holders: [total(2025, 0, { trmendRate: 'abc' })] }),
+    );
+    expect(t[0]).toMatchObject({ rate: null, gapReason: '데이터 없음' });
+  });
+
+  it('한 계열: 보통주가 아닌 합계 행은 점들의 주식 종류가 둘 이상이면 빈 칸이다', () => {
+    const t = trendOf(
+      found({
+        periodReports: [period(2025), period(2024)],
+        holders: [
+          total(2025, 0, { stockKnd: '보통주', trmendRate: '20' }),
+          total(2024, 0, { stockKnd: '우선주', trmendRate: '3' }),
+        ],
+      }),
+    );
+    const p24 = t.find((p) => p.bsnsYear === 2024)!;
+    expect(p24).toMatchObject({
+      rate: null,
+      stockKindLabel: '우선주',
+      isCommonStock: false,
+      gapReason: '보통주 합계 행 아님 (우선주)',
+    });
+    // 합계 표 칸 문자열은 그대로 남는다
+    expect(p24.rateText).toBe('3%');
+    expect(t.find((p) => p.bsnsYear === 2025)).toMatchObject({ rate: '20', gapReason: null });
+  });
+
+  it('모든 점이 같은 비보통주 종류면 그 계열 하나로 그린다', () => {
+    const t = trendOf(
+      found({
+        periodReports: [period(2025), period(2024)],
+        holders: [
+          total(2025, 0, { stockKnd: '우선주', trmendRate: '5' }),
+          total(2024, 0, { stockKnd: '우선주', trmendRate: '4' }),
+        ],
+      }),
+    );
+    expect(t.map((p) => p.gapReason)).toEqual([null, null]);
+    expect(t.map((p) => p.stockKindLabel)).toEqual(['우선주', '우선주']);
+  });
+
+  it('보통주·우선주 합계 행이 함께 있으면 보통주 행만 쓴다', () => {
+    const t = trendOf(
+      found({
+        periodReports: [period(2025)],
+        holders: [
+          total(2025, 0, { stockKnd: '우선주', trmendRate: '3.00' }),
+          total(2025, 1, { stockKnd: '보통주', trmendRate: '20.25' }),
+        ],
+      }),
+    );
+    expect(t).toHaveLength(1);
+    expect(t[0]).toMatchObject({ rate: '20.25', stockKindLabel: '보통주', isCommonStock: true });
+  });
+
+  it('최대주주 현황 자료가 없으면 trend 는 비어 있다', () => {
+    expect(trendOf(found({ periodReports: [] }))).toEqual([]);
+  });
+
+  it('점 목록에 관리자 진단·bigint 가 없고 JSON 으로 직렬화된다 (RSC 경계)', () => {
+    const t = trendOf(found({ periodReports: [period(2025)], holders: [total(2025, 0)] }));
+    expect(() => JSON.stringify(t)).not.toThrow();
+    expect(JSON.stringify(t)).not.toMatch(/errorClass|dartStatus|consecutive|NaN|Infinity/);
+  });
+});
+
+describe('추세 점 문구 ownershipTrendPointText', () => {
+  const base = {
+    stlmDt: '2025-12-31',
+    stockKindLabel: '보통주',
+    isCommonStock: true,
+  };
+  it('그리는 점은 "연도 값", 빈 칸은 "연도 데이터 없음 (사유)", 사유가 데이터 없음이면 괄호가 없다', () => {
+    expect(
+      ownershipTrendPointText({
+        ...base,
+        bsnsYear: 2025,
+        rate: '52.00',
+        rateText: '52.00%',
+        gapReason: null,
+      }),
+    ).toBe('2025 52.00%');
+    expect(
+      ownershipTrendPointText({
+        ...base,
+        bsnsYear: 2023,
+        rate: null,
+        rateText: null,
+        gapReason: '합계 행이 여러 개',
+      }),
+    ).toBe('2023 데이터 없음 (합계 행이 여러 개)');
+    expect(
+      ownershipTrendPointText({
+        ...base,
+        bsnsYear: 2023,
+        rate: null,
+        rateText: null,
+        gapReason: '데이터 없음',
+      }),
+    ).toBe('2023 데이터 없음');
+  });
+
+  it('공개 문구 상수', () => {
+    expect(OWNERSHIP_TREND_COPY.title).toBe('최대주주 그룹 지분율 추세 (%)');
+    expect(OWNERSHIP_TREND_COPY.noPoints).toBe(
+      '그릴 수 있는 합계 지분율이 없습니다. 사유는 위 표를 참고하세요.',
+    );
+    expect(OWNERSHIP_TREND_COPY.gapText).toBe('데이터 없음');
+  });
+});
+
+// ─── 화면과 CSV 가 함께 쓰는 export 헬퍼: 동작이 화면과 같다 ──────────────────
+
+describe('공유 헬퍼 okPeriodReports / ownershipTimelineEntries / ownershipMetaRowLabel (P4-27)', () => {
+  const rep = (source: string, year: number, status: string) =>
+    ({
+      source,
+      bsnsYear: year,
+      status,
+      rceptNo: `${year + 1}0315000001`,
+      stlmDt: `${year}-12-31`,
+      fetchedAt: null,
+      link: null,
+    }) as Found['periodReports'][number];
+
+  it('okPeriodReports: 출처가 같고 ok 인 보고만 사업연도 내림차순이다', () => {
+    const dto = found({
+      periodReports: [
+        rep('hyslr', 2023, 'ok'),
+        rep('hyslr', 2025, 'ok'),
+        rep('hyslr', 2024, 'failed'),
+        rep('stock_tot', 2025, 'ok'),
+        rep('hyslr_chg', 2024, 'no_data'),
+      ],
+    });
+    expect(okPeriodReports(dto, 'hyslr').map((p) => p.bsnsYear)).toEqual([2025, 2023]);
+    expect(okPeriodReports(dto, 'stock_tot').map((p) => p.bsnsYear)).toEqual([2025]);
+    expect(okPeriodReports(dto, 'hyslr_chg')).toEqual([]);
+  });
+
+  it('ownershipTimelineEntries: 화면 타임라인과 같은 순서이고 한도에서 자른다', () => {
+    const dto = found({
+      majors: [
+        major('20260310000002', '2026-03-10'),
+        major('20260310000005', '2026-03-10'),
+        major('20250101000001', '2025-01-01'),
+      ],
+      metas: [meta('20260311000001', '2026-03-11'), meta('20190305000001', '2019-03-05')],
+    });
+    const { entries, truncated } = ownershipTimelineEntries(dto);
+    expect(truncated).toBe(false);
+    expect(entries.map((e) => e.rceptNo)).toEqual(okView(dto).large.timeline.map((r) => r.rceptNo));
+    expect(entries.map((e) => ('major' in e ? 'major' : 'meta'))).toEqual([
+      'meta',
+      'major',
+      'major',
+      'major',
+      'meta',
+    ]);
+  });
+
+  it('ownershipTimelineEntries: 한도(300) 초과는 자르고 truncated 가 true 이다', () => {
+    const majors = Array.from({ length: OWNERSHIP_TIMELINE_LIMIT + 1 }, (_, i) =>
+      major(`2026${String(1000000 - i).padStart(10, '0')}`, '2026-03-10'),
+    );
+    const { entries, truncated } = ownershipTimelineEntries(found({ majors }));
+    expect(entries).toHaveLength(OWNERSHIP_TIMELINE_LIMIT);
+    expect(truncated).toBe(true);
+  });
+
+  it('ownershipMetaRowLabel: 창 시작보다 이전이면 2년 이전, 아니면 수치 자료 없음', () => {
+    const m = meta('20190305000001', '2019-03-05');
+    expect(ownershipMetaRowLabel(m, '2025-01-01')).toBe(OWNERSHIP_COPY.metaOldLabel);
+    expect(ownershipMetaRowLabel(m, null)).toBe(OWNERSHIP_COPY.metaNoFigureLabel);
+    expect(ownershipMetaRowLabel(m, '2019-03-05')).toBe(OWNERSHIP_COPY.metaNoFigureLabel);
+    expect(OWNERSHIP_COPY.metaOldLabel).toBe('2년 이전 보고 (수치 미제공)');
   });
 });

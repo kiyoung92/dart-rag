@@ -302,8 +302,8 @@ export function expectedFirstOrder(pages = 1): string[] {
   const out = ['majorstock'];
   for (let p = 1; p <= pages; p++) out.push(`d001#${p}`);
   for (let y = OWN_L; y >= OWN_L - 4; y--) {
-    if ((OWN_L - y) % 2 === 0) out.push(`hyslr/${y}`);
-    out.push(`hyslr_chg/${y}`, `stock_tot/${y}`);
+    // 결정 8: hyslr 도 L … L−4 모든 해를 조회한다
+    out.push(`hyslr/${y}`, `hyslr_chg/${y}`, `stock_tot/${y}`);
   }
   return out;
 }

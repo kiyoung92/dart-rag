@@ -5,6 +5,7 @@
 // - summary (M5): filing_summary 행이 없으면 null (요약 섹션 없음, P3). 있으면 상태·문구, ready 일 때 글머리표와 인용,
 //   제공자·모델·프롬프트 버전·생성 시각(KST 표시는 화면에서), 잘림(truncated)·일부 제외(partial) 여부, 원문 수집 상태.
 //   output_raw 의 원시 텍스트는 읽지 않는다 (검증 집계 두 정수만 partial 계산에 쓴다, M5-17)
+// - ownershipHref (P4-28): 상세 행 쿼리 안의 열(ownershipAvailableSql)로 계산한다. 지분 화면이 있을 때만 링크
 // - 공시가 없으면 null. 웹 프로세스는 DB 만 읽는다 (외부 호출 없음)
 
 import 'server-only';
@@ -19,9 +20,11 @@ import {
   type SummaryDTO,
   type SummaryStatus,
 } from '../contracts';
+import { ownershipHref } from '@/lib/ownership';
 import { getServerDeps } from '../deps';
 import { FEED_ITEM_COLUMNS, filingJoins, toFeedItem, toIso, type FeedRow } from './feed';
 import type { ReadStateOptions } from './alerts';
+import { ownershipAvailableSql } from './ownership';
 
 const RCEPT_NO_RE = /^[0-9]{14}$/;
 
@@ -38,6 +41,7 @@ interface DetailRow extends FeedRow {
   summary_truncated: boolean | null;
   summary_partial: boolean | null;
   document_status: string | null;
+  ownership_available: boolean | null;
 }
 
 const SUMMARY_STATUS_SET = new Set<string>(Object.keys(SUMMARY_STATUS_LABELS));
@@ -111,7 +115,8 @@ export async function getFilingDetail(
            s.completed_at AS summary_completed_at, s.truncated AS summary_truncated,
            (${droppedCount('droppedCitations')} > 0 OR ${droppedCount('droppedBullets')} > 0)
              AS summary_partial,
-           doc.status AS document_status
+           doc.status AS document_status,
+           ${ownershipAvailableSql(sql`f.corp_code`, sql`c.corp_code IS NOT NULL`)} AS ownership_available
     FROM filing f
     ${filingJoins(now)}
     LEFT JOIN alert a ON a.rcept_no = f.rcept_no
@@ -176,5 +181,6 @@ export async function getFilingDetail(
           },
     summary,
     original,
+    ownershipHref: row.ownership_available === true ? ownershipHref(filing.corpCode) : null,
   };
 }

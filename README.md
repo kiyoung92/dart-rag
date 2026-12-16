@@ -199,8 +199,8 @@ The scheduler tick (`WORKER_TICK_SEC`) enqueues, unless a DART halt is active:
   `majorstock.json` (about the last two years; rows are accumulated, never deleted, and a report replaced by a
   correction is only flagged), the older 5% report list from `list.json` (`D001`, final reports only, since
   2015-01-01, metadata only, at most 10 pages), and from the 사업보고서 (`11011`) of the latest five fiscal years the
-  largest-shareholder table (`hyslrSttus.json`, years L, L−2, L−4), its change history (`hyslrChgSttus.json`) and the
-  total shares (`stockTotqySttus.json`). First load: 14 calls plus the list pages per company (about 154 + pages for
+  largest-shareholder table (`hyslrSttus.json`, every year L … L−4), its change history (`hyslrChgSttus.json`) and the
+  total shares (`stockTotqySttus.json`). First load: 16 calls plus the list pages per company (about 176 + pages for
   11 companies). Afterwards `majorstock` is refreshed every `OWNERSHIP_REFRESH_DAYS` days (default 7), and right away
   when polling stores a new large-holding filing (majorstock) or a new 사업보고서 (latest-year items); other items are
   fetched once. Share counts are exact integers and percentages exact decimals. `013` is stored as "no data" and never
@@ -217,7 +217,9 @@ The scheduler tick (`WORKER_TICK_SEC`) enqueues, unless a DART halt is active:
   holder rows; "—" with a visible reason when there is none), and the rates of different sources are labelled
   separately and never combined. An invalid or unknown company code, or an unwatched company with no data, shows an inline message with HTTP 200.
   Admins see a "지금 갱신" button on the detail page of an actively watched company. Visitors never trigger OpenDART
-  calls or jobs.
+  calls or jobs. P4-M3 adds a trend chart of the reported year-end group rate (SVG, no client JS, one series, gaps
+  with a reason) next to the per-year table, a "CSV 내려받기" link (`GET /api/ownership/export`), and a "지분 현황"
+  link on alert rows and filing detail pages for companies whose ownership page has data or is actively watched.
 
 Annual-report indexing (Phase 2 P2-M2, when `REPORT_INDEX_ENABLED=true`, the default) runs regardless of DART halts and
 of `LLM_PROVIDER` (embeddings always use local Ollama `OLLAMA_EMBED_MODEL` at `OLLAMA_BASE_URL`):
@@ -329,6 +331,13 @@ ASCII only (`compare-{a}-{b}-{basis}.csv`). `unit` and `metric` are ignored. It 
 `/compare` page also draws a trend chart (SVG, no client JS) for the metric chosen with the `metric` URL parameter
 (default `revenue`).
 
+Public route: `GET /api/ownership/export?corpCode=` (the "CSV 내려받기" link on `/ownership/{corpCode}`) needs no
+session, only a same-origin request, and downloads that company's ownership data as CSV (UTF-8 with BOM, CRLF, one
+value per line, 13 columns). Share counts are exact integers and rates the exact reported decimals (no `%`); a missing
+value is an empty cell, never 0. The source column is the DART viewer URL. Text cells starting with `=`, `+`, `-`, `@`,
+tab or CR get a leading `'`. The file name is ASCII only (`ownership-{corpCode}-{YYYYMMDD}.csv`, KST date). It only
+reads the database.
+
 Admin-only data: the status page hides diagnostics (error details, Slack delivery issues, admin actions) from
 visitors; the server strips them before rendering, so they are not in the HTML or RSC payload either.
 
@@ -345,6 +354,7 @@ as 423 / 409). GET routes are not limited.
 | `GET /api/admin/companies/search?q=&limit=`                             | 200 `{items}`                           | 400, 401, 403                                                                                          |
 | `GET /api/compare/companies/search?q=&limit=` (public, no session)      | 200 `{items}` (companies with data)     | 400 `invalid_input`, 403 (cross-site)                                                                  |
 | `GET /api/compare/export?a=&b=&basis=` (public, no session)             | 200 CSV file (`text/csv`, UTF-8 BOM)    | 400 `invalid_input` (code format, same company, no table), 403 (cross-site)                            |
+| `GET /api/ownership/export?corpCode=` (public, no session)              | 200 CSV file (`text/csv`, UTF-8 BOM)    | 400 `invalid_input` (code format), 404 `not_found` (no exportable data), 403 (cross-site)              |
 | `POST /api/admin/workspace/companies`                                   | 201 workspace                           | 404 `corp_not_found`, 409 `already_watched` / `watchlist_limit_reached` / `conflict`                   |
 | `DELETE /api/admin/workspace/companies/{corpCode}`                      | 200 workspace                           | 400, 404 `not_watched`                                                                                 |
 | `PATCH /api/admin/workspace/companies/{corpCode}` `{largeHoldingAlert}` | 200 workspace (idempotent)              | 400, 404 `not_watched`                                                                                 |

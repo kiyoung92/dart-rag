@@ -590,6 +590,47 @@ OpenDART·LLM 실호출 없음. 통합·E2E는 테스트 DB `dart_api_test`만 �
 
 알려진 한계: (1) 목록의 그룹 지분율 사유 표시는 단위 테스트로만 덮인다(E2E 시드에 합계 행 없는 회사가 없고 추가하면 행 수 고정 단언이 바뀐다). (2) 성능 테스트의 목록 EXPLAIN 단언은 `enable_seqscan=off`에서의 PK 사용이며 자연 계획은 작은 표에서 순차 스캔을 고를 수 있다(DB 리뷰 수용). (3) 새 L2·L3 테스트가 수정 전 코드에서 실패하는지는 확인하지 않았다. (4) 실제 OpenDART 응답과 실제 워커 실행은 범위 밖이다(갱신 흐름은 대기 작업 등록까지, 완료는 DB로 흉내).
 
+## 현재 테스트 파일 (P4-M3, 2026-12-17, 이슈 #117)
+
+OpenDART·LLM 실호출 없음(골든 평가 `eval:own`은 테스트가 아니라 로컬 평가이며 CI에 없다). 통합·E2E는 테스트 DB `dart_api_test`만 쓰며 개발 DB는 건드리지 않는다.
+
+| 파일 | 내용 |
+| ---- | ---- |
+| `tests/unit/lib/ownership-chart.test.ts`(29) | 차트 기하: BigInt 고정소수점, x는 연도 비례, 선은 틈에서 끊김, 눈금 순서·최소 간격, 0선 유지·0 라벨 생략, `NaN`·`Infinity`·`-0` 없음 |
+| `tests/unit/lib/ownership-view.test.ts`(수정) | `trend` 점(오름차순, `ok`만, 요약 셀과 같은 `rateText`, `bsis` 점 없음, 합계 없음·여러 개·보통주 아님 사유, 보통주 우선), `ownershipTrendPointText`, 공유 헬퍼, 결정 9의 `의결권 있는 보통주`·`isPreferredStockKind`와 신한지주형 합계가 `picked`가 되는 사례 |
+| `tests/unit/lib/ownership-csv.test.ts`(약 40) | 13열 머리글, BOM·CRLF, 구획 순서, 구획별 줄, 300건 상한과 안내 줄(경계 300·301, 구획 끝, 주식 수 구획 앞, 빈 내보내기는 안내 줄만으로 비어 있지 않게 되지 않음), 2^53 초과 정확 값, `NULL` → 빈 값·단위, 잘못된 숫자는 텍스트로 낮춤, 수식 시작 문자 `= + - @` 탭 CR, 따옴표 왕복, 파일 이름 ASCII, 화면 셀과 같은 문구 |
+| `tests/unit/components/ownership-render.test.ts`(수정) | 차트 마크업(계열 하나, `<title>`/`<desc>`/`<figcaption>`, `role=img`·`aria-labelledby`, `style=` 없음, 점 없음 안내, 요약 표 바로 뒤, XSS 라벨 이스케이프, `<desc>` = 표 셀)와 목록 표의 합계 없음 사유(H-b) |
+| `tests/unit/eval/own-golden-lib.test.ts`(84+) | 예산·원장(상한 75/10/12/100, 적재 예상 계산식), sha256 거부, 엄격한 정답 스키마, 허용 오차 경계, 정확한 십진수·주식 수 파싱, stride 비교기, 게이트, 순수성, 헤딩 매칭 `ownSectionKindOf`(`그` 변형, 번호 + 제목 합쳐진 문단, 번호 없는 문장·`나.` 하위 제목은 절을 열지 않음), 결정 9의 `normalizeShareKind`·`stockKindKey` |
+| `tests/unit/ownership/plan.test.ts`(수정) | 결정 8: `hyslr` 연도별 항목 17개, 새해 경계, 격년 시절 상태 15개만 있는 회사는 `hyslr|L−1`·`hyslr|L−3` 두 항목만 `initial`(배포 직후 회귀, 코드 리뷰 LOW 2) |
+| `tests/unit/server/ownership-static.test.ts`, `no-outbound-static.test.ts`(수정) | 라우트 파일 28개, 공개 내보내기 라우트 허용 목록(GET 전용, `assertSameOrigin`, `requireAdmin` 없음), `Number`·`Math` 금지 범위에 차트·CSV·라우트·컴포넌트 포함 |
+| `tests/unit/tooling/eval-not-in-ci.test.ts`(수정) | `eval:own`을 허용된 평가 스크립트(`eval:qa`·`eval:fin`과 함께 3개)로 추가하고 연쇄·CI·playwright 호출을 금지(로컬 전용) |
+| `tests/integration/ownership/export-route.test.ts`(51+) | 헤더·본문 바이트, KST 파일 이름, 2^53+1 정확, `NULL`, 수식 중화, 잘못된 입력 400 ×10, 404 ×6, 교차 출처 403과 순서, 방문자 본문 = 관리자 본문, 쓰기·`fetch` 없음, GET 전용, 300건 자르기 안내 줄과 정확히 300건 경계 |
+| `tests/integration/queries/ownership-link.test.ts`(신규) | 12개 회사 상태에서 `ownershipHref !== null` ⇔ 상세 화면 `ok`(`getAlerts`·`getFilingDetail`), 방문자 = 관리자, 읽기 전용, `corp` 행 없는 회사는 두 형태 모두 false, `ownershipAvailableSql` 두 형태 동일(DB 리뷰 LOW 1) |
+| `tests/integration/ownership/alert-regression.test.ts`(신규, 4) | P4-20: 토글 켜짐 → 알림, 꺼짐 → 없음, 지분 작업은 `alert`·`notification_delivery` 행 0, `CLASSIFIER_VERSION` 불변, 스냅숏이 `xmin`까지 같음 |
+| `tests/integration/ownership/{refresh,resume,sweep}.test.ts`, `worker/worker-loop-smoke.test.ts`, `alerts/alert-dto-pin.test.ts`, `queries/filing-detail.test.ts`(수정) | 결정 8의 고정값(항목 15 → 17, 호출 14 → 16 등)과 DTO의 `ownershipHref` 키. 어떤 단언도 약화·삭제하지 않았다 |
+| `tests/e2e/ownership.spec.ts`(수정), `support/ownership-data.ts`, `support/matrix.ts`, `key-leak.spec.ts`, `xss.spec.ts`(수정) | P4-17 7개(서버 렌더 SVG, `<desc>`, 계열 하나, 연도별 점, 틈을 가로지르는 선 없음, 캡션, 표 바로 위, 점 하나(0%), 점 없음, 빈 회사에는 차트 없음, axe, 가로 스크롤 없음, 콘솔·CSP 오류 없음), P4-27 8개(링크 ⇔ 라우트 200이 10개 회사 상태에서 일치, 내려받기 바이트·BOM·CRLF·파일 이름, 화면 셀과 같은 값, 방문자 = 관리자 바이트, 400/404/403/405, 부작용 없음), P4-28(알림 행·공시 상세의 방문자·관리자 링크, 관리자가 눌러도 읽음 상태 불변), 행렬 행 "지분 상세 (추세 차트)", 적대적 이름의 차트·CSV XSS, 키 누출 검사에 내보내기 라우트 |
+| `tests/support/ownership.ts`(수정) | 지분 테스트 시드 도우미 확장 |
+
+최종 결과(2026-12-17): `pnpm typecheck`·`lint`·`format:check`·`build` 통과, 단위 3452, 통합 3422(135개 파일), E2E 데스크톱 619·모바일 619·무키 6. 통합 1차 실행에서 `getStatus: 시장 구분 일괄 갱신` 안의 테스트 1개가 부하 시 한 번 실패했고 같은 스위트가 두 번 더 통과했다("불안정 테스트" 참고).
+
+알려진 한계: (1) 변이 검사(새 회귀 테스트가 수정 전 코드에서 실패하는지)는 하지 않았다. (2) >300건 회사의 CSV 내려받기는 E2E가 아니라 통합 라우트 테스트가 응답 바이트를 확인한다. (3) 실제 OpenDART 응답으로 결정 8 이후의 연도별 `hyslr` 적재를 검증하지 않았다.
+
+### P4-M3 골든 평가 실행 (로컬 전용, CI 아님)
+
+평가는 테스트가 아니며 `pnpm test*`에 포함되지 않는다. 실제 OpenDART 호출(상한 100회 누적, 실제 77회)과 로컬 Docker PostgreSQL(`localhost:54339`의 일회용 `dart_api_eval`만, 개발 DB 접근 없음)이 필요하다. 결과는 [골든 평가 결과](research/2026-12-17-p4-m3-own-golden.md)에 있다. 호출 원장 `attempts.jsonl`과 캐시는 저장소 밖(`EVAL_CACHE_DIR` 아래 `p4m3-own-golden/`, 디렉터리 0700·파일 0600)이다.
+
+| 단계 | 명령(환경 변수는 이름만) | 설명 |
+| ---- | ------------------------ | ---- |
+| 계획(건식) | `pnpm eval:own --phase=plan` | 호출 0회, DB 연결 없음. 단계별 예상 호출·상한·누적 사용량을 출력한다. 항상 먼저 돌린다 |
+| 적재 | `pnpm eval:own --phase=ingest` | 평가 DB에 회사·관심 회원을 심고 실제 `runOwnershipRefresh`로 4개 회사를 적재한다(예상 69회: 결정 8 이후 `4 × 16 + D001 페이지`). 평가 DB에 대상 `own_*` 행이 있으면 거부(먼저 `drop`) |
+| 연도 간격 | `pnpm eval:own --phase=stride` | `hyslrSttus` 2024·2022(예상 8회, 캐시가 있으면 0회)로 인접 보고 쌍의 기초·기말을 비교한다(ADR-122 기록용) |
+| 문서 | `pnpm eval:own --phase=fetch-docs` | 저장된 `rcept_no`의 `document.xml` 예상 8회 |
+| 추출 | `pnpm eval:own --phase=extract` | 최대주주·주식 총수 절을 `spikes-output/p4m3-own-golden/`(gitignore)에 씀. 보유자 이름이 있어 저장소 밖으로 내보내지 않는다 |
+| 비교 | `pnpm eval:own --phase=compare --truth=docs/research/data/p4-m3-own-golden-truth.json --expect-sha256=<해시>` | 정답 파일 sha256이 다르면 거부, 호출 0회, 게이트 판정과 `compare.json` |
+| 삭제 | `pnpm eval:own --phase=drop` | `dart_api_eval` 삭제(캐시와 원장은 남겨 누적 사용량이 초기화되지 않는다) |
+
+- 정답 파일은 블라인드 라벨러(DB·결과 파일 접근 없음)가 쓰며 수정하지 않는다. 같은 호출 상한 안에서는 결정 8 이후의 적재를 다시 돌릴 수 없다(사용 77 + 예상 69 > 100).
+
 ## QA 시나리오
 
 브라우저 QA(Claude in Chrome)는 UI 변경 시 필수. 재사용 시나리오(요구사항 S1–S20 기반):
@@ -611,6 +652,13 @@ OpenDART·LLM 실호출 없음. 통합·E2E는 테스트 DB `dart_api_test`만 �
 - 실패·부분 상태(관리자): 경고 안내만 보이고 오류 코드·분류가 없다. 마지막 갱신 시각은 KST.
 - 키보드·반응형·XSS: 모든 스크롤 영역(`role=region`, `tabindex=0`)이 Tab으로 도달하고 방향키로 스크롤, 1280·375 px에서 페이지 가로 스크롤 없음(375 px에서 이름·라벨 칸이 한 글자씩 줄바꿈되지 않음), 스크립트 형태 이름이 문자 그대로 보임(`window.__xss` 미설정), 콘솔·네트워크 오류 0.
 - 한계: Chrome 확장 창이 500px로 고정되어 1280·375 px는 Playwright(헤드리스 Chromium)로 관찰했다. 워커가 끝낸 뒤의 폴러 전환은 E2E로만 확인했다. 시드는 합성 데이터다.
+
+### P4-M3 QA 시나리오 추가 (2026-12-17, 이슈 #117)
+
+- 차트(`/ownership/{corpCode}`): 요약 표 바로 뒤에 한 계열, x가 연도에 비례(저장하지 않은 연도는 간격), 합계 행 없음·여러 개인 연도는 점 없는 틈과 사유(선이 틈을 가로지르지 않음), 한 점뿐인 0%, 점 없음 안내, 데이터 없는 회사에는 차트 없음, `<desc>`가 모든 보고 연도의 값·사유를 나열, 캡션이 정확한 값은 표에 있음을 알림. 1280·375 px에서 라벨 겹침·잘림 없음(375 px에서 라벨 약 9.5 px로 작음, 수용).
+- CSV: "CSV 내려받기" 링크는 내보낼 행이 있을 때만(라우트 200과 일치), 내려받은 파일은 BOM·CRLF·13열, 값이 화면 셀과 같음, 쉼표·따옴표·줄바꿈이 든 이름이 왕복됨, `=`·`@`·`+`로 시작하는 셀이 `'`로 중화됨(`-` 한 글자 비고도 `'-`, 수용), 방문자와 관리자의 본문이 같음. 형식이 틀린 코드·없는 회사는 400·404.
+- 링크: 알림 행(`/`)과 공시 상세(`/filings/{rceptNo}`)에서 "지분 현황" 링크는 활성 관심 회사(데이터가 없어도)와 데이터가 있는 이전 관심 회사에만 보이고 관심 목록 밖 회사와 데이터 없는 이전 관심 회사에는 없음. 알림 행의 링크를 눌러 이동해도 읽음 상태와 안 읽음 배지가 바뀌지 않음(관리자). 공시 페이지를 열면 읽음 처리되는 것은 기존 동작.
+- 한계: Chrome 확장 창이 500px로 고정되어 1280·375 px는 Playwright(헤드리스 Chromium)로 관찰했다. 시드는 합성 데이터이며 워커·OpenDART를 쓰지 않았다.
 
 ### M3 QA 시나리오 추가
 
@@ -751,6 +799,7 @@ OpenDART·LLM 실호출 없음. 통합·E2E는 테스트 DB `dart_api_test`만 �
 
 ## 불안정 테스트
 
+- P4-M3(2026-12-17, 이슈 #117): 통합 1차 실행에서 `getStatus: 시장 구분 일괄 갱신` 안의 테스트 1개가 한 번 실패했다(실행 약 438초, 무거운 DB 작업과 동시에 도는 부하 상태). 오류 문구를 잡지 못해 원인은 확정하지 못했고 환경 불안정으로 분류한다. 같은 스위트는 두 번 더 3422/3422로 통과했다. 이 변경의 코드·테스트와 무관해 보인다. 상태: **관찰 중**. 재발하면 `pnpm test:integration -- -t "getStatus"`로 단독 실행해 문구를 잡는다. 작성 중 실패는 모두 테스트 결함이었다(`strict-null` 타입 오류 등). E2E는 불안정·건너뜀 0.
 - P4-M1(2026-12-17, 이슈 #111): `tests/e2e/a11y.spec.ts:71`(전체 화면 × 방문자·관리자 행렬 "배너 표시 상태")이 기본 30초 한계 부근에서 불안정했다. 전체 실행 두 번 연속 실패(데스크톱·모바일 각 1회, 33.5초), 단독 실행은 29.6초로 통과, 세 번째 전체 실행은 통과. 이 변경과 무관한 타이밍 문제이며 메인 세션이 그 테스트에 `test.setTimeout(90_000)`만 추가했다(단언 불변, 코드 리뷰 2회차가 정당하다고 확인). 상태: 관찰 중(재발하면 화면 수에 따른 분할 검토). 알림 E2E 교착은 이번 전체 통합 실행 2회에서 나타나지 않았다. 보안 리뷰어가 진행 중인 다른 테스트와 같은 테스트 DB를 공유해 `TRUNCATE` 교착(`40P01`)이 난 적이 있어(리뷰어 실행이 무효) 테스트 DB 공유 실행은 피한다.
 - 이슈 #99(2026-12-16): 불안정 테스트 없음. 1회차 테스트 실패는 제품 결함(중첩 값 손상)이었고 수정했다.
 - P3-M4(2026-12-16, 이슈 #96): 불안정 테스트 없음(전체 E2E 1134개 불안정·건너뜀 0). 알림 E2E 교착은 이번 전체 실행에서 나타나지 않았다. 작성 중 실패는 모두 테스트 결함이었다(`getByRole('option')`이 새 메트릭 `<select>`의 옵션까지 셈, 한글 자동 완성·ArrowDown 의존, `TextDecoder`의 BOM 제거 등).

@@ -10,6 +10,7 @@ import { becomeVisitor, loginAsAdminApi } from './support/audit';
 import { E2E_SENTINEL_FRAGMENTS, E2E_SENTINELS } from './support/env';
 import { C } from './support/compare-data';
 import { F } from './support/full-statement-data';
+import { O } from './support/ownership-data';
 import { pagesOfSuite, seedMatrix, type MatrixData } from './support/matrix';
 import { FIN_ADMIN_ONLY_STRINGS, resetStatusData } from './support/status-data';
 
@@ -111,6 +112,9 @@ for (const audience of ['visitor', 'admin'] as const) {
       // P3-M4: CSV 내보내기 (본문·헤더)
       `/api/compare/export?a=${C.LNF.code}&b=${C.POSCO.code}`,
       `/api/compare/export?a=${C.ECO_BM.code}&b=${C.USD.code}&basis=cfs`,
+      // P4-M3: 지분 CSV 내보내기 (본문·헤더)
+      `/api/ownership/export?corpCode=${O.FULL.code}`,
+      `/api/ownership/export?corpCode=${O.CHART.code}`,
     ]) {
       const r = await page.context().request.get(api);
       for (const l of findLeaks(JSON.stringify(r.headers()) + (await r.text())))

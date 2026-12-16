@@ -80,6 +80,8 @@ const DTO_KEYS = [
   'isFormer',
   'isSubsidiary',
   'originalRceptNo',
+  // P4-M3 (P4-28): 의도된 키 추가. 지분 현황 화면이 있는 회사(현재 관심 회사 또는 지분 데이터가 있는 회사)만 링크가 있다
+  'ownershipHref',
   'prefixes',
   'rceptDt',
   'rceptNo',
@@ -114,6 +116,8 @@ function expected(ids: { a: number; b: number; c: number }) {
       readAt: '2026-03-03T00:55:00.000Z',
       summaryStatus: 'ready',
       dartViewerUrl: `${VIEWER}20260302000001`,
+      // 현재 관심 회사(지분 데이터 없음)는 화면이 있다 → 링크
+      ownershipHref: '/ownership/00000001',
     },
     b: {
       id: ids.b,
@@ -135,6 +139,8 @@ function expected(ids: { a: number; b: number; c: number }) {
       readAt: null,
       summaryStatus: null,
       dartViewerUrl: `${VIEWER}20260302000002`,
+      // 이전 관심 회사이고 지분 데이터가 없다 → 화면이 없다 (링크 없음)
+      ownershipHref: null,
     },
     c: {
       id: ids.c,
@@ -156,6 +162,8 @@ function expected(ids: { a: number; b: number; c: number }) {
       readAt: null,
       summaryStatus: 'queued',
       dartViewerUrl: `${VIEWER}20260302000003`,
+      // 관심 회사였던 적이 없고 지분 데이터도 없다 → 링크 없음
+      ownershipHref: null,
     },
   };
 }

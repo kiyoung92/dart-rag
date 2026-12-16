@@ -33,6 +33,7 @@
     "spike:ownership": "tsx --env-file-if-exists=.env scripts/spikes/s8-ownership.ts",
     "eval:qa": "tsx --conditions=react-server --env-file-if-exists=.env scripts/eval/qa-eval.ts",
     "eval:fin": "tsx --env-file-if-exists=.env scripts/eval/fin-golden.ts",
+    "eval:own": "tsx --env-file-if-exists=.env scripts/eval/own-golden.ts",
     "hash-password": "tsx scripts/hash-password.ts",
     "auth:clear-throttle": "tsx --env-file-if-exists=.env scripts/clear-login-throttle.ts"
   },
