@@ -4,7 +4,7 @@
 
 ## 개요
 
-상태: 진행 중 (2026-12-17: P4-M1 이슈 #111 "지분 적재"는 구현·검증을 마쳤고 병합 전이다. 브랜치 `feature/111-p4m1-ownership-ingest`, 커밋·PR 해시와 최종 테스트·최종 재검토는 병합 후 기록. 아래 "P4-M1 구현 내역"·"검증 이력 2~4회차" 참고. 이하 이전 상태: P4-M0 스파이크 이슈 #105 완료·병합됨. 브랜치 `feature/105-p4m0-ownership-spike`. 대체됨 (2026-12-16): ~~병합 대기~~ 병합됨(feature `75f777f` → develop `0f594b6` PR #106 → main `8b51da1` PR #107). D11-a 이슈 #108(`/compare/statements` 선택기·폼 통합)은 구현·검증을 마쳤고 병합 후 기록 대기. 이슈 #102 계획 문서는 병합됨. 아래 "D3 조정"과 "구현 내역" 참고. 이하 원 계획 상태: 이슈 #102 "Phase 4 계획", 브랜치 `feature/102-phase4-plan`, develop `43ba343`에서 분기. 2026-12-16 product-analyst 분석 뒤 사용자가 결정 D1–D11을 모두 권장안으로 승인했다. 구현은 시작하지 않았고 다음은 P4-M0 스파이크다.)
+상태: 진행 중 (2026-12-17: P4-M2 이슈 #114 "읽기 모델과 화면"은 구현·검증·리뷰를 마쳤고 커밋·병합 전이다. 브랜치 `feature/114-p4m2-ownership-screens`, 커밋·PR 해시와 최종 재검토는 병합 후 기록. 아래 "P4-M2 구현 계획·구현 내역"·"검증 이력 5회차" 참고. 대체됨 (2026-12-17): ~~P4-M1 이슈 #111 "지분 적재"는 구현·검증을 마쳤고 병합 전이다~~ 병합됨(feature `963984d` → develop `64552c1` PR #112 → main `911db05` PR #113). 이하 이전 상태: P4-M0 스파이크 이슈 #105 완료·병합됨. 브랜치 `feature/105-p4m0-ownership-spike`. 대체됨 (2026-12-16): ~~병합 대기~~ 병합됨(feature `75f777f` → develop `0f594b6` PR #106 → main `8b51da1` PR #107). D11-a 이슈 #108(`/compare/statements` 선택기·폼 통합)은 구현·검증을 마쳤고 병합 후 기록 대기. 이슈 #102 계획 문서는 병합됨. 아래 "D3 조정"과 "구현 내역" 참고. 이하 원 계획 상태: 이슈 #102 "Phase 4 계획", 브랜치 `feature/102-phase4-plan`, develop `43ba343`에서 분기. 2026-12-16 product-analyst 분석 뒤 사용자가 결정 D1–D11을 모두 권장안으로 승인했다. 구현은 시작하지 않았고 다음은 P4-M0 스파이크다.)
 
 관심 회사(최대 11곳)마다 누가 회사를 보유하고 있고 그 구성이 어떻게 바뀌는지 숫자로 보여 준다. 대상은 5% 대량보유자의 진입·이탈, 최대주주와 특수관계인 지분율의 변화, 주식의 총수다. 숫자마다 출처 공시로 이동할 수 있게 하며, 방문자는 외부 호출이나 작업을 일으키지 않는다.
 
@@ -156,11 +156,11 @@ P4-M0 스파이크는 끝났다. P4-M1 이후의 solution-planner 계획은 아�
 | 마일스톤 | 내용                                                                                                                                                                                                             | 인수 기준                                  | 플래그                                    | 상태 |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------- | ---- |
 | P4-M0    | 스파이크(제품 코드 없음, OpenDART 호출 100회 이내, 예상 약 75회). 스크립트는 `scripts/spikes/`, 결과는 `docs/research/`와 새 ADR. 호출 공식 확정·D2/D3 조정                                                          | (스파이크 질문 목록)                       | 보안 필요, DB 불필요, QA 불필요           | 완료(병합 대기, 이슈 #105) |
-| P4-M1    | 적재: 마이그레이션(지분 테이블, 롤백 SQL), D2 출처 클라이언트, 원장 목적, 작업(중단·소프트 상한 재개, 예산), 주기 갱신·이벤트 감지(D7), 관리자 갱신 라우트, `/status` 섹션, 공용 워커 루프 스모크 테스트(D11-c)    | P4-1~P4-9, P4-19~P4-22, P4-25, P4-26       | 보안 필요, DB 필요, QA 필요(`/status`)    | 구현·검증 완료(이슈 #111, 병합 전) |
-| P4-M2    | 읽기 모델과 화면: `/ownership`, `/ownership/{corpCode}`, 표, 출처, 빈 상태, 내비게이션, 접근성, 성능                                                                                                              | P4-10~P4-16, P4-18, P4-23                  | 보안 필요, DB 가볍게, QA 필요             | 계획 |
+| P4-M1    | 적재: 마이그레이션(지분 테이블, 롤백 SQL), D2 출처 클라이언트, 원장 목적, 작업(중단·소프트 상한 재개, 예산), 주기 갱신·이벤트 감지(D7), 관리자 갱신 라우트, `/status` 섹션, 공용 워커 루프 스모크 테스트(D11-c)    | P4-1~P4-9, P4-19~P4-22, P4-25, P4-26       | 보안 필요, DB 필요, QA 필요(`/status`)    | 완료·병합(이슈 #111, feature `963984d` → develop `64552c1` PR #112 → main `911db05` PR #113) |
+| P4-M2    | 읽기 모델과 화면: `/ownership`, `/ownership/{corpCode}`, 표, 출처, 빈 상태, 내비게이션, 접근성, 성능                                                                                                              | P4-10~P4-16, P4-18, P4-23 (+ 이월 P4-9·P4-25)  | 보안 필요, DB 필요(읽기 쿼리 검토), QA 필요             | 구현·검증 완료(이슈 #114, 병합 전) |
 | P4-M3    | 차트, CSV, 공시·알림 링크(D6-A), 실제 보고서 대조 평가, 하드닝, README·문서                                                                                                                                         | P4-17, P4-20, P4-24, P4-27, P4-28          | 보안 필요, DB 가볍게, QA 필요             | 계획 |
 
-별도 이슈(Phase 4 UI 전, D11-a): `/compare/statements`의 회사 선택기와 단위·기준 폼 중복 제거(작은 프런트엔드 이슈). 이슈 #108(브랜치 `feature/108-statements-selector`)로 구현·검증을 마쳤고 병합 후 기록 대기다([Phase 3 기록](2026-12-15-phase3-peer-comparison.md)의 "/compare/statements 회사 선택기·폼 통합 (#108)", [ADR-119](../DECISIONS.md)).
+별도 이슈(Phase 4 UI 전, D11-a): `/compare/statements`의 회사 선택기와 단위·기준 폼 중복 제거(작은 프런트엔드 이슈). 이슈 #108(브랜치 `feature/108-statements-selector`)로 구현·검증을 마쳤고 병합됐다(feature `a60003d` → develop `380577f` PR #109 → main `773cbf8` PR #110. 대체됨 (2026-12-17): ~~병합 후 기록 대기~~ 기록 완료)([Phase 3 기록](2026-12-15-phase3-peer-comparison.md)의 "/compare/statements 회사 선택기·폼 통합 (#108)", [ADR-119](../DECISIONS.md)).
 
 ### P4-M0 스파이크 질문과 호출 예산
 
@@ -184,6 +184,20 @@ solution-planner 계획을 사용자 승인(마이그레이션 `0013`)과 결정
 - 사용자·메인 세션 결정: D001 조회 시작일 `bgn_de=20150101` 고정, `hyslr` 연도 간격 {L, L−2, L−4}와 검증은 P4-M3 골든 평가로 연기, 409 코드 `already_running`(P4-8 문구 수정), DS002에만 비표준 503을 재시도하지 않는 `dart_db_error`로 분류([ADR-118](../DECISIONS.md)), `OWNERSHIP_ENABLED` 기본 `true`. 근거는 [ADR-120](../DECISIONS.md) ~ [ADR-123](../DECISIONS.md).
 - 설계 요약: 새 원장 목적 `ownership`(소프트 상한 대상), 큐 `ownership.refresh`(dart 레인, 회사당 활성 작업 1개), 순수 계획기와 DB 항목 상태로 재개, 테이블 7개(create-only), 스케줄러 스윕(D7-B), 관리자 갱신 라우트, `/status` 지분 섹션, 공용 워커 루프 스모크 테스트(D11-c). 구조는 [아키텍처](../ARCHITECTURE.md), 스키마는 [데이터 모델](../DATA_MODEL.md).
 - 소유: 백엔드(`src/core/ownership/*`, `src/core/opendart/*`, `src/db/schema/ownership.ts`, `drizzle/0013_*`, 워커·라우트·`src/server/*`·`eslint.config.mjs`), 프런트엔드(`src/components/OwnershipStatus.tsx`, `src/app/status/page.tsx`), 테스트 엔지니어(`tests/**`).
+
+### P4-M2 구현 계획 (이슈 #114, 2026-12-17)
+
+solution-planner 계획과 메인 세션 결정 6건으로 확정했다. 사용자 승인이 필요한 항목(마이그레이션, 새 의존성, API 변경)은 없다. 플래그: 보안 리뷰 필요, DB 리뷰 필요(스키마 변경은 없지만 새 다중 테이블 읽기 쿼리와 P4-23 증거), QA 필요(공개 화면 2개, 내비게이션, 관리자 버튼).
+
+- 메인 세션 결정:
+  1. 5% 보고 건수 기간: 최근 365일(KST, 오늘 포함, `rcept_dt > 오늘 − 365일`)의 대체되지 않은 `majorstock` 행. 라벨 "최근 1년 5% 보고", 열 "최근 5% 보고일" 추가. 건수는 `majorstock` 상태가 `ok`·`no_data`일 때만 숫자(0 포함)이고 아니면 `—`.
+  2. 최대주주 그룹 지분율: 최신 `ok` `hyslr` 보고(11011)의 보고된 `계`(합계) 행만 쓴다. 보통주 합계가 하나면 그것, 아니면 합계 행이 하나일 때 그것(주식 종류 표기), 아니면 `—`와 화면에 보이는 사유("합계 행 없음" / "합계 행이 여러 개"). 보유자 행을 합산하지 않는다(ADR-121, 스파이크의 합계 불일치 4/40).
+  3. 잘못된 `corpCode`: HTTP 200과 인라인 안내(`invalid`·`unknown`·`not_watched_no_data`), `notFound()`·5xx 없음(ADR-096 패턴).
+  4. `hyslr`: 저장된 모든 보고를 쌓아서 보고된 기초·기말 그대로 보인다. `?year=` 파라미터 없음. 파생 연말 계열 없음(ADR-122의 `bsis_*` = 전기 말 가정은 P4-M3까지 미검증).
+  5. "최대주주 변동 내역"(`hyslr_chg`)을 포함한다(회사당 5회 호출로 받은 데이터를 화면에 보이기 위해).
+  6. 내비게이션 라벨 "지분 현황"(공개, "재무 비교" 다음).
+- 설계: 읽기는 DB만 읽고 페이지마다 `REPEATABLE READ READ ONLY` 스냅샷 하나(ADR-099). 관리자 진단 열(`last_error_class`, `last_dart_status`, `consecutive_failures`), `raw`, `content_sha256`은 아예 조회하지 않는다. 숫자는 문자열·`bigint`로만 다루고 `Number()`를 쓰지 않는다. 새 API·스키마·마이그레이션은 없고 관리자 버튼은 기존 `POST /api/admin/ownership/refresh`를 쓴다. 구조는 [아키텍처](../ARCHITECTURE.md), 결정은 [ADR-124](../DECISIONS.md).
+- 소유: 백엔드(`src/server/queries/ownership.ts`, `src/lib/ownership-view.ts`, `src/lib/ownership-format.ts` — P3 선례대로 `src/lib` 뷰 모델은 백엔드), 프런트엔드(`src/app/ownership/**`, `src/components/ownership/*`, `src/components/NavLinks.tsx`), 테스트 엔지니어(`tests/**`). 순서: 백엔드 → 프런트엔드 → 테스트 → QA → 리뷰 3종 → 문서.
 
 ### 위험과 스파이크가 해소할 것
 
@@ -223,6 +237,20 @@ solution-planner 계획을 사용자 승인(마이그레이션 `0013`)과 결정
 - 문서·설정: `.env.example`, README(큐 설명, 관리자 API 표, 0013 업그레이드 절), [데이터 모델](../DATA_MODEL.md) 롤백 블록.
 - 테스트: 단위(`tests/unit/ownership/*`, `tests/unit/lib/ownership-run-value.test.ts`, `tests/unit/components/ownership-status-render.test.ts`, `tests/unit/server/ownership-boundary-lint.test.ts`), 통합(`tests/integration/ownership/*`, `opendart/ownership-client`, `queries/status-ownership`, `worker/scheduler-ownership`·`worker-loop-smoke`, `db/migration-0013`), E2E(`status.spec.ts`의 P4-M1 11개 × 데스크톱·모바일). 기존 고정 값 테스트(라우트 27개, `SOFT_CAP_PURPOSES`, 핸들러 레지스트리 키, 마이그레이션 14개 이력, 롤백 순서)는 의도를 유지한 채 갱신했다. 테스트를 약화·삭제·건너뛴 것은 없다. 메인 세션이 시간 초과(타이밍) 불안정 때문에 `a11y.spec.ts`의 전체 화면 행렬 테스트에 `test.setTimeout(90_000)`만 추가했고 단언은 그대로다.
 
+### P4-M2 구현 내역 (이슈 #114, 2026-12-17)
+
+변경은 커밋 전 스테이징 상태다(27개 파일). 스키마·마이그레이션·새 API·새 의존성은 없다. 결정은 [ADR-124](../DECISIONS.md).
+
+- 읽기 모델 `src/server/queries/ownership.ts`: `getOwnershipOverview(db?)`, `getOwnershipDetail(corpCode, db?)`. 각각 `REPEATABLE READ READ ONLY` 트랜잭션 한 개(또는 주입된 `db`). 모든 조회는 `corp_code` PK 접두, `filing` PK, `jobs` 디듀프 인덱스다.
+  - 목록: 활성 회원(`effective_from, id`), 데이터가 있는 이전 관심 회사(최대 50, `OWNERSHIP_FORMER_LIMIT`), 회사별 최신 `ok` `hyslr` 머리(`DISTINCT ON`)와 그 합계 행(`unnest` 조인), 5% 집계(최근 365일 건수·최근 보고일), 출처 상태, 대기 작업.
+  - 상세: 회사·관심 여부, 출처별 상태와 기간 머리, 대기 작업, 보유자·변동·주식 수 행, `majorstock` 행(`LIMIT 301`)과 통계, D001 메타데이터 행(`LIMIT 301`, `own_major_holding`에 있는 `rcept_no`는 대체 여부와 관계없이 `NOT EXISTS`로 제외해 대체된 원본이 되살아나지 않게 함).
+  - 출처 링크: 저장된 공시면 `/filings/{rceptNo}`, 아니면 `DART_VIEWER_URL_TEMPLATE`(외부, `rel="noopener noreferrer"`).
+- 뷰 모델 `src/lib/ownership-view.ts`: DTO·뷰 타입, 문구 상수(`OWNERSHIP_COPY`), `pickGroupTotal`(합산 없음), `isCommonStockKind`(NFKC·공백 제거 뒤 `보통주`/`보통주식`), `groupHolders`(D4-B, 저장된 `repror_key`, 비어 있으면 `holderNameKey`로 보정), 구획 상태(`not_loaded`·`no_data`·`failed`·`ok`), 타임라인 합치기(수치 행 + 메타데이터 행, `rcept_dt`·`rcept_no` 내림차순, 300건 상한과 안내), `buildOwnershipOverviewView`·`buildOwnershipDetailView`. 서식 `src/lib/ownership-format.ts`: 정확한 주식 수(BigInt)·지분율(보고된 소수 자릿수 유지)·증감·날짜, `-0` 없음, 잘못된 값은 빈 칸(`NaN` 없음).
+- 지분율 기준 라벨(P4-15): `RATE_LABEL_MAJOR`(최대주주 구획), `RATE_LABEL_LARGE`(5% 구획), 범용 `RATE_BASIS_NOTE`. 코드 리뷰 LOW 1을 메인 세션이 고쳤다: 보유자 표에 `RATE_LABEL_HOLDERS`, 변동 내역 표에 `RATE_LABEL_CHANGE` 캡션을 달고 `RATE_BASIS_NOTE`를 "지분율은 출처마다 기준 시점과 산정 기준이 달라 서로 비교하거나 합산하지 않습니다."로 일반화했다("두 지분율" 표현 제거).
+- 화면: `src/app/ownership/page.tsx`(목록: 관심 회사 표, "이전 관심 회사" 표, 빈 상태, 갱신 중 배지), `src/app/ownership/[corpCode]/page.tsx`(머리, 최대주주 현황 구획, 5% 대량보유 보고 구획, 주식 수 이력 구획, 인라인 안내 3종). 컴포넌트 `src/components/ownership/`: `OwnershipOverviewTable`, `MajorHolderSection`, `LargeHoldingSection`, `ShareTotalSection`, `cells`(`ValueCell`·`SourceLink`·`TableRegion`·`GroupRateCell`), 클라이언트 `OwnershipRefreshButton`(관리자·활성 회사만, 스칼라 props만)과 `OwnershipPoller`(대기 중일 때만 5초 `router.refresh`, ADR-072). `NavLinks`에 "지분 현황" 추가.
+- 수정 1회차(QA 낮음 2건, 프런트엔드): L2 그룹 지분율을 고를 수 없을 때 `—` 옆에 사유를 화면에도 보인다(`aria-hidden`, 스크린리더는 sr-only 사유 한 번), L3 375px에서 이름·라벨 칸이 한 글자씩 줄바꿈되지 않도록 `break-keep` + 최소 폭.
+- 테스트: 단위 `tests/unit/lib/ownership-{view,format}.test.ts`, `tests/unit/server/ownership-static.test.ts`, `tests/unit/components/ownership-render.test.ts`; 통합 `tests/integration/queries/ownership-{read,no-side-effects,perf}.test.ts`, 시드 `tests/support/ownership-seed.ts`; E2E `tests/e2e/ownership.spec.ts`(`tests/e2e/support/ownership-data.ts`), `tests/e2e/support/matrix.ts`·`a11y.spec.ts`·`key-leak.spec.ts`·`xss.spec.ts` 확장. 기존 단언은 약화·삭제하지 않았고 `a11y.spec.ts`의 기존 행렬 시간 제한(90초)은 올리지 않았다(지분 화면은 별도 describe).
+
 ## 검증 이력
 
 ### 1회차 (P4-M0, 2026-12-16)
@@ -254,8 +282,38 @@ solution-planner 계획을 사용자 승인(마이그레이션 `0013`)과 결정
 
 - DB 리뷰 2회차 낮음 2건을 백엔드가 고쳤다: (1) `writeOwnershipRun`의 읽기-수정-쓰기에서 서로 다른 회사의 `pendingManual`이 동시에 쓰이면 한쪽이 사라질 수 있음 → 한 트랜잭션에서 `FOR UPDATE`로 잠그고(행이 없으면 `INSERT … ON CONFLICT DO NOTHING` 뒤 다시 잠금) 쓴다. (2) `fetchAllListPages`가 `rcept_no` 없는 항목을 조용히 버려 D001 대체 표시가 그 항목이 있는 응답에서도 돌 수 있음 → `droppedNoRceptNo`를 세어 0일 때만 표시한다.
 - 백엔드 자체 확인: `typecheck`·`lint`·`format:check`·`build`·`build:worker` 통과, 관련 단위 182, 통합 249(+ 다른 `fetchAllListPages` 호출자 `ingestion`·`master`·`reports` 379) 통과.
-- 최종 테스트: 병합 후 기록. 최종 재검토(수정 2회차 변경분): 병합 후 기록.
+- 최종 테스트와 최종 재검토(수정 2회차 변경분): 아래 4회차 테스트(단위 3126, 통합 3300, E2E 1124)와 3회차 리뷰(code·security·DB 모두 통과)로 기록 완료.
 - 개발 DB: 2026-12-17 백업·적용 완료. 스윕 `EXPLAIN`(DB LOW 2)은 개발 DB에서 확인했으나 관심 회사 0곳·작업 3건이라 의미 있는 계획이 아니다 → 이월.
+
+### 5회차 (P4-M2, 2026-12-17, 이슈 #114)
+
+- 테스트(test-engineer 1차): `Sufficient automated evidence`. `typecheck`·`lint`·`format:check`·`build` 통과, 단위 3252, 통합 3354, E2E 전체 1192(데스크톱·모바일·무키 전 스펙 21개를 다섯 묶음으로 나눠 실행). 성능(P4-23): 상세 p95 약 20 ms, 무거운 회사(대량보유 400건) 약 24 ms, 목록 약 11 ms(한도 200 ms). 작성 중 실패는 모두 테스트 결함이었고 고쳤다(관리자 양성 대조군의 경로 문자열은 클라이언트 청크에 있어 HTML·RSC가 아니라 `ownership-refresh`·`지금 갱신`·`OwnershipRefreshButton` 참조로 확인, 영역 로케이터의 부분 일치 등). 프로덕션 결함은 없었다.
+- QA(qa-engineer): `PASS`. 시나리오 20개(목록 순서·열·빈 행·이전 관심 회사, 상세 세 구획, 두 지분율 라벨, 출처 링크, 잘못된 코드 8종, 방문자·관리자 가시성, 갱신 흐름 202·409·404, 내비게이션, 키보드, 1280·375 px, XSS, 콘솔·네트워크 오류 0). BLOCKER·HIGH·MEDIUM 없음, 낮음 3건:
+  - L1(기존 동작, 이월): `/ownership/%E0%A4%A`처럼 깨진 퍼센트 인코딩 경로는 Next.js가 페이지 실행 전에 HTTP 500을 낸다. 기존 `/filings/…`·`/qa/…`에서도 같다. 이 변경이 만든 것이 아니다.
+  - L2: 그룹 지분율을 고를 수 없을 때 사유가 sr-only뿐이라 시각 사용자에게 `—`만 보임 → 프런트엔드가 고쳤다.
+  - L3: 375 px에서 첫 열 칸이 한 글자씩 줄바꿈됨 → 프런트엔드가 고쳤다.
+- 수정 1회차 뒤 테스트(test-engineer 2차): `Sufficient automated evidence`. 단위 3257(+5), `ownership`·`a11y`·`responsive`·`xss` E2E 데스크톱 54·모바일 54 통과. 통합은 컴포넌트만 바뀌어 다시 실행하지 않았다. 새 테스트가 수정 전 코드에서 실패하는지는 확인하지 않았다(생산 파일이 추적되지 않아 되돌릴 수 없음).
+- 코드 리뷰(code-reviewer): `No blocking findings`. 낮음 2건. (1) 변동 내역 표의 지분율 열에 기준 라벨이 없고 보유자 표 캡션이 합계·기말 전용 라벨을 재사용함 → 메인 세션이 `RATE_LABEL_HOLDERS`·`RATE_LABEL_CHANGE` 캡션과 일반화한 `RATE_BASIS_NOTE`로 고쳤고 단위 3257, 빌드, 지분 E2E 64개가 통과했다. (2) 목록에서 그룹 지분율을 고를 수 없는 경우의 보이는 사유가 단위 테스트로만 덮임(E2E 시드에 해당 회사 없음) → 목록 행 수를 고정한 기존 E2E를 바꾸지 않기로 하고 단위 커버리지로 수용.
+- 보안 리뷰(security-reviewer): `No security blockers`, 발견 없음. 경로 매개변수(`isCorpCode`를 쿼리 전에 검사), 제3자 문자열(전부 텍스트 노드, `dangerouslySetInnerHTML` 없음), 외부 링크(`encodeURIComponent`, `rel`), 관리자 진단 열 미조회·방문자 가시성(ADR-047), 관리자 갱신 경로의 CSRF 체인, 인라인 스타일 없음(CSP), 공개 저장소 스캔(비밀·개인 정보·로컬 경로 없음)을 확인했다.
+- DB 리뷰(db-reviewer): `No DB blockers`, 발견 없음. 쓰기 없음, 한 스냅샷, 모든 조회가 PK 접두·`filing` PK·`jobs` 부분 인덱스를 쓴다. 상세 p95 28 ms, 목록 13 ms로 직접 재확인했다. 관찰(차단 아님): 작은 `own_*` 표(목록 쿼리 2·4·6)는 자연 계획에서 순차 스캔을 고르고 `enable_seqscan=off`에서는 PK 인덱스를 쓴다. 성능 테스트는 후자만 단언한다. 실제 규모(활성 11곳 + 이전 최대 50곳)에서는 무시할 수준이며 `own_holder`가 10^5~10^6 행에 이르면 다시 확인한다.
+- 최종 재검토(수정 1회차와 메인 세션 리뷰 수정 델타, 2회차): code `No blocking findings`(LOW 1: 문서 문구 4곳 → 메인 세션 반영: 라벨 대응 순서, `RATE_BASIS_NOTE` 인용, 아키텍처 도표의 상세 화면 폴러, README 문구), security `No security blockers`(발견 없음).
+
+### 인수 기준 상태 (P4-M2, 2026-12-17 기준)
+
+| 인수 기준 | 상태 | 근거 |
+| --------- | ---- | ---- |
+| P4-9 방문자 HTML·RSC에 관리자 컨트롤·오류 코드 없음 | 충족(P4-M1 이월 종결) | `ownership.spec.ts`의 P4-9 블록(방문자 HTML·`RSC: 1`에서 필요 문자열 없음, 관리자 양성 대조군), QA 시나리오 11, 보안 리뷰. 진단 열은 쿼리에서 조회하지 않음 |
+| P4-10 방문자 조회가 `jobs`·`api_call_ledger`·`llm_call` 행을 만들지 않음 | 충족 | `ownership-no-side-effects.test.ts`(전 테이블 행 수 불변, `fetch` 0), E2E, 정적 가드 |
+| P4-11 목록: 관심 순서, 지분율, 기준일, 5% 건수, 빈 행, 링크 | 충족 | `ownership-read.test.ts`, `ownership.spec.ts`, QA 시나리오 1·2·4 |
+| P4-12 상세 세 구획 값 정확 | 충족 | 단위·E2E 정확 문자열(2^53 초과 값 포함), QA 시나리오 5~7 |
+| P4-13 출처 링크·"출처: 금융감독원 DART" | 충족 | 통합·E2E, QA 시나리오 8 |
+| P4-14 `—`+"데이터 없음", 빈 상태, 잘못된 코드 5xx 없음 | 충족(기존 프레임워크 한계 1건) | 단위·E2E·QA 시나리오 10. 깨진 퍼센트 인코딩 경로의 500은 Next.js 기존 동작이라 이월 |
+| P4-15 지분율 기준 라벨 분리 | 충족 | 라벨 상수·합산 없음 단위 테스트, E2E, 코드 리뷰 LOW 1 반영 |
+| P4-16 D4-B 보유자 묶기 | 충족 | `ownership-view.test.ts` |
+| P4-18 axe·가로 스크롤·`th scope`·키보드 | 충족 | `a11y`·`responsive` E2E(1280·375, 방문자·관리자), QA 시나리오 14~16 |
+| P4-23 상세 읽기 p95 < 200 ms, EXPLAIN | 충족 | 상세 약 20 ms(무거운 회사 약 24 ms), 목록 약 11 ms. EXPLAIN은 `enable_seqscan=off`에서 PK 인덱스 사용 단언(자연 계획은 작은 표에서 순차 스캔 가능, DB 리뷰가 수용) |
+| P4-25 이전 관심 회사 라벨, 데이터 계속 표시 | 충족(P4-M1 이월 종결) | 읽기 모델·E2E·QA 시나리오 3(목록의 "이전 관심 회사" 표와 상세 머리 배지, 갱신 버튼 없음) |
+| 내비게이션 "지분 현황" | 충족 | E2E `aria-current`, QA 시나리오 13 |
 
 ### 인수 기준 상태 (P4-M1, 2026-12-17 기준)
 
@@ -282,15 +340,17 @@ solution-planner 계획을 사용자 승인(마이그레이션 `0013`)과 결정
 ## 커밋
 
 - 이슈 #105 P4-M0 스파이크(브랜치 `feature/105-p4m0-ownership-spike`): feature `75f777f` → develop 스쿼시 `0f594b6`(PR #106, `Refs #105`) → 릴리스 PR #107로 main `8b51da1`(`Closes #105`). 대체됨 (2026-12-16): ~~병합 후 기록~~ 기록 완료.
-- 이슈 #111 P4-M1 지분 적재(브랜치 `feature/111-p4m1-ownership-ingest`, 커밋 전 스테이징 상태): 병합 후 기록(feature 커밋, develop 스쿼시 PR, 릴리스 PR과 main 해시).
-- 이슈 #108 D11-a `/compare/statements` 선택기·폼 통합(브랜치 `feature/108-statements-selector`): 병합 후 기록(feature 커밋, develop 스쿼시 PR, 릴리스 PR과 main 해시). 상세는 Phase 3 기록 참고.
+- 이슈 #111 P4-M1 지분 적재(브랜치 `feature/111-p4m1-ownership-ingest`): feature `963984d` → develop 스쿼시 `64552c1`(PR #112, `Refs #111`) → main `911db05`(PR #113, `Closes #111`). 대체됨 (2026-12-17): ~~병합 후 기록~~ 기록 완료.
+- 이슈 #114 P4-M2 읽기 모델과 화면(브랜치 `feature/114-p4m2-ownership-screens`, 커밋 전 스테이징 상태): 병합 후 기록(feature 커밋, develop 스쿼시 PR, 릴리스 PR과 main 해시).
+- 이슈 #108 D11-a `/compare/statements` 선택기·폼 통합(브랜치 `feature/108-statements-selector`): feature `a60003d` → develop 스쿼시 `380577f`(PR #109, `Refs #108`) → main `773cbf8`(PR #110, `Closes #108`). 대체됨 (2026-12-17): ~~병합 후 기록~~ 기록 완료. 상세는 Phase 3 기록 참고.
 - 이슈 #102 Phase 4 계획 문서(브랜치 `feature/102-phase4-plan`): feature `b77a01c` → develop 스쿼시 `5b7aec0`(PR #103) → main 병합 커밋 `43b67b0`(PR #104).
 
 ## 후속 작업
 
 - 대체됨 (2026-12-16): ~~다음: `/compare/statements` 회사 선택기·폼 중복 제거 소형 이슈(D11-a)를 먼저 하고~~ D11-a는 이슈 #108로 구현·검증 완료(병합 후 기록 대기).
 - 대체됨 (2026-12-17): ~~다음: P4-M1 계획~~ P4-M1(이슈 #111)은 구현·검증을 마쳤고 병합 후 기록 대기다.
-- 다음: P4-M2 읽기 모델과 화면. 이월 항목: P4-9의 방문자 페이로드 확인(`/ownership` 관리자 컨트롤 부재)과 P4-25 "이전 관심 회사" 라벨은 P4-M2에서 한다.
+- 대체됨 (2026-12-17): ~~다음: P4-M2 읽기 모델과 화면. 이월 항목: P4-9의 방문자 페이로드 확인과 P4-25 "이전 관심 회사" 라벨은 P4-M2에서 한다.~~ P4-M2(이슈 #114)로 구현·검증을 마쳤고 두 이월 항목은 닫혔다(병합 전).
+- 다음: P4-M3(차트 P4-17, 알림·공시 링크 P4-28, CSV P4-27, 알림 회귀 P4-20, 실제 보고서 대조 P4-24, `hyslr` 간격 검증, 하드닝, README·문서). P4-M2에서 이월: (1) 깨진 퍼센트 인코딩 경로(`/ownership/%E0%A4%A`)의 HTTP 500은 기존 Next.js 동작이라 전역 처리(선택)로 따로 다룬다(`/filings`·`/qa`도 동일). (2) 목록의 그룹 지분율 사유 표시는 단위 테스트로만 덮여 있다(E2E 시드에 해당 회사 없음, 코드 리뷰 LOW 2 수용). (3) `own_holder`가 10^5~10^6 행에 이르거나 `filing` 표가 매우 커지면 목록 쿼리의 자연 계획과 상세의 `LEFT JOIN filing`(전 `filing`을 읽는 병합·해시 조인, 104k행에서 p95 약 20 ms)을 `rcept_no = ANY(...)` 선필터나 중첩 루프로 바꾸는 것을 검토한다(DB 리뷰 관찰, 차단 아님). (4) 새 회귀 테스트가 수정 전 코드에서 실패하는지는 확인하지 않았다.
 - P4-M3: `hyslr` 연도 간격 {L, L−2, L−4}의 해 사이 0 아닌 보유자 검증(골든 평가에 `hyslrSttus` 약 22회 추가, 실패하면 계획기만 바꾸면 된다, [ADR-122](../DECISIONS.md)).
 - 개발 DB에 관심 회사 데이터가 생기면 스윕 anti-join(`listOwnershipSweepCorps`)과 `readOwnershipTriggers`를 `EXPLAIN`(ANALYZE 없이)으로 다시 확인한다. 회사가 수백 곳이 되면 트리거 읽기를 배치로 바꾼다(DB 리뷰 낮음).
 - 수용한 위험: `majorstock`은 5% 공시 뒤 즉시가 아니라 이벤트 감지 또는 주간 갱신으로 반영된다(지연). D001은 주기적으로 다시 받지 않으므로 오래된 5% 보고의 정정은 수동 갱신으로만 따라온다. 관심 목록에서 빠진 회사의 `pendingManual` 표시는 다시 추가되거나 수동·`noop` 실행이 지울 때까지 남지만 무해하다. DART 아닌 오류가 이어지면 표시가 남아 15분 쿨다운마다 재시도한다. `unstorable_response`는 NUL 정리 때문에 종단 간 테스트로 유발할 수 없다(매핑만 테스트). `a11y.spec.ts:71`은 기본 30초 한계 부근에서 불안정했고 90초로 늘렸다.
@@ -305,4 +365,5 @@ solution-planner 계획을 사용자 승인(마이그레이션 `0013`)과 결정
 - 열림: `filing.rcept_no` 조인과 관심 회사 규모(개발 DB가 비어 있음), 2년 창이 이동 창인지 고정 시작점인지, 정정 규칙 근거가 쌍 1개뿐이라는 점, 기준 차이 표본 4쌍.
 - 대체됨 (2026-12-17, [ADR-120](../DECISIONS.md), [ADR-122](../DECISIONS.md)): ~~오래된 5% 보고 메타데이터의 저장 형태와 정정 대체 방식~~ `own_filing_meta`(수치 없음, `bgn_de=20150101`)와 `superseded_at` 표시로 정했다.
 - 열림(P4-M1 뒤): 개발 DB 스윕 `EXPLAIN`은 관심 회사 데이터가 생긴 뒤 다시 확인. 해결됨(2026-12-17): `.env.example`의 `OWNERSHIP_ENABLED=false` 설명에 보류된 수동 요청 재등록 예외를 적었다. `hyslr` 간격 검증은 P4-M3.
-- 5% 보고 건수 창(P4-11)의 기간 정의(계획 단계에서 정한다).
+- 해결됨 (2026-12-17, 이슈 #114, [ADR-124](../DECISIONS.md)): ~~5% 보고 건수 창(P4-11)의 기간 정의~~ 최근 365일(KST, 오늘 포함)로 정했다.
+- 해결됨(2026-12-17): P4-M2 최종 재검토 통과(위 검증 이력).

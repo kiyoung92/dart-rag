@@ -13,6 +13,7 @@ import {
 } from './support/audit';
 import {
   matrixCells,
+  pagesOfSuite,
   seedMatrix,
   type Audience,
   type MatrixData,
@@ -75,7 +76,7 @@ test.describe('전 화면 × 방문자/관리자', () => {
     for (const audience of ['visitor', 'admin'] as const) {
       await becomeVisitor(page);
       if (audience === 'admin') await loginAsAdminApi(page);
-      for (const { page: p, audience: a } of matrixCells(data.pages)) {
+      for (const { page: p, audience: a } of matrixCells(pagesOfSuite(data.pages, undefined))) {
         if (a !== audience) continue;
         const label = `[${p.name} / ${audience}]`;
         await gotoCell(page, p, audience);
@@ -92,7 +93,37 @@ test.describe('전 화면 × 방문자/관리자', () => {
     for (const audience of ['visitor', 'admin'] as const) {
       await becomeVisitor(page);
       if (audience === 'admin') await loginAsAdminApi(page);
-      for (const { page: p, audience: a } of matrixCells(data.pages)) {
+      for (const { page: p, audience: a } of matrixCells(pagesOfSuite(data.pages, undefined))) {
+        if (a !== audience) continue;
+        await gotoCell(page, p, audience);
+        await expectKeyboardNavigable(page, `[${p.name} / ${audience}]`);
+      }
+    }
+  });
+});
+
+// P4-M2: 지분 화면은 전 화면 점검(제한 90초)을 늘리지 않도록 별도 테스트로 점검한다 (점검 항목·기준은 같다)
+test.describe('지분 화면 × 방문자/관리자', () => {
+  test('axe: 심각·치명 위반 0건, 가로 스크롤 없음', async ({ page }) => {
+    for (const audience of ['visitor', 'admin'] as const) {
+      await becomeVisitor(page);
+      if (audience === 'admin') await loginAsAdminApi(page);
+      for (const { page: p, audience: a } of matrixCells(pagesOfSuite(data.pages, 'ownership'))) {
+        if (a !== audience) continue;
+        const label = `[${p.name} / ${audience}]`;
+        await gotoCell(page, p, audience);
+        await expect(page).toHaveTitle(/.+/);
+        await expectNoSeriousAxe(page, label);
+        await expectNoHorizontalScroll(page, label);
+      }
+    }
+  });
+
+  test('키보드: Tab 순서가 DOM 순서와 같고 포커스 표시가 있으며 트랩이 없다', async ({ page }) => {
+    for (const audience of ['visitor', 'admin'] as const) {
+      await becomeVisitor(page);
+      if (audience === 'admin') await loginAsAdminApi(page);
+      for (const { page: p, audience: a } of matrixCells(pagesOfSuite(data.pages, 'ownership'))) {
         if (a !== audience) continue;
         await gotoCell(page, p, audience);
         await expectKeyboardNavigable(page, `[${p.name} / ${audience}]`);

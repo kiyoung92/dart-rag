@@ -1,12 +1,13 @@
 // 전 화면 교차 스펙(a11y / responsive / auth-mutations / key-leak / xss)이 공유하는 화면 목록과 시드 (M6, T2).
 // 화면: 알림함(/), 피드, 공시 상세(요약 포함), 원문 뷰어(인용), 설정, 상태, 로그인, 404,
-// 사업보고서 Q&A 5개(이력, 답변 완료, 근거 없음, 실패, 생성 중 — P2-M4), 재무 비교 5개(빈 선택, 두 회사, 기준 혼합·외화, 금융업·자본잠식, 잘못된 입력 — P3-M2). 전체 재무제표 6개(빈 선택, 두 회사, 손익계산서·기준 혼합, 외화·현금흐름표, 자료 없음·조회 실패, 잘못된 입력 — P3-M3).
+// 사업보고서 Q&A 5개(이력, 답변 완료, 근거 없음, 실패, 생성 중 — P2-M4), 재무 비교 5개(빈 선택, 두 회사, 기준 혼합·외화, 금융업·자본잠식, 잘못된 입력 — P3-M2). 전체 재무제표 6개(빈 선택, 두 회사, 손익계산서·기준 혼합, 외화·현금흐름표, 자료 없음·조회 실패, 잘못된 입력 — P3-M3). 지분 4개(목록, 상세 전 구획, 상세 자료 없음, 잘못된 코드 — P4-M2, a11y 는 별도 테스트).
 // 모든 화면을 방문자와 관리자로 점검한다 (/login 은 방문자만 — 관리자는 이미 로그인 상태라 이동한다).
 import { sql } from 'drizzle-orm';
 import type { Db } from '../../../src/db/client';
 import { addAlert, addDelivery, setSlackReport } from './alerts-data';
 import { C, seedCompareData } from './compare-data';
 import { F, seedFullStatements } from './full-statement-data';
+import { O, seedOwnershipRows } from './ownership-data';
 import { ECO_BM, LNF, POSCO, addMember, rno } from './feed-data';
 import { resetStatusData, seedFinPeriods, setHalt, setPollState } from './status-data';
 import { LONG_TOKEN, QA_ADMIN_INPUT_TOKENS, seedQaQuestion, seedQaReport } from './qa-data';
@@ -22,6 +23,11 @@ export interface MatrixPage {
   ready: string;
   /** 관리자가 방문하면 마운트 시 읽음 요청을 보내고 화면을 갱신하는 화면 (MarkReadOnView) */
   marksReadOnView?: boolean;
+  /**
+   * 점검 묶음. 'ownership' 화면은 a11y 의 전 화면 점검(제한 90초)에서 빼고 별도 테스트에서 점검한다 (P4-M2).
+   * responsive·xss·key-leak 등 다른 교차 스펙은 모두 점검한다.
+   */
+  suite?: 'ownership';
 }
 
 export const LONG_REPORT = `주요사항보고서(유상증자결정) ${'매우긴보고서명'.repeat(12)}`;
@@ -137,6 +143,10 @@ export async function seedMatrix(
   await seedCompareData(db);
   // P3-M3: 전체 재무제표 스냅숏 (엘앤에프·포스코퓨처엠 연결, 에코프로비엠 별도, USD, 자료 없음, 조회 실패). 공시는 위에서 이미 넣었다
   await seedFullStatements(db, { filing: false });
+  // P4-M2: 지분 화면용 지분 데이터 (최대주주 현황·대량보유·D001·주식 수·실패 항목) + 이전 관심 회사 1곳.
+  // 관심 회사 구성은 위에서 이미 만들었다 (엘앤에프·에코프로비엠·포스코퓨처엠·후보회사 1~8)
+  await addMember(db, O.FORMER.code, { ended: true });
+  await seedOwnershipRows(db);
   if (opts.halt) {
     await setHalt(db, {
       reason: 'config_error',
@@ -328,6 +338,35 @@ export async function seedMatrix(
         audiences: ['visitor', 'admin'],
         ready: 'main h1',
       },
+      // P4-M2: 지분 현황 — 목록(관심 회사 + 이전 관심 회사), 상세(전 구획·실패 항목), 상세(자료 없음), 잘못된 코드
+      {
+        name: '지분 현황',
+        path: '/ownership',
+        audiences: ['visitor', 'admin'],
+        ready: '[data-testid="ownership-overview-table"]',
+        suite: 'ownership',
+      },
+      {
+        name: '지분 상세 (전 구획)',
+        path: `/ownership/${O.FULL.code}`,
+        audiences: ['visitor', 'admin'],
+        ready: '[data-testid="ownership-large-section"]',
+        suite: 'ownership',
+      },
+      {
+        name: '지분 상세 (자료 없음)',
+        path: `/ownership/${O.EMPTY.code}`,
+        audiences: ['visitor', 'admin'],
+        ready: '[data-testid="ownership-no-data"]',
+        suite: 'ownership',
+      },
+      {
+        name: '지분 상세 (잘못된 코드)',
+        path: '/ownership/abc',
+        audiences: ['visitor', 'admin'],
+        ready: '[data-testid="ownership-detail-notice"]',
+        suite: 'ownership',
+      },
       {
         name: '404',
         path: '/filings/99999999999999',
@@ -340,4 +379,9 @@ export async function seedMatrix(
 
 export function matrixCells(pages: MatrixPage[]): Array<{ page: MatrixPage; audience: Audience }> {
   return pages.flatMap((page) => page.audiences.map((audience) => ({ page, audience })));
+}
+
+/** 점검 묶음으로 화면을 나눈다 (suite 가 없으면 기본 묶음) */
+export function pagesOfSuite(pages: MatrixPage[], suite: 'ownership' | undefined): MatrixPage[] {
+  return pages.filter((p) => p.suite === suite);
 }
