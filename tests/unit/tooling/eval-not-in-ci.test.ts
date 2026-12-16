@@ -43,6 +43,9 @@ describe('평가 스크립트는 CI·제품 경로에 연결되지 않는다 (M5
       // P3-M4: 재무 골든 평가 (P3-24)
       'fin-golden.ts',
       'fin-golden-lib.ts',
+      // P4-M3: 지분 골든 평가 (P4-24)
+      'own-golden.ts',
+      'own-golden-lib.ts',
     ]) {
       expect(existsSync(path.join(EVAL_DIR, f)), f).toBe(true);
     }
@@ -81,15 +84,17 @@ describe('평가 스크립트는 CI·제품 경로에 연결되지 않는다 (M5
     for (const [k, v] of hooks) expect(v, k).not.toMatch(/eval/i);
   });
 
-  it('eval 을 부르는 package 스크립트는 eval:qa 와 eval:fin(P3-M4) 둘뿐이고 각자의 평가 진입점만 실행한다', () => {
+  it('eval 을 부르는 package 스크립트는 eval:qa, eval:fin(P3-M4), eval:own(P4-M3) 셋뿐이고 각자의 평가 진입점만 실행한다', () => {
     const callers = Object.entries(pkg.scripts)
-      .filter(([, v]) => /scripts\/eval|eval:(qa|fin)/.test(v))
+      .filter(([, v]) => /scripts\/eval|eval:(qa|fin|own)/.test(v))
       .map(([k]) => k);
-    expect(callers).toEqual(['eval:qa', 'eval:fin']);
+    expect(callers).toEqual(['eval:qa', 'eval:fin', 'eval:own']);
     expect(pkg.scripts['eval:qa']).toContain('scripts/eval/qa-eval.ts');
     expect(pkg.scripts['eval:fin']).toContain('scripts/eval/fin-golden.ts');
-    // eval:fin 은 다른 스크립트를 연쇄 호출하지 않는다
+    expect(pkg.scripts['eval:own']).toContain('scripts/eval/own-golden.ts');
+    // eval:fin·eval:own 은 다른 스크립트를 연쇄 호출하지 않는다
     expect(pkg.scripts['eval:fin']).not.toMatch(/&&|\|\||;|pnpm|npm run/);
+    expect(pkg.scripts['eval:own']).not.toMatch(/&&|\|\||;|pnpm|npm run/);
   });
 
   it('vitest 프로젝트의 include 는 모두 tests/ 아래이고 scripts/ 를 덮지 않는다', () => {
@@ -108,7 +113,7 @@ describe('평가 스크립트는 CI·제품 경로에 연결되지 않는다 (M5
   it('playwright 설정은 tests/e2e 만 보고 평가 스크립트를 가리키지 않는다', () => {
     const text = readFileSync(path.join(ROOT, 'playwright.config.ts'), 'utf8');
     expect(text).toMatch(/testDir:\s*'tests\/e2e'/);
-    expect(text).not.toMatch(/scripts\/eval|eval:(qa|fin)/);
+    expect(text).not.toMatch(/scripts\/eval|eval:(qa|fin|own)/);
   });
 
   it('CI 워크플로가 있다면 eval 을 부르지 않는다 (현재는 .github/workflows 가 없다)', () => {
@@ -116,7 +121,7 @@ describe('평가 스크립트는 CI·제품 경로에 연결되지 않는다 (M5
     if (!existsSync(dir)) return;
     for (const f of walk(dir)) {
       expect(readFileSync(f, 'utf8'), path.relative(ROOT, f)).not.toMatch(
-        /eval:(qa|fin)|scripts\/eval/,
+        /eval:(qa|fin|own)|scripts\/eval/,
       );
     }
   });

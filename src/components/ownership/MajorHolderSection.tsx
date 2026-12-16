@@ -1,5 +1,7 @@
 // 최대주주 현황 구획 (서버 컴포넌트, P4-M2 P4-12/15).
 // - (a) 사업연도별 합계 요약 표: 보고된 합계(계) 행의 기초·기말 지분율만 보인다. 행을 더해 만들지 않는다 (ADR-121).
+// - (a') 그 바로 아래 기말 합계 지분율 추세 차트 (P4-M3 P4-17). 요약 표와 같은 합계 행 선택 결과(trend)를 그리고,
+//   요약 표가 차트의 정확한 대안이다. 구획 상태가 ok 일 때만 그린다.
 // - (b) 보고서별 최대주주 및 특수관계인 표: 보고된 순서 그대로. 합계 행은 굵게 + sr '(합계 행)'.
 // - (c) 최대주주 변동 내역: 보고 연도별 행 묶음(scope="rowgroup")과 출처 링크.
 // - 지분율 기준 라벨을 표 제목마다 붙여 출처별 지분율이 섞이지 않게 한다 (P4-15): 요약은 RATE_LABEL_MAJOR,
@@ -12,6 +14,7 @@ import type {
 } from '@/lib/ownership-view';
 import { RATE_LABEL_CHANGE, RATE_LABEL_HOLDERS } from '@/lib/ownership-view';
 import { Notice } from '../ui/Notice';
+import { OwnershipTrendChart } from './OwnershipTrendChart';
 import {
   GroupRateCell,
   SourceLink,
@@ -316,6 +319,7 @@ export function MajorHolderSection({ section }: { section: OwnershipMajorSection
       ) : (
         <>
           <SummaryTable section={section} />
+          {section.state === 'ok' ? <OwnershipTrendChart trend={section.trend} /> : null}
           {section.reports.map((r) => (
             <HolderReportTable key={r.key} report={r} />
           ))}

@@ -77,14 +77,14 @@ const periodOf = async (source: string, year: number) =>
   (await ownPeriods(db)).find((p) => p.source === source && p.bsnsYear === year)!;
 
 describe('P4-1 첫 조회: 호출 수·순서·저장', () => {
-  it('회사 1곳 = 14 + P 번(P=1 → 15번) 호출, 순서는 majorstock → D001 → 연도별(최신 먼저) hyslr(L, L−2, L−4)·hyslr_chg·stock_tot', async () => {
+  it('회사 1곳 = 16 + P 번(P=1 → 17번) 호출, 순서는 majorstock → D001 → 연도별(최신 먼저) hyslr·hyslr_chg·stock_tot (hyslr 도 해마다, 결정 8)', async () => {
     const h = createOwnHarness({ db });
     const res = await run(h);
     expect(res).toMatchObject({ outcome: 'completed', stopReason: null });
-    expect(res.items).toHaveLength(15);
+    expect(res.items).toHaveLength(17);
     expect(res.items.every((i) => i.outcome === 'ok' && i.kind === 'initial')).toBe(true);
     expect(h.queries().map(callKey)).toEqual(expectedFirstOrder(1));
-    expect(h.queries()).toHaveLength(14 + 1);
+    expect(h.queries()).toHaveLength(16 + 1);
     expect(h.queries().every((q) => q.corpCode === CORP)).toBe(true);
   });
 
@@ -108,9 +108,9 @@ describe('P4-1 첫 조회: 호출 수·순서·저장', () => {
       pblntf_detail_ty: 'D001',
       last_reprt_at: 'Y',
     });
-    // DS002 연도: hyslr 는 한 해 걸러, 나머지는 5개 연도
+    // DS002 연도: hyslr·hyslr_chg·stock_tot 모두 5개 연도 (결정 8)
     expect(qs.filter((q) => q.endpoint === 'hyslr').map((q) => q.bsnsYear)).toEqual([
-      2025, 2023, 2021,
+      2025, 2024, 2023, 2022, 2021,
     ]);
     expect(qs.filter((q) => q.endpoint === 'hyslr_chg').map((q) => q.bsnsYear)).toEqual([
       2025, 2024, 2023, 2022, 2021,
@@ -120,11 +120,11 @@ describe('P4-1 첫 조회: 호출 수·순서·저장', () => {
     ]);
   });
 
-  it('호출마다 원장 1행: purpose ownership, corp_code 는 이 회사, 총 15행, 모두 000', async () => {
+  it('호출마다 원장 1행: purpose ownership, corp_code 는 이 회사, 총 17행, 모두 000', async () => {
     const h = createOwnHarness({ db });
     await run(h);
     const rows = await ledgerRows(db);
-    expect(rows).toHaveLength(15);
+    expect(rows).toHaveLength(17);
     expect(
       rows.every(
         (r) =>
@@ -145,18 +145,18 @@ describe('P4-1 첫 조회: 호출 수·순서·저장', () => {
     );
   });
 
-  it('D001 이 2페이지면 호출은 14 + 2 = 16 번이다 (P 는 total_page)', async () => {
+  it('D001 이 2페이지면 호출은 16 + 2 = 18 번이다 (P 는 total_page)', async () => {
     const h = createOwnHarness({ db });
     h.policy({
       d001: () => [[d001Item(N, 1), d001Item(N, 2)], [d001Item(N, 3)]],
     });
     await run(h);
     expect(h.queries().map(callKey)).toEqual(expectedFirstOrder(2));
-    expect(h.queries()).toHaveLength(16);
+    expect(h.queries()).toHaveLength(18);
     expect(await ownMetas(db)).toHaveLength(3);
   });
 
-  it('저장: 상태 2 + 헤더 13(hyslr 3·hyslr_chg 5·stock_tot 5)이 모두 ok 이고 행 테이블에 행이 있다', async () => {
+  it('저장: 상태 2 + 헤더 15(hyslr 5·hyslr_chg 5·stock_tot 5)이 모두 ok 이고 행 테이블에 행이 있다', async () => {
     const h = createOwnHarness({ db });
     await run(h);
     const states = await ownSourceStates(db);
@@ -165,7 +165,7 @@ describe('P4-1 첫 조회: 호출 수·순서·저장', () => {
       ['majorstock', 'ok', 2, 0],
     ]);
     const periods = await ownPeriods(db);
-    expect(periods).toHaveLength(13);
+    expect(periods).toHaveLength(15);
     expect(periods.every((p) => p.status === 'ok' && p.reprtCode === '11011')).toBe(true);
     expect(
       periods.every((p) => p.rceptNo !== null && /^[0-9a-f]{64}$/.test(p.contentSha256!)),
@@ -173,7 +173,7 @@ describe('P4-1 첫 조회: 호출 수·순서·저장', () => {
     expect(periods.every((p) => p.fetchedAt!.getTime() === h.clock.now().getTime())).toBe(true);
     expect(await ownMajors(db)).toHaveLength(2);
     expect(await ownMetas(db)).toHaveLength(1);
-    expect(await ownHolders(db)).toHaveLength(3 * 2);
+    expect(await ownHolders(db)).toHaveLength(5 * 2);
     expect(await ownChanges(db)).toHaveLength(5);
     expect(await ownTotals(db)).toHaveLength(5 * 2);
     // 실행 기록
@@ -384,8 +384,8 @@ describe('P4-4 멱등 재실행 (같은 응답 → 행 변경 0)', () => {
     const first = h.clock.now();
     h.clock.advance(60 * MIN);
     const res = await manual(h);
-    expect(res.items).toHaveLength(15);
-    expect(h.queries()).toHaveLength(30);
+    expect(res.items).toHaveLength(17);
+    expect(h.queries()).toHaveLength(34);
     const after = await ownSnapshot(db);
     // 내용·updated_at 은 전부 같다 (시도 시각 fetched_at·attempted_at 은 비교에서 뺀다)
     expect(contentOnly(after)).toEqual(contentOnly(before));
@@ -930,7 +930,7 @@ describe('P4-3 013 · 형식 오류 · 실패: 기존 데이터를 지우지 않
     });
     const res = await run(h);
     expect(res.outcome).toBe('completed');
-    expect(res.items).toHaveLength(15);
+    expect(res.items).toHaveLength(17);
     expect(res.items.every((i) => i.outcome === 'no_data' && i.errorClass === null)).toBe(true);
     const states = await ownSourceStates(db);
     expect(
@@ -939,7 +939,7 @@ describe('P4-3 013 · 형식 오류 · 실패: 기존 데이터를 지우지 않
       ),
     ).toBe(true);
     const periods = await ownPeriods(db);
-    expect(periods).toHaveLength(13);
+    expect(periods).toHaveLength(15);
     expect(
       periods.every(
         (p) =>
@@ -1089,7 +1089,7 @@ describe('P4-3 013 · 형식 오류 · 실패: 기존 데이터를 지우지 않
         errorClass: 'invalid_response',
       }),
     ]);
-    expect(res.items.filter((i) => i.outcome === 'ok')).toHaveLength(14);
+    expect(res.items.filter((i) => i.outcome === 'ok')).toHaveLength(16);
     expect(await periodOf('hyslr_chg', 2024)).toMatchObject({
       status: 'failed',
       rceptNo: null,
@@ -1100,7 +1100,7 @@ describe('P4-3 013 · 형식 오류 · 실패: 기존 데이터를 지우지 않
       lastDartStatus: null,
       attemptedAt: h.clock.now(),
     });
-    expect((await ownPeriods(db)).filter((p) => p.status === 'ok')).toHaveLength(12);
+    expect((await ownPeriods(db)).filter((p) => p.status === 'ok')).toHaveLength(14);
   });
 
   it('연속 실패는 15분·1시간 쿨다운 후 그 항목만 재시도하고, 성공하면 0 으로 돌아가며 오류 분류가 지워진다', async () => {
@@ -1476,6 +1476,6 @@ describe('정기 폴링 양보 (YIELD_JOB)', () => {
     expect(h.queries().map(callKey)).toEqual(expectedFirstOrder(1)); // 첫 항목을 다시 받지 않는다
     const [done] = await db.select().from(jobs).where(eq(jobs.id, id!));
     expect(done).toMatchObject({ status: 'succeeded', lastError: null });
-    expect(await ownershipLedgerCount(db)).toBe(15);
+    expect(await ownershipLedgerCount(db)).toBe(17);
   });
 });

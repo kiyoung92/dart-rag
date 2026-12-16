@@ -124,6 +124,24 @@ export const OWNERSHIP_COPY = {
   shareFailed: '주식 수 자료를 불러오지 못했습니다.',
 } as const;
 
+/** 최대주주 그룹 지분율 추세 차트 문구 (P4-17, 공개) */
+export const OWNERSHIP_TREND_COPY = {
+  title: '최대주주 그룹 지분율 추세 (%)',
+  figcaption:
+    '사업보고서 기말 기준, 출처: 최대주주 현황. 정확한 값은 위 사업연도별 합계 표에 있습니다. 수집하지 않은 사업연도는 점이 없습니다.',
+  noPoints: '그릴 수 있는 합계 지분율이 없습니다. 사유는 위 표를 참고하세요.',
+  /** 값이 없는 연도의 설명 문구 (desc) */
+  gapText: '데이터 없음',
+} as const;
+
+/** 추세 점의 빈 칸 사유: 합계 행이 있지만 기말 지분율이 비었거나 형식이 틀림 */
+export const TREND_GAP_NO_VALUE = '데이터 없음';
+
+/** 추세 점의 빈 칸 사유: 한 계열 규칙(P4-15/P4-17)으로 그리지 않는 보통주 아닌 합계 행 */
+export function trendGapNotCommon(stockKindLabel: string): string {
+  return `보통주 합계 행 아님 (${stockKindLabel})`;
+}
+
 /** '정정으로 대체된 보고 N건은 표시하지 않습니다' */
 export function supersededNote(count: number): string {
   return `정정으로 대체된 보고 ${count}건은 표시하지 않습니다`;
@@ -237,11 +255,31 @@ export function ownershipSectionState(statuses: readonly OwnStatus[]): Ownership
 
 // ─── 최대주주 그룹 지분율 ───────────────────────────────────────────────
 
-/** 보통주 여부: NFKC → 공백 제거 → '보통주' 또는 '보통주식' */
+/** 주식 종류 비교 키: NFKC → 공백 제거 ('의결권 있는 보통주' → '의결권있는보통주') */
+function stockKindCore(stockKnd: string | null | undefined): string | null {
+  if (stockKnd === null || stockKnd === undefined) return null;
+  return stockKnd.normalize('NFKC').replace(/\s+/g, '');
+}
+
+/** 보통주로 보는 라벨 (NFKC·공백 제거 후, ADR-124) */
+const COMMON_STOCK_KINDS: ReadonlySet<string> = new Set(['보통주', '보통주식', '의결권있는보통주']);
+/** 우선주로 보는 라벨 (NFKC·공백 제거 후, ADR-124) */
+const PREFERRED_STOCK_KINDS: ReadonlySet<string> = new Set([
+  '우선주',
+  '우선주식',
+  '의결권없는우선주',
+]);
+
+/** 보통주 여부: NFKC → 공백 제거 → '보통주'·'보통주식'·'의결권있는보통주' */
 export function isCommonStockKind(stockKnd: string | null | undefined): boolean {
-  if (stockKnd === null || stockKnd === undefined) return false;
-  const k = stockKnd.normalize('NFKC').replace(/\s+/g, '');
-  return k === '보통주' || k === '보통주식';
+  const k = stockKindCore(stockKnd);
+  return k !== null && COMMON_STOCK_KINDS.has(k);
+}
+
+/** 우선주 여부: NFKC → 공백 제거 → '우선주'·'우선주식'·'의결권없는우선주' */
+export function isPreferredStockKind(stockKnd: string | null | undefined): boolean {
+  const k = stockKindCore(stockKnd);
+  return k !== null && PREFERRED_STOCK_KINDS.has(k);
 }
 
 /** 합계 행 후보 (is_total 인 행만 넘긴다) */
@@ -704,8 +742,31 @@ export interface OwnershipMajorSectionView {
   rateLabel: string;
   summaryCaption: string;
   summary: OwnershipMajorSummaryRowView[];
+  /** 추세 차트 점 (사업연도 오름차순). summary 와 같은 pickGroupTotal 결과로 만든다 (P4-17) */
+  trend: OwnershipTrendPoint[];
   reports: OwnershipHolderReportView[];
   changes: OwnershipChangeSectionView;
+}
+
+/**
+ * 추세 차트의 점 하나 = ok 인 최대주주 현황(사업보고서) 하나 (P4-17).
+ * gapReason 이 null 이면 그리는 점이고 rate 는 정확 소수 문자열(numeric::text, 보고된 자릿수 그대로)이다.
+ * gapReason 이 있으면 빈 칸(선이 끊김)이고 rate 는 null 이다.
+ * rateText 는 언제나 사업연도별 합계 표의 기말 지분율 칸 문자열과 같다 (그 칸이 '—' 이면 null)
+ */
+export interface OwnershipTrendPoint {
+  bsnsYear: number;
+  /** 결산 기준일 'YYYY-MM-DD' */
+  stlmDt: string | null;
+  /** 그리는 값 (정확 소수 문자열). 빈 칸이면 null */
+  rate: string | null;
+  /** formatRate(합계 행 기말 지분율). 합계 행을 고르지 못했거나 값이 없으면 null */
+  rateText: string | null;
+  /** 고른 합계 행의 주식 종류 라벨. 고르지 못했으면 null */
+  stockKindLabel: string | null;
+  isCommonStock: boolean;
+  /** '합계 행 없음' | '합계 행이 여러 개' | '데이터 없음' | '보통주 합계 행 아님 ({kind})', 그리는 점이면 null */
+  gapReason: string | null;
 }
 
 export interface OwnershipHolderGroupView {
@@ -803,7 +864,9 @@ export type OwnershipDetailView =
       rateBasisNote: string;
     };
 
-type FoundDTO = Extract<OwnershipDetailDTO, { kind: 'found' }>;
+/** 회사가 있는 상세 DTO */
+export type OwnershipFoundDTO = Extract<OwnershipDetailDTO, { kind: 'found' }>;
+type FoundDTO = OwnershipFoundDTO;
 
 function maxIso(values: readonly (string | null)[]): string | null {
   let out: string | null = null;
@@ -816,7 +879,11 @@ function maxIso(values: readonly (string | null)[]): string | null {
   return out;
 }
 
-function okReports(dto: FoundDTO, source: OwnPeriodSource): OwnershipPeriodReportDTO[] {
+/** 출처의 ok 인 사업보고서 머리 (사업연도 내림차순). 화면과 CSV 가 같은 규칙을 쓴다 */
+export function okPeriodReports(
+  dto: FoundDTO,
+  source: OwnPeriodSource,
+): OwnershipPeriodReportDTO[] {
   return dto.periodReports
     .filter((p) => p.source === source && p.status === 'ok')
     .sort((a, b) => b.bsnsYear - a.bsnsYear);
@@ -877,11 +944,67 @@ function sectionMessage(
   }
 }
 
+/**
+ * 추세 차트 점 (P4-17). 합계 표와 같은 pickGroupTotal 결과를 받아 사업연도 오름차순으로 만든다.
+ * 한 계열 규칙: 고른 합계 행이 보통주이거나, 고른 합계 행이 모두 같은 주식 종류일 때만 그린다.
+ * 그 밖의 행은 빈 칸(사유 포함)이다. 보고된 기말 값만 쓰고 기초 값으로 점을 만들지 않는다 (ADR-124)
+ */
+function buildTrendPoints(
+  picks: ReadonlyArray<{
+    report: OwnershipPeriodReportDTO;
+    pick: GroupTotalPick<OwnershipTotalCandidate>;
+  }>,
+): OwnershipTrendPoint[] {
+  const kinds = new Set<string>();
+  for (const { pick } of picks) if (pick.picked) kinds.add(pick.stockKindLabel);
+  const sameKind = kinds.size === 1;
+  return [...picks]
+    .sort((a, b) => a.report.bsnsYear - b.report.bsnsYear)
+    .map(({ report, pick }) => {
+      const base = { bsnsYear: report.bsnsYear, stlmDt: report.stlmDt };
+      if (!pick.picked) {
+        return {
+          ...base,
+          rate: null,
+          rateText: null,
+          stockKindLabel: null,
+          isCommonStock: false,
+          gapReason: pick.reasonLabel,
+        };
+      }
+      const rateText = formatRate(pick.rate);
+      const common = {
+        ...base,
+        rateText,
+        stockKindLabel: pick.stockKindLabel,
+        isCommonStock: pick.isCommonStock,
+      };
+      if (rateText === null) return { ...common, rate: null, gapReason: TREND_GAP_NO_VALUE };
+      if (!pick.isCommonStock && !sameKind) {
+        return { ...common, rate: null, gapReason: trendGapNotCommon(pick.stockKindLabel) };
+      }
+      return { ...common, rate: pick.rate, gapReason: null };
+    });
+}
+
+/** 추세 점의 설명 문구 (차트 desc 한 항목): '2025 52.00%' 또는 '2023 데이터 없음 (합계 행이 여러 개)' */
+export function ownershipTrendPointText(p: OwnershipTrendPoint): string {
+  if (p.gapReason === null && p.rateText !== null) return `${p.bsnsYear} ${p.rateText}`;
+  const reason = p.gapReason ?? TREND_GAP_NO_VALUE;
+  return reason === OWNERSHIP_TREND_COPY.gapText
+    ? `${p.bsnsYear} ${OWNERSHIP_TREND_COPY.gapText}`
+    : `${p.bsnsYear} ${OWNERSHIP_TREND_COPY.gapText} (${reason})`;
+}
+
 function buildMajorSection(dto: FoundDTO): OwnershipMajorSectionView {
   const state = periodState(dto, 'hyslr');
-  const reportsOk = okReports(dto, 'hyslr');
+  const reportsOk = okPeriodReports(dto, 'hyslr');
   const summary: OwnershipMajorSummaryRowView[] = [];
   const reports: OwnershipHolderReportView[] = [];
+  const picks: Array<{
+    report: OwnershipPeriodReportDTO;
+    pick: GroupTotalPick<OwnershipTotalCandidate>;
+  }> = [];
   for (const p of reportsOk) {
     const rows = dto.holders.filter((h) => h.bsnsYear === p.bsnsYear);
     const pick = pickGroupTotal(
@@ -889,6 +1012,7 @@ function buildMajorSection(dto: FoundDTO): OwnershipMajorSectionView {
         .filter((h) => h.isTotal)
         .map((h) => ({ stockKnd: h.stockKnd, bsisRate: h.bsisRate, trmendRate: h.trmendRate })),
     );
+    picks.push({ report: p, pick });
     const link = periodLink(p);
     const year = String(p.bsnsYear);
     summary.push({
@@ -923,7 +1047,7 @@ function buildMajorSection(dto: FoundDTO): OwnershipMajorSectionView {
   }
 
   const changeState = periodState(dto, 'hyslr_chg');
-  const changeGroups: OwnershipChangeGroupView[] = okReports(dto, 'hyslr_chg').map((p) => {
+  const changeGroups: OwnershipChangeGroupView[] = okPeriodReports(dto, 'hyslr_chg').map((p) => {
     const year = String(p.bsnsYear);
     return {
       key: `changes-${year}`,
@@ -956,6 +1080,7 @@ function buildMajorSection(dto: FoundDTO): OwnershipMajorSectionView {
     rateLabel: RATE_LABEL_MAJOR,
     summaryCaption: OWNERSHIP_COPY.majorSummaryCaption,
     summary,
+    trend: buildTrendPoints(picks),
     reports,
     changes: {
       title: OWNERSHIP_COPY.changeTitle,
@@ -993,9 +1118,40 @@ function figureRow(m: OwnershipMajorRowDTO): OwnershipTimelineRowView {
   };
 }
 
+/**
+ * 목록(D001) 행의 라벨: 대량보유 보고 창(가장 이른 접수일)보다 이전이면 '2년 이전 보고 (수치 미제공)',
+ * 아니면 '수치 자료 없음'. 화면과 CSV 가 같은 규칙을 쓴다
+ */
+export function ownershipMetaRowLabel(m: OwnershipMetaRowDTO, windowStart: string | null): string {
+  const old = windowStart !== null && m.rceptDt < windowStart;
+  return old ? OWNERSHIP_COPY.metaOldLabel : OWNERSHIP_COPY.metaNoFigureLabel;
+}
+
+/** 5% 대량보유 타임라인 항목: 수치 행(major) 또는 목록 행(meta) */
+export type OwnershipTimelineEntry =
+  | { rceptDt: string; rceptNo: string; major: OwnershipMajorRowDTO }
+  | { rceptDt: string; rceptNo: string; meta: OwnershipMetaRowDTO };
+
+/**
+ * 타임라인 항목: 수치 행과 목록 행을 접수일·접수번호 내림차순으로 합치고 OWNERSHIP_TIMELINE_LIMIT 건에서 자른다.
+ * truncated 는 자르기 전 항목이 한도를 넘었는지. 화면과 CSV 가 같은 규칙을 쓴다
+ */
+export function ownershipTimelineEntries(dto: FoundDTO): {
+  entries: OwnershipTimelineEntry[];
+  truncated: boolean;
+} {
+  const all: OwnershipTimelineEntry[] = [
+    ...dto.majors.map((m) => ({ rceptDt: m.rceptDt, rceptNo: m.rceptNo, major: m })),
+    ...dto.metas.map((m) => ({ rceptDt: m.rceptDt, rceptNo: m.rceptNo, meta: m })),
+  ].sort(compareReceiptDesc);
+  return {
+    entries: all.slice(0, OWNERSHIP_TIMELINE_LIMIT),
+    truncated: all.length > OWNERSHIP_TIMELINE_LIMIT,
+  };
+}
+
 function metaRow(m: OwnershipMetaRowDTO, windowStart: string | null): OwnershipTimelineRowView {
   const date = formatOwnDate(m.rceptDt) ?? m.rceptDt;
-  const old = windowStart !== null && m.rceptDt < windowStart;
   return {
     key: `meta-${m.rceptNo}`,
     kind: 'meta',
@@ -1008,7 +1164,7 @@ function metaRow(m: OwnershipMetaRowDTO, windowStart: string | null): OwnershipT
     rate: emptyCell(OWNERSHIP_NO_FIGURE_SR),
     rateDelta: emptyCell(OWNERSHIP_NO_FIGURE_SR),
     reason: emptyCell(OWNERSHIP_NO_FIGURE_SR),
-    rowLabel: old ? OWNERSHIP_COPY.metaOldLabel : OWNERSHIP_COPY.metaNoFigureLabel,
+    rowLabel: ownershipMetaRowLabel(m, windowStart),
     source: sourceLink(m.link, `${date} ${m.reportNm}`),
   };
 }
@@ -1019,18 +1175,11 @@ function buildLargeSection(dto: FoundDTO): OwnershipLargeSectionView {
   const limit = OWNERSHIP_TIMELINE_LIMIT;
 
   // 수치 행과 목록 행을 접수일·접수번호 내림차순으로 합치고 자른다
-  type Entry =
-    | { rceptDt: string; rceptNo: string; major: OwnershipMajorRowDTO }
-    | { rceptDt: string; rceptNo: string; meta: OwnershipMetaRowDTO };
-  const entries: Entry[] = [
-    ...dto.majors.map((m) => ({ rceptDt: m.rceptDt, rceptNo: m.rceptNo, major: m })),
-    ...dto.metas.map((m) => ({ rceptDt: m.rceptDt, rceptNo: m.rceptNo, meta: m })),
-  ].sort(compareReceiptDesc);
-  const truncated = entries.length > limit;
+  const { entries, truncated } = ownershipTimelineEntries(dto);
   const windowStart = dto.majorStats.windowStart;
-  const timeline = entries
-    .slice(0, limit)
-    .map((e) => ('major' in e ? figureRow(e.major) : metaRow(e.meta, windowStart)));
+  const timeline = entries.map((e) =>
+    'major' in e ? figureRow(e.major) : metaRow(e.meta, windowStart),
+  );
 
   // 보유자 묶음은 읽은 수치 행(최대 limit 건)으로 만든다
   const groupSource = dto.majors.slice(0, limit);
@@ -1091,7 +1240,7 @@ function buildLargeSection(dto: FoundDTO): OwnershipLargeSectionView {
 
 function buildShareSection(dto: FoundDTO): OwnershipShareSectionView {
   const state = periodState(dto, 'stock_tot');
-  const groups: OwnershipShareGroupView[] = okReports(dto, 'stock_tot').map((p) => {
+  const groups: OwnershipShareGroupView[] = okPeriodReports(dto, 'stock_tot').map((p) => {
     const year = String(p.bsnsYear);
     return {
       key: `shares-${year}`,

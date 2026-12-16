@@ -1,5 +1,5 @@
 // P4-7·P4-25·P4-26: 스케줄러 스윕 enqueueDueOwnershipRefreshes — 활성 관심 회사만(상장 여부 무관), 회사당 활성 작업 최대 1건(dedupe),
-// 첫 조회 호출 수 ≤ 14 + P (N 곳), 관심 회사에서 뺀 회사는 데이터를 남기고 호출 0, 이벤트(새 대량보유·사업보고서)는 공시 1건당 정확히 1번 등록,
+// 첫 조회 호출 수 ≤ 16 + P (N 곳), 관심 회사에서 뺀 회사는 데이터를 남기고 호출 0, 이벤트(새 대량보유·사업보고서)는 공시 1건당 정확히 1번 등록,
 // 백필로 뒤늦게 들어온 옛 접수일은 트리거가 아님, 신규 공시가 없으면 주 1회 상한(회사당 1호출/주).
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
@@ -186,8 +186,8 @@ describe('대상 회사와 등록 형태 (P4-7)', () => {
   });
 });
 
-describe('P4-7 호출 수 ≤ 14 + P (N 곳 첫 조회, 원장 기준)', () => {
-  it('활성 3곳(D001 페이지 1·2·1) + 이전 관심 1곳 + 관심 아님 1곳: 원장 ownership 행 = 14·3 + 4 = 46, 다른 회사는 0', async () => {
+describe('P4-7 호출 수 ≤ 16 + P (N 곳 첫 조회, 원장 기준)', () => {
+  it('활성 3곳(D001 페이지 1·2·1) + 이전 관심 1곳 + 관심 아님 1곳: 원장 ownership 행 = 16·3 + 4 = 52, 다른 회사는 0', async () => {
     const h = createOwnHarness({ db });
     for (const n of [1, 2, 3]) await seedMember(db, { n });
     await seedMember(db, { n: 4, to: '2026-06-01T00:00:00Z' });
@@ -201,8 +201,8 @@ describe('P4-7 호출 수 ≤ 14 + P (N 곳 첫 조회, 원장 기준)', () => {
     expect(await drain(h)).toBe(3);
     const total = await ownershipLedgerCount(db);
     const P = [1, 2, 1];
-    const formula = P.reduce((sum, p) => sum + 14 + p, 0);
-    expect(total).toBe(14 * 3 + 4);
+    const formula = P.reduce((sum, p) => sum + 16 + p, 0);
+    expect(total).toBe(16 * 3 + 4);
     expect(total).toBeLessThanOrEqual(formula);
     expect(total).toBe(formula);
     // 대상이 아닌 회사(4: 이전 관심, 5: 관심 아님)는 호출·저장이 없다
@@ -210,22 +210,22 @@ describe('P4-7 호출 수 ≤ 14 + P (N 곳 첫 조회, 원장 기준)', () => {
       sql`SELECT corp_code, count(*)::int AS n FROM api_call_ledger WHERE purpose = 'ownership' GROUP BY corp_code ORDER BY corp_code`,
     );
     expect(byCorp.rows).toEqual([
-      { corp_code: code(1), n: 15 },
-      { corp_code: code(2), n: 16 },
-      { corp_code: code(3), n: 15 },
+      { corp_code: code(1), n: 17 },
+      { corp_code: code(2), n: 18 },
+      { corp_code: code(3), n: 17 },
     ]);
     expect(
       (await ownPeriods(db)).every((p) => [code(1), code(2), code(3)].includes(p.corpCode)),
     ).toBe(true);
   });
 
-  it('관심 회사 11곳(최대)의 첫 조회는 154 + ΣP 번 이하이고(P=1 → 165), 모두 끝나면 더는 등록하지 않는다', async () => {
+  it('관심 회사 11곳(최대)의 첫 조회는 176 + ΣP 번 이하이고(P=1 → 187), 모두 끝나면 더는 등록하지 않는다', async () => {
     const h = createOwnHarness({ db });
     for (let n = 1; n <= 11; n++) await seedMember(db, { n });
     expect(await sweep(h)).toBe(11);
     expect(await drain(h)).toBe(11);
-    expect(await ownershipLedgerCount(db)).toBe(11 * 15);
-    expect(await ownershipLedgerCount(db)).toBeLessThanOrEqual(154 + 11);
+    expect(await ownershipLedgerCount(db)).toBe(11 * 17);
+    expect(await ownershipLedgerCount(db)).toBeLessThanOrEqual(176 + 11);
     h.clock.advance(HOUR);
     expect(await sweep(h)).toBe(0);
   });
@@ -425,7 +425,7 @@ describe('P4-26 주간 상한: 신규 공시가 없으면 회사당 주 1호출'
     await sweep(h);
     await drain(h);
     const base = await ownershipLedgerCount(db);
-    expect(base).toBe(11 * 15);
+    expect(base).toBe(11 * 17);
     const start = h.clock.now().getTime();
     // 7일 − 1시간까지 6시간 간격으로 스윕
     for (let t = 6 * HOUR; t < 7 * DAY - HOUR; t += 6 * HOUR) {
@@ -491,7 +491,7 @@ describe('P4-26 주간 상한: 신규 공시가 없으면 회사당 주 1호출'
     await sweep(h, cfg);
     await drain(h, 50, cfg);
     const first = await ownershipLedgerCount(db);
-    expect(first).toBe(15);
+    expect(first).toBe(17);
     expect(
       (await ownPeriods(db))
         .filter((p) => p.bsnsYear === 2025)
@@ -611,7 +611,7 @@ describe('보류된 수동 요청(ownership_run.pendingManual)의 스윕 재등�
     await seedMember(db, { n: 2 });
     await sweep(h); // 두 회사 첫 조회 등록
     await drain(h);
-    expect(await ownershipLedgerCount(db)).toBe(30);
+    expect(await ownershipLedgerCount(db)).toBe(34);
     await mark(code(1));
     h.clock.advance(HOUR); // 할 일이 있는 scheduled 계획은 없다
     expect(await sweep(h)).toBe(1);

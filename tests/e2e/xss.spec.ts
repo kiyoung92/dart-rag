@@ -234,3 +234,42 @@ for (const audience of ['visitor', 'admin'] as const) {
     expect(errors).toEqual([]);
   });
 }
+
+// P4-M3: 차트 desc·CSV 에서도 비신뢰 텍스트는 글자로만 다뤄진다 (P4-17, P4-27)
+for (const audience of ['visitor', 'admin'] as const) {
+  test(`/ownership/{code} 차트·CSV(${audience}): 수식·태그 문자열이 실행되지 않고 CSV 는 text/csv 첨부로만 나간다`, async ({
+    page,
+  }) => {
+    await seedOwnershipRows(db);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    if (audience === 'admin') await loginAsAdminApi(page);
+    for (const o of [O.CHART, O.FULL]) {
+      await page.goto(`/ownership/${o.code}`);
+      await page.waitForLoadState('networkidle');
+      expect(
+        await page.evaluate(() => (window as unknown as { __xss?: number }).__xss),
+      ).toBeUndefined();
+      // 차트 안에는 보고자 이름 같은 비신뢰 텍스트가 들어가지 않는다 (수치와 연도만)
+      const chart = await page.getByTestId('ownership-chart').innerHTML();
+      expect(chart).not.toContain('<script');
+      expect(chart).not.toContain('HYPERLINK');
+      expect(
+        await page.locator('main svg script, main svg [onload], main svg foreignObject').count(),
+      ).toBe(0);
+    }
+    for (const o of [O.CHART, O.FULL]) {
+      const res = await page.context().request.get(`/api/ownership/export?corpCode=${o.code}`);
+      expect(res.status()).toBe(200);
+      expect(res.headers()['content-type']).toBe('text/csv; charset=utf-8');
+      expect(res.headers()['x-content-type-options']).toBe('nosniff');
+      expect(res.headers()['content-disposition']).toMatch(
+        /^attachment; filename="ownership-[0-9]{8}-[0-9]{8}\.csv"$/,
+      );
+      const body = await res.text();
+      // 수식으로 읽힐 선두 문자는 따옴표로 중화돼 있다 (ADR-108)
+      for (const line of body.split('\r\n')) expect(line).not.toMatch(/(^|,)"?[=@]/);
+    }
+    expect(errors).toEqual([]);
+  });
+}

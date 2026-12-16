@@ -197,14 +197,14 @@ describe('020 이 일곱 번째 호출에서: 끝낸 항목은 남기고 이후 
     expect(queued[0]!.payload).toEqual({ corpCode: CORP, reason: 'scheduled' });
     expect(await runQueuedJob(h)).toBe('processed');
 
-    // 끝낸 4개 항목은 다시 요청하지 않는다: 020 이었던 호출(stock_tot/2025)부터 남은 11개 항목이 정확히 1번씩
+    // 끝낸 4개 항목은 다시 요청하지 않는다: 020 이었던 호출(stock_tot/2025)부터 남은 13개 항목이 정확히 1번씩
     const keys = h.queries().map(callKey);
     const expected = expectedFirstOrder(1);
     expect(keys.slice(0, 5)).toEqual(expected.slice(0, 5)); // 첫 실행 (020 포함)
     expect(keys.slice(5)).toEqual(expected.slice(4)); // 재개: stock_tot/2025 부터
-    expect(keys.slice(5)).toHaveLength(11);
+    expect(keys.slice(5)).toHaveLength(13);
     expect(keys.slice(5).filter((k) => expected.slice(0, 4).includes(k))).toEqual([]);
-    expect((await ownPeriods(db)).filter((p) => p.status === 'ok')).toHaveLength(13);
+    expect((await ownPeriods(db)).filter((p) => p.status === 'ok')).toHaveLength(15);
     expect(await readOwnershipRun(db)).toMatchObject({ outcome: 'completed', deferredSince: null });
     expect(await ownJobs()).toHaveLength(0);
   });
@@ -239,7 +239,7 @@ describe('소프트 상한: 오늘은 멈추고 다음 KST 날 남은 항목만'
     await runTick(h, { ...OWN_SCHEDULE, softCap: 3 });
     expect(await ownJobs()).toHaveLength(0);
 
-    // 다음 KST 날부터 날마다 3개씩 이어서 받는다 (총 15개 항목 → 5일), 같은 URL 은 두 번 요청하지 않는다
+    // 다음 KST 날부터 날마다 3개씩 이어서 받는다 (총 17개 항목 → 6일), 같은 URL 은 두 번 요청하지 않는다
     for (let day = 1; day <= 6; day++) {
       h.clock.set(new Date(Date.parse('2026-12-15T15:00:00.000Z') + (day - 1) * 24 * HOUR));
       await markMasterAndMarketFresh(db, h.clock.now());
@@ -250,7 +250,7 @@ describe('소프트 상한: 오늘은 멈추고 다음 KST 날 남은 항목만'
     const keys = h.queries().map(callKey);
     expect(keys).toEqual(expectedFirstOrder(1));
     expect(new Set(keys).size).toBe(keys.length);
-    expect((await ownPeriods(db)).filter((p) => p.status === 'ok')).toHaveLength(13);
+    expect((await ownPeriods(db)).filter((p) => p.status === 'ok')).toHaveLength(15);
     expect((await ownSourceStates(db)).every((s) => s.status === 'ok')).toBe(true);
     expect(await readOwnershipRun(db)).toMatchObject({ outcome: 'completed', deferredSince: null });
   });
@@ -405,7 +405,7 @@ describe('보류된 수동 요청: halt 로 보류 → 해제 뒤 같은 request
     expect(await ownJobs()).toHaveLength(1);
 
     expect(await runQueuedJob(h)).toBe('processed');
-    // 끝낸 4개 항목은 다시 요청하지 않는다: 020 이었던 stock_tot/2025 부터 남은 11개가 정확히 1번씩
+    // 끝낸 4개 항목은 다시 요청하지 않는다: 020 이었던 stock_tot/2025 부터 남은 13개가 정확히 1번씩
     const keys = h.queries().map(callKey);
     const expected = expectedFirstOrder(1);
     expect(keys.slice(0, 5)).toEqual(expected.slice(0, 5));
@@ -426,13 +426,13 @@ describe('보류된 수동 요청: halt 로 보류 → 해제 뒤 같은 request
 
   it('모든 항목이 이미 ok 여도 보류된 수동 요청은 다시 이어진다 (scheduled 계획은 비어 있어도 manual 로 등록)', async () => {
     const h = createOwnHarness({ db });
-    await run(h); // 15개 모두 ok
-    expect(h.queries()).toHaveLength(15);
+    await run(h); // 17개 모두 ok
+    expect(h.queries()).toHaveLength(17);
     h.clock.advance(HOUR);
     await haltNow(h, 'maintenance', 2 * HOUR);
     const requestedAt = await requestManual(h); // 요청 시각 이후 시도한 항목이 없다 → 전부 대상
     await runQueuedJob(h);
-    expect(h.queries()).toHaveLength(15); // halt 중 호출 0
+    expect(h.queries()).toHaveLength(17); // halt 중 호출 0
     expect(await pendingOf()).toEqual({ [CORP]: requestedAt });
     // scheduled 계획으로는 이 시점에 할 일이 없다 (모두 방금 성공)
     h.clock.advance(3 * HOUR); // halt 만료
@@ -442,7 +442,7 @@ describe('보류된 수동 요청: halt 로 보류 → 해제 뒤 같은 request
     expect(queued).toHaveLength(1);
     expect(queued[0]!.payload).toEqual(manualPayload(requestedAt));
     await runQueuedJob(h);
-    expect(h.queries()).toHaveLength(30); // 수동 요청이 15개 전부를 다시 받는다
+    expect(h.queries()).toHaveLength(34); // 수동 요청이 17개 전부를 다시 받는다
     expect(await pendingOf()).toBeUndefined();
   });
 
@@ -509,7 +509,7 @@ describe('보류된 수동 요청: 소프트 상한으로 보류 → 다음 KST 
       seenPayloads.push(queued[0]!.payload);
       await runQueuedJob(h);
     }
-    expect(seenPayloads.length).toBeGreaterThanOrEqual(4); // 15개 항목 ÷ 하루 3개, 첫날 3개는 이미 받음
+    expect(seenPayloads.length).toBeGreaterThanOrEqual(5); // 17개 항목 ÷ 하루 3개, 첫날 3개는 이미 받음 (14 ÷ 3 → 5일)
     expect(seenPayloads).toEqual(seenPayloads.map(() => manualPayload(requestedAt)));
     const keys = h.queries().map(callKey);
     expect(keys).toEqual(expectedFirstOrder(1));

@@ -3,6 +3,7 @@
 // - 읽음 상태는 관리자(isAdmin)에게만 표시한다. 방문자 데이터에는 readAt 이 항상 null 이다.
 // - AI 요약 섹션은 filing_summary 행이 있을 때만 머리말과 "공시 정보" 사이에 표시한다 (M5, P3·P6). D6 을 대체한다.
 // - 외부 텍스트는 React 텍스트 노드로만 렌더링한다 (HTML 해석 없음). 배지는 항상 텍스트를 포함한다.
+// - 회사의 지분 현황 화면이 있으면(ownershipHref) "회사" 행 바로 아래에 "지분 현황" 행과 링크를 둔다 (P4-M3 P4-28).
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import type { FilingDetailDTO } from '@/server/contracts';
@@ -31,7 +32,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function FilingDetail({ detail, isAdmin }: { detail: FilingDetailDTO; isAdmin: boolean }) {
-  const { filing, alert, original, summary } = detail;
+  const { filing, alert, original, summary, ownershipHref } = detail;
   const originalDartUrl = originalViewerUrl(filing);
 
   return (
@@ -104,6 +105,13 @@ export function FilingDetail({ detail, isAdmin }: { detail: FilingDetailDTO; isA
               고유번호 {filing.corpCode}
             </span>
           </Row>
+          {ownershipHref ? (
+            <Row label="지분 현황">
+              <Link href={ownershipHref} className={linkClass} data-testid="filing-ownership-link">
+                지분 현황 보기
+              </Link>
+            </Row>
+          ) : null}
           <Row label="공시 구분">{filing.categoryLabel}</Row>
           <Row label="접수일">
             <time dateTime={filing.rceptDt} className="tabular-nums">

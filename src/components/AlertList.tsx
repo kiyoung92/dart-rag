@@ -4,6 +4,8 @@
 // - 읽음 상태 표시와 "읽음" 버튼은 관리자(isAdmin)에게만 렌더링한다. 방문자 데이터에는 readAt 이 항상 null 이다.
 // - 요약 행이 있는 항목은 요약 상태 텍스트 배지를 보여 준다 (M5 P6, M5-22). 요약 본문은 상세 화면에만 있다.
 // - "상세 보기"는 앱 안의 공시 상세로, DART 원문은 새 탭(rel="noopener noreferrer")으로 연다.
+// - "지분 현황"은 회사의 지분 현황 화면이 있을 때(ownershipHref)만 보이는 앱 안 링크다 (P4-M3 P4-28).
+//   단순 이동 링크이고 읽음 처리·분류·발송을 바꾸지 않는다.
 import Link from 'next/link';
 import type { AlertDTO } from '@/server/contracts';
 import { READ_STATE_LABELS, SUMMARY_STATUS_LABELS } from '@/server/contracts';
@@ -118,6 +120,11 @@ function AlertListItem({
           <span className="sr-only">: {itemLabel} (새 탭에서 열림)</span>
           <span aria-hidden="true">↗</span>
         </a>
+        {item.ownershipHref ? (
+          <Link href={item.ownershipHref} className={linkClass} data-testid="alert-ownership-link">
+            지분 현황<span className="sr-only">: {item.corpName}</span>
+          </Link>
+        ) : null}
       </div>
     </li>
   );

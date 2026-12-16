@@ -2,10 +2,10 @@
 // 항목 = OpenDART 호출 대상 1개. L = latestFiscalYear(now) (KST 연도 − 1), 보고서는 사업보고서(11011)만.
 //   - majorstock: 대량보유 상황보고 (1회)
 //   - d001_list: 이전 5% 보고 목록 (list.json D001, 페이지 수만큼 호출하지만 항목은 1개)
-//   - hyslr: 최대주주 현황, 연도 {L, L−2, L−4} (기초·기말 수치를 함께 담으므로 한 해 걸러 조회, ADR-117)
+//   - hyslr: 최대주주 현황, 연도 L … L−4 (해마다 조회. 보고서 Y 의 기초가 보고서 Y−1 의 기말과 다를 수 있어 격년 조회를 쓰지 않는다, ADR-117·ADR-122)
 //   - hyslr_chg: 최대주주 변동현황, 연도 L … L−4
 //   - stock_tot: 주식의 총수, 연도 L … L−4
-// 순서: majorstock → d001_list → 연도별(최신 먼저) hyslr·hyslr_chg·stock_tot. 회사 1곳당 최대 15개 항목.
+// 순서: majorstock → d001_list → 연도별(최신 먼저) hyslr·hyslr_chg·stock_tot. 회사 1곳당 최대 17개 항목.
 // 자동(scheduled) 실행 대상:
 //   - 상태 행이 없는 항목 (initial)
 //   - 연속 실패가 있는 항목: 마지막 시도 후 재시도 간격(15분 → 1시간 → 6시간 → 24시간)이 지났을 때만 (retry, 다른 규칙보다 우선)
@@ -74,11 +74,6 @@ export function ownershipItemKey(item: { source: string; bsnsYear: number | null
   return item.bsnsYear === null ? item.source : `${item.source}|${item.bsnsYear}`;
 }
 
-/** hyslr 를 조회하는 연도인지 (L, L−2, L−4 …) */
-export function isHolderYear(bsnsYear: number, latest: number): boolean {
-  return (latest - bsnsYear) % 2 === 0;
-}
-
 /** 대상 항목 (규칙과 순서는 파일 머리 주석) */
 export function targetOwnershipItems(now: Date, years = OWNERSHIP_YEARS): OwnershipItemKey[] {
   const latest = latestFiscalYear(now);
@@ -88,7 +83,7 @@ export function targetOwnershipItems(now: Date, years = OWNERSHIP_YEARS): Owners
   ];
   for (let i = 0; i < Math.max(0, years); i++) {
     const y = latest - i;
-    if (isHolderYear(y, latest)) out.push({ source: 'hyslr', bsnsYear: y });
+    out.push({ source: 'hyslr', bsnsYear: y });
     out.push({ source: 'hyslr_chg', bsnsYear: y });
     out.push({ source: 'stock_tot', bsnsYear: y });
   }

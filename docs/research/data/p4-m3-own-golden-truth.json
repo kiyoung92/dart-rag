@@ -1,0 +1,203 @@
+{
+  "v": 1,
+  "labeledAt": "2026-12-17",
+  "method": "blind manual label from extract files only; group total row at period end (기말), 발행주식의 총수 (Ⅱ-Ⅲ) row",
+  "entries": [
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2025,
+      "groupRate": {
+        "status": "present",
+        "stockKind": "보통주",
+        "printed": "19.84",
+        "source": "f0-s2:0:p06151"
+      },
+      "issuedShares": [
+        {
+          "kind": "보통주",
+          "printed": "5,919,637,922",
+          "source": "f0-s1:0:p00284"
+        },
+        {
+          "kind": "우선주",
+          "printed": "815,974,664",
+          "source": "f0-s1:0:p00284"
+        },
+        {
+          "kind": "합계",
+          "printed": "6,735,612,586",
+          "source": "f0-s1:0:p00284"
+        }
+      ]
+    },
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2023,
+      "groupRate": {
+        "status": "present",
+        "stockKind": "보통주",
+        "printed": "20.70",
+        "source": "f0-s2:0:p05423"
+      },
+      "issuedShares": [
+        {
+          "kind": "보통주",
+          "printed": "5,969,782,550",
+          "source": "f0-s1:0:p00244"
+        },
+        {
+          "kind": "우선주",
+          "printed": "822,886,700",
+          "source": "f0-s1:0:p00244"
+        },
+        {
+          "kind": "합계",
+          "printed": "6,792,669,250",
+          "source": "f0-s1:0:p00244"
+        }
+      ]
+    },
+    {
+      "corpCode": "00356361",
+      "bsnsYear": 2025,
+      "groupRate": {
+        "status": "present",
+        "stockKind": "보통주",
+        "printed": "31.54",
+        "source": "f0-s2:0:p08651"
+      },
+      "issuedShares": [
+        {
+          "kind": "보통주",
+          "printed": "70,592,343",
+          "source": "f0-s1:0:p00186"
+        },
+        {
+          "kind": "우선주",
+          "printed": "7,688,800",
+          "source": "f0-s1:0:p00186"
+        },
+        {
+          "kind": "합계",
+          "printed": "78,281,143",
+          "source": "f0-s1:0:p00186"
+        }
+      ]
+    },
+    {
+      "corpCode": "00356361",
+      "bsnsYear": 2023,
+      "groupRate": {
+        "status": "present",
+        "stockKind": "보통주",
+        "printed": "30.09",
+        "source": "f0-s2:0:p08642"
+      },
+      "issuedShares": [
+        {
+          "kind": "보통주",
+          "printed": "70,592,343",
+          "source": "f0-s1:0:p00242"
+        },
+        {
+          "kind": "우선주",
+          "printed": "7,688,800",
+          "source": "f0-s1:0:p00242"
+        },
+        {
+          "kind": "합계",
+          "printed": "78,281,143",
+          "source": "f0-s1:0:p00242"
+        }
+      ]
+    },
+    {
+      "corpCode": "00382199",
+      "bsnsYear": 2025,
+      "groupRate": {
+        "status": "present",
+        "stockKind": "의결권 있는보통주",
+        "printed": "9.03",
+        "source": "f0-s2:0:p16387"
+      },
+      "issuedShares": [
+        {
+          "kind": "보통주",
+          "printed": "485,494,934",
+          "source": "f0-s1:0:p00832"
+        },
+        {
+          "kind": "합계",
+          "printed": "485,494,934",
+          "source": "f0-s1:0:p00832"
+        }
+      ]
+    },
+    {
+      "corpCode": "00382199",
+      "bsnsYear": 2023,
+      "groupRate": {
+        "status": "present",
+        "stockKind": "의결권 있는 보통주",
+        "printed": "7.47",
+        "source": "f0-s2:0:p16936"
+      },
+      "issuedShares": [
+        {
+          "kind": "보통주",
+          "printed": "512,759,471",
+          "source": "f0-s1:0:p00840"
+        },
+        {
+          "kind": "합계",
+          "printed": "512,759,471",
+          "source": "f0-s1:0:p00840"
+        }
+      ]
+    },
+    {
+      "corpCode": "00139834",
+      "bsnsYear": 2025,
+      "groupRate": {
+        "status": "present",
+        "stockKind": "보통주식",
+        "printed": "45.96",
+        "source": "f0-s2:0:p05708"
+      },
+      "issuedShares": [
+        {
+          "kind": "보통주",
+          "printed": "96,885,948",
+          "source": "f0-s1:0:p00151"
+        },
+        {
+          "kind": "합계",
+          "printed": "96,885,948",
+          "source": "f0-s1:0:p00151"
+        }
+      ]
+    },
+    {
+      "corpCode": "00139834",
+      "bsnsYear": 2023,
+      "groupRate": {
+        "status": "present",
+        "stockKind": "보통주식",
+        "printed": "52.32",
+        "source": "f0-s2:0:p05288"
+      },
+      "issuedShares": [
+        {
+          "kind": "보통주",
+          "printed": "87,197,353",
+          "source": "f0-s1:0:p00142"
+        },
+        {
+          "kind": "합계",
+          "printed": "87,197,353",
+          "source": "f0-s1:0:p00142"
+        }
+      ]
+    }
+  ]
+}

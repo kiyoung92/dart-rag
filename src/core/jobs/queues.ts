@@ -261,7 +261,7 @@ export const queueDefinitions: { [Q in QueueName]: QueueDefinition<Q> } = {
     lane: 'dart',
     // 실패한 항목은 스케줄러 스윕이 재시도 간격 후 다시 등록하므로 큐 재시도는 하지 않는다
     maxAttempts: 1,
-    // 항목 최대 15개 + 목록 페이지 최대 10개. 실행이 길어지면 heartbeat 가 리스를 연장한다
+    // 항목 최대 17개 + 목록 페이지 최대 10개. 실행이 길어지면 heartbeat 가 리스를 연장한다
     leaseMs: 10 * MIN,
     backoffBaseMs: 5 * MIN,
     backoffMaxMs: 60 * MIN,

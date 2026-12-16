@@ -137,3 +137,18 @@ export function parseOwnershipRunValue(value: unknown): OwnershipRunValue | null
   const parsed = ownershipRunValueSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }
+
+/** 8자리 숫자 회사 코드 (링크 경로·쿼리에 넣어도 안전한 형식만) */
+const OWNERSHIP_CORP_CODE_RE = /^[0-9]{8}$/;
+
+/** 지분 현황 상세 화면 경로 '/ownership/{corpCode}' (P4-28). 형식이 틀리면 null */
+export function ownershipHref(corpCode: string | null | undefined): string | null {
+  if (typeof corpCode !== 'string' || !OWNERSHIP_CORP_CODE_RE.test(corpCode)) return null;
+  return `/ownership/${corpCode}`;
+}
+
+/** 지분 CSV 내려받기 경로 '/api/ownership/export?corpCode={corpCode}' (P4-27). 형식이 틀리면 null */
+export function ownershipExportHref(corpCode: string | null | undefined): string | null {
+  if (typeof corpCode !== 'string' || !OWNERSHIP_CORP_CODE_RE.test(corpCode)) return null;
+  return `/api/ownership/export?corpCode=${corpCode}`;
+}

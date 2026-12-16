@@ -1,0 +1,257 @@
+{
+  "v": 1,
+  "source": "금융감독원 DART (OpenDART)",
+  "runDate": "2026-12-17",
+  "note": "ADR-122 격년(hyslr L·L−2·L−4) 가정 검사. 2024·2022 는 stride 캐시 응답(제품 정규화), 2025·2023·2021 은 평가 DB 적재. 결정 9 의 주식 종류 정규화를 적용해 캐시에서 다시 비교(재실행 호출 0회). 결정 8 로 hyslr 를 매년 조회하므로 이 결과는 기록용",
+  "openDartCalls": {
+    "originalStrideFetch": 8,
+    "rerun": 0,
+    "budget": {
+      "cumulativeUsed": 77,
+      "cumulativeCap": 100,
+      "byPhase": {
+        "ingest": 61,
+        "stride": 8,
+        "fetch-docs": 8,
+        "extract": 0,
+        "compare": 0
+      }
+    }
+  },
+  "rule": "보고서 Y 기초(bsis) = 보고서 Y−1 기말(trmend), (nm_key, 주식 종류) 로 맞춰 정확히 비교. PASS = 모든 쌍에서 mismatch 0, prevOnlyNonZero 0",
+  "verdict": "fail",
+  "companies": [
+    {
+      "corpCode": "00126380",
+      "verdict": "fail",
+      "pairs": [
+        {
+          "year": 2025,
+          "prevYear": 2024,
+          "status": "compared",
+          "matched": 22,
+          "mismatch": 0,
+          "prevOnlyNonZero": 0,
+          "curOnlyNonZero": 0,
+          "duplicateKeys": 0,
+          "totalsEqual": 2,
+          "totalsDiffer": 0,
+          "totalsOneSided": 0
+        },
+        {
+          "year": 2024,
+          "prevYear": 2023,
+          "status": "compared",
+          "matched": 21,
+          "mismatch": 4,
+          "prevOnlyNonZero": 1,
+          "curOnlyNonZero": 1,
+          "duplicateKeys": 0,
+          "totalsEqual": 2,
+          "totalsDiffer": 0,
+          "totalsOneSided": 0
+        },
+        {
+          "year": 2023,
+          "prevYear": 2022,
+          "status": "compared",
+          "matched": 21,
+          "mismatch": 4,
+          "prevOnlyNonZero": 1,
+          "curOnlyNonZero": 1,
+          "duplicateKeys": 0,
+          "totalsEqual": 2,
+          "totalsDiffer": 0,
+          "totalsOneSided": 0
+        },
+        {
+          "year": 2022,
+          "prevYear": 2021,
+          "status": "compared",
+          "matched": 23,
+          "mismatch": 0,
+          "prevOnlyNonZero": 0,
+          "curOnlyNonZero": 0,
+          "duplicateKeys": 0,
+          "totalsEqual": 2,
+          "totalsDiffer": 0,
+          "totalsOneSided": 0
+        }
+      ]
+    },
+    {
+      "corpCode": "00356361",
+      "verdict": "fail",
+      "pairs": [
+        {
+          "year": 2025,
+          "prevYear": 2024,
+          "status": "compared",
+          "matched": 2,
+          "mismatch": 0,
+          "prevOnlyNonZero": 0,
+          "curOnlyNonZero": 0,
+          "duplicateKeys": 0,
+          "totalsEqual": 2,
+          "totalsDiffer": 0,
+          "totalsOneSided": 0
+        },
+        {
+          "year": 2024,
+          "prevYear": 2023,
+          "status": "compared",
+          "matched": 2,
+          "mismatch": 0,
+          "prevOnlyNonZero": 2,
+          "curOnlyNonZero": 0,
+          "duplicateKeys": 0,
+          "totalsEqual": 0,
+          "totalsDiffer": 2,
+          "totalsOneSided": 1
+        },
+        {
+          "year": 2023,
+          "prevYear": 2022,
+          "status": "compared",
+          "matched": 4,
+          "mismatch": 0,
+          "prevOnlyNonZero": 0,
+          "curOnlyNonZero": 0,
+          "duplicateKeys": 0,
+          "totalsEqual": 3,
+          "totalsDiffer": 0,
+          "totalsOneSided": 0
+        },
+        {
+          "year": 2022,
+          "prevYear": 2021,
+          "status": "compared",
+          "matched": 5,
+          "mismatch": 0,
+          "prevOnlyNonZero": 0,
+          "curOnlyNonZero": 0,
+          "duplicateKeys": 0,
+          "totalsEqual": 3,
+          "totalsDiffer": 0,
+          "totalsOneSided": 0
+        }
+      ]
+    },
+    {
+      "corpCode": "00382199",
+      "verdict": "pass",
+      "pairs": [
+        {
+          "year": 2025,
+          "prevYear": 2024,
+          "status": "compared",
+          "matched": 1,
+          "mismatch": 0,
+          "prevOnlyNonZero": 0,
+          "curOnlyNonZero": 0,
+          "duplicateKeys": 0,
+          "totalsEqual": 2,
+          "totalsDiffer": 0,
+          "totalsOneSided": 0
+        },
+        {
+          "year": 2024,
+          "prevYear": 2023,
+          "status": "compared",
+          "matched": 1,
+          "mismatch": 0,
+          "prevOnlyNonZero": 0,
+          "curOnlyNonZero": 0,
+          "duplicateKeys": 0,
+          "totalsEqual": 1,
+          "totalsDiffer": 1,
+          "totalsOneSided": 0
+        },
+        {
+          "year": 2023,
+          "prevYear": 2022,
+          "status": "compared",
+          "matched": 2,
+          "mismatch": 0,
+          "prevOnlyNonZero": 0,
+          "curOnlyNonZero": 0,
+          "duplicateKeys": 0,
+          "totalsEqual": 2,
+          "totalsDiffer": 0,
+          "totalsOneSided": 0
+        },
+        {
+          "year": 2022,
+          "prevYear": 2021,
+          "status": "compared",
+          "matched": 2,
+          "mismatch": 0,
+          "prevOnlyNonZero": 0,
+          "curOnlyNonZero": 0,
+          "duplicateKeys": 0,
+          "totalsEqual": 2,
+          "totalsDiffer": 0,
+          "totalsOneSided": 0
+        }
+      ]
+    },
+    {
+      "corpCode": "00139834",
+      "verdict": "fail",
+      "pairs": [
+        {
+          "year": 2025,
+          "prevYear": 2024,
+          "status": "compared",
+          "matched": 2,
+          "mismatch": 0,
+          "prevOnlyNonZero": 3,
+          "curOnlyNonZero": 0,
+          "duplicateKeys": 0,
+          "totalsEqual": 1,
+          "totalsDiffer": 1,
+          "totalsOneSided": 0
+        },
+        {
+          "year": 2024,
+          "prevYear": 2023,
+          "status": "compared",
+          "matched": 5,
+          "mismatch": 0,
+          "prevOnlyNonZero": 0,
+          "curOnlyNonZero": 0,
+          "duplicateKeys": 0,
+          "totalsEqual": 2,
+          "totalsDiffer": 0,
+          "totalsOneSided": 0
+        },
+        {
+          "year": 2023,
+          "prevYear": 2022,
+          "status": "compared",
+          "matched": 5,
+          "mismatch": 0,
+          "prevOnlyNonZero": 0,
+          "curOnlyNonZero": 0,
+          "duplicateKeys": 0,
+          "totalsEqual": 2,
+          "totalsDiffer": 0,
+          "totalsOneSided": 0
+        },
+        {
+          "year": 2022,
+          "prevYear": 2021,
+          "status": "compared",
+          "matched": 5,
+          "mismatch": 0,
+          "prevOnlyNonZero": 6,
+          "curOnlyNonZero": 0,
+          "duplicateKeys": 0,
+          "totalsEqual": 1,
+          "totalsDiffer": 1,
+          "totalsOneSided": 0
+        }
+      ]
+    }
+  ]
+}
