@@ -187,12 +187,14 @@ describe('소프트 상한 (AC18)', () => {
     const now = new Date('2026-03-02T00:00:00.000Z');
     // M2: 시장 구분 갱신(market_sync)도 소프트 상한에서 막히는 용도, P2-M1: 사업보고서 탐색(report_discovery)도 막힌다
     // P3-M1: 재무 주요계정 일괄 적재(fin_bulk)도 막힌다, P3-M3: 전체 재무제표 조회(fin_full)도 막힌다
+    // P4-M1: 지분·주주 데이터 조회(ownership)도 막힌다
     expect([...SOFT_CAP_PURPOSES].sort()).toEqual([
       'backfill',
       'document',
       'fin_bulk',
       'fin_full',
       'market_sync',
+      'ownership',
       'report_discovery',
     ]);
     const h = createDartHarness({ db, routes: routes() });
@@ -209,6 +211,7 @@ describe('소프트 상한 (AC18)', () => {
       'report_discovery',
       'fin_bulk',
       'fin_full',
+      'ownership',
     ] as const) {
       await expect(assertDartCallAllowed(db, { now, purpose, softCap: 2 })).rejects.toBeInstanceOf(
         DartSoftCapError,

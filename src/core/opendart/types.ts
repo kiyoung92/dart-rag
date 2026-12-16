@@ -14,7 +14,13 @@ export type DartEndpoint =
   // 다중회사 주요계정 (P3-M1, 회사 최대 100개를 쉼표로 묶어 한 번에 조회)
   | 'fnlttMultiAcnt.json'
   // 단일회사 전체 재무제표 (P3-M3, 회사·연도·보고서·기준(CFS/OFS)당 1회)
-  | 'fnlttSinglAcntAll.json';
+  | 'fnlttSinglAcntAll.json'
+  // 지분 (P4-M1): 대량보유 상황보고(DS004, 회사당 1회, 페이징 없음)
+  | 'majorstock.json'
+  // 지분 (P4-M1): 정기보고서 주요정보(DS002) 최대주주 현황·최대주주 변동현황·주식의 총수 (회사·연도·보고서당 1회)
+  | 'hyslrSttus.json'
+  | 'hyslrChgSttus.json'
+  | 'stockTotqySttus.json';
 
 /** 호출 1회의 맥락 (원장 기록과 가드 판단에 사용) */
 export interface DartCallContext {
@@ -151,6 +157,28 @@ export interface DartFullStatementRow {
 export type FullStatementResult =
   { kind: 'ok'; rows: DartFullStatementRow[]; body: Record<string, unknown> } | { kind: 'no_data' };
 
+/** majorstock.json 인자 */
+export interface MajorStockParams {
+  /** 8자리 corp_code */
+  corpCode: string;
+}
+
+/** DS002 지분 엔드포인트(hyslrSttus·hyslrChgSttus·stockTotqySttus) 인자 */
+export interface OwnershipPeriodParams {
+  /** 8자리 corp_code */
+  corpCode: string;
+  /** 사업연도 (2000~2100) */
+  bsnsYear: number;
+  reprtCode: DartReprtCode;
+}
+
+/**
+ * 지분 엔드포인트 조회 결과. 013(데이터 없음 또는 모르는 회사)은 no_data (실패가 아님, P4-3).
+ * rows 는 원래 행 객체 그대로 (행별 검증·해석은 적재 단계 src/core/ownership/rows.ts 에서 한다)
+ */
+export type OwnershipRowsResult =
+  { kind: 'ok'; rows: Array<Record<string, unknown>> } | { kind: 'no_data' };
+
 /** HTTP 시도 1회의 원시 결과 */
 export type DartRawResult =
   | { kind: 'zip'; bytes: Uint8Array; httpStatus: number }
@@ -222,12 +250,24 @@ export class DartNotFoundError extends DartApiStatusError {
   }
 }
 
-/** HTTP 오류 응답 (5xx 는 재시도 가능) */
+/**
+ * HTTP 오류 응답 (5xx 는 재시도 가능).
+ * options 로 재시도 여부와 오류 분류를 바꿀 수 있다 (예: DS002 의 비표준 503 → 재시도 없는 dart_db_error, ADR-118).
+ * 기존 호출(인자 1개)은 그대로 동작한다
+ */
 export class DartHttpError extends DartError {
   readonly errorClass: string;
-  constructor(readonly httpStatus: number) {
-    super(`OpenDART HTTP ${httpStatus}`, httpStatus >= 500);
-    this.errorClass = httpStatus >= 500 ? 'http_5xx' : 'http_4xx';
+  constructor(
+    readonly httpStatus: number,
+    options?: { retryable?: boolean; errorClass?: string },
+  ) {
+    super(`OpenDART HTTP ${httpStatus}`, options?.retryable ?? httpStatus >= 500);
+    const fallback = httpStatus >= 500 ? 'http_5xx' : 'http_4xx';
+    // 원장·상태 기록용 짧은 코드만 허용한다
+    this.errorClass =
+      options?.errorClass !== undefined && /^[a-z0-9_]{1,40}$/.test(options.errorClass)
+        ? options.errorClass
+        : fallback;
   }
 }
 

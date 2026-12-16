@@ -280,6 +280,12 @@ export const workerEnvSchema = commonEnvSchema
     // (관리자 "전체 재무제표 불러오기"는 계속 동작). 연도 창·갱신 주기는 FIN_BULK_YEARS·FIN_BULK_REFRESH_DAYS 를 따른다
     FIN_FULL_ENABLED: bool(true),
 
+    // 지분·주주 데이터 (P4-M1)
+    // 관심 회사 지분 데이터 자동 갱신 여부. false 면 스케줄러 자동 등록만 멈춘다 (관리자 지분 갱신 요청은 계속 동작)
+    OWNERSHIP_ENABLED: bool(true),
+    // 대량보유 상황보고(majorstock) 자동 갱신 주기(일). 새 관련 공시가 들어오면 주기와 무관하게 갱신한다
+    OWNERSHIP_REFRESH_DAYS: int(7, 1, 365),
+
     // Slack (비어 있으면 비활성)
     SLACK_WEBHOOK_URL: z.preprocess(emptyToUndefined, z.url({ protocol: /^https$/ }).optional()),
     SLACK_MAX_RETRIES: int(3, 0, 10),

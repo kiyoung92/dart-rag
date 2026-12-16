@@ -13,8 +13,18 @@ import { assertTestDatabase, getTestDatabaseUrl } from '../../support/db';
 
 const THROWAWAY_DB = 'dart_api_m0011_test';
 const NEW_TABLES = ['fin_key_account', 'fin_load_period'] as const;
-/** 이후 마이그레이션(P3-M3 0012)이 만드는 테이블: 0011 의 "기존 테이블 구조" 비교에서 뺀다 */
-const LATER_TABLES = ['fin_full_statement', 'fin_raw_statement'] as const;
+/** 이후 마이그레이션(P3-M3 0012, P4-M1 0013)이 만드는 테이블: 0011 의 "기존 테이블 구조" 비교에서 뺀다 */
+const LATER_TABLES = [
+  'fin_full_statement',
+  'fin_raw_statement',
+  'own_filing_meta',
+  'own_holder',
+  'own_holder_change',
+  'own_major_holding',
+  'own_period_report',
+  'own_share_total',
+  'own_source_state',
+] as const;
 
 const baseUrl = new URL(getTestDatabaseUrl());
 const adminUrl = new URL(baseUrl);
@@ -310,7 +320,7 @@ describe('P3-25: 0010 상태 + 기존 데이터 → 0011 적용', () => {
 });
 
 describe('P3-25: 새(빈) DB 에 전체 마이그레이션', () => {
-  it('0000~0012 가 적용되고(13건) 0011 재무 테이블의 열·제약·인덱스가 0010 경유 결과와 같다', async () => {
+  it('0000~0013 이 적용되고(14건) 0011 재무 테이블의 열·제약·인덱스가 0010 경유 결과와 같다', async () => {
     // 0010 경유 결과(위 describe 의 일회용 DB)와 비교하기 위해 먼저 구조를 읽는다
     const viaUpgrade = {
       accColumns: await columnsOf('fin_key_account'),
@@ -323,8 +333,8 @@ describe('P3-25: 새(빈) DB 에 전체 마이그레이션', () => {
     };
     await recreateDb();
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    // P3-M3: 전체 폴더에는 0012(전체 재무제표 테이블)도 들어 있어 이력이 13건이다 (0011 테이블 구조 검증은 그대로)
-    expect(await migrationCount()).toBe(13);
+    // P3-M3·P4-M1: 전체 폴더에는 0012(전체 재무제표 테이블)·0013(지분 테이블)도 들어 있어 이력이 14건이다 (0011 테이블 구조 검증은 그대로)
+    expect(await migrationCount()).toBe(14);
     expect(await columnsOf('fin_key_account')).toEqual(viaUpgrade.accColumns);
     expect(await constraintsOf('fin_key_account')).toEqual(viaUpgrade.accConstraints);
     expect(await indexesOf('fin_key_account')).toEqual(viaUpgrade.accIndexes);

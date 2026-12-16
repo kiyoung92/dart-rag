@@ -10,6 +10,9 @@
 //   넘으면 DartResponseTooLargeError (errorClass response_too_large, 본문은 풀지 않음).
 // - HTTP 200 인데 status 를 읽을 수 없는 본문(HTML 오류 페이지 등)은 DartUnparseableResponseError (재시도 없음).
 //   다중회사 주요계정 적재는 이 오류에서만 배치를 반으로 나눠 다시 요청한다 (ADR-087).
+// - 지분 DS002 엔드포인트(hyslrSttus·hyslrChgSttus·stockTotqySttus)가 HTTP 5xx 와 함께 resultCode 를 담은 JSON 본문을
+//   돌려주면(잘못된 인자 등에 대한 결정적 비표준 503, ADR-118) 재시도 없는 DartHttpError(errorClass dart_db_error)로 바꾼다.
+//   원장에는 시도 1행만 남고 다음 시도는 적재 작업의 재시도 간격이 정한다. 그 밖의 엔드포인트·본문은 기존대로 재시도한다.
 
 import { z } from 'zod';
 import type { DbOrTx } from '../../db/client';
@@ -43,8 +46,11 @@ import {
   type FullStatementParams,
   type FullStatementResult,
   type ListFilingsParams,
+  type MajorStockParams,
   type MultiAcntParams,
   type MultiAcntResult,
+  type OwnershipPeriodParams,
+  type OwnershipRowsResult,
 } from './types';
 
 export interface OpenDartClientOptions {
@@ -95,6 +101,24 @@ export interface OpenDartClient {
    * 원장의 corp_code 에는 이 회사를 기록한다 (단일 회사 호출)
    */
   getFullStatement(params: FullStatementParams, ctx: DartCallContext): Promise<FullStatementResult>;
+  /**
+   * 대량보유 상황보고 (majorstock.json, P4-M1). 쿼리는 corp_code 하나뿐이다 (페이징 인자는 무시되므로 보내지 않는다).
+   * 013 은 no_data. 000 인데 list 가 객체 배열이 아니면 DartInvalidResponseError.
+   * 잘못된 corpCode 는 원장 기록·네트워크 호출 전에 TypeError 로 거부한다
+   */
+  getMajorStock(params: MajorStockParams, ctx: DartCallContext): Promise<OwnershipRowsResult>;
+  /** 최대주주 현황 (hyslrSttus.json, P4-M1). 잘못된 인자는 원장 기록·네트워크 호출 전에 TypeError */
+  getMajorHolders(
+    params: OwnershipPeriodParams,
+    ctx: DartCallContext,
+  ): Promise<OwnershipRowsResult>;
+  /** 최대주주 변동현황 (hyslrChgSttus.json, P4-M1). 잘못된 인자는 원장 기록·네트워크 호출 전에 TypeError */
+  getMajorHolderChanges(
+    params: OwnershipPeriodParams,
+    ctx: DartCallContext,
+  ): Promise<OwnershipRowsResult>;
+  /** 주식의 총수 (stockTotqySttus.json, P4-M1). 잘못된 인자는 원장 기록·네트워크 호출 전에 TypeError */
+  getStockTotals(params: OwnershipPeriodParams, ctx: DartCallContext): Promise<OwnershipRowsResult>;
   /** 저수준 요청 (재시도·가드·원장 포함). 000/013 상태와 ZIP 만 반환한다 */
   request(
     endpoint: DartEndpoint,
@@ -118,6 +142,11 @@ export const DART_RESPONSE_MAX_BYTES: Readonly<Record<DartEndpoint, number>> = {
   'fnlttMultiAcnt.json': 10 * MIB,
   // 회사 1곳·기준 1개 응답 실측 최대 약 115 KB (P3-M0). 상한은 올리지 않는다 (ADR-037)
   'fnlttSinglAcntAll.json': 10 * MIB,
+  // 지분 엔드포인트: 회사 1곳 응답 실측 최대 약 15 KB (P4-M0). 상한은 올리지 않는다 (ADR-037)
+  'majorstock.json': 10 * MIB,
+  'hyslrSttus.json': 10 * MIB,
+  'hyslrChgSttus.json': 10 * MIB,
+  'stockTotqySttus.json': 10 * MIB,
   'corpCode.xml': 100 * MIB,
   'document.xml': 100 * MIB,
 };
@@ -290,6 +319,55 @@ function assertFullStatementParams(params: FullStatementParams): void {
   }
 }
 
+// 지분 엔드포인트 응답 검증 (P4-M1). 000 이면 list 가 반드시 객체 배열이어야 한다 (ADR-111 과 같은 이유:
+// list 가 없는 응답을 빈 목록으로 보면 적재가 기존 데이터를 '없음'으로 볼 수 있다). 행의 필드는 적재 단계에서 검증한다
+const ownershipResponseSchema = z
+  .object({
+    status: z.string(),
+    list: z.array(z.record(z.string(), z.unknown())),
+  })
+  .passthrough();
+
+/** 비표준 5xx(ADR-118)를 판별하는 DS002 지분 엔드포인트 */
+const OWNERSHIP_PERIOD_ENDPOINTS: ReadonlySet<DartEndpoint> = new Set<DartEndpoint>([
+  'hyslrSttus.json',
+  'hyslrChgSttus.json',
+  'stockTotqySttus.json',
+]);
+
+/** 본문이 resultCode 키를 가진 JSON 객체인지 (DS002 의 비표준 503 본문, ADR-118). 본문 내용은 읽지 않는다 */
+function hasResultCodeBody(bytes: Uint8Array): boolean {
+  const text = new TextDecoder('utf-8')
+    .decode(bytes)
+    .replace(/^\uFEFF/, '')
+    .trim();
+  if (!text.startsWith('{')) return false;
+  try {
+    const json: unknown = JSON.parse(text);
+    return (
+      typeof json === 'object' &&
+      json !== null &&
+      !Array.isArray(json) &&
+      Object.hasOwn(json, 'resultCode')
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** 지분 DS002 인자 검증 (위반이면 TypeError). 원장 기록·가드·네트워크 호출 전에 실행한다 (결정적 503 방지, ADR-118) */
+function assertOwnershipPeriodParams(params: OwnershipPeriodParams): void {
+  if (typeof params.corpCode !== 'string' || !CORP_CODE_RE.test(params.corpCode)) {
+    throw new TypeError('corpCode 는 8자리 숫자여야 합니다.');
+  }
+  if (!Number.isInteger(params.bsnsYear) || params.bsnsYear < 2000 || params.bsnsYear > 2100) {
+    throw new TypeError('bsnsYear 는 2000~2100 의 정수여야 합니다.');
+  }
+  if (!MULTI_ACNT_REPRT_CODES.includes(params.reprtCode)) {
+    throw new TypeError('reprtCode 가 올바르지 않습니다.');
+  }
+}
+
 function isTimeoutError(err: unknown): boolean {
   return err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
 }
@@ -372,6 +450,14 @@ export function createOpenDartClient(options: OpenDartClientOptions): OpenDartCl
           throw new DartInvalidResponseError('OpenDART 응답이 너무 큽니다.');
         }
         throw new DartNetworkError(isTimeoutError(err), { cause: err });
+      }
+      // DS002 비표준 503 (ADR-118): 같은 요청은 다시 보내도 같은 결과라 재시도하지 않는다
+      if (
+        res.status >= 500 &&
+        OWNERSHIP_PERIOD_ENDPOINTS.has(endpoint) &&
+        hasResultCodeBody(bytes)
+      ) {
+        throw new DartHttpError(res.status, { retryable: false, errorClass: 'dart_db_error' });
       }
       if (res.status >= 400) throw new DartHttpError(res.status);
 
@@ -497,6 +583,32 @@ export function createOpenDartClient(options: OpenDartClientOptions): OpenDartCl
       },
     );
 
+  /** 지분 엔드포인트 공통 해석: 013 → no_data, 000 → list(객체 배열) 필수 */
+  const ownershipRows = async (
+    endpoint: DartEndpoint,
+    query: Record<string, string>,
+    ctx: DartCallContext,
+    corpCode: string,
+  ): Promise<OwnershipRowsResult> => {
+    // 단일 회사 호출이므로 원장의 corp_code 에 이 회사를 남긴다
+    const raw = await request(endpoint, query, { ...ctx, corpCode });
+    if (raw.kind !== 'status') {
+      throw new DartInvalidResponseError(`${endpoint} 응답이 JSON 이 아닙니다.`);
+    }
+    if (raw.dartStatus === '013') return { kind: 'no_data' };
+    const parsed = ownershipResponseSchema.safeParse(raw.json);
+    if (!parsed.success) {
+      throw new DartInvalidResponseError(`${endpoint} 응답 형식이 올바르지 않습니다.`);
+    }
+    return { kind: 'ok', rows: parsed.data.list };
+  };
+
+  const periodQuery = (params: OwnershipPeriodParams): Record<string, string> => ({
+    corp_code: params.corpCode,
+    bsns_year: String(params.bsnsYear),
+    reprt_code: params.reprtCode,
+  });
+
   return {
     keyFingerprint: fingerprint,
     request,
@@ -618,6 +730,29 @@ export function createOpenDartClient(options: OpenDartClientOptions): OpenDartCl
         // 원본 보관용: 파싱된 응답 객체 그대로 (검증 기본값이 섞이지 않도록 zod 결과가 아닌 원래 JSON)
         body: raw.json as Record<string, unknown>,
       };
+    },
+
+    async getMajorStock(params, ctx) {
+      if (typeof params.corpCode !== 'string' || !CORP_CODE_RE.test(params.corpCode)) {
+        throw new TypeError('corpCode 는 8자리 숫자여야 합니다.');
+      }
+      // 페이징 인자는 무시되므로(P4-M0) corp_code 만 보낸다
+      return ownershipRows('majorstock.json', { corp_code: params.corpCode }, ctx, params.corpCode);
+    },
+
+    async getMajorHolders(params, ctx) {
+      assertOwnershipPeriodParams(params);
+      return ownershipRows('hyslrSttus.json', periodQuery(params), ctx, params.corpCode);
+    },
+
+    async getMajorHolderChanges(params, ctx) {
+      assertOwnershipPeriodParams(params);
+      return ownershipRows('hyslrChgSttus.json', periodQuery(params), ctx, params.corpCode);
+    },
+
+    async getStockTotals(params, ctx) {
+      assertOwnershipPeriodParams(params);
+      return ownershipRows('stockTotqySttus.json', periodQuery(params), ctx, params.corpCode);
     },
 
     async downloadCorpCode(ctx) {

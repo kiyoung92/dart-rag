@@ -1,10 +1,10 @@
 # Phase 4 지분/주주 변동 추적
 
-최종 수정: 2026-12-16
+최종 수정: 2026-12-17
 
 ## 개요
 
-상태: 진행 중 (P4-M0 스파이크 이슈 #105 완료·병합됨. 브랜치 `feature/105-p4m0-ownership-spike`. 대체됨 (2026-12-16): ~~병합 대기~~ 병합됨(feature `75f777f` → develop `0f594b6` PR #106 → main `8b51da1` PR #107). D11-a 이슈 #108(`/compare/statements` 선택기·폼 통합)은 구현·검증을 마쳤고 병합 후 기록 대기. 이슈 #102 계획 문서는 병합됨. 아래 "D3 조정"과 "구현 내역" 참고. 이하 원 계획 상태: 이슈 #102 "Phase 4 계획", 브랜치 `feature/102-phase4-plan`, develop `43ba343`에서 분기. 2026-12-16 product-analyst 분석 뒤 사용자가 결정 D1–D11을 모두 권장안으로 승인했다. 구현은 시작하지 않았고 다음은 P4-M0 스파이크다.)
+상태: 진행 중 (2026-12-17: P4-M1 이슈 #111 "지분 적재"는 구현·검증을 마쳤고 병합 전이다. 브랜치 `feature/111-p4m1-ownership-ingest`, 커밋·PR 해시와 최종 테스트·최종 재검토는 병합 후 기록. 아래 "P4-M1 구현 내역"·"검증 이력 2~4회차" 참고. 이하 이전 상태: P4-M0 스파이크 이슈 #105 완료·병합됨. 브랜치 `feature/105-p4m0-ownership-spike`. 대체됨 (2026-12-16): ~~병합 대기~~ 병합됨(feature `75f777f` → develop `0f594b6` PR #106 → main `8b51da1` PR #107). D11-a 이슈 #108(`/compare/statements` 선택기·폼 통합)은 구현·검증을 마쳤고 병합 후 기록 대기. 이슈 #102 계획 문서는 병합됨. 아래 "D3 조정"과 "구현 내역" 참고. 이하 원 계획 상태: 이슈 #102 "Phase 4 계획", 브랜치 `feature/102-phase4-plan`, develop `43ba343`에서 분기. 2026-12-16 product-analyst 분석 뒤 사용자가 결정 D1–D11을 모두 권장안으로 승인했다. 구현은 시작하지 않았고 다음은 P4-M0 스파이크다.)
 
 관심 회사(최대 11곳)마다 누가 회사를 보유하고 있고 그 구성이 어떻게 바뀌는지 숫자로 보여 준다. 대상은 5% 대량보유자의 진입·이탈, 최대주주와 특수관계인 지분율의 변화, 주식의 총수다. 숫자마다 출처 공시로 이동할 수 있게 하며, 방문자는 외부 호출이나 작업을 일으키지 않는다.
 
@@ -108,7 +108,7 @@
 - P4-5: 주식 수는 정확한 정수, 지분율은 정확한 십진수로 저장한다(float 없음). 쉼표·`-`·빈 문자열·음수 픽스처는 정확한 값 또는 NULL이며 0이 되지 않는다. 저장 행마다 `corp_code`, 출처, `rcept_no`(출처가 제공하는 경우), 기간 또는 보고일 키를 가진다. (S2, S7)
 - P4-6: 정정. DS002는 같은 회사·기간·출처에 다른 `rcept_no`가 오면 저장 값과 출처 링크를 바꾼다. DS004는 P4-M0에서 정한 규칙(최신만 유지, 또는 "정정" 라벨과 함께 둘 다 유지)을 원본과 [기재정정] 픽스처로 테스트한다. (S8)
 - P4-7: 자동 적재는 D1 대상(활성 관심 회사)만 다룬다. 모의 통합 테스트가 N개 회사의 최초 전체 적재 호출 수를 원장으로 단언하며 계획서에 적은 회사당 호출 공식(P4-M0 실측으로 도출) 이하다. (S1)
-- P4-8: 회사당 활성 지분 작업은 최대 1개다(디듀프 키, 동시성 테스트). 관리자 라우트는 작업이 대기·실행 중이면 409 `already_active`를 돌려주고 두 번째 작업을 만들지 않는다. (S9)
+- P4-8: 회사당 활성 지분 작업은 최대 1개다(디듀프 키, 동시성 테스트). 관리자 라우트는 작업이 대기·실행 중이면 409 `already_running`을 돌려주고 두 번째 작업을 만들지 않는다. (S9) 대체됨 (2026-12-17, [ADR-123](../DECISIONS.md)): ~~409 `already_active`~~ 재무 갱신 라우트와 같은 기존 코드 `already_running`으로 고쳤다.
 - P4-9: 관리자 갱신 라우트는 기존 순서 401 → 403 → 429 → 업무 오류를 지키며 성공은 202 `{jobId}`, 잘못된 `corpCode`는 400, D1 대상이 아닌 회사는 404다. 방문자 HTML·RSC 페이로드에 관리자 컨트롤이 없다(테스트). (S9, S4)
 - P4-10: 방문자가 `/ownership`, `/ownership/{corpCode}`, CSV를 보아도 `jobs`, `api_call_ledger`, `llm_call` 행 수가 변하지 않는다(통합 테스트). 기존 ESLint·정적 가드가 새 웹 모듈을 포함한다. (S4)
 - P4-11: `/ownership`은 활성 관심 회사를 관심 목록 순서로 모두 보인다. 행마다 최신 최대주주 그룹 지분율, 기준일, 계획서가 정한 기간의 5% 보고 건수를 보이고 데이터 없는 회사는 인라인 빈 메시지를 보이며 각 상세로 링크한다(픽스처 E2E). (S3)
@@ -156,7 +156,7 @@ P4-M0 스파이크는 끝났다. P4-M1 이후의 solution-planner 계획은 아�
 | 마일스톤 | 내용                                                                                                                                                                                                             | 인수 기준                                  | 플래그                                    | 상태 |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------- | ---- |
 | P4-M0    | 스파이크(제품 코드 없음, OpenDART 호출 100회 이내, 예상 약 75회). 스크립트는 `scripts/spikes/`, 결과는 `docs/research/`와 새 ADR. 호출 공식 확정·D2/D3 조정                                                          | (스파이크 질문 목록)                       | 보안 필요, DB 불필요, QA 불필요           | 완료(병합 대기, 이슈 #105) |
-| P4-M1    | 적재: 마이그레이션(지분 테이블, 롤백 SQL), D2 출처 클라이언트, 원장 목적, 작업(중단·소프트 상한 재개, 예산), 주기 갱신·이벤트 감지(D7), 관리자 갱신 라우트, `/status` 섹션, 공용 워커 루프 스모크 테스트(D11-c)    | P4-1~P4-9, P4-19~P4-22, P4-25, P4-26       | 보안 필요, DB 필요, QA 필요(`/status`)    | 계획 |
+| P4-M1    | 적재: 마이그레이션(지분 테이블, 롤백 SQL), D2 출처 클라이언트, 원장 목적, 작업(중단·소프트 상한 재개, 예산), 주기 갱신·이벤트 감지(D7), 관리자 갱신 라우트, `/status` 섹션, 공용 워커 루프 스모크 테스트(D11-c)    | P4-1~P4-9, P4-19~P4-22, P4-25, P4-26       | 보안 필요, DB 필요, QA 필요(`/status`)    | 구현·검증 완료(이슈 #111, 병합 전) |
 | P4-M2    | 읽기 모델과 화면: `/ownership`, `/ownership/{corpCode}`, 표, 출처, 빈 상태, 내비게이션, 접근성, 성능                                                                                                              | P4-10~P4-16, P4-18, P4-23                  | 보안 필요, DB 가볍게, QA 필요             | 계획 |
 | P4-M3    | 차트, CSV, 공시·알림 링크(D6-A), 실제 보고서 대조 평가, 하드닝, README·문서                                                                                                                                         | P4-17, P4-20, P4-24, P4-27, P4-28          | 보안 필요, DB 가볍게, QA 필요             | 계획 |
 
@@ -176,6 +176,14 @@ P4-M0 스파이크는 끝났다. P4-M1 이후의 solution-planner 계획은 아�
 - G8: 최대주주 변동이 `list.json`에 거래소공시(`pblntf_ty=I`)로 나타나는가(D6-C를 채택하지 않았으므로 정보용).
 - 경계 회사: 금융지주, 신규 상장, 외화 보고, 상장폐지.
 - 재사용 가능성: 기존 `searchCompanies`·관심 회사 쿼리와 `/filings/{rceptNo}` 존재 확인을 새 인덱스 없이 출처 링크에 쓸 수 있는가(탐색·계획 단계).
+
+### P4-M1 구현 계획 (이슈 #111, 2026-12-17)
+
+solution-planner 계획을 사용자 승인(마이그레이션 `0013`)과 결정 5건으로 확정했다. 플래그: 보안 리뷰 필요, DB 리뷰 필요, QA 필요(`/status`). 개발 DB 백업과 마이그레이션 적용은 사용자 승인 뒤 메인 세션이 했다.
+
+- 사용자·메인 세션 결정: D001 조회 시작일 `bgn_de=20150101` 고정, `hyslr` 연도 간격 {L, L−2, L−4}와 검증은 P4-M3 골든 평가로 연기, 409 코드 `already_running`(P4-8 문구 수정), DS002에만 비표준 503을 재시도하지 않는 `dart_db_error`로 분류([ADR-118](../DECISIONS.md)), `OWNERSHIP_ENABLED` 기본 `true`. 근거는 [ADR-120](../DECISIONS.md) ~ [ADR-123](../DECISIONS.md).
+- 설계 요약: 새 원장 목적 `ownership`(소프트 상한 대상), 큐 `ownership.refresh`(dart 레인, 회사당 활성 작업 1개), 순수 계획기와 DB 항목 상태로 재개, 테이블 7개(create-only), 스케줄러 스윕(D7-B), 관리자 갱신 라우트, `/status` 지분 섹션, 공용 워커 루프 스모크 테스트(D11-c). 구조는 [아키텍처](../ARCHITECTURE.md), 스키마는 [데이터 모델](../DATA_MODEL.md).
+- 소유: 백엔드(`src/core/ownership/*`, `src/core/opendart/*`, `src/db/schema/ownership.ts`, `drizzle/0013_*`, 워커·라우트·`src/server/*`·`eslint.config.mjs`), 프런트엔드(`src/components/OwnershipStatus.tsx`, `src/app/status/page.tsx`), 테스트 엔지니어(`tests/**`).
 
 ### 위험과 스파이크가 해소할 것
 
@@ -201,6 +209,20 @@ P4-M0 스파이크는 끝났다. P4-M1 이후의 solution-planner 계획은 아�
 - 기준 차이: 4쌍, 중앙값 3.46%p. 이름 변이: D4 범위로 충분. G8: 최대주주 변동 신고 9건 중 3건이 `change_on`과 맞음(정보용).
 - `searchCompanies` 등 재사용 가능성은 스파이크 범위에서 다루지 않았다(P4-M1 계획).
 
+### P4-M1 구현 내역 (이슈 #111, 2026-12-17)
+
+변경은 커밋 전 스테이징 상태다(63개 파일 중심). 마이그레이션·적용 기록은 [데이터 모델](../DATA_MODEL.md)의 0013 행, 규칙은 [ADR-120](../DECISIONS.md) ~ [ADR-123](../DECISIONS.md).
+
+- 마이그레이션: `drizzle/0013_p4_ownership.sql`(+ 스냅숏, 저널 `when` `1797431388197`). 테이블 7개(`own_source_state`, `own_major_holding`, `own_filing_meta`, `own_period_report`, `own_holder`, `own_holder_change`, `own_share_total`), create-only, FK·보조 인덱스 없음. 개발 DB `dart_api`는 사용자 승인 뒤 `pg_dump` 백업(사용자 로컬 백업 폴더의 `dart_api-pre0013.dump`, SHA256을 같은 폴더의 `SHA256SUMS`에 추가)을 하고 2026-12-17에 적용했다(마이그레이션 14개, `own_*` 7개).
+- OpenDART 클라이언트: `getMajorStock`, `getMajorHolders`, `getMajorHolderChanges`, `getStockTotals`(10 MiB 상한), `reprt_code` 허용 목록을 호출 전에 검증(`TypeError`), DS002 세 엔드포인트의 비표준 503은 `DartHttpError(retryable:false, errorClass:'dart_db_error')`. 원장 목적 `ownership`을 `DART_CALL_PURPOSES`·`SOFT_CAP_PURPOSES`에 추가. `fetchAllListPages`는 접수번호가 문자열이 아니라 버려진 항목 수 `droppedNoRceptNo`를 돌려준다(다른 호출자는 읽지 않음).
+- 워커 전용 모듈 `src/core/ownership/`: `parse`(정확 파싱, 0 대체 없음), `rows`(검증·정규화·`raw`·해시, `hadUnreadableOwnRow`), `plan`(순수 계획기), `persist`(`IS DISTINCT FROM` 업서트, 대체 표시·복구, 트리거·스윕 쿼리), `run-state`(`ownership_run`, 원자적 쓰기), `refresh`, `sweep`. `src/lib/ownership.ts`(동형 상수·라벨·스키마). ESLint 웹 금지 5곳에 `core/ownership` 추가.
+- 큐·스케줄러: `ownership.refresh`(`src/core/jobs/queues.ts`, 핸들러는 항상 등록), 스케줄러 스윕은 중단·소프트 상한 게이트 안에서 `OWNERSHIP_ENABLED`일 때만 자동 등록하고, 보류된 수동 요청은 설정과 무관하게 다시 등록한다. env `OWNERSHIP_ENABLED`(기본 true), `OWNERSHIP_REFRESH_DAYS`(기본 7).
+- 관리자 라우트: `POST /api/admin/ownership/refresh`(202/400/404/409), [API 명세](../API.md).
+- `/status`: `StatusDTO.ownership`(작업 대기·실행 수, 마지막 실행, 출처 5개, 관리자 전용 항목 실패 최대 50건. 방문자는 `failures: null`이고 쿼리를 실행하지 않음). 프런트엔드 `OwnershipStatus.tsx`가 "지분 데이터 적재" 섹션을 그린다(보류 안내는 사유별 문구, 모르는 오류 코드는 한 번만 표시, 관리자 버튼은 P4-M2). 실행 결과 배지 문구는 메인 세션이 `보류 (자동 재개 예정)`로 바꿨다.
+- 오류 라벨: `POLL_ERROR_LABELS`는 키 집합이 단위 테스트로 고정되어 있어 건드리지 않고 `OWNERSHIP_ERROR_LABELS`·`ownershipErrorLabel`(폴 라벨로 대체)을 추가했다.
+- 문서·설정: `.env.example`, README(큐 설명, 관리자 API 표, 0013 업그레이드 절), [데이터 모델](../DATA_MODEL.md) 롤백 블록.
+- 테스트: 단위(`tests/unit/ownership/*`, `tests/unit/lib/ownership-run-value.test.ts`, `tests/unit/components/ownership-status-render.test.ts`, `tests/unit/server/ownership-boundary-lint.test.ts`), 통합(`tests/integration/ownership/*`, `opendart/ownership-client`, `queries/status-ownership`, `worker/scheduler-ownership`·`worker-loop-smoke`, `db/migration-0013`), E2E(`status.spec.ts`의 P4-M1 11개 × 데스크톱·모바일). 기존 고정 값 테스트(라우트 27개, `SOFT_CAP_PURPOSES`, 핸들러 레지스트리 키, 마이그레이션 14개 이력, 롤백 순서)는 의도를 유지한 채 갱신했다. 테스트를 약화·삭제·건너뛴 것은 없다. 메인 세션이 시간 초과(타이밍) 불안정 때문에 `a11y.spec.ts`의 전체 화면 행렬 테스트에 `test.setTimeout(90_000)`만 추가했고 단언은 그대로다.
+
 ## 검증 이력
 
 ### 1회차 (P4-M0, 2026-12-16)
@@ -211,16 +233,67 @@ P4-M0 스파이크는 끝났다. P4-M1 이후의 solution-planner 계획은 아�
 - 수정 1회차(fix cycle 1): 스크립트 수정(`relate` 허용 목록, 같은 종류 반복 오류 판정, `chain`의 `prevOnly`/`curOnly` 지표), 0회 재분석(`attempts.jsonl` 68줄 그대로), `typecheck`·`lint`·`format:check` 통과. 새 `curated-summary.json` sha256 앞 16자리 `c303b8deb68ae0ca`로 커밋 JSON을 재생성(`docsNote`만 추가)하고 문서 지적 4·5·6을 반영했다.
 - 최종 재검토(2회차): code `No blocking findings`(LOW 2: HTML 5xx 반복 시 text 규칙이 다시 멈추는 회귀, 연구 문서 필드 문장 → 메인 세션이 리뷰 권고대로 수정), security `No security blockers`(발견 없음). 수정 뒤 오프라인 재확인은 test-engineer가 수행
 
+### 2회차 (P4-M1 최초 검증, 2026-12-17, 이슈 #111)
+
+- 테스트(test-engineer 1차): `Sufficient automated evidence`. `typecheck`·`lint`·`format:check`·`build`·`build:worker` 통과, 단위 3081, 통합 3242(첫 실행 1 실패는 핸들러 레지스트리 키 고정 값을 갱신하지 않은 테스트 결함, 수정 뒤 통과), E2E 데스크톱 558·모바일 558·무키 6 통과. 프로덕션 결함 없음.
+- QA(qa-engineer 1차): `BLOCKED`. 뷰포트(1280·375 px) 시나리오만 브라우저 창 크기를 바꿀 수 없어 확인하지 못했고 나머지는 모두 통과. 기능·공개 범위(ADR-047)·키보드·라우트·콘솔 검사에서 결함 없음. LOW 2건: 모르는 오류 코드가 관리자 실패 칸에 두 번 표시됨, 보류 안내가 소프트 상한에도 "해제 후 자동 재개"라고 말함.
+- 코드 리뷰 1회차: `No blocking findings`(중간 3, 낮음 2). 메인 세션이 모두 고치기로 했다: (1) 읽지 못한 자기 회사 행이 있는데 대체 표시가 찍힐 수 있음(P4-6), (2) 보류된 수동 요청이 다시 등록되지 않는데 화면은 자동 재개라고 말함(P4-2), (3) 연도 L DS002의 `no_data`가 공시 트리거를 소진해 한 해 자료가 빠질 수 있음(P4-26), (4) D001 뒤 페이지 `013`이 앞 페이지 항목을 버림(P4-3), (5) 라우트 머리 주석이 코드와 반대.
+- 보안 리뷰 1회차: `No security blockers`(발견 없음). DB 리뷰 1회차: `No DB blockers`(낮음 2: 스윕이 회사마다 상태를 걸러내는 O(n²)와 트리거 쿼리 회사별 실행, 스윕 anti-join 계획을 실제 규모에서 확인하지 못함).
+
+### 3회차 (수정 1회차, 2026-12-17)
+
+- 프런트엔드 수정: QA LOW 2건. 모르는 코드는 한 번만, 보류 안내는 중단 사유별로 재개 조건을 말한다(halt: 해제되면, `soft_cap`: 다음 날 KST, `aborted`·없음: 다음 실행 때).
+- 백엔드 수정: 코드 리뷰 #1~#5와 DB LOW 1의 값싼 부분(상태를 `Map`으로 묶음). `pendingManual` 도입(마이그레이션 없음), 연도 L `no_data` 느린 재확인, D001 빈 목록 규칙(`items.length === 0`일 때만 `no_data`, 완전성에 상태 `000` 요구). DB LOW 2는 코드 변경 없이 개발 DB 적용 뒤 `EXPLAIN` 확인으로 넘겼다.
+- 테스트(test-engineer 2·3차): 둘 다 `Sufficient automated evidence`. 단위 3126(+32), 통합 3285(전체 실행 통과), E2E `status`·`a11y`·`responsive` 172 통과. 중간에 `a11y.spec.ts:71`(전체 화면 행렬)이 30초 한계 부근에서 두 번 시간 초과(데스크톱·모바일 각 1회, 단독 실행은 29.6초로 통과). 이 변경과 무관한 타이밍 불안정이며 메인 세션이 그 테스트에 `test.setTimeout(90_000)`만 추가했다(단언 불변). 코드 리뷰 2회차가 정당하다고 확인했다. 새 회귀 테스트가 수정 전 코드에서 실패하는지는 확인하지 않았다(변이 검사 없음).
+- 테스트(test-engineer 4차, 수정 2회차 뒤): `Sufficient automated evidence`. 단위 3126, 통합 3300(첫 전체 실행의 `schema-constraints.test.ts` 훅 시간 초과 1건은 부하로 인한 환경 문제, 단독·전체 재실행 통과), E2E 데스크톱 559·모바일과 무키 565.
+- 최종(3회차) 재검토: code `No blocking findings`(LOW 2: `.env.example` 문구, 문서 수치 → 메인 세션이 반영), security `No security blockers`(발견 없음), DB `No DB blockers`(LOW 1: 0013 적용 기록이 0008 행에 잘못 들어감 → 0013 행으로 옮김).
+- QA(qa-engineer 2차): `PASS`. 뷰포트(1280·375 px, 방문자·관리자)를 Playwright로 확인했고 수정한 문구와 기존 `/status` 섹션 회귀, 콘솔·네트워크 오류 0건. 남은 LOW: 실행 결과 배지 문구가 모든 사유에 "해제 후 자동 재개"라 안내와 어긋남 → 메인 세션이 배지를 `보류 (자동 재개 예정)`로 바꾸고 테스트를 갱신했다.
+- 코드 리뷰 2회차: `No blocking findings`(발견 없음, 1회차 5건과 DB LOW 1 모두 해결 확인). 보안 리뷰 2회차: `No security blockers`(발견 없음). DB 리뷰 2회차: `No DB blockers`(낮음 2).
+
+### 4회차 (수정 2회차, 2026-12-17)
+
+- DB 리뷰 2회차 낮음 2건을 백엔드가 고쳤다: (1) `writeOwnershipRun`의 읽기-수정-쓰기에서 서로 다른 회사의 `pendingManual`이 동시에 쓰이면 한쪽이 사라질 수 있음 → 한 트랜잭션에서 `FOR UPDATE`로 잠그고(행이 없으면 `INSERT … ON CONFLICT DO NOTHING` 뒤 다시 잠금) 쓴다. (2) `fetchAllListPages`가 `rcept_no` 없는 항목을 조용히 버려 D001 대체 표시가 그 항목이 있는 응답에서도 돌 수 있음 → `droppedNoRceptNo`를 세어 0일 때만 표시한다.
+- 백엔드 자체 확인: `typecheck`·`lint`·`format:check`·`build`·`build:worker` 통과, 관련 단위 182, 통합 249(+ 다른 `fetchAllListPages` 호출자 `ingestion`·`master`·`reports` 379) 통과.
+- 최종 테스트: 병합 후 기록. 최종 재검토(수정 2회차 변경분): 병합 후 기록.
+- 개발 DB: 2026-12-17 백업·적용 완료. 스윕 `EXPLAIN`(DB LOW 2)은 개발 DB에서 확인했으나 관심 회사 0곳·작업 3건이라 의미 있는 계획이 아니다 → 이월.
+
+### 인수 기준 상태 (P4-M1, 2026-12-17 기준)
+
+| 인수 기준 | 상태 | 근거 |
+| --------- | ---- | ---- |
+| P4-1 가드·원장 1행·소프트 상한·쿼리 파라미터 | 충족 | `ownership-client.test.ts`(48), `refresh.test.ts` |
+| P4-2 중단·소프트 상한 시 0회 호출, 해제 후 재개, 수동 요청 포함 | 충족 | `resume.test.ts`, `scheduler-ownership.test.ts`, 코드 리뷰 2회차 |
+| P4-3 `013` → `no_data`, 실패 시 기존 데이터 보존 | 충족 | `refresh.test.ts`, 단위 파서 |
+| P4-4 재실행 변경 0 | 충족 | `refresh.test.ts`(`xmin` 불변) |
+| P4-5 정확 정수·소수, 0 대체 없음 | 충족 | `parse.test.ts`(84), `rows.test.ts`, `migration-0013.test.ts` |
+| P4-6 정정(DS002 교체, `majorstock`·D001 최신본 표시) | 충족 | [ADR-120](../DECISIONS.md), `refresh.test.ts` |
+| P4-7 호출 수 ≤ 공식 | 충족 | `sweep.test.ts`(회사 3곳 46행, 11곳 165 ≤ 154 + 11) |
+| P4-8 회사당 활성 작업 1개, 409 | 충족 (`already_running`으로 문구 수정) | `route.test.ts`(병렬 8개 → 202 1·409 7) |
+| P4-9 라우트 순서·응답, 방문자 페이로드 | 부분 충족 | 라우트 부분은 `route.test.ts`·E2E. 방문자 HTML·RSC에 관리자 컨트롤이 없음을 확인하는 부분은 컨트롤이 P4-M2에서 생기므로 P4-M2로 이월 |
+| P4-19 `/status` 섹션, 관리자 전용 실패 | 충족 | `status-ownership.test.ts`, E2E, QA 2차 |
+| P4-20 알림·전송 행 없음 | 충족 | `refresh.test.ts`, `worker-loop-smoke.test.ts` |
+| P4-21 로그·오류에 키 없음 | 충족 | 보안 리뷰, 센티널 검사 테스트 |
+| P4-22 마이그레이션·롤백 | 충족 | `migration-0013.test.ts`(12), `migration-rollback.test.ts`, DB 리뷰 |
+| P4-25 이전 관심 회사 데이터 보존 | 부분 충족 | 데이터 보존·처리 제외는 충족. "이전 관심 회사" 라벨은 화면이 없어 P4-M2로 이월 |
+| P4-26 새 공시 감지(D7-B), 회사당 1회 등록 | 충족 | `sweep.test.ts`, `plan.test.ts` |
+| D11-c 공용 워커 루프 스모크 | 충족 | `worker-loop-smoke.test.ts` |
+
+
 ## 커밋
 
 - 이슈 #105 P4-M0 스파이크(브랜치 `feature/105-p4m0-ownership-spike`): feature `75f777f` → develop 스쿼시 `0f594b6`(PR #106, `Refs #105`) → 릴리스 PR #107로 main `8b51da1`(`Closes #105`). 대체됨 (2026-12-16): ~~병합 후 기록~~ 기록 완료.
+- 이슈 #111 P4-M1 지분 적재(브랜치 `feature/111-p4m1-ownership-ingest`, 커밋 전 스테이징 상태): 병합 후 기록(feature 커밋, develop 스쿼시 PR, 릴리스 PR과 main 해시).
 - 이슈 #108 D11-a `/compare/statements` 선택기·폼 통합(브랜치 `feature/108-statements-selector`): 병합 후 기록(feature 커밋, develop 스쿼시 PR, 릴리스 PR과 main 해시). 상세는 Phase 3 기록 참고.
 - 이슈 #102 Phase 4 계획 문서(브랜치 `feature/102-phase4-plan`): feature `b77a01c` → develop 스쿼시 `5b7aec0`(PR #103) → main 병합 커밋 `43b67b0`(PR #104).
 
 ## 후속 작업
 
 - 대체됨 (2026-12-16): ~~다음: `/compare/statements` 회사 선택기·폼 중복 제거 소형 이슈(D11-a)를 먼저 하고~~ D11-a는 이슈 #108로 구현·검증 완료(병합 후 기록 대기).
-- 다음: P4-M1 계획(적재, 마이그레이션은 사용자 승인과 `pg_dump` 백업 필요).
+- 대체됨 (2026-12-17): ~~다음: P4-M1 계획~~ P4-M1(이슈 #111)은 구현·검증을 마쳤고 병합 후 기록 대기다.
+- 다음: P4-M2 읽기 모델과 화면. 이월 항목: P4-9의 방문자 페이로드 확인(`/ownership` 관리자 컨트롤 부재)과 P4-25 "이전 관심 회사" 라벨은 P4-M2에서 한다.
+- P4-M3: `hyslr` 연도 간격 {L, L−2, L−4}의 해 사이 0 아닌 보유자 검증(골든 평가에 `hyslrSttus` 약 22회 추가, 실패하면 계획기만 바꾸면 된다, [ADR-122](../DECISIONS.md)).
+- 개발 DB에 관심 회사 데이터가 생기면 스윕 anti-join(`listOwnershipSweepCorps`)과 `readOwnershipTriggers`를 `EXPLAIN`(ANALYZE 없이)으로 다시 확인한다. 회사가 수백 곳이 되면 트리거 읽기를 배치로 바꾼다(DB 리뷰 낮음).
+- 수용한 위험: `majorstock`은 5% 공시 뒤 즉시가 아니라 이벤트 감지 또는 주간 갱신으로 반영된다(지연). D001은 주기적으로 다시 받지 않으므로 오래된 5% 보고의 정정은 수동 갱신으로만 따라온다. 관심 목록에서 빠진 회사의 `pendingManual` 표시는 다시 추가되거나 수동·`noop` 실행이 지울 때까지 남지만 무해하다. DART 아닌 오류가 이어지면 표시가 남아 15분 쿨다운마다 재시도한다. `unstorable_response`는 NUL 정리 때문에 종단 간 테스트로 유발할 수 없다(매핑만 테스트). `a11y.spec.ts:71`은 기본 30초 한계 부근에서 불안정했고 90초로 늘렸다.
 - 개발 DB에 `filing`·관심 회사 데이터가 생기면 캐시로 `rcept_no` 조인과 관심 회사 규모를 0회 호출로 재측정한다.
 - 후속 실행으로 `majorstock` 창이 이동 창인지 확인한다.
 - P4-M1에서 `fin.fetch_full`과 새 지분 작업을 함께 덮는 워커 루프 스모크 테스트를 만든다(D11-c).
@@ -230,5 +303,6 @@ P4-M0 스파이크는 끝났다. P4-M1 이후의 solution-planner 계획은 아�
 
 - 해소됨(P4-M0, 2026-12-16): DS004 이력 깊이(약 2년)·정정 규칙(`latest-only`), DS002 합계·특수관계인 행 형태, 응답 크기, "데이터 없음" 코드(`013`), 지분율 기준 차이, G8/G9, D2 최종 집합(4개 모두), 호출 공식(회사당 14회).
 - 열림: `filing.rcept_no` 조인과 관심 회사 규모(개발 DB가 비어 있음), 2년 창이 이동 창인지 고정 시작점인지, 정정 규칙 근거가 쌍 1개뿐이라는 점, 기준 차이 표본 4쌍.
-- 오래된 5% 보고 메타데이터의 저장 형태와 이미 쌓은 원본 행의 정정 대체 방식(P4-M1 계획).
+- 대체됨 (2026-12-17, [ADR-120](../DECISIONS.md), [ADR-122](../DECISIONS.md)): ~~오래된 5% 보고 메타데이터의 저장 형태와 정정 대체 방식~~ `own_filing_meta`(수치 없음, `bgn_de=20150101`)와 `superseded_at` 표시로 정했다.
+- 열림(P4-M1 뒤): 개발 DB 스윕 `EXPLAIN`은 관심 회사 데이터가 생긴 뒤 다시 확인. 해결됨(2026-12-17): `.env.example`의 `OWNERSHIP_ENABLED=false` 설명에 보류된 수동 요청 재등록 예외를 적었다. `hyslr` 간격 검증은 P4-M3.
 - 5% 보고 건수 창(P4-11)의 기간 정의(계획 단계에서 정한다).

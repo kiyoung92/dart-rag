@@ -302,6 +302,44 @@ describe('워커 스키마: 필수 키', () => {
     ).toBe(60);
   });
 
+  // P4-M1: 지분·주주 데이터 적재 env (워커 전용)
+  it('P4-M1 기본값: OWNERSHIP_ENABLED true, OWNERSHIP_REFRESH_DAYS 7 (빈 값도 기본값)', () => {
+    expect(parseWorkerEnv(baseWorker)).toMatchObject({
+      OWNERSHIP_ENABLED: true,
+      OWNERSHIP_REFRESH_DAYS: 7,
+    });
+    expect(
+      parseWorkerEnv({ ...baseWorker, OWNERSHIP_ENABLED: '', OWNERSHIP_REFRESH_DAYS: '' }),
+    ).toMatchObject({ OWNERSHIP_ENABLED: true, OWNERSHIP_REFRESH_DAYS: 7 });
+  });
+
+  it('P4-M1: 명시한 값이 우선하고 경계 값(1, 365)은 통과하며 범위 밖은 키 이름과 함께 실패한다', () => {
+    expect(
+      parseWorkerEnv({ ...baseWorker, OWNERSHIP_ENABLED: 'false', OWNERSHIP_REFRESH_DAYS: '365' }),
+    ).toMatchObject({ OWNERSHIP_ENABLED: false, OWNERSHIP_REFRESH_DAYS: 365 });
+    expect(parseWorkerEnv({ ...baseWorker, OWNERSHIP_REFRESH_DAYS: '1' })).toMatchObject({
+      OWNERSHIP_REFRESH_DAYS: 1,
+    });
+    for (const bad of ['0', '366', '-1', '1.5', 'abc']) {
+      expect(
+        configErrorMessage(() => parseWorkerEnv({ ...baseWorker, OWNERSHIP_REFRESH_DAYS: bad })),
+        bad,
+      ).toContain('OWNERSHIP_REFRESH_DAYS');
+    }
+    for (const bad of ['maybe', '2']) {
+      expect(
+        configErrorMessage(() => parseWorkerEnv({ ...baseWorker, OWNERSHIP_ENABLED: bad })),
+        bad,
+      ).toContain('OWNERSHIP_ENABLED');
+    }
+  });
+
+  it('P4-M1: 지분 env 는 워커 전용이다 (웹 스키마에 없다)', () => {
+    expect(Object.keys(webEnvSchema.shape)).not.toContain('OWNERSHIP_ENABLED');
+    expect(Object.keys(webEnvSchema.shape)).not.toContain('OWNERSHIP_REFRESH_DAYS');
+    expect(Object.keys(workerEnvSchema.shape)).toContain('OWNERSHIP_ENABLED');
+  });
+
   // P3-M1: 재무 주요계정 일괄 적재 env (워커 전용)
   it('P3-M1 기본값: FIN_BULK_ENABLED true, FIN_BULK_YEARS 5, FIN_BULK_REFRESH_DAYS 7', () => {
     expect(parseWorkerEnv(baseWorker)).toMatchObject({

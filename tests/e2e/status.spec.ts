@@ -22,12 +22,15 @@ import { addQaLlmCalls, addSummaryLlmCalls, resetQaData } from './support/qa-dat
 import {
   FIN_ADMIN_ONLY,
   FIN_ADMIN_ONLY_STRINGS,
+  OWN_ADMIN_ONLY,
+  OWN_ADMIN_ONLY_STRINGS,
   auditActions,
   clearHaltRow,
   emptyWorkspace,
   finJobCount,
   haltRowExists,
   jobCount,
+  ownershipJobCount,
   REPORT_ERROR_SENTINEL,
   REPORT_STATUS_LIST,
   reportState,
@@ -35,6 +38,7 @@ import {
   seedIndexingProgress,
   seedMembers,
   seedFinPeriods,
+  seedOwnership,
   seedPipelineCounts,
   seedReportCounts,
   seedReportFailures,
@@ -1384,5 +1388,254 @@ test.describe('P3-M1: 재무 데이터 적재 현황', () => {
     await expect(page.getByTestId('fin-failure')).toHaveCount(2);
     await expectNoSeriousAxe(page, '[재무 / 관리자]');
     await expectNoHorizontalScroll(page, '[재무 / 관리자]');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// P4-M1: 지분·주주 데이터 적재 현황 (P4-19) — 공개 집계(출처별 회사 수·마지막 성공·실패 항목 수·마지막 실행) + 관리자 전용 항목 실패 목록
+// ---------------------------------------------------------------------------------------------------------
+test.describe('P4-M1: 지분 데이터 적재 현황', () => {
+  const sources = (page: Page) => page.getByTestId('ownership-source-row');
+
+  test('적재 기록이 없으면 빈 상태 문구, 작업 없음, 마지막 실행 없음이고 출처 5개가 모두 0개로 보인다 (관리자 버튼 없음)', async ({
+    page,
+  }) => {
+    await page.goto('/status');
+    await expect(page.getByRole('heading', { name: '지분 데이터 적재', level: 2 })).toBeVisible();
+    await expect(page.getByTestId('ownership-empty')).toContainText(
+      '지분 데이터를 아직 불러오지 않았습니다.',
+    );
+    await expect(page.getByTestId('ownership-job')).toContainText('없음');
+    await expect(page.getByTestId('ownership-run')).toContainText('없음');
+    await expect(sources(page)).toHaveCount(5);
+    await expect(sources(page)).toHaveText([/0개/, /0개/, /0개/, /0개/, /0개/]);
+    await expect(page.getByTestId('ownership-deferred')).toHaveCount(0);
+    // 이 마일스톤에는 지분 갱신 버튼이 없다 (P4-M2)
+    await expect(page.getByRole('button', { name: /지분/ })).toHaveCount(0);
+  });
+
+  test('출처 5개가 고정 순서로 보이고 방문자도 회사 수·마지막 성공(KST)·실패 항목 수·마지막 실행·보류 안내를 본다', async ({
+    page,
+  }) => {
+    await seedOwnership(db, LNF.code);
+    await page.goto('/status');
+    await expect(page.getByTestId('ownership-empty')).toHaveCount(0);
+    await expect(sources(page)).toHaveCount(5);
+    const order = await sources(page).evaluateAll((els) =>
+      els.map((e) => e.getAttribute('data-source')),
+    );
+    expect(order).toEqual(['majorstock', 'd001_list', 'hyslr', 'hyslr_chg', 'stock_tot']);
+    const row = (key: string) =>
+      page.locator(`[data-testid="ownership-source-row"][data-source="${key}"]`);
+    await expect(row('majorstock')).toContainText('1개');
+    await expect(row('majorstock').locator('td').nth(3)).toHaveText('0개');
+    await expect(row('hyslr').locator('td').nth(1)).toHaveText('1개'); // 2025 ok
+    await expect(row('hyslr').locator('td').nth(3)).toHaveText('1개'); // 2024 실패는 공개 집계에 수로만
+    await expect(row('stock_tot').locator('td').nth(1)).toHaveText('0개');
+    await expect(row('stock_tot').locator('td').nth(3)).toHaveText('1개');
+    await expect(row('d001_list').locator('td').nth(1)).toHaveText('0개');
+    await expect(row('majorstock').locator('time')).toHaveAttribute(
+      'datetime',
+      /^\d{4}-\d{2}-\d{2}T/,
+    );
+    await expect(row('majorstock').locator('td').nth(2)).toHaveText(
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
+    );
+    // 마지막 실행: 보류 + 사유 + 보류 시작
+    await expect(page.getByTestId('ownership-run')).toContainText('보류 (자동 재개 예정)');
+    await expect(page.getByTestId('ownership-deferred')).toContainText('일일 소프트 상한 도달');
+    await expect(page.getByTestId('ownership-deferred')).toContainText('보류 시작:');
+    // soft_cap 은 일일 상한이 초기화되는 다음 날(KST)에 재개한다 (호출 중단 해제 문구가 아니다)
+    await expect(page.getByTestId('ownership-deferred')).toContainText(
+      '일일 상한이 초기화되는 다음 날(KST)에 자동으로 재개합니다.',
+    );
+    await expect(page.getByTestId('ownership-deferred')).not.toContainText(
+      '해제 후 자동 재개합니다.',
+    );
+    // 표 머리글(scope=col)과 키보드로 스크롤 가능한 영역
+    await expect(
+      page.locator('[data-testid="ownership-status"] th[scope="col"]').first(),
+    ).toBeVisible();
+    await expect(page.getByTestId('ownership-table-region')).toHaveAttribute('tabindex', '0');
+    await expect(
+      page.getByRole('region', { name: /출처별 지분 데이터 적재 현황 표/ }),
+    ).toBeVisible();
+  });
+
+  test('방문자: 실패 목록이 없고 HTML(RSC 페이로드 포함)에 오류 코드·실패 목록 제목이 한 번도 나오지 않는다 (집계 수는 그대로)', async ({
+    page,
+  }) => {
+    await seedOwnership(db, LNF.code);
+    const html = await (await page.request.get('/status')).text();
+    expect(html).toContain('__next_f');
+    expect(html).toContain('지분 데이터 적재'); // 공개 집계는 그대로
+    expect(html).toContain('최대주주 현황');
+    for (const needle of OWN_ADMIN_ONLY_STRINGS) {
+      expect(html, `방문자 HTML 에 "${needle}" 가 있습니다`).not.toContain(needle);
+    }
+    await page.goto('/status');
+    await expect(page.getByTestId('ownership-failures')).toHaveCount(0);
+    await expect(page.getByTestId('ownership-failure')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '실패 항목 (관리자 전용)' })).toHaveCount(0);
+  });
+
+  test('방문자의 클라이언트 탐색(RSC 요청) 응답에도 지분 관리자 전용 문자열이 없다', async ({
+    page,
+  }) => {
+    await seedOwnership(db, LNF.code);
+    const bodies: string[] = [];
+    page.on('response', async (res) => {
+      const type = res.headers()['content-type'] ?? '';
+      if (res.url().includes('/status') && type.includes('text/x-component')) {
+        bodies.push(await res.text().catch(() => ''));
+      }
+    });
+    await page.goto('/feed');
+    await page.getByRole('navigation').getByRole('link', { name: '상태' }).first().click();
+    await expect(page).toHaveURL(/\/status$/);
+    await expect(sources(page)).toHaveCount(5);
+    expect(bodies.length).toBeGreaterThan(0);
+    for (const body of bodies) {
+      for (const needle of OWN_ADMIN_ONLY_STRINGS) expect(body, needle).not.toContain(needle);
+    }
+  });
+
+  test('관리자: 항목 실패가 최근 시도 순으로 회사·출처·연도·오류 라벨·코드·연속 실패·시각(KST)과 함께 보인다', async ({
+    page,
+  }) => {
+    await seedOwnership(db, LNF.code);
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await expect(
+      page.getByRole('heading', { name: '실패 항목 (관리자 전용)', level: 3 }),
+    ).toBeVisible();
+    const items = page.getByTestId('ownership-failure');
+    await expect(items).toHaveCount(2);
+    // 더 최근(30분 전) 실패가 먼저: 주식의 총수 2025, 상태 코드 021
+    await expect(items.nth(0)).toContainText(LNF.name);
+    await expect(items.nth(0)).toContainText(`(${LNF.code})`);
+    await expect(items.nth(0)).toContainText('주식의 총수');
+    await expect(items.nth(0)).toContainText('2025');
+    await expect(items.nth(0)).toContainText(`코드 ${OWN_ADMIN_ONLY.errorClassB}`);
+    // 라벨 표에 없는 코드는 '기타 오류 (코드 x)' 로 코드가 한 번만 보인다 (상태 코드 021 은 덧붙는다)
+    await expect(items.nth(0).locator('td').nth(3)).toHaveText(
+      `기타 오류 (코드 ${OWN_ADMIN_ONLY.errorClassB}, 상태 코드 ${OWN_ADMIN_ONLY.dartStatusB})`,
+    );
+    await expect(items.nth(0)).toContainText('1회');
+    await expect(items.nth(1)).toContainText('최대주주 현황');
+    await expect(items.nth(1)).toContainText('2024');
+    await expect(items.nth(1)).toContainText(`코드 ${OWN_ADMIN_ONLY.errorClassA}`);
+    await expect(items.nth(1).locator('td').nth(3)).toHaveText(
+      `기타 오류 (코드 ${OWN_ADMIN_ONLY.errorClassA})`,
+    );
+    await expect(items.nth(1)).toContainText('2회');
+    await expect(items.nth(1).locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+    await expect(page.getByTestId('ownership-failures-region')).toHaveAttribute('tabindex', '0');
+    // 관리자도 공개 집계는 방문자와 같다
+    await expect(
+      page.locator('[data-testid="ownership-source-row"][data-source="hyslr"] td').nth(3),
+    ).toHaveText('1개');
+  });
+
+  test('관리자: 실패가 없으면 "기록된 실패 항목이 없습니다." 가 보인다', async ({ page }) => {
+    await seedOwnership(db, LNF.code);
+    await db.execute(sql`DELETE FROM own_period_report WHERE status = 'failed'`);
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await expect(page.getByText('기록된 실패 항목이 없습니다.')).toBeVisible();
+    await expect(page.getByTestId('ownership-failure')).toHaveCount(0);
+  });
+
+  test('보류 중이 아니면 보류 안내가 없고, 완료 실행은 "완료" 로 보인다', async ({ page }) => {
+    await seedOwnership(db, LNF.code);
+    await db.execute(
+      sql`UPDATE system_state SET value = jsonb_set(jsonb_set(value, '{outcome}', '"completed"'), '{deferredSince}', 'null') WHERE key = 'ownership_run'`,
+    );
+    await db.execute(
+      sql`UPDATE system_state SET value = jsonb_set(value, '{stopReason}', 'null') WHERE key = 'ownership_run'`,
+    );
+    await page.goto('/status');
+    await expect(page.getByTestId('ownership-run')).toContainText('완료');
+    await expect(page.getByTestId('ownership-deferred')).toHaveCount(0);
+  });
+
+  test('보류 안내의 재개 조건 문구가 중단 사유별로 다르다 (halt·soft_cap·중립)', async ({
+    page,
+  }) => {
+    await seedOwnership(db, LNF.code);
+    const notice = page.getByTestId('ownership-deferred');
+    const cases: Array<{ reason: string | null; text: string; label?: string }> = [
+      {
+        reason: 'rate_limited',
+        text: 'OpenDART 호출 중단이 해제되면 자동으로 재개합니다.',
+        label: 'OpenDART 호출 한도 초과',
+      },
+      { reason: 'soft_cap', text: '일일 상한이 초기화되는 다음 날(KST)에 자동으로 재개합니다.' },
+      { reason: 'aborted', text: '다음 실행 때 다시 시도합니다.', label: '작업 중단' },
+      { reason: null, text: '다음 실행 때 다시 시도합니다.' },
+    ];
+    for (const c of cases) {
+      await db.execute(
+        sql`UPDATE system_state SET value = jsonb_set(value, '{stopReason}', ${JSON.stringify(c.reason)}::jsonb) WHERE key = 'ownership_run'`,
+      );
+      await page.goto('/status');
+      await expect(notice, String(c.reason)).toContainText(c.text);
+      if (c.label) await expect(notice, String(c.reason)).toContainText(`사유: ${c.label}.`);
+      if (c.reason === null) await expect(notice).not.toContainText('사유:');
+      await expect(notice, String(c.reason)).not.toContainText('해제 후 자동 재개합니다.');
+    }
+  });
+
+  test('활성 지분 갱신 작업 수가 보인다 (대기 중 건수)', async ({ page }) => {
+    await db.execute(
+      sql`INSERT INTO jobs (queue, status, dedupe_key, payload) VALUES ('ownership.refresh', 'queued', ${`ownership.refresh:${LNF.code}`}, ${JSON.stringify({ corpCode: LNF.code, reason: 'scheduled' })}::jsonb)`,
+    );
+    await page.goto('/status');
+    await expect(page.getByTestId('ownership-job')).toContainText('대기 중 1건');
+  });
+
+  test('axe 심각·치명 위반이 없고 가로 스크롤이 없다 (방문자: 표 + 보류 안내, 관리자: 실패 목록)', async ({
+    page,
+  }) => {
+    await seedOwnership(db, LNF.code);
+    await page.goto('/status');
+    await expect(sources(page)).toHaveCount(5);
+    await expectNoSeriousAxe(page, '[지분 / 방문자]');
+    await expectNoHorizontalScroll(page, '[지분 / 방문자]');
+    await loginAsAdminApi(page);
+    await page.goto('/status');
+    await expect(page.getByTestId('ownership-failure')).toHaveCount(2);
+    await expectNoSeriousAxe(page, '[지분 / 관리자]');
+    await expectNoHorizontalScroll(page, '[지분 / 관리자]');
+  });
+
+  test('관리자 라우트: 방문자 호출은 401 이고 작업이 생기지 않는다', async ({ page }) => {
+    const res = await page.request.post('/api/admin/ownership/refresh', {
+      headers: { 'X-Requested-With': 'fetch' },
+      data: { corpCode: LNF.code },
+    });
+    expect(res.status()).toBe(401);
+    expect(await ownershipJobCount(db)).toBe(0);
+  });
+
+  test('관리자 라우트: 관심 회사 → 202 {jobId}, 같은 회사 다시 → 409 already_running, 관심 회사가 아님 → 404 (작업 1건)', async ({
+    page,
+  }) => {
+    await loginAsAdminApi(page);
+    const post = (corpCode: string) =>
+      page.request.post('/api/admin/ownership/refresh', {
+        headers: { 'X-Requested-With': 'fetch' },
+        data: { corpCode },
+      });
+    const first = await post(LNF.code);
+    expect(first.status()).toBe(202);
+    expect(Object.keys(await first.json())).toEqual(['jobId']);
+    const dup = await post(LNF.code);
+    expect(dup.status()).toBe(409);
+    expect(((await dup.json()) as { error: { code: string } }).error.code).toBe('already_running');
+    const outsider = await post('00999999');
+    expect(outsider.status()).toBe(404);
+    expect(((await outsider.json()) as { error: { code: string } }).error.code).toBe('not_watched');
+    expect(await ownershipJobCount(db)).toBe(1);
   });
 });

@@ -194,6 +194,21 @@ The scheduler tick (`WORKER_TICK_SEC`) enqueues, unless a DART halt is active:
   after they clear. Removing a company from the watchlist stops its refresh but keeps the stored data. The job runs at
   priority -10 in the DART lane and yields to polling. Other listed companies are fetched only by the admin button on
   `/compare/statements`.
+- `ownership.refresh` (Phase 4 P4-M1, when `OWNERSHIP_ENABLED=true`, the default) for every actively watched company
+  (listed or not). It loads ownership data (ledger purpose `ownership`): the large-holding (5%) reports from
+  `majorstock.json` (about the last two years; rows are accumulated, never deleted, and a report replaced by a
+  correction is only flagged), the older 5% report list from `list.json` (`D001`, final reports only, since
+  2015-01-01, metadata only, at most 10 pages), and from the 사업보고서 (`11011`) of the latest five fiscal years the
+  largest-shareholder table (`hyslrSttus.json`, years L, L−2, L−4), its change history (`hyslrChgSttus.json`) and the
+  total shares (`stockTotqySttus.json`). First load: 14 calls plus the list pages per company (about 154 + pages for
+  11 companies). Afterwards `majorstock` is refreshed every `OWNERSHIP_REFRESH_DAYS` days (default 7), and right away
+  when polling stores a new large-holding filing (majorstock) or a new 사업보고서 (latest-year items); other items are
+  fetched once. Share counts are exact integers and percentages exact decimals. `013` is stored as "no data" and never
+  overwrites stored data; a failed item keeps its data and is retried after 15 min → 1 h → 6 h → 24 h. The calls count
+  against the shared daily soft cap and stop on it and on halts (recorded as "보류" on `/status`); the sweep re-enqueues
+  only the unfinished items after they clear. Removing a company from the watchlist stops its refresh but keeps the
+  stored data. The job runs at priority -10 in the DART lane, yields to polling, and never creates alerts or Slack
+  deliveries. `/status` shows the progress per source under "지분 데이터 적재".
 
 Annual-report indexing (Phase 2 P2-M2, when `REPORT_INDEX_ENABLED=true`, the default) runs regardless of DART halts and
 of `LLM_PROVIDER` (embeddings always use local Ollama `OLLAMA_EMBED_MODEL` at `OLLAMA_BASE_URL`):
@@ -329,6 +344,7 @@ as 423 / 409). GET routes are not limited.
 | `POST /api/admin/master/market-sync`                                    | 202 `{jobId}`                           | 409 `already_running`                                                                                  |
 | `POST /api/admin/financials/refresh`                                    | 202 `{jobId}`                           | 412 `master_empty`, 409 `already_running`, 429                                                         |
 | `POST /api/admin/financials/full-statements` `{corpCode}`               | 202 `{jobId}`                           | 400 `invalid_input`, 404 `corp_not_found`, 409 `already_running`, 429                                  |
+| `POST /api/admin/ownership/refresh` `{corpCode}`                        | 202 `{jobId}`                           | 400 `invalid_input`, 404 `not_watched`, 409 `already_running`, 429                                     |
 | `GET /api/admin/llm/settings`                                           | 200 LLM settings                        | 401, 403                                                                                               |
 | `PUT /api/admin/llm/settings`                                           | 200 LLM settings                        | 400 `invalid_input` (incl. `mock`)                                                                     |
 | `PUT /api/admin/llm/providers/{provider}`                               | 200 LLM settings                        | 400, 404 `not_found`, 409 `model_not_available`                                                        |
@@ -377,6 +393,11 @@ The admin-only **관리 작업** section of `/status` offers the two actions bel
   that re-fetches that company's whole window (at most 10 OpenDART calls). Works for any listed company, watched or
   not. 404 if the company is not a listed company in the master, 409 if a fetch for that company is already queued or
   running. Not recorded in `admin_audit_log` and does not check halts.
+- **Refresh ownership data** (`POST /api/admin/ownership/refresh` `{corpCode}`, no UI button yet): enqueues one
+  `ownership.refresh` job that re-fetches all ownership items of that watched company (14 OpenDART calls plus the
+  `D001` list pages). 404 `not_watched` if the company is not actively watched (including companies removed from the
+  watchlist), 409 if a refresh for that company is already queued or running. Not recorded in `admin_audit_log` and
+  does not check halts (the job records a halt or the soft cap as "보류" and resumes later).
 - **Login lockout**: `pnpm auth:clear-throttle` (see [Login throttling and proxies](#login-throttling-and-proxies)).
 - **Request-limit lockout**: `DELETE FROM rate_limit_bucket;` (see [Request limits](#request-limits)).
 
@@ -580,8 +601,31 @@ of raw JSON (compressed by PostgreSQL). Set `FIN_FULL_ENABLED=false` to postpone
 
 To roll back, restore the backup and check out the previous commit. A manual SQL is in `docs/DATA_MODEL.md`; it is
 lossy (the fetched statements and raw responses are deleted and are fetched again after migrating forward; `fin_full`
-ledger rows are kept). Run it before every other rollback (order 0012 → 0011 → 0010 → 0009 → 0008 → 0007 → 0006 →
-0005 → 0004).
+ledger rows are kept). Run it right after the `0013` rollback (if applied) and before every other rollback (order
+0013 → 0012 → 0011 → 0010 → 0009 → 0008 → 0007 → 0006 → 0005 → 0004).
+
+### Upgrading to migration `0013_p4_ownership`
+
+Migration `0013` (Phase 4 P4-M1) adds seven tables for ownership data: `own_source_state`, `own_major_holding`,
+`own_filing_meta`, `own_period_report`, `own_holder`, `own_holder_change` and `own_share_total`. It is purely
+additive: no existing table changes, no locks on existing tables, no backfill, no foreign keys or secondary indexes.
+Old code works on the new schema (it ignores the tables; a leftover `ownership.refresh` job is not claimed), but the
+new code **requires** it, so migrate first:
+
+1. Stop the web app and the worker.
+2. Back up the database outside the repository (e.g. `"$HOME/dart-api-backup-before-0013.sql"`, `chmod 600`).
+3. `pnpm db:migrate` (applies `0013`)
+4. Optionally set `OWNERSHIP_ENABLED` and `OWNERSHIP_REFRESH_DAYS` in `.env` (see `.env.example`).
+5. Start the new build (web and worker).
+
+After the first start the worker loads the ownership data of every watched company: 14 OpenDART calls plus the `D001`
+list pages per company (about 154 + pages for 11 companies), counted against the daily soft cap. Set
+`OWNERSHIP_ENABLED=false` to postpone this (the admin refresh route still works).
+
+To roll back, restore the backup and check out the previous commit. A manual SQL is in `docs/DATA_MODEL.md`; it is
+lossy (the loaded ownership data is deleted and is loaded again after migrating forward; `ownership` ledger rows are
+kept). Run it before every other rollback (order 0013 → 0012 → 0011 → 0010 → 0009 → 0008 → 0007 → 0006 → 0005 →
+0004).
 
 ## Scripts
 

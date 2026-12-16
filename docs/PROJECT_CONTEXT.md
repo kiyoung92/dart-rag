@@ -1,6 +1,6 @@
 # 프로젝트 컨텍스트
 
-최종 수정: 2026-12-16
+최종 수정: 2026-12-17
 
 ## 새 세션 시작 가이드
 
@@ -9,7 +9,7 @@
 1. 이 문서 (`docs/PROJECT_CONTEXT.md`)
 2. `docs/PROJECT_STATUS.md` — 현재 마일스톤과 미해결 항목
 3. `docs/DECISIONS.md` — 확정된 의사결정(ADR)
-4. 활성 기능 기록: [Phase 4 지분/주주 변동 추적](features/2026-12-16-phase4-ownership.md)(계획, 이슈 #102, [ADR-115](DECISIONS.md)), [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(진행 중, 이슈 #78, P3-M0 결과는 [스파이크 문서](research/2026-12-15-p3-m0-spike.md), P3-M1 주요계정 일괄 적재는 이슈 #84로 완료·병합, P3-M2 비교 읽기 모델과 UI는 이슈 #87로 완료·병합, P3-M3 전체 재무제표 조회는 이슈 #90으로 완료·병합(PR #91·#92, 개발 DB `0012` 적용, [재측정 문서](research/2026-12-16-p3-m3-full-statement-remeasure.md)), 결정은 [ADR-096](DECISIONS.md)~[ADR-107](DECISIONS.md)), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
+4. 활성 기능 기록: [Phase 4 지분/주주 변동 추적](features/2026-12-16-phase4-ownership.md)(진행 중, 이슈 #102, P4-M0 병합·P4-M1 이슈 #111 구현·검증 완료, [ADR-115](DECISIONS.md) ~ [ADR-123](DECISIONS.md)), [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(진행 중, 이슈 #78, P3-M0 결과는 [스파이크 문서](research/2026-12-15-p3-m0-spike.md), P3-M1 주요계정 일괄 적재는 이슈 #84로 완료·병합, P3-M2 비교 읽기 모델과 UI는 이슈 #87로 완료·병합, P3-M3 전체 재무제표 조회는 이슈 #90으로 완료·병합(PR #91·#92, 개발 DB `0012` 적용, [재측정 문서](research/2026-12-16-p3-m3-full-statement-remeasure.md)), 결정은 [ADR-096](DECISIONS.md)~[ADR-107](DECISIONS.md)), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 5. 2026-12-03 모델 변경(우리 회사/경쟁사 → 관심 회사)은 [ADR-033](DECISIONS.md)와 기능 기록의 "관심 회사 전환" 절 참고
 6. 2026-12-03 하드닝 배치(감사 로그, DB 요청 제한, catch-up 백필 등)는 [ADR-034~039](DECISIONS.md)와 기능 기록의 "하드닝 배치" 절 참고
 7. 2026-12-05 M4(알림함, Slack 전송, 공시 상세, 읽음 처리)는 [ADR-040~041](DECISIONS.md)과 기능 기록의 "M4" 절 참고
@@ -83,9 +83,9 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | 린트                                 | `pnpm lint`                                                                       | 검증됨                                                                 |
 | 포맷                                 | `pnpm format` / `pnpm format:check`                                               | `format:check` 검증됨                                                  |
 | 타입체크                             | `pnpm typecheck`                                                                  | 검증됨                                                                 |
-| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (1859, P2-M5 2026-12-14)                                   |
-| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (2502, P2-M5 2026-12-14)                                  |
-| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (818, 회귀만, P2-M5 2026-12-14. 데스크톱 1280 + 모바일 375 + `no-encryption-key` 프로젝트(포트 3101)) |
+| 단위 테스트                          | `pnpm test`                                                                       | 검증됨 (3126, P4-M1 수정 1회차 2026-12-17)                                   |
+| 통합 테스트                          | `pnpm test:integration`                                                           | 검증됨 (3285, P4-M1 수정 1회차 2026-12-17)                                  |
+| E2E 테스트                           | `pnpm test:e2e`                                                                   | 검증됨 (P4-M1 최초 실행 2026-12-17: 데스크톱 558, 모바일 558, 무키 6, 이후 `status`·`a11y`·`responsive` 172 재실행. 이전 기록: 818, 회귀만, P2-M5 2026-12-14. 데스크톱 1280 + 모바일 375 + `no-encryption-key` 프로젝트(포트 3101)) |
 | 로컬 평가(Q&A, CI 아님) | `pnpm eval:qa --phase=<단계>`(단계: index, restore, measure, retrieval, answer, drop) (실제 OpenDART 2회, 로컬 Ollama `bge-m3`·`qwen3:8b`, 일회용 `dart_api_eval`. [테스트 전략](TESTING.md)의 "P2-M5 평가 실행") | 검증됨 (2026-12-13~14 실행, [평가 결과](research/2026-12-14-p2-m5-qa-eval.md)) |
 | 로컬 평가(재무 수치 골든, CI 아님) | `pnpm eval:fin --phase=<단계>`(단계: fetch, extract, compare, crosscheck, drop. `compare`는 `--truth`와 `--expect-sha256` 필요) (실제 OpenDART `document.xml` 최대 10회·실제 8회, 개발 DB `dart_api` 읽기 전용, 일회용 `dart_api_eval`. [테스트 전략](TESTING.md)의 "P3-M4 골든 평가 실행") | 검증됨 (2026-12-16 실행, [평가 결과](research/2026-12-16-p3-m4-fin-golden.md)) |
 | 스파이크(실제 API 사용, `.env` 필요) | `pnpm spike:corpcode`, `pnpm spike:list`, `pnpm spike:document`, `pnpm spike:llm`, `pnpm spike:fin`, `pnpm spike:ownership` | `spike:ownership`은 2026-12-16 P4-M0로 실행됨(호출 68회, 예산 100회, 단계 `--phase=corp\|db\|ds004\|ds002\|periods\|nodata\|list\|join\|analyze`, `--with-db`는 읽기 전용 개발 DB, [결과](research/2026-12-16-p4-m0-spike.md)). `spike:fin`은 2026-12-15 P3-M0로 실행됨(호출 99회, 누적 예산 150회, 캐시로 재실행 무비용, [결과](research/2026-12-15-p3-m0-spike.md)). `spike:corpcode/list/document`는 2026-12-02 실행됨. S5(LLM)는 2026-12-09 로컬 Ollama로 1회 실행(스크립트 임시 변형, 아래 "S5" 참고) |
@@ -134,6 +134,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 - 폴링: `POLL_PEAK_DAYS`, `POLL_PEAK_START`, `POLL_PEAK_END`, `POLL_PEAK_INTERVAL_MIN`, `POLL_OFFPEAK_INTERVAL_MIN`, `POLL_LOOKBACK_DAYS`, `BACKFILL_DAYS`, `LIST_PAGE_COUNT`, `MASTER_SYNC_INTERVAL_DAYS`, `MARKET_SYNC_INTERVAL_DAYS`(시장 구분 일괄 갱신 주기, 기본 7일), `MARKET_SYNC_MAX_COMPANY_CALLS`(실행당 `company.json` 호출 상한, 기본 1000)
 - 재무 일괄 적재(P3-M1, 워커 전용): `FIN_BULK_ENABLED`(기본 true, 스케줄 등록만 끈다. 핸들러는 항상 등록되어 관리자 버튼은 동작), `FIN_BULK_YEARS`(기본 5, 1–10, 첫 적재 회계연도 수), `FIN_BULK_REFRESH_DAYS`(기본 7, 1–365, 최신 두 회계연도 갱신 주기). 큐 `fin.bulk_load`, 마이그레이션 `0011`, 원장 목적 `fin_bulk`([ADR-091](DECISIONS.md)~[ADR-095](DECISIONS.md)).
 - 전체 재무제표 조회(P3-M3, 워커 전용): `FIN_FULL_ENABLED`(기본 true, 스케줄러 스윕의 자동 등록만 끈다. 핸들러는 항상 등록되어 관리자 버튼은 동작). 조회 연도 창과 갱신 주기는 `FIN_BULK_YEARS`·`FIN_BULK_REFRESH_DAYS`를 그대로 쓴다(화면은 항상 5개 연도). 큐 `fin.fetch_full`, 원장 목적 `fin_full`, 마이그레이션 `0012`([ADR-103](DECISIONS.md)~[ADR-107](DECISIONS.md)).
+- 지분 데이터 적재(P4-M1, 워커 전용): `OWNERSHIP_ENABLED`(기본 true, 스케줄러 스윕의 자동 등록만 끈다. 핸들러는 항상 등록되어 관리자 라우트는 동작하고, 보류된 수동 요청은 설정과 무관하게 다시 등록한다), `OWNERSHIP_REFRESH_DAYS`(기본 7, 1–365, `majorstock`과 `no_data` 연도 L 항목의 갱신 주기). 큐 `ownership.refresh`, 원장 목적 `ownership`, 마이그레이션 `0013`([ADR-120](DECISIONS.md)~[ADR-123](DECISIONS.md)).
 - 문서: `DOCUMENT_NOT_FOUND_RETRY_MIN`, `DOCUMENT_MAX_ZIP_MB`(M5부터 응답 크기와 압축 해제 총 크기에 적용)
 - Slack: `SLACK_WEBHOOK_URL`(워커 전용, https만, 비어 있으면 비활성. M4부터 사용: 비활성이면 새 알림의 전송 행은 `skipped`), `SLACK_MAX_RETRIES`(기본 3, 0–10, 총 POST ≤ 1 + 값). Slack 메시지의 상세 링크는 `APP_BASE_URL`로 만들어지므로 기본값 `http://localhost:3000`에서는 로컬에서만 열린다. M4에서 새 환경 변수는 없다
 - LLM 공통: `LLM_PROVIDER`(`ollama|anthropic|openai|none`, `mock`은 테스트 전용), `LLM_DAILY_CAP`, `LLM_MAX_INPUT_CHARS`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_MS`(M5에서 기본값 120000 → **300000**, [ADR-045](DECISIONS.md)). `LLM_DAILY_CAP`은 요약 호출(`llm_call`, `purpose=filing_summary`)만 센다(기본 50). `QA_DAILY_CAP`(P2-M3, 공통, 정수 0 이상, 기본 50)은 사업보고서 Q&A 호출(`purpose=qa_answer`)만 세며 요약 상한과 독립이다(0이면 모든 질문이 `cap_exceeded`). 웹은 `/status` 표시에, 워커는 상한 판정에 쓴다. P2-M3의 다른 설정(검색 K, 예산, 키워드 수 등)은 코드 상수이고 기존 `LLM_*`, `OLLAMA_*`를 재사용한다
