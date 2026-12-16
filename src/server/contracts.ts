@@ -354,6 +354,11 @@ export interface AlertDTO {
   readAt: string | null;
   summaryStatus: SummaryStatus | null;
   dartViewerUrl: string;
+  /**
+   * 지분 현황 화면 링크 '/ownership/{corpCode}' (P4-28). /ownership/{corpCode} 가 ok 화면을 그릴 때만
+   * (관심 회사이거나 지분 데이터가 있는 회사), 아니면 null. 읽음·분류·전송과 무관하다
+   */
+  ownershipHref: string | null;
 }
 
 /**
@@ -455,6 +460,8 @@ export interface FilingDetailDTO {
   alert: { id: number; createdAt: string; readAt: string | null } | null;
   summary: SummaryDTO | null;
   original: { rceptNo: string; reportNm: string; rceptDt: string } | null;
+  /** 지분 현황 화면 링크 '/ownership/{corpCode}' (P4-28). AlertDTO.ownershipHref 와 같은 규칙, 아니면 null */
+  ownershipHref: string | null;
 }
 
 export type ParagraphKind = 'heading' | 'para' | 'table_row';

@@ -8,6 +8,7 @@
 // - 웹 프로세스는 DB 만 읽는다 (외부 호출 없음)
 // - 목록·건수·최대 id·미읽음 수는 한 스냅숏(REPEATABLE READ 읽기 전용)에서 읽는다 (M6)
 // - 목록 열은 ALERT_ITEM_COLUMNS 를 쓴다: has_alert 는 상수 true (alert 에서 시작하므로 EXISTS 가 불필요)
+// - ownershipHref (P4-28): 목록 행 쿼리 안의 열(ownershipAvailableSql)로 계산한다. 문장 수는 그대로 네 개
 
 import 'server-only';
 import { sql } from 'drizzle-orm';
@@ -21,7 +22,9 @@ import {
   type SummaryStatus,
 } from '../contracts';
 import { getServerDeps } from '../deps';
+import { ownershipHref } from '@/lib/ownership';
 import { ALERT_ITEM_COLUMNS, filingJoins, toFeedItem, toIso, type FeedRow } from './feed';
+import { ownershipAvailableSql } from './ownership';
 
 export interface ReadStateOptions {
   /** 읽음 상태 포함 여부 (관리자만 true) */
@@ -33,6 +36,7 @@ interface AlertRow extends FeedRow {
   alert_created_at: Date | string;
   alert_read_at: Date | string | null;
   summary_status: string | null;
+  ownership_available: boolean | null;
 }
 
 function toSummaryStatus(v: string | null | undefined): SummaryStatus | null {
@@ -63,6 +67,7 @@ function toAlertDTO(r: AlertRow, viewerTemplate: string, includeReadState: boole
     readAt: includeReadState ? toIso(r.alert_read_at) : null,
     summaryStatus: toSummaryStatus(r.summary_status),
     dartViewerUrl: f.dartViewerUrl,
+    ownershipHref: r.ownership_available === true ? ownershipHref(f.corpCode) : null,
   };
 }
 
@@ -108,7 +113,8 @@ async function readAlertsPage(
   const rowsRes = await d.execute(sql`
     SELECT ${ALERT_ITEM_COLUMNS},
            a.id AS alert_id, a.created_at AS alert_created_at, a.read_at AS alert_read_at,
-           s.status AS summary_status
+           s.status AS summary_status,
+           ${ownershipAvailableSql(sql`f.corp_code`, sql`c.corp_code IS NOT NULL`)} AS ownership_available
     FROM alert a
     JOIN filing f ON f.rcept_no = a.rcept_no
     ${filingJoins(now)}

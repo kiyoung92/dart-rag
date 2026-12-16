@@ -300,7 +300,7 @@ flowchart LR
 ```
 
 - 모듈은 워커 전용 `src/core/ownership/`(`parse`, `rows`, `plan`, `persist`, `run-state`, `refresh`, `sweep`)이다. ESLint 경계가 웹 코드의 임포트(정적·동적·`./` 프록시, 메시지 포함 5곳)를 막고 웹은 `@/db/schema/ownership`, `@/lib/ownership`(동형 상수·라벨·`ownership_run` 스키마), `@/core/jobs/queues`만 쓴다. 클라이언트 메서드 `getMajorStock`, `getMajorHolders`, `getMajorHolderChanges`, `getStockTotals`는 기존 `request` → `attemptOnce`(가드 + 시도마다 원장 1행)를 거치며 호출 전에 `reprt_code`를 허용 목록(`11011`~`11014`)으로 검증한다(어기면 `TypeError`, 가드·원장·`fetch` 전).
-- 회사 1곳의 항목: `majorstock`(1회), `d001_list`(`list.json` `pblntf_detail_ty=D001`, `last_reprt_at=Y`, `bgn_de=20150101`~오늘 KST, 최대 10페이지), 연도별 `hyslr`·`hyslr_chg`·`stock_tot`. 실행 순서는 `majorstock` → `d001_list` → 연도 최신순 DS002. 계획기는 순수 함수이며 항목 상태는 DB에 있으므로 중단 뒤 재개는 다시 계획하는 것이다(끝난 항목은 기한이 아니라 요청하지 않는다).
+- 회사 1곳의 항목: `majorstock`(1회), `d001_list`(`list.json` `pblntf_detail_ty=D001`, `last_reprt_at=Y`, `bgn_de=20150101`~오늘 KST, 최대 10페이지), 연도별 `hyslr`·`hyslr_chg`·`stock_tot`(세 출처 모두 연도 L…L−4, 회사당 최대 17개 항목. 대체됨 (2026-12-17, [ADR-128](DECISIONS.md)): ~~`hyslr`은 {L, L−2, L−4}만, 15개~~). 실행 순서는 `majorstock` → `d001_list` → 연도 최신순 DS002. 계획기는 순수 함수이며 항목 상태는 DB에 있으므로 중단 뒤 재개는 다시 계획하는 것이다(끝난 항목은 기한이 아니라 요청하지 않는다).
 - 계획 이유: `initial`(없음), `retry`(`consecutive_failures > 0`, 15분 → 1시간 → 6시간 → 24시간 사다리, 다른 규칙보다 우선), `refresh`(`majorstock`은 `OWNERSHIP_REFRESH_DAYS`일마다, 저장 상태가 `no_data`인 연도 L DS002도 같은 주기), `event`(D7-B: 새 `large_holding` 공시는 `majorstock`, 새 `사업보고서%`는 연도 L DS002; 조건 `origin='list'`, `first_seen_at > fetched_at`, `rcept_dt >= KST(fetched_at) − 1일`), `manual`(`requestedAt` 이후 시도한 항목 제외). 성공한 다른 연도 DS002와 `d001_list`는 자동으로 다시 받지 않는다(수동·재시도만).
 - 중단·소프트 상한·중지: HTTP 0회, `ownership_run`을 `deferred` + `stopReason`으로 쓰고 `deferredSince`는 유지한다. 스케줄러 스윕은 중단 확인과 `!softCapReached` 게이트 안에서만 돈다. 수동 요청이 `aborted` 외 사유로 보류되면 `pendingManual`에 같은 `requestedAt`을 남기고 스윕이 해제 뒤 `reason: 'manual'`로 다시 등록해 남은 항목만 받는다([ADR-123](DECISIONS.md)). `OWNERSHIP_ENABLED=false`여도 보류된 수동 요청은 다시 등록한다(같은 게이트 안). 폴링 작업이 대기 중이면 항목 사이에서 `YIELD_JOB`으로 양보한다.
 - 저장·정정 규칙([ADR-120](DECISIONS.md)): DS002는 머리(접수번호·해시)가 바뀔 때만 키 단위로 행을 통째로 바꾼다. `majorstock`·D001은 응답이 덮는 기간 안에서 응답에 없는 행에 `superseded_at`을 찍고(되돌릴 수 있음, 지우지 않음) 응답에 다시 나타나면 되돌린다. 응답을 완전히 읽지 못했다고 볼 이유가 있으면(읽지 못한 자기 회사 행, 잘린·부분 목록, 접수번호 없는 항목, 상태 `000`이 아님) 표시를 건너뛴다.
@@ -337,6 +337,29 @@ flowchart LR
 - 출처 링크: 저장된 공시는 `/filings/{rceptNo}`, 아니면 `DART_VIEWER_URL_TEMPLATE`의 외부 링크(`target=_blank rel="noopener noreferrer"`)이며 페이지마다 "출처: 금융감독원 DART"를 표시한다.
 - 클라이언트: `OwnershipRefreshButton`(관리자·활성 회사만 렌더링, `corpCode`·`corpName`·`pending`·`fallbackFocusId` 스칼라만, 202 → `ResultDialog`, 409 → 새로고침)과 `OwnershipPoller`(대기 중일 때만, 숨겨진 탭 제외, ADR-072 패턴). 모든 외부 문자열은 React 텍스트 노드다.
 - 방문자 요청은 OpenDART 호출·작업 생성·쓰기가 없다. 내비게이션에 공개 항목 "지분 현황"(`/ownership`, 상세에서도 활성)이 있다.
+
+### 지분 추세 차트·CSV·링크 (P4-M3, 2026-12-17, [ADR-125](DECISIONS.md) ~ [ADR-128](DECISIONS.md))
+
+```mermaid
+flowchart LR
+  V[방문자·관리자] --> P2[/ownership/corpCode 서버 컴포넌트]
+  V --> EXP[GET /api/ownership/export]
+  V --> ALR[알림 행·공시 상세]
+  P2 --> Q2[getOwnershipDetail]
+  EXP --> Q2
+  Q2 --> TX[(REPEATABLE READ READ ONLY 스냅샷 1개)]
+  Q2 --> VM[buildOwnershipDetailView: trend 점]
+  VM --> CH[ownership-chart: BigInt 좌표] --> SVG[OwnershipTrendChart SVG]
+  VM --> CSV[ownership-csv: 13열 긴 형식]
+  EXP --> CSV
+  ALR --> AV[ownershipAvailableSql 열] --> HREF[ownershipHref 또는 null]
+```
+
+- 차트: 뷰 모델 `OwnershipMajorSectionView.trend`가 저장된 `ok` `hyslr` 보고마다 점 하나(연도 오름차순)를 만든다. 점은 요약 표와 같은 `pickGroupTotal` 결과이며 값이 없으면 사유(`gapReason`)가 있는 틈이다. `src/lib/ownership-chart.ts`가 BigInt 고정소수점으로 좌표를 계산하고(`Number(` 없음, x는 연도 비례, 틈에서 선 끊김, 좌표 0 이상으로 자름) `OwnershipTrendChart`(서버 컴포넌트, `style=` 없음)가 `<figure>` 안의 `<svg role="img">`로 그린다. 요약 표 바로 뒤에 놓고 그릴 점이 없으면 안내만 보인다.
+- CSV: `GET /api/ownership/export`는 `runRoute` → `assertSameOrigin` → `isCorpCode` → `getOwnershipDetail` → `buildOwnershipDetailView(dto, {isAdmin:false})` → `ownershipCsvRecords` → `buildOwnershipCsv`다. `ownershipCsvRecords`가 화면과 같은 병합·300건 상한(`okPeriodReports`, `ownershipTimelineEntries`)으로 구획 네 개를 만들며 `compare-csv`의 `CSV_BOM`·`CSV_EOL`·`csvLine`(ADR-108 수식 방어)을 그대로 쓴다. 화면의 CSV 링크 조건(`hasOwnershipCsvRecords`)은 라우트의 200 조건과 같다. 쓰기·작업·외부 호출이 없다.
+- 링크: `ownershipAvailableSql(corpExpr, corpPresentExpr?)`(`src/server/queries/ownership.ts`)는 상세 화면이 `ok`로 열리는 조건(`corp` 행 + 활성 회원 또는 `own_source_state` 또는 `own_period_report` 11011)을 SQL 불리언으로 만든다. 알림 행 쿼리(`getAlerts`)와 공시 상세 행 쿼리(`getFilingDetail`)가 이를 열로 인라인하므로 문장 수가 늘지 않으며, 둘 다 `corp`와 이미 조인하므로 `c.corp_code IS NOT NULL`을 넘긴다. `ownershipHref`는 평범한 링크이고 읽음 표시·분류·전송은 건드리지 않는다.
+- 골든 평가 도구(로컬 전용, CI 아님): `scripts/eval/own-golden.ts`와 순수 `own-golden-lib.ts`(`pnpm eval:own`). 평가 DB `dart_api_eval`(`localhost:54339`)에 실제 `runOwnershipRefresh`로 적재하고 사업보고서 `document.xml`의 최대주주·주식 총수 절과 대조한다. OpenDART는 원장 우선 가드(`attempts.jsonl`)와 누적 상한 100회 아래에서만 호출한다. 구조와 결과는 [연구 기록](research/2026-12-17-p4-m3-own-golden.md).
+- 계획기 변경(결정 8): `targetOwnershipItems`가 `hyslr`을 L…L−4 모두 낸다(`isHolderYear` 제거). `refresh`·`sweep`은 항목·연도를 이 함수에서 받으므로 변경이 없고, 배포 뒤 첫 스윕에서 기존 회사는 `hyslr|L−1`·`hyslr|L−3`이 `initial`이다. 주식 종류 라벨은 `isCommonStockKind`·`isPreferredStockKind`(NFKC·공백 제거 뒤 `의결권있는보통주`·`의결권없는우선주` 포함, ADR-124 갱신)로 정규화한다.
 
 ### Slack 전송 (최대 1회, M4 구현, [ADR-040](DECISIONS.md))
 

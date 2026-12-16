@@ -1,0 +1,359 @@
+{
+  "v": 1,
+  "source": "금융감독원 DART (OpenDART)",
+  "runDate": "2026-12-17",
+  "truthFile": "docs/research/data/p4-m3-own-golden-truth.json",
+  "truthSha256": "6b82e7d3990e1c2f97808921cdc1b62ee19011eee7643a25a65edded21bf4a7c",
+  "openDartCalls": {
+    "compare": 0,
+    "budget": {
+      "cumulativeUsed": 77,
+      "cumulativeCap": 100,
+      "byPhase": {
+        "ingest": 61,
+        "stride": 8,
+        "fetch-docs": 8,
+        "extract": 0,
+        "compare": 0
+      }
+    }
+  },
+  "note": "평가 DB 의 적재 데이터(FY2025·FY2023, 제품 ownership.refresh 경로)로 비교. 주식 종류 정규화는 결정 9(의결권 있는 보통주→보통주, 의결권 없는 우선주→우선주) 적용 후",
+  "rule": {
+    "rate": "pickGroupTotal(저장 합계 행) 과 정답: 둘 다 있고 주식 종류가 같고 2|s − g| ≤ 10^(−d) (d = 인쇄된 소수 자릿수)",
+    "shares": "정규화한 주식 종류(se)가 같은 저장 행의 istc_totqy = 인쇄된 정수 (정확히)",
+    "gate": "비교 가능한 쌍 100% PASS 그리고 두 지표 × 두 연도 비교 가능한 회사 3곳 이상"
+  },
+  "gate": {
+    "comparable": 28,
+    "pass": 28,
+    "fail": 0,
+    "na": 0,
+    "fullyComparableCompanies": [
+      "00126380",
+      "00356361",
+      "00382199",
+      "00139834"
+    ],
+    "gate": true
+  },
+  "companyYears": [
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2025,
+      "labeled": true,
+      "storedGroupRate": {
+        "state": "picked",
+        "rate": "19.84",
+        "stockKind": "보통주"
+      },
+      "totalRowKinds": [
+        "보통주",
+        "우선주"
+      ],
+      "rate": {
+        "verdict": "pass",
+        "cause": null,
+        "diff": "0.00",
+        "printedDecimals": 2
+      },
+      "shares": [
+        {
+          "kind": "보통주",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "5919637922",
+          "truth": "5919637922"
+        },
+        {
+          "kind": "우선주",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "815974664",
+          "truth": "815974664"
+        },
+        {
+          "kind": "합계",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "6735612586",
+          "truth": "6735612586"
+        }
+      ]
+    },
+    {
+      "corpCode": "00126380",
+      "bsnsYear": 2023,
+      "labeled": true,
+      "storedGroupRate": {
+        "state": "picked",
+        "rate": "20.70",
+        "stockKind": "보통주"
+      },
+      "totalRowKinds": [
+        "보통주",
+        "우선주"
+      ],
+      "rate": {
+        "verdict": "pass",
+        "cause": null,
+        "diff": "0.00",
+        "printedDecimals": 2
+      },
+      "shares": [
+        {
+          "kind": "보통주",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "5969782550",
+          "truth": "5969782550"
+        },
+        {
+          "kind": "우선주",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "822886700",
+          "truth": "822886700"
+        },
+        {
+          "kind": "합계",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "6792669250",
+          "truth": "6792669250"
+        }
+      ]
+    },
+    {
+      "corpCode": "00356361",
+      "bsnsYear": 2025,
+      "labeled": true,
+      "storedGroupRate": {
+        "state": "picked",
+        "rate": "31.54",
+        "stockKind": "보통주"
+      },
+      "totalRowKinds": [
+        "보통주",
+        "합계"
+      ],
+      "rate": {
+        "verdict": "pass",
+        "cause": null,
+        "diff": "0.00",
+        "printedDecimals": 2
+      },
+      "shares": [
+        {
+          "kind": "보통주",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "70592343",
+          "truth": "70592343"
+        },
+        {
+          "kind": "우선주",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "7688800",
+          "truth": "7688800"
+        },
+        {
+          "kind": "합계",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "78281143",
+          "truth": "78281143"
+        }
+      ]
+    },
+    {
+      "corpCode": "00356361",
+      "bsnsYear": 2023,
+      "labeled": true,
+      "storedGroupRate": {
+        "state": "picked",
+        "rate": "30.09",
+        "stockKind": "보통주"
+      },
+      "totalRowKinds": [
+        "보통주",
+        "우선주",
+        "합계"
+      ],
+      "rate": {
+        "verdict": "pass",
+        "cause": null,
+        "diff": "0.00",
+        "printedDecimals": 2
+      },
+      "shares": [
+        {
+          "kind": "보통주",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "70592343",
+          "truth": "70592343"
+        },
+        {
+          "kind": "우선주",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "7688800",
+          "truth": "7688800"
+        },
+        {
+          "kind": "합계",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "78281143",
+          "truth": "78281143"
+        }
+      ]
+    },
+    {
+      "corpCode": "00382199",
+      "bsnsYear": 2025,
+      "labeled": true,
+      "storedGroupRate": {
+        "state": "picked",
+        "rate": "9.03",
+        "stockKind": "의결권 있는 보통주"
+      },
+      "totalRowKinds": [
+        "의결권 있는 보통주",
+        "의결권 없는 우선주"
+      ],
+      "rate": {
+        "verdict": "pass",
+        "cause": null,
+        "diff": "0.00",
+        "printedDecimals": 2
+      },
+      "shares": [
+        {
+          "kind": "보통주",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "485494934",
+          "truth": "485494934"
+        },
+        {
+          "kind": "합계",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "485494934",
+          "truth": "485494934"
+        }
+      ]
+    },
+    {
+      "corpCode": "00382199",
+      "bsnsYear": 2023,
+      "labeled": true,
+      "storedGroupRate": {
+        "state": "picked",
+        "rate": "7.47",
+        "stockKind": "의결권 있는 보통주"
+      },
+      "totalRowKinds": [
+        "의결권 있는 보통주",
+        "의결권 없는 우선주"
+      ],
+      "rate": {
+        "verdict": "pass",
+        "cause": null,
+        "diff": "0.00",
+        "printedDecimals": 2
+      },
+      "shares": [
+        {
+          "kind": "보통주",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "512759471",
+          "truth": "512759471"
+        },
+        {
+          "kind": "합계",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "512759471",
+          "truth": "512759471"
+        }
+      ]
+    },
+    {
+      "corpCode": "00139834",
+      "bsnsYear": 2025,
+      "labeled": true,
+      "storedGroupRate": {
+        "state": "picked",
+        "rate": "45.96",
+        "stockKind": "보통주식"
+      },
+      "totalRowKinds": [
+        "보통주식",
+        "기타주식"
+      ],
+      "rate": {
+        "verdict": "pass",
+        "cause": null,
+        "diff": "0.00",
+        "printedDecimals": 2
+      },
+      "shares": [
+        {
+          "kind": "보통주",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "96885948",
+          "truth": "96885948"
+        },
+        {
+          "kind": "합계",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "96885948",
+          "truth": "96885948"
+        }
+      ]
+    },
+    {
+      "corpCode": "00139834",
+      "bsnsYear": 2023,
+      "labeled": true,
+      "storedGroupRate": {
+        "state": "picked",
+        "rate": "52.32",
+        "stockKind": "보통주식"
+      },
+      "totalRowKinds": [
+        "보통주식",
+        "기타주식"
+      ],
+      "rate": {
+        "verdict": "pass",
+        "cause": null,
+        "diff": "0.00",
+        "printedDecimals": 2
+      },
+      "shares": [
+        {
+          "kind": "보통주",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "87197353",
+          "truth": "87197353"
+        },
+        {
+          "kind": "합계",
+          "verdict": "pass",
+          "cause": null,
+          "stored": "87197353",
+          "truth": "87197353"
+        }
+      ]
+    }
+  ]
+}

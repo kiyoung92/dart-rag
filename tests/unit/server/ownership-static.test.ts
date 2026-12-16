@@ -30,9 +30,14 @@ const UI_FILES = [
 const LIB_FILES = [
   path.join(ROOT, 'src/lib/ownership-format.ts'),
   path.join(ROOT, 'src/lib/ownership-view.ts'),
+  // P4-M3: 추세 차트 뷰 모델과 CSV 빌더도 같은 isomorphic·Number 금지 규칙을 따른다
+  path.join(ROOT, 'src/lib/ownership-chart.ts'),
+  path.join(ROOT, 'src/lib/ownership-csv.ts'),
 ];
 const QUERY_FILE = path.join(ROOT, 'src/server/queries/ownership.ts');
-const FILES = [...UI_FILES, ...LIB_FILES, QUERY_FILE];
+// P4-M3: 공개 CSV 내보내기 라우트도 DB 읽기만 한다 (P4-27)
+const EXPORT_ROUTE_FILE = path.join(ROOT, 'src/app/api/ownership/export/route.ts');
+const FILES = [...UI_FILES, ...LIB_FILES, QUERY_FILE, EXPORT_ROUTE_FILE];
 
 describe('지분 현황 웹 모듈 정적 가드 (P4-10)', () => {
   it('대상 파일이 모두 수집되었다 (검사가 비어 있지 않다)', () => {
@@ -47,9 +52,13 @@ describe('지분 현황 웹 모듈 정적 가드 (P4-10)', () => {
         'src/components/ownership/ShareTotalSection.tsx',
         'src/components/ownership/OwnershipRefreshButton.tsx',
         'src/components/ownership/OwnershipPoller.tsx',
+        'src/components/ownership/OwnershipTrendChart.tsx',
         'src/lib/ownership-format.ts',
         'src/lib/ownership-view.ts',
+        'src/lib/ownership-chart.ts',
+        'src/lib/ownership-csv.ts',
         'src/server/queries/ownership.ts',
+        'src/app/api/ownership/export/route.ts',
       ]),
     );
     for (const f of FILES) expect(read(f).length, rel(f)).toBeGreaterThan(100);

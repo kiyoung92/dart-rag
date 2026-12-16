@@ -1,8 +1,7 @@
-// P4-2·P4-7·P4-26: 지분 갱신 계획(plan.ts) — 대상 항목·순서·hyslr 한 해 걸러 조회(ADR-117), 첫 조회/재시도/주간 갱신/이벤트/수동,
+// P4-2·P4-7·P4-26: 지분 갱신 계획(plan.ts) — 대상 항목·순서·hyslr 해마다 조회(ADR-117, 결정 8), 첫 조회/재시도/주간 갱신/이벤트/수동,
 // D7-B 이벤트 규칙(first_seen_at > fetched_at 이고 rcept_dt >= KST(fetched_at) − 1일), 연도 바뀜, requestedAt 양보 의미.
 import { describe, expect, it } from 'vitest';
 import {
-  isHolderYear,
   ownershipItemKey,
   planOwnershipItems,
   targetOwnershipItems,
@@ -33,18 +32,20 @@ const keys = (items: Array<{ source: string; bsnsYear: number | null }>) =>
   items.map(ownershipItemKey);
 
 describe('대상 항목 (L = 2025)', () => {
-  it('majorstock → d001_list → 연도별(최신 먼저) hyslr·hyslr_chg·stock_tot, hyslr 는 L, L−2, L−4 만', () => {
+  it('majorstock → d001_list → 연도별(최신 먼저) hyslr·hyslr_chg·stock_tot, hyslr 도 L … L−4 모든 해', () => {
     expect(keys(targetOwnershipItems(NOW, 5))).toEqual([
       'majorstock',
       'd001_list',
       'hyslr|2025',
       'hyslr_chg|2025',
       'stock_tot|2025',
+      'hyslr|2024',
       'hyslr_chg|2024',
       'stock_tot|2024',
       'hyslr|2023',
       'hyslr_chg|2023',
       'stock_tot|2023',
+      'hyslr|2022',
       'hyslr_chg|2022',
       'stock_tot|2022',
       'hyslr|2021',
@@ -53,9 +54,9 @@ describe('대상 항목 (L = 2025)', () => {
     ]);
   });
 
-  it('회사 1곳당 최대 15개 항목이다 (majorstock 1 + d001 1 + hyslr 3 + hyslr_chg 5 + stock_tot 5)', () => {
+  it('회사 1곳당 최대 17개 항목이다 (majorstock 1 + d001 1 + hyslr 5 + hyslr_chg 5 + stock_tot 5)', () => {
     const items = targetOwnershipItems(NOW, 5);
-    expect(items).toHaveLength(15);
+    expect(items).toHaveLength(17);
     const by = (s: string) => items.filter((i) => i.source === s).length;
     expect([
       by('majorstock'),
@@ -63,16 +64,20 @@ describe('대상 항목 (L = 2025)', () => {
       by('hyslr'),
       by('hyslr_chg'),
       by('stock_tot'),
-    ]).toEqual([1, 1, 3, 5, 5]);
+    ]).toEqual([1, 1, 5, 5, 5]);
   });
 
-  it('isHolderYear: (L − 연도)가 짝수인 해만', () => {
-    expect([2025, 2024, 2023, 2022, 2021].map((y) => isHolderYear(y, 2025))).toEqual([
-      true,
-      false,
-      true,
-      false,
-      true,
+  it('L … L−4 의 모든 연도에 hyslr 가 있다 (격년 조회 없음, 결정 8)', () => {
+    const items = targetOwnershipItems(NOW, 5);
+    for (const y of [2025, 2024, 2023, 2022, 2021]) {
+      expect(items.filter((i) => i.bsnsYear === y).map((i) => i.source)).toEqual([
+        'hyslr',
+        'hyslr_chg',
+        'stock_tot',
+      ]);
+    }
+    expect(items.filter((i) => i.source === 'hyslr').map((i) => i.bsnsYear)).toEqual([
+      2025, 2024, 2023, 2022, 2021,
     ]);
   });
 
@@ -82,23 +87,42 @@ describe('대상 항목 (L = 2025)', () => {
     expect(keys(targetOwnershipItems(dec, 5)).filter((k) => k.endsWith('|2025'))).toHaveLength(3);
     const next = keys(targetOwnershipItems(jan, 5));
     expect(next).toContain('hyslr|2026');
-    expect(next).not.toContain('hyslr|2025'); // 2025 는 L−1 이라 hyslr 한 해 걸러 조회 대상이 아니다
+    expect(next).toContain('hyslr|2025'); // 격년 조회가 없으므로 L−1 도 hyslr 대상이다
     expect(next).toContain('hyslr|2024');
+    expect(next).not.toContain('hyslr|2021'); // 창 밖
     expect(next).toContain('hyslr_chg|2025');
     expect(next).not.toContain('hyslr_chg|2021');
   });
 });
 
 describe('scheduled: 첫 조회·재시도·주간 갱신', () => {
-  it('상태가 하나도 없으면 15개 항목 모두 initial', () => {
+  it('상태가 하나도 없으면 17개 항목 모두 initial', () => {
     const plan = planOwnershipItems([], [], NOW, CFG, SCHED);
-    expect(plan).toHaveLength(15);
+    expect(plan).toHaveLength(17);
     expect(plan.every((p) => p.kind === 'initial')).toBe(true);
     expect(keys(plan)).toEqual(keys(targetOwnershipItems(NOW, 5)));
   });
 
   it('모든 항목이 방금 성공했고 새 공시가 없으면 할 일이 없다', () => {
     expect(planOwnershipItems(freshStates(), [], NOW, CFG, SCHED)).toEqual([]);
+  });
+
+  it('배포 전(격년 조회 시절) 15개 상태만 있는 회사는 hyslr|2024·hyslr|2022 두 항목만 initial 로 받는다 (결정 8 롤아웃)', () => {
+    // 옛 15개: hyslr 는 2025·2023·2021 뿐이고 hyslr_chg·stock_tot 는 5개 연도 모두
+    const oldKeys = new Set(keys(targetOwnershipItems(NOW, 5)));
+    oldKeys.delete('hyslr|2024');
+    oldKeys.delete('hyslr|2022');
+    const states = freshStates().filter((s) => oldKeys.has(ownershipItemKey(s)));
+    expect(states).toHaveLength(15);
+    expect(states.filter((s) => s.source === 'hyslr').map((s) => s.bsnsYear)).toEqual([
+      2025, 2023, 2021,
+    ]);
+
+    const plan = planOwnershipItems(states, [], NOW, CFG, SCHED);
+    expect(plan).toEqual([
+      { source: 'hyslr', bsnsYear: 2024, kind: 'initial' },
+      { source: 'hyslr', bsnsYear: 2022, kind: 'initial' },
+    ]);
   });
 
   it('일부 항목만 비어 있으면 그 항목만 initial', () => {
@@ -411,15 +435,15 @@ describe('scheduled: 연도 L 의 no_data 항목 느린 재확인 (공시 직후
   it('수동 실행은 status 와 무관하게 모든 항목을 다시 받는다', () => {
     const states = withState(isLPeriod, { status: 'no_data' });
     const plan = planOwnershipItems(states, [], NOW, CFG, { reason: 'manual' });
-    expect(plan).toHaveLength(15);
+    expect(plan).toHaveLength(17);
     expect(plan.every((p) => p.kind === 'manual')).toBe(true);
   });
 });
 
 describe('manual', () => {
-  it('requestedAt 이 없으면 모든 대상 항목을 manual 로 다시 받는다 (15개)', () => {
+  it('requestedAt 이 없으면 모든 대상 항목을 manual 로 다시 받는다 (17개)', () => {
     const plan = planOwnershipItems(freshStates(), [], NOW, CFG, { reason: 'manual' });
-    expect(plan).toHaveLength(15);
+    expect(plan).toHaveLength(17);
     expect(plan.every((p) => p.kind === 'manual')).toBe(true);
   });
 
@@ -429,7 +453,7 @@ describe('manual', () => {
       i < 4 ? { ...s, attemptedAt: ago(10 * MIN), fetchedAt: ago(10 * MIN) } : s,
     );
     const plan = planOwnershipItems(states, [], NOW, CFG, { reason: 'manual', requestedAt });
-    expect(plan).toHaveLength(11);
+    expect(plan).toHaveLength(13);
     expect(keys(plan)).toEqual(keys(targetOwnershipItems(NOW, 5).slice(4)));
   });
 
@@ -437,11 +461,11 @@ describe('manual', () => {
     const requestedAt = ago(30 * MIN);
     const old = freshStates(ago(HOUR));
     expect(planOwnershipItems(old, [], NOW, CFG, { reason: 'manual', requestedAt })).toHaveLength(
-      15,
+      17,
     );
     const same = old.map((s, i) => (i === 0 ? { ...s, attemptedAt: requestedAt } : s));
     expect(planOwnershipItems(same, [], NOW, CFG, { reason: 'manual', requestedAt })).toHaveLength(
-      14,
+      16,
     );
   });
 
@@ -455,7 +479,7 @@ describe('manual', () => {
 });
 
 describe('연도 바뀜 (P4-7: 새 L 항목은 initial)', () => {
-  it('KST 새해에는 새 L(2026)의 DS002 항목 3개가 initial 로 나타나고 hyslr 는 L, L−2, L−4 로 옮겨 간다', () => {
+  it('KST 새해에는 새 L(2026)의 DS002 항목 3개(hyslr·hyslr_chg·stock_tot)만 initial 로 나타난다', () => {
     const jan = new Date('2027-01-01T01:00:00.000Z'); // 2027-01-01 10:00 KST → L = 2026
     // 이전 해(L=2025) 기준으로 모두 성공한 상태에서 2021 은 창 밖이라 뺀다
     const states = freshStates(new Date(jan.getTime() - MIN)).filter(
@@ -463,9 +487,9 @@ describe('연도 바뀜 (P4-7: 새 L 항목은 initial)', () => {
     );
     const plan = planOwnershipItems(states, [], jan, CFG, SCHED);
     expect(plan.every((p) => p.kind === 'initial')).toBe(true);
-    // 새 L 의 3개 + 새 stride 에서 상태가 없는 hyslr 2024·2022
+    // 새 L 의 3개뿐이다. hyslr 가 해마다 조회되므로 2024·2022 는 이미 상태가 있어 initial 이 아니다
     expect(plan.map((p) => `${p.source}|${p.bsnsYear}`).sort()).toEqual(
-      ['hyslr|2026', 'hyslr_chg|2026', 'stock_tot|2026', 'hyslr|2024', 'hyslr|2022'].sort(),
+      ['hyslr|2026', 'hyslr_chg|2026', 'stock_tot|2026'].sort(),
     );
   });
 });

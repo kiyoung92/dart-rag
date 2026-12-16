@@ -353,6 +353,14 @@ export async function seedMatrix(
         ready: '[data-testid="ownership-large-section"]',
         suite: 'ownership',
       },
+      // P4-M3: 추세 차트(두 점 + 빈 칸 연도)가 있는 상세
+      {
+        name: '지분 상세 (추세 차트)',
+        path: `/ownership/${O.CHART.code}`,
+        audiences: ['visitor', 'admin'],
+        ready: '[data-testid="ownership-chart-svg"]',
+        suite: 'ownership',
+      },
       {
         name: '지분 상세 (자료 없음)',
         path: `/ownership/${O.EMPTY.code}`,

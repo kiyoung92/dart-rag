@@ -11,7 +11,7 @@
 // - 출처: 저장된 공시면 '/filings/{rceptNo}', 아니면 DART 원문 뷰어 URL (P4-13)
 
 import 'server-only';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import type { DbOrTx } from '@/db/client';
 import { addKstDays, toKstDate } from '@/core/shared/kst';
 import { isCorpCode } from '@/lib/compare-query';
@@ -50,6 +50,35 @@ export function ownershipRecentCutoff(now: Date): string {
 }
 
 const ROW_FETCH_LIMIT = OWNERSHIP_TIMELINE_LIMIT + 1;
+
+/**
+ * 지분 현황 화면이 있는지 (P4-28 링크 표시 조건, SQL 불리언 식).
+ * buildOwnershipDetailView 가 ok 를 돌려주는 조건과 같다: 회사가 있고 그리고
+ * (지금 관심 회사 OR own_source_state 행이 있음 OR 사업보고서(11011) own_period_report 행이 있음).
+ * corpExpr 는 회사 코드 SQL 식(예: f.corp_code). 별칭은 oc·owm·oss·opr 만 쓴다 (알림 목록의 a0 계획 고정 테스트와 겹치지 않게).
+ * workspace_member_active_corp_uq(부분 고유 인덱스)·own_source_state·own_period_report PK 접두로 찾는다.
+ * corpPresentExpr: 호출부가 이미 corp 를 LEFT JOIN 했으면 그 행의 존재 식(예: c.corp_code IS NOT NULL)을 넘긴다.
+ *   corp PK 라 LEFT JOIN 은 0·1행이므로 결과는 EXISTS 와 같고, 알림 목록에서 corp 전체 해시 서브플랜을 피한다.
+ *   넘기지 않으면 corp 를 EXISTS 로 찾는다 (조인 없는 호출부의 안전한 기본값)
+ */
+export function ownershipAvailableSql(corpExpr: SQL, corpPresentExpr?: SQL): SQL {
+  const corpPresent =
+    corpPresentExpr ?? sql`EXISTS (SELECT 1 FROM corp oc WHERE oc.corp_code = ${corpExpr})`;
+  return sql`(
+    ${corpPresent}
+    AND (
+      EXISTS (
+        SELECT 1 FROM workspace_member owm
+        WHERE owm.corp_code = ${corpExpr} AND owm.effective_to IS NULL
+      )
+      OR EXISTS (SELECT 1 FROM own_source_state oss WHERE oss.corp_code = ${corpExpr})
+      OR EXISTS (
+        SELECT 1 FROM own_period_report opr
+        WHERE opr.corp_code = ${corpExpr} AND opr.reprt_code = ${OWNERSHIP_REPRT_CODE}
+      )
+    )
+  )`;
+}
 
 function isOwnStatus(v: unknown): v is OwnStatus {
   return typeof v === 'string' && (OWN_STATUSES as readonly string[]).includes(v);

@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { LargeHoldingSection } from '@/components/ownership/LargeHoldingSection';
 import { MajorHolderSection } from '@/components/ownership/MajorHolderSection';
+import { OwnershipTrendChart } from '@/components/ownership/OwnershipTrendChart';
 import { OwnershipOverviewTable } from '@/components/ownership/OwnershipOverviewTable';
 import { ShareTotalSection } from '@/components/ownership/ShareTotalSection';
 import {
@@ -686,5 +687,202 @@ describe('빈 상태 마크업 (P4-14)', () => {
     // 실패는 경고 수준, 없음은 안내 수준
     expect(out).toContain('경고');
     expect(out).not.toMatch(forbidden);
+  });
+});
+
+// ─── P4-M3 추세 차트 (P4-17) ────────────────────────────────────────────────
+
+describe('추세 차트 마크업 (P4-17)', () => {
+  const rep = (year: number) => ({
+    source: 'hyslr' as const,
+    bsnsYear: year,
+    status: 'ok' as const,
+    rceptNo: `${year + 1}0315000001`,
+    stlmDt: `${year}-12-31`,
+    fetchedAt: null,
+    link: stored(`${year + 1}0315000001`),
+  });
+  const total = (year: number, seq: number, trmendRate: string | null, stockKnd = '보통주') => ({
+    bsnsYear: year,
+    seq,
+    nm: '계',
+    nmKey: '계',
+    relate: null,
+    stockKnd,
+    isTotal: true,
+    bsisCount: '0',
+    bsisRate: '1.00',
+    trmendCount: '0',
+    trmendRate,
+    rm: null,
+  });
+
+  /** 2021 51.23 / 2023 합계 행 둘(모호) / 2025 52.00 */
+  const threeYears = () =>
+    foundDto({
+      periodReports: [rep(2025), rep(2023), rep(2021)],
+      holders: [
+        total(2025, 0, '52.00'),
+        total(2023, 0, '10', '보통주'),
+        total(2023, 1, '12', '보통주식'),
+        total(2021, 0, '51.23'),
+      ],
+    });
+
+  const chartHtml = (dto: OwnershipDetailDTO) => {
+    const v = buildOwnershipDetailView(dto, { isAdmin: false });
+    if (v.kind !== 'ok') throw new Error(v.kind);
+    return html(createElement(OwnershipTrendChart, { trend: v.major.trend }));
+  };
+
+  it('figure + svg(role=img, aria-labelledby=제목·설명 id) + title + desc + figcaption 구조다', () => {
+    const h = chartHtml(threeYears());
+    expect(h).toContain('<figure');
+    expect(h).toContain('role="img"');
+    expect(h).toContain('aria-labelledby="ownership-chart-title ownership-chart-desc"');
+    expect(h).toContain('<title id="ownership-chart-title">최대주주 그룹 지분율 추세 (%)</title>');
+    expect(h).toMatch(/<desc id="ownership-chart-desc">[^<]+<\/desc>/);
+    expect(h).toContain('<figcaption');
+    expect(plain(/<figcaption[\s\S]*?<\/figcaption>/.exec(h)![0])).toBe(
+      '사업보고서 기말 기준, 출처: 최대주주 현황. 정확한 값은 위 사업연도별 합계 표에 있습니다. 수집하지 않은 사업연도는 점이 없습니다.',
+    );
+    // 제목·설명 id 는 한 번씩만 있다
+    expect(h.match(/id="ownership-chart-title"/g)).toHaveLength(1);
+    expect(h.match(/id="ownership-chart-desc"/g)).toHaveLength(1);
+  });
+
+  it('desc 가 보고가 있는 모든 사업연도의 값 또는 빈 칸 사유를 나열한다', () => {
+    const h = chartHtml(threeYears());
+    const desc = plain(/<desc[^>]*>([\s\S]*?)<\/desc>/.exec(h)![1]!);
+    expect(desc).toBe('2021 51.23%, 2023 데이터 없음 (합계 행이 여러 개), 2025 52.00%.');
+  });
+
+  it('계열은 정확히 하나이고 점은 그리는 연도 수와 같다 (빈 칸 연도는 점이 없다)', () => {
+    const h = chartHtml(threeYears());
+    expect(h.match(/data-testid="ownership-chart-series"/g)).toHaveLength(1);
+    const points = [...h.matchAll(/data-testid="ownership-chart-point" data-year="(\d+)"/g)].map(
+      (m) => m[1],
+    );
+    expect(points).toEqual(['2021', '2025']);
+    // 2021 과 2025 사이에 빈 칸이 있어 선이 없다 (점 사이를 잇지 않는다)
+    expect(h).not.toContain('<path');
+  });
+
+  it('이어지는 연도가 있으면 선(path)이 계열 안에 하나 있다', () => {
+    const dto = foundDto({
+      periodReports: [rep(2025), rep(2024), rep(2023)],
+      holders: [total(2025, 0, '52.00'), total(2024, 0, '51.5'), total(2023, 0, '50')],
+    });
+    const h = chartHtml(dto);
+    const series = /data-testid="ownership-chart-series">([\s\S]*?)<\/g>/.exec(h)![1]!;
+    expect(series.match(/<path/g)).toHaveLength(1);
+    expect(series.match(/<circle/g)).toHaveLength(3);
+    expect(h).not.toContain('style=');
+  });
+
+  it('연도가 하나이거나 값이 0 이어도 NaN·Infinity·-0 이 HTML 어디에도 없다', () => {
+    const cases = [
+      threeYears(),
+      foundDto({ periodReports: [rep(2025)], holders: [total(2025, 0, '0.00')] }),
+      foundDto({ periodReports: [rep(2025)], holders: [total(2025, 0, '-0.00')] }),
+      foundDto({
+        periodReports: [rep(2025), rep(2024)],
+        holders: [total(2025, 0, '-3.5'), total(2024, 0, '4')],
+      }),
+    ];
+    for (const dto of cases) {
+      const h = chartHtml(dto);
+      expect(h).not.toMatch(/NaN|Infinity|undefined|\[object Object\]/);
+      // 숫자 속성(좌표)은 모두 비음수 소수 한 자리다
+      for (const m of h.matchAll(/\b(?:cx|cy|x|y|x1|x2|y1|y2)="([^"]*)"/g)) {
+        expect(m[1], m[0]).toMatch(/^\d+\.\d$/);
+      }
+      for (const m of h.matchAll(/\sd="([^"]*)"/g)) {
+        expect(m[1], m[0]).toMatch(/^M\d+\.\d \d+\.\d( L\d+\.\d \d+\.\d)+$/);
+      }
+      // 보이는 글자에 -0 이 없다 (음수 0 은 0 으로 보인다)
+      expect(plain(h)).not.toMatch(/(?<![\w.])-0(?:\.0+)?%/);
+    }
+  });
+
+  it('인라인 style 속성·<style>·스크립트가 없다 (CSP)', () => {
+    const h = chartHtml(threeYears());
+    expect(h).not.toMatch(/\sstyle=|<style|<script|onerror=|onclick=/);
+  });
+
+  it('점이 없으면 svg 없이 안내 Notice 만 보인다 (no_points)', () => {
+    const dto = foundDto({
+      periodReports: [rep(2025)],
+      holders: [{ ...total(2025, 0, '52.00'), isTotal: false }],
+    });
+    const h = chartHtml(dto);
+    expect(h).toContain('data-testid="ownership-chart"');
+    expect(h).toContain('data-state="no_points"');
+    expect(h).not.toContain('<svg');
+    expect(plain(h)).toContain('그릴 수 있는 합계 지분율이 없습니다. 사유는 위 표를 참고하세요.');
+  });
+
+  it('구획은 ok 일 때만 차트를 그리고 합계 표 바로 뒤에 놓인다 (표가 정확한 대안)', () => {
+    const v = buildOwnershipDetailView(threeYears(), { isAdmin: false });
+    if (v.kind !== 'ok') throw new Error(v.kind);
+    const h = html(createElement(MajorHolderSection, { section: v.major }));
+    const table = h.indexOf('data-testid="ownership-major-summary-table"');
+    const chart = h.indexOf('data-testid="ownership-chart"');
+    const firstReport = h.indexOf('data-testid="ownership-holders-');
+    expect(table).toBeGreaterThan(-1);
+    expect(chart).toBeGreaterThan(table);
+    expect(firstReport).toBeGreaterThan(-1);
+    expect(chart).toBeLessThan(firstReport);
+    // 자료가 없는 구획은 차트도 없다
+    const empty = buildOwnershipDetailView(foundDto({ periodReports: [], holders: [] }), {
+      isAdmin: false,
+    });
+    if (empty.kind !== 'ok') throw new Error(empty.kind);
+    expect(html(createElement(MajorHolderSection, { section: empty.major }))).not.toContain(
+      'ownership-chart',
+    );
+  });
+
+  it('desc 의 값은 합계 표 기말 칸의 화면 문자열과 같다', () => {
+    const dto = threeYears();
+    const v = buildOwnershipDetailView(dto, { isAdmin: false });
+    if (v.kind !== 'ok') throw new Error(v.kind);
+    const h = html(createElement(MajorHolderSection, { section: v.major }));
+    for (const row of v.major.summary) {
+      if (row.trmendRate.kind !== 'value') continue;
+      expect(plain(/<desc[^>]*>([\s\S]*?)<\/desc>/.exec(h)![1]!)).toContain(
+        `${row.bsnsYear} ${row.trmendRate.text}`,
+      );
+    }
+  });
+
+  it('외부 텍스트(주식 종류 라벨)는 desc 에서도 이스케이프된다 (XSS)', () => {
+    const dto = foundDto({
+      periodReports: [rep(2025), rep(2024)],
+      holders: [total(2025, 0, '20', '보통주'), total(2024, 0, '3', XSS)],
+    });
+    const h = chartHtml(dto);
+    expect(h).not.toContain('<script>');
+    expect(h).not.toContain('<img');
+    expect(h).toContain(XSS_ESCAPED.slice(0, 20));
+  });
+});
+
+// ─── H-b: 목록 표의 합계 행 없음 사유가 서버 렌더에 보인다 ───────────────────
+
+describe('목록 표 H-b: 합계 행 없음(no_total) 사유 렌더', () => {
+  it('값이 있는 회사 옆의 no_total 회사만 보이는 사유 줄과 sr-only 사유를 가진다', () => {
+    const base = company().latestHyslr!;
+    const h = overviewHtml([
+      company({ corpCode: '00000001' }),
+      company({ corpCode: '00000002', latestHyslr: { ...base, totals: [] } }),
+    ]);
+    const ok = /ownership-group-rate-00000001"[^>]*>([\s\S]*?)<\/td>/.exec(h)![1]!;
+    const none = /ownership-group-rate-00000002"[^>]*>([\s\S]*?)<\/td>/.exec(h)![1]!;
+    expect(plain(ok)).toBe('11.25%');
+    expect(ok).not.toContain('합계 행 없음');
+    expect(none).toContain('<span class="sr-only">합계 행 없음</span>');
+    expect(none).toMatch(/<span aria-hidden="true" class="[^"]*">합계 행 없음<\/span>/);
+    expect(plain(none)).not.toMatch(/\d/);
   });
 });

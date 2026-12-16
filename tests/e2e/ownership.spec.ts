@@ -2,17 +2,22 @@
 // P4-11~16, P4-18, P4-23, P4-25 (이전 관심 회사 표시), S9~S11.
 // - 시드: support/ownership-data.ts (관심 4곳 + 이전 관심 2곳, 정확 문자열 수치, 2^53 초과 값, XSS 문자열, 관리자 전용 오류 분류)
 // - 워커는 띄우지 않는다: 갱신 작업은 DB 에 등록만 되고, 완료는 테스트가 작업 상태를 직접 바꿔 흉내 낸다 (실제 OpenDART 호출 없음)
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { sql } from 'drizzle-orm';
 import { createTestDb } from '../support/db';
+import { parseCsv } from '../support/csv';
+import { addAlert, alertReadAt, unreadCountInDb } from './support/alerts-data';
 import {
   becomeVisitor,
   expectNoHorizontalScroll,
   expectNoSeriousAxe,
   loginAsAdminApi,
 } from './support/audit';
-import { resetFeedData } from './support/feed-data';
+import { resetFeedData, rno } from './support/feed-data';
 import {
+  CHART_RATES,
+  HOSTILE,
   L,
   O,
   OWN_VISITOR_FORBIDDEN,
@@ -630,5 +635,516 @@ test.describe('P4-23: 접근성·키보드·반응형·XSS', () => {
       await page.goto(path);
       await expectNoHorizontalScroll(page, `[${path} / 375px]`);
     }
+  });
+});
+
+// ─── P4-M3 추세 차트 (P4-17) ─────────────────────────────────────────────────
+
+/** 화면에 보이는 지분율 칸 텍스트에서 공백을 정리한다 */
+const clean = (t: string | null) => (t ?? '').replace(/\s+/g, ' ').trim();
+/** 콘솔 오류(CSP 위반 포함)를 모은다 */
+function collectConsoleErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  page.on('pageerror', (e) => errors.push(e.message));
+  return errors;
+}
+const FORBIDDEN_TOKENS = /NaN|Infinity|undefined|\[object Object\]/;
+
+test.describe('P4-17: 최대주주 그룹 지분율 추세 차트', () => {
+  test('두 점 + 빈 칸 연도: 서버 렌더 SVG(role=img, title·desc), 계열 하나, 점은 사업연도 순, 합계 표가 바로 위에 있다', async ({
+    page,
+  }) => {
+    const errors = collectConsoleErrors(page);
+    await page.goto(detail(O.CHART.code));
+    const chart = tid(page, 'ownership-chart');
+    await expect(chart).toHaveAttribute('data-state', 'ok');
+    const svg = tid(page, 'ownership-chart-svg');
+    await expect(svg).toHaveAttribute('role', 'img');
+    await expect(svg).toHaveAttribute(
+      'aria-labelledby',
+      'ownership-chart-title ownership-chart-desc',
+    );
+    expect(await svg.locator('title').textContent()).toBe('최대주주 그룹 지분율 추세 (%)');
+    // desc 는 보고가 있는 모든 사업연도의 값 또는 빈 칸 사유를 오래된 순으로 나열한다
+    expect(await svg.locator('desc').textContent()).toBe(
+      `${L - 2} ${CHART_RATES.oldest}%, ${L - 1} 데이터 없음 (합계 행이 여러 개), ${L} ${CHART_RATES.latest}%.`,
+    );
+    await expect(tid(page, 'ownership-chart-series')).toHaveCount(1);
+    const points = tid(page, 'ownership-chart-point');
+    await expect(points).toHaveCount(2);
+    await expect(points.nth(0)).toHaveAttribute('data-year', String(L - 2));
+    await expect(points.nth(1)).toHaveAttribute('data-year', String(L));
+    // 사업연도에 비례한 x: 빈 칸 연도 폭만큼 떨어져 있고 두 점 사이를 잇는 선은 없다 (빈 칸에서 끊긴다)
+    const cx = await points.evaluateAll((els) => els.map((e) => Number(e.getAttribute('cx'))));
+    expect(cx[1]! - cx[0]!).toBeGreaterThan(100);
+    await expect(tid(page, 'ownership-chart-series').locator('path')).toHaveCount(0);
+    // 캡션과 0 기준선
+    await expect(tid(page, 'ownership-chart-caption')).toHaveText(
+      '사업보고서 기말 기준, 출처: 최대주주 현황. 정확한 값은 위 사업연도별 합계 표에 있습니다. 수집하지 않은 사업연도는 점이 없습니다.',
+    );
+    await expect(tid(page, 'ownership-chart-zero-line')).toHaveCount(1);
+    // 합계 표가 정확한 대안이고 차트 바로 위에 있다. 표의 기말 칸 = desc 의 값
+    const table = tid(page, 'ownership-major-summary-table');
+    const tb = (await table.boundingBox())!;
+    const cb = (await chart.boundingBox())!;
+    expect(tb.y + tb.height).toBeLessThanOrEqual(cb.y + 1);
+    for (const [year, rate] of [
+      [L - 2, CHART_RATES.oldest],
+      [L, CHART_RATES.latest],
+    ] as const) {
+      const cell = tid(page, `ownership-major-summary-row-${year}`).locator('td').nth(2);
+      expect(clean(await cell.textContent())).toContain(`${rate}%`);
+    }
+    // 빈 칸 연도는 표에서도 사유가 같다
+    await expect(tid(page, `ownership-major-summary-row-${L - 1}`)).toContainText(
+      '합계 행이 여러 개',
+    );
+    expect(errors).toEqual([]);
+  });
+
+  test('차트 HTML 에 NaN·Infinity·-0 이 없고 인라인 style 속성이 없다 (CSP), 좌표는 모두 비음수 소수 한 자리다', async ({
+    page,
+  }) => {
+    const errors = collectConsoleErrors(page);
+    for (const o of [O.CHART, O.SINGLE, O.FULL]) {
+      await page.goto(detail(o.code));
+      const outer = await tid(page, 'ownership-chart').evaluate((e) => e.outerHTML);
+      expect(outer, o.name).not.toMatch(FORBIDDEN_TOKENS);
+      expect(outer, o.name).not.toMatch(/(?<![\w.])-0(?![\d]*[1-9])/);
+      expect(outer, o.name).not.toMatch(/\sstyle=/);
+      expect(await page.locator('main svg [style]').count()).toBe(0);
+      for (const m of outer.matchAll(/\b(?:cx|cy|x1|x2|y1|y2)="([^"]*)"/g)) {
+        expect(m[1], `${o.name} ${m[0]}`).toMatch(/^\d+\.\d$/);
+      }
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test('한 해뿐이고 값이 0 이면 점 하나가 가운데에 놓이고 0% 라벨이 보인다 (-0.00 은 0 으로 보인다)', async ({
+    page,
+  }) => {
+    await page.goto(detail(O.SINGLE.code));
+    await expect(tid(page, 'ownership-chart')).toHaveAttribute('data-state', 'ok');
+    const points = tid(page, 'ownership-chart-point');
+    await expect(points).toHaveCount(1);
+    await expect(points.first()).toHaveAttribute('cx', '200.0');
+    expect(await tid(page, 'ownership-chart-svg').locator('desc').textContent()).toBe(
+      `${L} 0.00%.`,
+    );
+    const body = await page.locator('main').innerText();
+    expect(body).not.toMatch(/-0(?:\.0+)?%/);
+  });
+
+  test('합계 행이 없으면 그릴 점이 없다는 안내만 보이고 SVG 가 없다 (사유는 표에 있다)', async ({
+    page,
+  }) => {
+    await page.goto(detail(O.NOPOINTS.code));
+    await expect(tid(page, 'ownership-chart')).toHaveAttribute('data-state', 'no_points');
+    await expect(tid(page, 'ownership-chart-empty')).toContainText(
+      '그릴 수 있는 합계 지분율이 없습니다. 사유는 위 표를 참고하세요.',
+    );
+    await expect(tid(page, 'ownership-chart-svg')).toHaveCount(0);
+    await expect(tid(page, `ownership-major-summary-row-${L}`)).toContainText('합계 행 없음');
+  });
+
+  test('전 구획 회사: 보통주 합계만 그리고(우선주 합계와 섞지 않음) 합계 행 없는 연도는 빈 칸이다', async ({
+    page,
+  }) => {
+    await page.goto(detail(O.FULL.code));
+    const svg = tid(page, 'ownership-chart-svg');
+    expect(await svg.locator('desc').textContent()).toBe(
+      `${L - 1} 데이터 없음 (합계 행 없음), ${L} 20.250%.`,
+    );
+    await expect(tid(page, 'ownership-chart-point')).toHaveCount(1);
+  });
+
+  test('자료 없는 회사에는 차트 영역이 없다', async ({ page }) => {
+    await page.goto(detail(O.EMPTY.code));
+    await expect(tid(page, 'ownership-chart')).toHaveCount(0);
+  });
+
+  test('접근성·반응형: axe 심각·치명 0건, 페이지 가로 스크롤 없음, 차트가 뷰포트를 넘지 않는다', async ({
+    page,
+  }) => {
+    await page.goto(detail(O.CHART.code));
+    await expectNoSeriousAxe(page, '[지분 차트]');
+    await expectNoHorizontalScroll(page, '[지분 차트]');
+    const box = (await tid(page, 'ownership-chart-svg').boundingBox())!;
+    const vw = page.viewportSize()!.width;
+    expect(box.x + box.width).toBeLessThanOrEqual(vw + 1);
+    expect(box.width).toBeGreaterThan(100);
+  });
+});
+
+// ─── P4-M3 CSV 내려받기 (P4-27, S13) ────────────────────────────────────────
+
+/** 화면의 주식 수 문자열('1,100,000')을 CSV 의 정확 정수('1100000')로 */
+const unformat = (t: string) => t.replace(/,/g, '').replace(/%$/, '');
+
+async function downloadCsv(page: Page, code: string) {
+  await page.goto(detail(code));
+  const link = tid(page, 'ownership-csv-link');
+  const [download] = await Promise.all([page.waitForEvent('download'), link.click()]);
+  const path = await download.path();
+  const bytes = new Uint8Array(await readFile(path));
+  return { download, bytes };
+}
+
+function decode(bytes: Uint8Array): { text: string; rows: string[][] } {
+  expect([bytes[0], bytes[1], bytes[2]]).toEqual([0xef, 0xbb, 0xbf]);
+  const text = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true }).decode(bytes);
+  return { text, rows: parseCsv(text.slice(1)) };
+}
+
+const CSV_COLS = [
+  '구획',
+  '사업연도',
+  '결산 기준일',
+  '보고·변동일',
+  '이름·구분',
+  '관계',
+  '주식 종류',
+  '보고 구분',
+  '항목',
+  '값',
+  '단위',
+  '비고',
+  '출처',
+];
+const ci = (name: string) => CSV_COLS.indexOf(name);
+
+test.describe('P4-27: CSV 내려받기', () => {
+  test('링크는 내보내기 라우트가 200 을 돌려줄 때만 보인다 (죽은 링크 없음, 모든 회사 상태)', async ({
+    page,
+  }) => {
+    const states = [
+      O.FULL,
+      O.CHART,
+      O.SINGLE,
+      O.NOPOINTS,
+      O.FORMER,
+      O.NODATA,
+      O.EMPTY,
+      O.FAILED,
+      O.FORMER_EMPTY,
+      O.OUTSIDER,
+    ];
+    const seen: Record<string, [number, number]> = {};
+    for (const o of states) {
+      await page.goto(detail(o.code));
+      const link = tid(page, 'ownership-csv-link');
+      const shown = await link.count();
+      const res = await page.context().request.get(`/api/ownership/export?corpCode=${o.code}`);
+      seen[o.name] = [shown, res.status()];
+      expect(shown, `${o.name} 링크 수`).toBeLessThanOrEqual(1);
+      expect(res.status() === 200, `${o.name}: 링크 ${shown}, 응답 ${res.status()}`).toBe(
+        shown === 1,
+      );
+      if (shown === 1) {
+        await expect(link).toHaveAttribute('href', `/api/ownership/export?corpCode=${o.code}`);
+        await expect(link).toHaveAttribute('download', '');
+        await expect(link).toContainText('CSV 내려받기');
+        // 접근 이름에 회사가 있다
+        expect(clean(await link.textContent())).toContain(o.name);
+      }
+    }
+    // 대조: 링크가 있는 회사도, 없는 회사도 있다
+    const shownCount = Object.values(seen).filter(([n]) => n === 1).length;
+    expect(shownCount).toBeGreaterThanOrEqual(5);
+    expect(shownCount).toBeLessThan(states.length);
+  });
+
+  test('다운로드: 파일 이름·UTF-8 BOM·CRLF·13열 머리글, 값은 화면의 정확한 값과 같다 (2^53 초과 포함)', async ({
+    page,
+  }) => {
+    const { download, bytes } = await downloadCsv(page, O.FULL.code);
+    expect(download.suggestedFilename()).toBe(
+      `ownership-${O.FULL.code}-${kstDay(0).replaceAll('-', '')}.csv`,
+    );
+    expect([bytes.at(-2), bytes.at(-1)]).toEqual([0x0d, 0x0a]);
+    const { text, rows } = decode(bytes);
+    // 모든 줄바꿈은 CRLF 이다 (CR 없는 LF 가 없다)
+    expect(text).not.toMatch(/(?<!\r)\n/);
+    expect(rows[0]).toEqual(CSV_COLS);
+    for (const r of rows) expect(r).toHaveLength(13);
+
+    // 화면 표의 홍길동·합계 행과 CSV 값을 대조한다
+    const table = tid(page, `ownership-holders-table-${L}`);
+    const screenRow = async (name: string) => {
+      const tr = table.locator('tbody tr', { hasText: name }).first();
+      return (await tr.locator('td').allTextContents()).map(clean);
+    };
+    const hong = await screenRow('홍길동');
+    const csvHong = (item: string) =>
+      rows.find(
+        (r) =>
+          r[ci('구획')] === '최대주주 현황' &&
+          r[ci('사업연도')] === String(L) &&
+          r[ci('이름·구분')] === '홍길동' &&
+          r[ci('항목')] === item,
+      )![ci('값')]!;
+    const screenText = hong.join(' | ');
+    for (const [item, exact] of [
+      ['기초 주식 수', '1000000'],
+      ['기말 주식 수', '1100000'],
+    ] as const) {
+      expect(csvHong(item)).toBe(exact);
+      expect(screenText).toContain(exact.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
+    }
+    expect(csvHong('기초 지분율')).toBe('10.500');
+    expect(csvHong('기말 지분율')).toBe('11.250');
+    expect(screenText).toContain('10.500%');
+    expect(screenText).toContain('11.250%');
+    expect(unformat('11.250%')).toBe(csvHong('기말 지분율'));
+    // 2^53 + 1 은 반올림되지 않는다
+    expect(text).toContain(`,${SEED.bigHolder},주,`);
+    expect(text).toContain(`,${SEED.bigShares},주,`);
+    expect(text).not.toContain('9007199254740992');
+    // 네 구획이 화면 순서대로 있다
+    const order: string[] = [];
+    for (const r of rows.slice(1)) if (order.at(-1) !== r[0]) order.push(r[0]!);
+    expect(order).toEqual(['최대주주 현황', '최대주주 변동', '5% 대량보유', '주식 수']);
+    // 출처는 절대 DART 뷰어 URL, 저장된 공시여도 /filings 가 아니다
+    for (const r of rows.slice(1)) {
+      expect(r[ci('출처')]).toMatch(
+        /^https:\/\/dart\.fss\.or\.kr\/dsaf001\/main\.do\?rcpNo=\d{14}$/,
+      );
+    }
+    // 정정으로 대체된 보고는 내보내지 않는다
+    expect(text).not.toContain('대체된보고자');
+    expect(text).not.toContain('되살아나면안됨');
+  });
+
+  test('NULL 은 값·단위가 빈칸이다 (L-1 기말 값 없음은 0 이 아니다)', async ({ page }) => {
+    const { rows } = decode((await downloadCsv(page, O.FULL.code)).bytes);
+    const nulls = rows.filter(
+      (r) =>
+        r[ci('구획')] === '최대주주 현황' &&
+        r[ci('사업연도')] === String(L - 1) &&
+        r[ci('항목')] === '기말 주식 수',
+    );
+    expect(nulls).toHaveLength(1);
+    expect(nulls[0]![ci('값')]).toBe('');
+    expect(nulls[0]![ci('단위')]).toBe('');
+  });
+
+  test('수식으로 읽힐 이름·관계·비고는 따옴표 접두로 중화되고 RFC 4180 으로 왕복한다 (ADR-108)', async ({
+    page,
+  }) => {
+    const { text, rows } = decode((await downloadCsv(page, O.CHART.code)).bytes);
+    const hostile = rows.filter(
+      (r) => r[ci('구획')] === '최대주주 현황' && r[ci('이름·구분')] === `'${HOSTILE.name}`,
+    );
+    expect(hostile).toHaveLength(4);
+    for (const r of hostile) {
+      expect(r[ci('관계')]).toBe(`'${HOSTILE.relate}`);
+      expect(r[ci('비고')]).toBe(`'${HOSTILE.rm}`);
+    }
+    expect(text).toContain(`"'=HYPERLINK(""http://evil.example"",""x"")"`);
+    // 수식 선두 문자로 시작하는 필드가 없다 (숫자 칸의 음수 제외)
+    for (const r of rows) for (const f of r) expect(f, JSON.stringify(f)).not.toMatch(/^[=+@\t\r]/);
+    for (const r of rows) expect(r).toHaveLength(13);
+  });
+
+  test('방문자와 관리자가 받은 파일은 바이트까지 같다', async ({ page }) => {
+    await becomeVisitor(page);
+    const visitor = (await downloadCsv(page, O.FULL.code)).bytes;
+    await loginAsAdminApi(page);
+    const admin = (await downloadCsv(page, O.FULL.code)).bytes;
+    expect(Buffer.from(admin).equals(Buffer.from(visitor))).toBe(true);
+  });
+
+  test('라우트 계약: 400(형식)·404(자료 없음)·403(교차 사이트)·405(GET 만), 헤더, 방문자 읽기', async ({
+    page,
+  }) => {
+    const req = page.context().request;
+    const ok = await req.get(`/api/ownership/export?corpCode=${O.FULL.code}`);
+    expect(ok.status()).toBe(200);
+    expect(ok.headers()['content-type']).toBe('text/csv; charset=utf-8');
+    expect(ok.headers()['content-disposition']).toBe(
+      `attachment; filename="ownership-${O.FULL.code}-${kstDay(0).replaceAll('-', '')}.csv"`,
+    );
+    expect(ok.headers()['cache-control']).toBe('no-store');
+    expect(ok.headers()['x-content-type-options']).toBe('nosniff');
+    for (const qs of [
+      '',
+      'corpCode=abc',
+      'corpCode=1234567',
+      `corpCode=${O.FULL.code}%0d%0aX-A:1`,
+    ]) {
+      const r = await req.get(`/api/ownership/export?${qs}`);
+      expect(r.status(), qs).toBe(400);
+      expect((await r.json()).error.code).toBe('invalid_input');
+    }
+    for (const code of [O.OUTSIDER.code, O.EMPTY.code, '99999999']) {
+      const r = await req.get(`/api/ownership/export?corpCode=${code}`);
+      expect(r.status(), code).toBe(404);
+      expect((await r.json()).error.code).toBe('not_found');
+    }
+    const cross = await req.get(`/api/ownership/export?corpCode=${O.FULL.code}`, {
+      headers: { 'Sec-Fetch-Site': 'cross-site' },
+    });
+    expect(cross.status()).toBe(403);
+    // 쓰기 메서드는 내보내지 않는다
+    for (const method of ['post', 'put', 'delete'] as const) {
+      const r = await req[method](`/api/ownership/export?corpCode=${O.FULL.code}`, {
+        headers: { 'X-Requested-With': 'fetch' },
+      });
+      expect(r.status(), method).toBe(405);
+    }
+  });
+
+  test('내려받기·링크 표시는 아무것도 바꾸지 않는다 (작업·원장·LLM·감사·상한·지분 표의 행 수)', async ({
+    page,
+  }) => {
+    const before = await ownershipSideEffectCounts(db);
+    await downloadCsv(page, O.FULL.code);
+    await page.goto(detail(O.CHART.code));
+    await page.context().request.get(`/api/ownership/export?corpCode=${O.CHART.code}`);
+    await page.context().request.get(`/api/ownership/export?corpCode=${O.OUTSIDER.code}`);
+    expect(await ownershipSideEffectCounts(db)).toEqual(before);
+  });
+
+  test('내려받은 CSV 에 인증 정보·키 문자열이 없다 (본문·헤더)', async ({ page }) => {
+    const r = await page.context().request.get(`/api/ownership/export?corpCode=${O.FULL.code}`);
+    const all = JSON.stringify(r.headers()) + (await r.text());
+    expect(all).not.toMatch(/crtfc_key|OPENDART_API_KEY|set-cookie|dart_session/i);
+  });
+});
+
+// ─── P4-M3 공시 상세·알림 행의 "지분 현황" 링크 (P4-28, P4-20) ────────────────
+
+test.describe('P4-28: 알림 행·공시 상세의 지분 현황 링크', () => {
+  /** 상태가 다른 다섯 회사의 알림: 관심 회사 · 한 번도 관심 아님 + 자료 있음 · 이전 관심 + 자료 있음 · 이전 관심 + 자료 없음 · 아무 자료 없음 */
+  const A = {
+    full: rno('2026-02-10', 1),
+    chart: rno('2026-02-10', 2),
+    former: rno('2026-02-10', 3),
+    formerEmpty: rno('2026-02-10', 4),
+    outsider: rno('2026-02-10', 5),
+  };
+  const CASES = [
+    { key: 'full', o: O.FULL, link: true },
+    { key: 'chart', o: O.CHART, link: true },
+    { key: 'former', o: O.FORMER, link: true },
+    { key: 'formerEmpty', o: O.FORMER_EMPTY, link: false },
+    { key: 'outsider', o: O.OUTSIDER, link: false },
+  ] as const;
+  const ids: Record<string, number> = {};
+
+  test.beforeEach(async () => {
+    let i = 0;
+    for (const c of CASES) {
+      ids[c.key] = await addAlert(db, {
+        rceptNo: A[c.key],
+        corpCode: c.o.code,
+        corpName: c.o.name,
+        reportNm: '주요사항보고서(유상증자결정)',
+        rceptDt: '2026-02-10',
+        createdAt: new Date(Date.now() - (10 - i++) * 60_000),
+      });
+    }
+  });
+
+  const row = (page: Page, no: string) =>
+    page.locator(`[data-testid="alert-item"][data-rcept-no="${no}"]`);
+
+  for (const audience of ['visitor', 'admin'] as const) {
+    test(`알림 행(${audience}): 지분 현황 화면이 있는 회사에만 링크가 있고 /ownership/{코드} 로 이동한다`, async ({
+      page,
+    }) => {
+      await becomeVisitor(page);
+      if (audience === 'admin') await loginAsAdminApi(page);
+      await page.goto('/');
+      for (const c of CASES) {
+        const link = row(page, A[c.key]).getByTestId('alert-ownership-link');
+        await expect(link, c.o.name).toHaveCount(c.link ? 1 : 0);
+        if (c.link) {
+          await expect(link).toHaveAttribute('href', `/ownership/${c.o.code}`);
+          await expect(link).toContainText('지분 현황');
+          expect(clean(await link.textContent())).toContain(c.o.name);
+        }
+      }
+      // 기존 두 링크는 그대로다
+      await expect(row(page, A.full).getByRole('link', { name: /^상세 보기/ })).toHaveAttribute(
+        'href',
+        `/filings/${A.full}`,
+      );
+      await row(page, A.chart).getByTestId('alert-ownership-link').click();
+      await expect(page).toHaveURL(new RegExp(`/ownership/${O.CHART.code}$`));
+      await expect(page.getByRole('heading', { level: 1, name: O.CHART.name })).toBeVisible();
+    });
+
+    test(`공시 상세(${audience}): "지분 현황" 행과 링크가 같은 조건으로 보이고 이동한다`, async ({
+      page,
+    }) => {
+      await becomeVisitor(page);
+      if (audience === 'admin') await loginAsAdminApi(page);
+      for (const c of CASES) {
+        await page.goto(`/filings/${A[c.key]}`);
+        const link = tid(page, 'filing-ownership-link');
+        await expect(link, c.o.name).toHaveCount(c.link ? 1 : 0);
+        if (c.link) {
+          await expect(link).toHaveAttribute('href', `/ownership/${c.o.code}`);
+          await expect(link).toHaveText('지분 현황 보기');
+          await expect(page.locator('dt', { hasText: /^지분 현황$/ })).toHaveCount(1);
+        } else {
+          await expect(page.locator('dt', { hasText: /^지분 현황$/ })).toHaveCount(0);
+        }
+      }
+      await page.goto(`/filings/${A.former}`);
+      await tid(page, 'filing-ownership-link').click();
+      await expect(page).toHaveURL(new RegExp(`/ownership/${O.FORMER.code}$`));
+    });
+  }
+
+  test('관리자: 알림 행의 링크를 눌러도 알림은 안 읽음으로 남고 안 읽음 개수와 헤더 배지가 같다 (읽음 처리 없음)', async ({
+    page,
+  }) => {
+    await loginAsAdminApi(page);
+    await page.goto('/');
+    const unreadBefore = await unreadCountInDb(db);
+    expect(unreadBefore).toBe(CASES.length);
+    const badgeBefore = clean(await tid(page, 'unread-badge').textContent());
+    // 링크가 있는 안 읽은 알림의 링크를 누른다 (읽음 요청은 가지 않는다)
+    const readRequests: string[] = [];
+    page.on('request', (r) => {
+      if (/\/api\/admin\/alerts\/.*read/.test(r.url())) readRequests.push(r.url());
+    });
+    await expect(row(page, A.full)).toContainText('안 읽음');
+    await row(page, A.full).getByTestId('alert-ownership-link').click();
+    await expect(page).toHaveURL(new RegExp(`/ownership/${O.FULL.code}$`));
+    expect(readRequests).toEqual([]);
+    expect(await alertReadAt(db, ids.full!)).toBeNull();
+    expect(await unreadCountInDb(db)).toBe(unreadBefore);
+    // 알림함으로 돌아와도 같다
+    await page.goto('/');
+    await expect(row(page, A.full)).toContainText('안 읽음');
+    expect(clean(await tid(page, 'unread-badge').textContent())).toBe(badgeBefore);
+  });
+
+  test('링크는 읽기만 한다: 알림함·공시 상세를 열어도 작업·원장·LLM·감사·상한·지분 표의 행 수가 그대로다 (방문자)', async ({
+    page,
+  }) => {
+    await becomeVisitor(page);
+    const before = await ownershipSideEffectCounts(db);
+    await page.goto('/');
+    await page.goto(`/filings/${A.full}`);
+    await page.goto(`/filings/${A.chart}`);
+    expect(await ownershipSideEffectCounts(db)).toEqual(before);
+  });
+
+  test('접근성·반응형: 링크가 있는 알림함과 공시 상세에 axe 심각·치명 위반이 없고 가로 스크롤이 없다', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await expectNoSeriousAxe(page, '[알림함 링크]');
+    await expectNoHorizontalScroll(page, '[알림함 링크]');
+    await page.goto(`/filings/${A.chart}`);
+    await expectNoSeriousAxe(page, '[공시 상세 링크]');
+    await expectNoHorizontalScroll(page, '[공시 상세 링크]');
   });
 });
