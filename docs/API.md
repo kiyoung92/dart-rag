@@ -296,7 +296,7 @@ P2-M1(2026-12-10)도 새 JSON API 라우트와 페이지 라우트를 추가하�
 
 - 인증: 관리자 + 동일 출처 + `X-Requested-With: fetch`
 - 요청: JSON 본문 `{"corpCode":"NNNNNNNN"}`(8자리 숫자, `corpCodeBodySchema` strict, 추가 키는 400)
-- 응답: 202 `{jobId}`(`JobAcceptedResponse`). 큐 `ownership.refresh` 작업 1건을 payload `{corpCode, reason: 'manual', requestedAt: <ISO>}`로 등록한다. `Cache-Control: no-store`. 성공 메시지 상수 `OWNERSHIP_REFRESH_SUCCESS_MESSAGE`는 라우트가 쓰지 않으며 P4-M2 UI용이다.
+- 응답: 202 `{jobId}`(`JobAcceptedResponse`). 큐 `ownership.refresh` 작업 1건을 payload `{corpCode, reason: 'manual', requestedAt: <ISO>}`로 등록한다. `Cache-Control: no-store`. 성공 메시지 상수 `OWNERSHIP_REFRESH_SUCCESS_MESSAGE`는 라우트가 쓰지 않고 P4-M2의 `OwnershipRefreshButton`(`/ownership/{corpCode}`)이 대화상자에 보인다.
 - 에러(판정 순서): 401 `unauthorized` → 403 `forbidden` → 429 `rate_limited`(`Retry-After`, `requireAdmin`) → 400 `invalid_input` → 404 `not_watched`(활성 `workspace_member` 행이 없는 회사: 관심 회사가 아니거나 이전 관심 회사, `OWNERSHIP_REFRESH_NOT_WATCHED_MESSAGE`) → 409 `already_running`(디듀프 키 `ownership.refresh:{corpCode}` 적중, `OWNERSHIP_REFRESH_ALREADY_RUNNING_MESSAGE`). 404와 409에서는 작업이 만들어지지 않는다.
 - 동작: 423(중단)과 감사 행은 없다. 워커가 중단·소프트 상한 게이트를 처리하고, 보류된 수동 요청은 해제 뒤 스케줄러가 같은 요청 시각으로 다시 등록해 이어 한다([ADR-123](DECISIONS.md)). 이 라우트 자체는 OpenDART를 호출하지 않는다(테스트로 확인: 외부 `fetch` 0회, 원장 0행). 동시에 여러 번 호출해도 부분 유니크 인덱스로 작업은 회사당 하나다(8개 병렬 요청 → 202 1개, 409 7개). 로그 `ownership.enqueued`. `OWNERSHIP_ENABLED=false`여도 이 라우트와 핸들러는 동작한다.
 - 대체됨 (2026-12-17, [ADR-123](DECISIONS.md)): ~~기능 기록 인수 기준 P4-8의 409 코드명 `already_active`~~ 구현·결정은 `already_running`이다(재무 갱신 라우트와 같은 코드).
@@ -340,6 +340,23 @@ P2-M1(2026-12-10)도 새 JSON API 라우트와 페이지 라우트를 추가하�
 - 응답: 항상 200 HTML. 잘못된 `a`/`b`, 같은 회사, 없는 회사는 인라인 안내이고 정규화 리다이렉트와 5xx는 없다([ADR-096](DECISIONS.md)). 회사별 상태 카드(불러옴 / 아직 없음 / DART 자료 없음 / 실패 / 다른 기준만 있음, 대기 중이면 5초 폴링), 단위·기준 폼, 탭·연도 링크, 같은 표준 `account_id`끼리 정렬한 표 하나와 회사별 "표준 계정 코드 없음" 본문, 열마다 출처 링크, "출처: 금융감독원 DART"([ADR-106](DECISIONS.md)). 자본변동표는 보이지 않는다.
 - 부작용: 없음(작업·원장·`llm_call` 행 생성과 외부 호출 없음, `fin_raw_statement` 미조회). 읽기는 `REPEATABLE READ READ ONLY` 스냅숏 한 번이다.
 - 예시: `/compare/statements?a=00126380&b=00164779&year=2025&sj=pl&unit=eok&basis=auto`
+
+### GET /ownership (구현됨, P4-M2, 서버 렌더링 페이지)
+
+- 인증: 없음(공개 읽기 전용). 관리자 세션이 있으면 빈 행에 "상세 화면에서 지금 갱신할 수 있습니다." 안내만 추가된다. 목록에는 관리자 컨트롤이 없다. 방문자 HTML·RSC에 관리자 컨트롤·경로 문자열·오류 분류가 없다([ADR-047](DECISIONS.md)).
+- 요청: 쿼리 파라미터 없음.
+- 응답: 항상 200 HTML. 관심 회사를 관심 목록 순서로 한 행씩 보인다: 최대주주 그룹 지분율(최신 `ok` `hyslr` 보고의 보고된 합계 행, 없으면 `—`와 사유), 기준일, 최근 1년(365일, KST) 5% 보고 건수, 최근 5% 보고일, 상태("갱신 중" 배지). 데이터가 없는 회사는 한 줄 안내이고, 데이터가 있는 이전 관심 회사는 "이전 관심 회사" 표(최대 50)에 보인다. 관심 회사가 없으면 안내. "출처: 금융감독원 DART"([ADR-124](DECISIONS.md)).
+- 에러: 없음(5xx 없음). 대기 작업이 있으면 `OwnershipPoller`가 5초마다 `router.refresh()`로 다시 읽는다.
+- 부작용: 없음(작업·원장·`llm_call` 행 생성과 외부 호출 없음). 읽기는 `REPEATABLE READ READ ONLY` 스냅숏 한 번이다.
+
+### GET /ownership/{corpCode} (구현됨, P4-M2, 서버 렌더링 페이지)
+
+- 인증: 없음(공개 읽기 전용). 관리자 세션이고 활성 관심 회사이면 "지금 갱신" 버튼(기존 `POST /api/admin/ownership/refresh`, 202 → 대화상자, 409 → 새로고침)이 추가된다. 이전 관심 회사에는 관리자에게도 버튼이 없다. 방문자 HTML·RSC에는 버튼·경로 문자열·오류 분류가 없다.
+- 요청: 경로 `corpCode`(8자리 숫자). 쿼리 파라미터 없음.
+- 응답: 항상 200 HTML. 형식이 틀린 코드, 없는 회사, 관심 회사가 아니고 데이터도 없는 회사는 인라인 안내와 "← 지분 현황으로" 링크이며 `notFound()`·5xx는 없다. 정상이면 머리(회사명, 종목코드, 이전 관심 회사 배지, 마지막 갱신 KST), 구획 3개: 최대주주 현황(기간별 요약, 보고별 보유자 표와 합계 행, 최대주주 변동 내역), 5% 대량보유 보고(보유자별 최신 보고, 타임라인 최대 300건과 안내), 주식 수 이력. 지분율은 구획마다 기준 라벨이 따로 있고 서로 합산하지 않는다. 출처 공시 링크(저장된 공시는 `/filings/{rceptNo}`, 아니면 DART 뷰어), "출처: 금융감독원 DART".
+- 에러: 없음. 깨진 퍼센트 인코딩 경로(예: `/ownership/%E0%A4%A`)는 Next.js가 페이지 실행 전에 HTTP 500을 내며 기존 `/filings/…`·`/qa/…`와 같은 기존 동작이다(후속 작업).
+- 부작용: 없음(쓰기·외부 호출 없음, `REPEATABLE READ READ ONLY` 스냅숏 한 번).
+- 예시: `/ownership/00126380`
 
 ## 읽기 모델 DTO (요약)
 
@@ -393,3 +410,4 @@ P2-M1(2026-12-10)도 새 JSON API 라우트와 페이지 라우트를 추가하�
 | 2026-12-16 | P3-M3: 관리자 `POST /api/admin/financials/full-statements`(202/400/404/409) 구현(라우트 파일 24 → 25개, [ADR-105](DECISIONS.md)). 새 페이지 `GET /compare/statements`(공개, [ADR-106](DECISIONS.md)). 읽기 모델 `getFullStatements`와 전체 재무제표 뷰 DTO 추가(비파괴). 새 내부 큐 `fin.fetch_full`(HTTP 아님) |
 | 2026-12-16 | P3-M4: 공개 `GET /api/compare/export`(200 CSV/400/403) 구현(라우트 파일 25 → 26개, [ADR-108](DECISIONS.md)). `GET /compare`에 쿼리 `metric`(18개, 기본 `revenue`)과 추세 차트 추가(비파괴, [ADR-109](DECISIONS.md)). `CompareCell` 값 셀에 `exact`·`measure` 추가(비파괴). `GET /compare/statements`: `FullStatementSnapshotDTO.rejectedCount`와 안내 코드 `fraction_rejected`(비파괴, [ADR-112](DECISIONS.md)). OpenDART 클라이언트: `fnlttSinglAcntAll`의 `000` + `list` 없음은 `DartInvalidResponseError`(내부 동작 변경, [ADR-111](DECISIONS.md)) |
 | 2026-12-17 | P4-M1: 관리자 `POST /api/admin/ownership/refresh`(202/400/404/409) 구현(라우트 파일 26 → 27개, [ADR-123](DECISIONS.md)). 읽기 모델: `StatusDTO.ownership`(`OwnershipStatusDTO`: `job`, `run`, `sources`(항상 5개, 고정 순서), `failures`(관리자 전용, 최대 50건, 방문자 `null`)) 추가(비파괴). 새 내부 큐 `ownership.refresh`(HTTP 아님). `ownership_run`의 `pendingManual`은 DTO에 노출하지 않는다 |
+| 2026-12-17 | P4-M2: 새 JSON 라우트 없음(라우트 파일 27개 그대로, 기존 `POST /api/admin/ownership/refresh` 계약 불변). 새 공개 페이지 `GET /ownership`, `GET /ownership/{corpCode}`(관리자에게만 상세의 "지금 갱신" 버튼, 잘못된 코드도 HTTP 200 인라인 안내, [ADR-124](DECISIONS.md)). 내비게이션에 "지분 현황" 추가 |

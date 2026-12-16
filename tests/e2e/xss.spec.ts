@@ -8,6 +8,7 @@ import { loginAsAdminApi } from './support/audit';
 import { C, NAMED, seedCompareData, seedNamedCompany } from './support/compare-data';
 import { LNF, addMember, rno } from './support/feed-data';
 import { F, XSS_NAME, seedFullStatementXss } from './support/full-statement-data';
+import { seedOwnershipRows, O } from './support/ownership-data';
 import { QA_XSS, resetQaData, seedQaQuestion, seedQaReport } from './support/qa-data';
 import { resetStatusData, setHalt, setPollState } from './support/status-data';
 
@@ -206,6 +207,30 @@ for (const audience of ['visitor', 'admin'] as const) {
     );
     const body = await res.text();
     expect(body).toContain('<script>window.__xss=1</script>');
+    expect(errors).toEqual([]);
+  });
+}
+
+// P4-M2: 지분 화면의 대량보유 보고자·보유자·변동 사유(OpenDART 응답에서 온 비신뢰 텍스트)에 태그가 있어도 글자로만 보이고 실행되지 않는다 (P4-23)
+for (const audience of ['visitor', 'admin'] as const) {
+  test(`/ownership/{code}(${audience}): 보고자·보유자 이름의 태그가 글자 그대로 보이고 실행되지 않는다`, async ({
+    page,
+  }) => {
+    // beforeEach 가 엘앤에프를 관심 회사로 넣었다. 그 회사에 지분 데이터를 시드한다
+    await seedOwnershipRows(db);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    if (audience === 'admin') await loginAsAdminApi(page);
+    const evaluateXss = () => page.evaluate(() => (window as unknown as { __xss?: number }).__xss);
+    const injected = 'main img[src="x"], main svg[onload], main [onerror]';
+    for (const path of ['/ownership', `/ownership/${O.FULL.code}`]) {
+      await page.goto(path);
+      await page.waitForLoadState('networkidle');
+      expect(await evaluateXss(), path).toBeUndefined();
+      expect(await page.locator(injected).count(), path).toBe(0);
+      expect(await page.locator('main script').count(), path).toBe(0);
+    }
+    await expect(page.locator('main')).toContainText('<script>window.__xss=1</script>');
     expect(errors).toEqual([]);
   });
 }

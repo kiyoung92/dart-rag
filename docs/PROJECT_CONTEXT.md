@@ -9,7 +9,7 @@
 1. 이 문서 (`docs/PROJECT_CONTEXT.md`)
 2. `docs/PROJECT_STATUS.md` — 현재 마일스톤과 미해결 항목
 3. `docs/DECISIONS.md` — 확정된 의사결정(ADR)
-4. 활성 기능 기록: [Phase 4 지분/주주 변동 추적](features/2026-12-16-phase4-ownership.md)(진행 중, 이슈 #102, P4-M0 병합·P4-M1 이슈 #111 구현·검증 완료, [ADR-115](DECISIONS.md) ~ [ADR-123](DECISIONS.md)), [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(진행 중, 이슈 #78, P3-M0 결과는 [스파이크 문서](research/2026-12-15-p3-m0-spike.md), P3-M1 주요계정 일괄 적재는 이슈 #84로 완료·병합, P3-M2 비교 읽기 모델과 UI는 이슈 #87로 완료·병합, P3-M3 전체 재무제표 조회는 이슈 #90으로 완료·병합(PR #91·#92, 개발 DB `0012` 적용, [재측정 문서](research/2026-12-16-p3-m3-full-statement-remeasure.md)), 결정은 [ADR-096](DECISIONS.md)~[ADR-107](DECISIONS.md)), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
+4. 활성 기능 기록: [Phase 4 지분/주주 변동 추적](features/2026-12-16-phase4-ownership.md)(진행 중, 이슈 #102, P4-M0·P4-M1 병합, P4-M2 이슈 #114 구현·검증 완료·병합 전, [ADR-115](DECISIONS.md) ~ [ADR-124](DECISIONS.md)), [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(진행 중, 이슈 #78, P3-M0 결과는 [스파이크 문서](research/2026-12-15-p3-m0-spike.md), P3-M1 주요계정 일괄 적재는 이슈 #84로 완료·병합, P3-M2 비교 읽기 모델과 UI는 이슈 #87로 완료·병합, P3-M3 전체 재무제표 조회는 이슈 #90으로 완료·병합(PR #91·#92, 개발 DB `0012` 적용, [재측정 문서](research/2026-12-16-p3-m3-full-statement-remeasure.md)), 결정은 [ADR-096](DECISIONS.md)~[ADR-107](DECISIONS.md)), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 5. 2026-12-03 모델 변경(우리 회사/경쟁사 → 관심 회사)은 [ADR-033](DECISIONS.md)와 기능 기록의 "관심 회사 전환" 절 참고
 6. 2026-12-03 하드닝 배치(감사 로그, DB 요청 제한, catch-up 백필 등)는 [ADR-034~039](DECISIONS.md)와 기능 기록의 "하드닝 배치" 절 참고
 7. 2026-12-05 M4(알림함, Slack 전송, 공시 상세, 읽음 처리)는 [ADR-040~041](DECISIONS.md)과 기능 기록의 "M4" 절 참고
@@ -29,7 +29,7 @@
   1. Phase 1 — 공시 모니터링 및 알림 (출처 인용이 있는 LLM 요약 포함)
   2. Phase 2 — 사업보고서 Q&A (인용 포함) — 완료(2026-12-10 시작, P2-M0~M5 완료, P2-25 평가 통과, 이슈 #72의 PR 병합과 릴리스 PR 후 #51 닫음)
   3. Phase 3 — 회사 간 재무 비교 (계정과목 정규화) — 진행 중(2026-12-15, 이슈 #78, 제품 결정 D1–D12는 [ADR-086](DECISIONS.md), 기록은 [기능 기록](features/2026-12-15-phase3-peer-comparison.md)). P3-M0 스파이크 완료(이슈 #81, [결과](research/2026-12-15-p3-m0-spike.md), [ADR-087](DECISIONS.md)~[ADR-090](DECISIONS.md)), P3-M1 완료·병합(이슈 #84, 마이그레이션 `0011`, 큐 `fin.bulk_load`, [ADR-091](DECISIONS.md)~[ADR-095](DECISIONS.md)), P3-M2 완료·병합(이슈 #87, 공개 `/compare`, [ADR-096](DECISIONS.md)~[ADR-102](DECISIONS.md)), P3-M3 완료·병합(이슈 #90, PR #91·#92, 마이그레이션 `0012` 개발 DB 적용, 실호출 재측정 [결과](research/2026-12-16-p3-m3-full-statement-remeasure.md), 큐 `fin.fetch_full`, 공개 `/compare/statements`, [ADR-103](DECISIONS.md)~[ADR-107](DECISIONS.md)), P3-M4 완료·병합(이슈 #96, PR #97·#98, main `77d3bcb`, 이슈 #78 종료, 이월 정리 이슈 #99 진행 중, [ADR-114](DECISIONS.md)), 공개 `GET /api/compare/export` CSV, `/compare` 추세 차트(`metric`), 골든 평가 `pnpm eval:fin`, [결과](research/2026-12-16-p3-m4-fin-golden.md), [ADR-108](DECISIONS.md)~[ADR-113](DECISIONS.md)). Phase 3 구현은 P3-M4 병합으로 끝났다. 대체됨 (2026-12-16): ~~다음은 P3-M4~~, ~~P3-M1 병합 대기, 다음은 P3-M2~~. D4 확정(Python 없음)
-  4. Phase 4 — 지분/주주 변동 추적 — 계획(2026-12-16, 이슈 #102, 제품 결정 D1–D11은 [ADR-115](DECISIONS.md), 기록은 [기능 기록](features/2026-12-16-phase4-ownership.md)). 마일스톤 P4-M0(스파이크)~P4-M3, 다음은 P4-M0 스파이크. 구현은 시작하지 않았다. 이월 정리 이슈 #99는 병합 완료(PR #100·#101, main `53a2a57`)
+  4. Phase 4 — 지분/주주 변동 추적 — 진행 중(2026-12-16, 이슈 #102, 제품 결정 D1–D11은 [ADR-115](DECISIONS.md), 기록은 [기능 기록](features/2026-12-16-phase4-ownership.md)). 마일스톤 P4-M0(스파이크)·P4-M1(적재)은 병합, P4-M2(읽기 모델과 화면, 이슈 #114)는 구현·검증 완료·병합 전, 다음은 P4-M3. 대체됨 (2026-12-17): ~~다음은 P4-M0 스파이크. 구현은 시작하지 않았다.~~ 이월 정리 이슈 #99는 병합 완료(PR #100·#101, main `53a2a57`)
 - 핵심 설계 원칙: 로컬 우선(Docker Compose Postgres), 웹과 워커는 별도 프로세스, 외부 호출은 워커만 수행(신뢰 경계), LLM은 제공자 중립 인터페이스 + 우리 코드에서 인용문 검증.
 
 ## 기술 스택
@@ -121,6 +121,8 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 (P3-M3, 이슈 #90: 전체 재무제표. `src/lib/fin-full.ts`(저장 행 스키마·라벨·디듀프 키, 웹·워커 공용), `src/lib/full-statement-query.ts`(URL 상태), `src/lib/full-statement-view.ts`(순수 정렬·포맷·뷰 모델), `src/server/queries/full-statements.ts`(`getFullStatements` 스냅숏 읽기), `src/app/compare/statements/page.tsx`, `src/components/compare/{FullStatementTable,FullStatementFetchButton,FullStatementPoller}.tsx`, 관리자 라우트 `src/app/api/admin/financials/full-statements/route.ts`, 마이그레이션 `drizzle/0012_p3_fin_full_statement.sql`. 테스트 지원은 `tests/support/fin-full.ts`, `tests/e2e/support/full-statement-data.ts`. 새 의존성 없음.)
 
 (P3-M4, 이슈 #96: CSV·차트·골든 평가. `src/app/api/compare/export/route.ts`(공개 GET CSV), `src/lib/compare-csv.ts`(순수 CSV 작성기·수식 방어), `src/lib/compare-chart.ts`(순수 차트 뷰 모델, BigInt 좌표), `src/components/compare/CompareChart.tsx`(서버 컴포넌트 SVG), `src/lib/compare-query.ts`(`metric`·`compareExportHref`), `scripts/eval/fin-golden{,-lib}.ts`(`pnpm eval:fin`). 공개 라우트는 `GET /api/compare/export?a=&b=&basis=`와 `GET /api/compare/companies/search` 둘이다.)
+
+(P4-M2, 이슈 #114: 지분 화면. `src/server/queries/ownership.ts`(읽기 모델, `REPEATABLE READ READ ONLY` 스냅숏), `src/lib/ownership-view.ts`(DTO·뷰 모델·문구), `src/lib/ownership-format.ts`(정확 서식), `src/app/ownership/page.tsx`, `src/app/ownership/[corpCode]/page.tsx`, `src/components/ownership/*`(서버 컴포넌트 + 클라이언트 `OwnershipRefreshButton`·`OwnershipPoller`). 새 API·스키마 없음, [ADR-124](DECISIONS.md).)
 
 모듈 경계는 ESLint `no-restricted-imports`로 강제할 계획이다. 상세 규칙은 [아키텍처](ARCHITECTURE.md) 참고.
 
