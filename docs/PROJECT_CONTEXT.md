@@ -9,7 +9,7 @@
 1. 이 문서 (`docs/PROJECT_CONTEXT.md`)
 2. `docs/PROJECT_STATUS.md` — 현재 마일스톤과 미해결 항목
 3. `docs/DECISIONS.md` — 확정된 의사결정(ADR)
-4. 활성 기능 기록: [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(진행 중, 이슈 #78, P3-M0 결과는 [스파이크 문서](research/2026-12-15-p3-m0-spike.md), P3-M1 주요계정 일괄 적재는 이슈 #84로 완료·병합, P3-M2 비교 읽기 모델과 UI는 이슈 #87로 완료·병합, P3-M3 전체 재무제표 조회는 이슈 #90으로 완료·병합(PR #91·#92, 개발 DB `0012` 적용, [재측정 문서](research/2026-12-16-p3-m3-full-statement-remeasure.md)), 결정은 [ADR-096](DECISIONS.md)~[ADR-107](DECISIONS.md)), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
+4. 활성 기능 기록: [Phase 4 지분/주주 변동 추적](features/2026-12-16-phase4-ownership.md)(계획, 이슈 #102, [ADR-115](DECISIONS.md)), [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(진행 중, 이슈 #78, P3-M0 결과는 [스파이크 문서](research/2026-12-15-p3-m0-spike.md), P3-M1 주요계정 일괄 적재는 이슈 #84로 완료·병합, P3-M2 비교 읽기 모델과 UI는 이슈 #87로 완료·병합, P3-M3 전체 재무제표 조회는 이슈 #90으로 완료·병합(PR #91·#92, 개발 DB `0012` 적용, [재측정 문서](research/2026-12-16-p3-m3-full-statement-remeasure.md)), 결정은 [ADR-096](DECISIONS.md)~[ADR-107](DECISIONS.md)), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 5. 2026-12-03 모델 변경(우리 회사/경쟁사 → 관심 회사)은 [ADR-033](DECISIONS.md)와 기능 기록의 "관심 회사 전환" 절 참고
 6. 2026-12-03 하드닝 배치(감사 로그, DB 요청 제한, catch-up 백필 등)는 [ADR-034~039](DECISIONS.md)와 기능 기록의 "하드닝 배치" 절 참고
 7. 2026-12-05 M4(알림함, Slack 전송, 공시 상세, 읽음 처리)는 [ADR-040~041](DECISIONS.md)과 기능 기록의 "M4" 절 참고
@@ -29,7 +29,7 @@
   1. Phase 1 — 공시 모니터링 및 알림 (출처 인용이 있는 LLM 요약 포함)
   2. Phase 2 — 사업보고서 Q&A (인용 포함) — 완료(2026-12-10 시작, P2-M0~M5 완료, P2-25 평가 통과, 이슈 #72의 PR 병합과 릴리스 PR 후 #51 닫음)
   3. Phase 3 — 회사 간 재무 비교 (계정과목 정규화) — 진행 중(2026-12-15, 이슈 #78, 제품 결정 D1–D12는 [ADR-086](DECISIONS.md), 기록은 [기능 기록](features/2026-12-15-phase3-peer-comparison.md)). P3-M0 스파이크 완료(이슈 #81, [결과](research/2026-12-15-p3-m0-spike.md), [ADR-087](DECISIONS.md)~[ADR-090](DECISIONS.md)), P3-M1 완료·병합(이슈 #84, 마이그레이션 `0011`, 큐 `fin.bulk_load`, [ADR-091](DECISIONS.md)~[ADR-095](DECISIONS.md)), P3-M2 완료·병합(이슈 #87, 공개 `/compare`, [ADR-096](DECISIONS.md)~[ADR-102](DECISIONS.md)), P3-M3 완료·병합(이슈 #90, PR #91·#92, 마이그레이션 `0012` 개발 DB 적용, 실호출 재측정 [결과](research/2026-12-16-p3-m3-full-statement-remeasure.md), 큐 `fin.fetch_full`, 공개 `/compare/statements`, [ADR-103](DECISIONS.md)~[ADR-107](DECISIONS.md)), P3-M4 완료·병합(이슈 #96, PR #97·#98, main `77d3bcb`, 이슈 #78 종료, 이월 정리 이슈 #99 진행 중, [ADR-114](DECISIONS.md)), 공개 `GET /api/compare/export` CSV, `/compare` 추세 차트(`metric`), 골든 평가 `pnpm eval:fin`, [결과](research/2026-12-16-p3-m4-fin-golden.md), [ADR-108](DECISIONS.md)~[ADR-113](DECISIONS.md)). Phase 3 구현은 P3-M4 병합으로 끝났다. 대체됨 (2026-12-16): ~~다음은 P3-M4~~, ~~P3-M1 병합 대기, 다음은 P3-M2~~. D4 확정(Python 없음)
-  4. Phase 4 — 지분/주주 변동 추적
+  4. Phase 4 — 지분/주주 변동 추적 — 계획(2026-12-16, 이슈 #102, 제품 결정 D1–D11은 [ADR-115](DECISIONS.md), 기록은 [기능 기록](features/2026-12-16-phase4-ownership.md)). 마일스톤 P4-M0(스파이크)~P4-M3, 다음은 P4-M0 스파이크. 구현은 시작하지 않았다. 이월 정리 이슈 #99는 병합 완료(PR #100·#101, main `53a2a57`)
 - 핵심 설계 원칙: 로컬 우선(Docker Compose Postgres), 웹과 워커는 별도 프로세스, 외부 호출은 워커만 수행(신뢰 경계), LLM은 제공자 중립 인터페이스 + 우리 코드에서 인용문 검증.
 
 ## 기술 스택
@@ -221,6 +221,10 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | `basis`(비교 기준) | `/compare`의 URL 파라미터 `auto`(회사·연도 열마다 연결 우선, 없으면 별도)·`cfs`·`ofs`(엄격). P3-M2, [ADR-098](DECISIONS.md) |
 | `metric`(차트 지표) | `/compare`의 URL 파라미터. 추세 차트가 그리는 지표(금액 12 + 비율 6, 기본 `revenue`). P3-M4, [ADR-109](DECISIONS.md) |
 | 골든 평가(P3-24) | 저장한 재무 수치를 실제 사업보고서 문서와 표 단위 반올림 안에서 대조하는 로컬 평가. `pnpm eval:fin`. P3-M4, [ADR-110](DECISIONS.md) |
+| 대량보유 상황보고 | 5% 이상 보유자의 보유·변동 보고. OpenDART DS004 `majorstock`. Phase 4 출처. 지분율은 "주식등" 기준일 수 있다([기능 기록](features/2026-12-16-phase4-ownership.md)) |
+| 최대주주 현황     | 정기보고서의 최대주주와 특수관계인 보유 주식·지분율. OpenDART DS002 `hyslrSttus`. 변동은 `hyslrChgSttus`. Phase 4 출처 |
+| 특수관계인        | 최대주주와 특별한 관계에 있는 주주(친족·계열사 등). `hyslrSttus` 행에 나오며 합계 행 형태는 P4-M0에서 확인 |
+| 주식의 총수       | 발행 주식 총수(주식 종류별 포함). OpenDART DS002 `stockTotqySttus`. 지분율의 분모. Phase 4 출처 |
 | 차이 열           | `/compare`의 "차이 (A − B)" 열. 가장 최근 연도의 두 회사 열 뒤에만 있다. P3-M2 |
 | `requireFinancials` | `searchCompanies`의 옵션. `reprt_code='11011'` 재무 행이 있는 회사만 검색한다(공개 비교 검색, [ADR-100](DECISIONS.md)) |
 | `corp_cls`        | 시장 구분 Y(유가) K(코스닥) N(코넥스) E(기타). 일괄 갱신 배치로 채움   |
