@@ -506,7 +506,7 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
 - 이슈 #87 P3-M2 비교 읽기 모델과 UI(브랜치 `feature/87-p3m2-compare`): 병합됨. feature 커밋 `dc0b278` → develop 스쿼시 `d2ecb28`(PR #88, `Refs #87`) → 릴리스 PR #89로 main `5cdc556`(`Closes #87`).
 - 이슈 #90 P3-M3 전체 재무제표 조회(브랜치 `feature/90-p3m3-full-statements`): 병합됨. feature 커밋 `dc07b9c` → develop 스쿼시 `732d045`(PR #91, `Refs #90`) → 릴리스 PR #92로 main `ffb1186`(`Closes #90`, 이슈 종료 2026-12-16). 개발 DB `dart_api`에 마이그레이션 `0012`를 2026-12-16 `pg_dump` 백업(`dart_api-pre0012.dump`, 저장소 밖) 뒤 적용했다(이력 13행, `fin_key_account` 339,931행 유지). U12 실호출 재측정: 2026-12-16 완료(14회, [재측정 문서](../research/2026-12-16-p3-m3-full-statement-remeasure.md)). 병합 후 기록 문서 변경은 이슈 #93.
 - 이슈 #96 P3-M4 내보내기·차트·골든 평가·하드닝(브랜치 `feature/96-p3m4-export-chart-eval`): 병합됨. feature 커밋 `9ade1f3` → develop 스쿼시 `34c89fb`(PR #97, `Refs #96`) → 릴리스 PR #98로 main `77d3bcb`(`Closes #96`, `Closes #78`). 마이그레이션 없음이라 개발 DB 적용 작업과 `pg_dump` 백업이 없다. 병합 후 평가용 DB `dart_api_eval`은 삭제했고 캐시는 저장소 밖에 남겼다.
-- 이슈 #99 Phase 3 이월 정리(브랜치 `feature/99-p3-carryover`): 병합 후 기록(feature 커밋, develop 스쿼시 PR, 릴리스 PR과 main 해시). 마이그레이션 없음.
+- 이슈 #99 Phase 3 이월 정리(브랜치 `feature/99-p3-carryover`): 병합됨. feature 커밋 `035636c` → develop 스쿼시 `43ba343`(PR #100, `Refs #99`) → 릴리스 PR #101로 main `53a2a57`(`Closes #99`). 마이그레이션 없음.
 
 ## 후속 작업
 
