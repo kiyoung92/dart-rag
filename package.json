@@ -30,6 +30,7 @@
     "spike:llm": "tsx --env-file-if-exists=.env scripts/spikes/s5-llm.ts",
     "spike:report-qa": "tsx --env-file-if-exists=.env scripts/spikes/s6-report-qa.ts",
     "spike:fin": "tsx --env-file-if-exists=.env scripts/spikes/s7-fin.ts",
+    "spike:ownership": "tsx --env-file-if-exists=.env scripts/spikes/s8-ownership.ts",
     "eval:qa": "tsx --conditions=react-server --env-file-if-exists=.env scripts/eval/qa-eval.ts",
     "eval:fin": "tsx --env-file-if-exists=.env scripts/eval/fin-golden.ts",
     "hash-password": "tsx scripts/hash-password.ts",
