@@ -45,6 +45,7 @@ describe('report.discover 핸들러 등록', () => {
       'master.market_sync',
       'master.sync',
       'notify.slack',
+      'ownership.refresh',
       'poll.run',
     ]);
   });

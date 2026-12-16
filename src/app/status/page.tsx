@@ -9,15 +9,26 @@
 //   (P2-M4 PD-42, P2-24, ADR-066). 둘 다 방문자·관리자에게 같은 공개 집계다.
 // - "재무 데이터 적재 (주요계정)" 섹션(P3-M1): 사업연도별 집계·상태는 공개, 배치 실패 목록은 관리자 전용이다.
 //   방문자에게는 failures 를 아예 넘기지 않는다 (서버도 null 로 준다).
+// - "지분 데이터 적재" 섹션(P4-M1 P4-19): 출처별 집계·작업 수·마지막 실행(보류 사유)은 공개, 항목별 실패(오류 코드·상태 코드)는
+//   관리자 전용이다 (ADR-047). 방문자에게는 failures 를 넘기지 않는다 (서버는 null 을 주고 쿼리도 실행하지 않는다).
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
-import { ADMIN_DETAILS_HIDDEN_NOTICE, LLM_PROVIDER_LABELS } from '@/server/contracts';
+import {
+  ADMIN_DETAILS_HIDDEN_NOTICE,
+  LLM_PROVIDER_LABELS,
+  OWNERSHIP_SOURCE_LABELS,
+} from '@/server/contracts';
 import { getSession } from '@/server/auth/session';
 import { getStatus } from '@/server/queries/status';
 import { formatBytes } from '@/lib/format-bytes';
 import { formatKstDateTime, toIsoAttribute } from '@/lib/kst-format';
 import { AdminStatusActions } from '@/components/AdminStatusActions';
 import { FinBulkStatus, type FinBulkPeriodView } from '@/components/FinBulkStatus';
+import {
+  OwnershipStatus,
+  type OwnershipFailureView,
+  type OwnershipSourceView,
+} from '@/components/OwnershipStatus';
 import { MarketSyncInfo } from '@/components/MarketSyncInfo';
 import { PageHeader } from '@/components/PageHeader';
 import { PipelineStatus } from '@/components/PipelineStatus';
@@ -80,6 +91,28 @@ export default async function StatusPage() {
           }))
         : null,
   }));
+  // 지분 적재 현황: 공개 집계는 필요한 필드만, 항목 실패는 관리자 화면일 때만 싣는다
+  const ownershipSources: OwnershipSourceView[] = status.ownership.sources.map((s) => ({
+    source: s.source,
+    label: s.label,
+    corpsWithData: s.corpsWithData,
+    lastSuccessAt: s.lastSuccessAt,
+    failedItems: s.failedItems,
+  }));
+  const ownershipFailures: OwnershipFailureView[] | null =
+    showDiagnostics && status.ownership.failures
+      ? status.ownership.failures.map((f) => ({
+          corpCode: f.corpCode,
+          corpName: f.corpName,
+          sourceLabel: OWNERSHIP_SOURCE_LABELS[f.source],
+          bsnsYear: f.bsnsYear,
+          errorClass: f.errorClass,
+          dartStatus: f.dartStatus,
+          errorLabel: f.errorLabel,
+          consecutiveFailures: f.consecutiveFailures,
+          attemptedAt: f.attemptedAt,
+        }))
+      : null;
 
   return (
     <>
@@ -222,6 +255,30 @@ export default async function StatusPage() {
           <FinBulkStatus
             job={status.finBulk.job}
             periods={finPeriods}
+            showFailures={showDiagnostics}
+          />
+        </div>
+      </section>
+
+      <section aria-labelledby="ownership-heading" className="mb-8" data-testid="ownership-status">
+        <h2 id="ownership-heading" className="mb-3 text-lg font-semibold">
+          지분 데이터 적재
+        </h2>
+        <div className="rounded-lg border border-slate-200 bg-white p-4">
+          <OwnershipStatus
+            job={{ queued: status.ownership.job.queued, running: status.ownership.job.running }}
+            run={
+              status.ownership.run
+                ? {
+                    outcome: status.ownership.run.outcome,
+                    stopReason: status.ownership.run.stopReason,
+                    at: status.ownership.run.at,
+                    deferredSince: status.ownership.run.deferredSince,
+                  }
+                : null
+            }
+            sources={ownershipSources}
+            failures={ownershipFailures}
             showFailures={showDiagnostics}
           />
         </div>

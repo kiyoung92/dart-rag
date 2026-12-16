@@ -36,6 +36,12 @@
 //     전체 재무제표 항목(연도 창 × CFS/OFS) 중 할 일(첫 조회, 실패 항목의 재시도 간격 경과, 최근 2개 연도의 주간 갱신)이
 //     있으면 1건씩 (소프트 상한 도달 시 보류 → 다음 KST 날 재개, halt 해제 후 재개). 관심 회사에서 빼면 갱신을 멈춘다
 //     (저장된 값은 그대로 둔다)
+//   - ownership.refresh (P4-M1, schedule.ownership 이 있을 때 = OWNERSHIP_ENABLED): 활성 관심 회사(상장 여부 무관) 중
+//     활성 작업이 없고 최근 15분 안에 실패로 끝난 작업이 없는 회사마다, 지분 항목 중 할 일(첫 조회, 실패 항목의 재시도 간격 경과,
+//     대량보유 상황보고의 OWNERSHIP_REFRESH_DAYS 주기 갱신, 새 관련 공시(대량보유·사업보고서) 이벤트)이 있으면 1건씩
+//     (halt·소프트 상한 도달 시 등록하지 않음 → 해제 후 남은 항목만 재개, P4-2). 관심 회사에서 빼면 조회를 멈춘다 (데이터는 남긴다).
+//     halt·상한으로 보류된 관리자 수동 갱신은 해제 후 같은 요청 시각의 수동 작업으로 다시 등록한다
+//     (OWNERSHIP_ENABLED=false 여도 이 재등록은 한다. 관리자 수동 요청은 항상 처리한다)
 // 모든 등록은 큐의 dedupe 키로 중복이 막힌다.
 
 import { and, eq, isNull, max, sql } from 'drizzle-orm';
@@ -54,6 +60,10 @@ import { planFullItems } from '../core/financials/full-plan';
 import { hasListedCorp, readFinPeriods } from '../core/financials/persist';
 import { planFinPeriods, targetFinPeriods } from '../core/financials/plan';
 import { clearExpiredDartHalt, getDartHalt } from '../core/opendart/guard';
+import {
+  enqueueDueOwnershipRefreshes,
+  enqueuePendingManualOwnershipRefreshes,
+} from '../core/ownership/sweep';
 import { countDartCalls } from '../core/opendart/ledger';
 import type { Clock } from '../core/shared/clock';
 import { toKstDate } from '../core/shared/kst';
@@ -109,6 +119,11 @@ export interface SchedulerConfig {
    * 생략하면(FIN_FULL_ENABLED=false) 자동 등록하지 않는다 (관리자 버튼은 그대로 동작)
    */
   finFull?: { years: number; refreshDays: number };
+  /**
+   * 관심 회사 지분 데이터 자동 갱신 설정 (P4-M1, OWNERSHIP_REFRESH_DAYS).
+   * 생략하면(OWNERSHIP_ENABLED=false) 자동 등록하지 않는다 (관리자 갱신 라우트는 그대로 동작)
+   */
+  ownership?: { refreshDays: number };
 }
 
 export interface TickDeps {
@@ -222,6 +237,8 @@ export async function scheduleJobs(deps: TickDeps, cfg: SchedulerConfig): Promis
     await resumeStalledBackfills(deps, now);
     if (cfg.documents) await requeueDocuments(deps.db, now, cfg.documents, deps.logger);
     if (cfg.reports) await enqueueDueReportDiscoveries(deps.db, now, deps.logger);
+    if (cfg.ownership) await enqueueDueOwnershipRefreshes(deps.db, now, cfg.ownership, deps.logger);
+    else await enqueuePendingManualOwnershipRefreshes(deps.db, now, deps.logger);
   }
 }
 

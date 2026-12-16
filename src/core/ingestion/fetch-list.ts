@@ -2,6 +2,7 @@
 // - 1페이지에서 total_page 를 읽고 2..total_page 를 순서대로 가져온다 (page_count 기본 100).
 // - 페이징 도중 total_count 가 바뀌면(새 공시 접수 등으로 목록이 밀림) 1페이지를 한 번만 다시 읽는다.
 //   놓친 항목은 겹치는 조회 기간 + 멱등 저장이 다음 폴링에서 보완한다.
+// - rcept_no 가 문자열이 아닌 항목은 버리고 droppedNoRceptNo 로 센다 (목록 완전성 판단용, 지분 D001).
 // - 같은 rcept_no 는 한 번만 남긴다. 순서는 API 에 의존하지 않는다 (저장 단계에서 자체 정렬, ADR-016).
 // - 도중에 실패하면 그때까지 모은 항목을 PartialListError 에 담아 던진다 (호출자가 저장 후 오류 처리).
 
@@ -40,6 +41,8 @@ export interface FetchListResult {
   reread: boolean;
   /** 마지막 응답 status ('000' 또는 '013') */
   status: string;
+  /** rcept_no 가 문자열이 아니어서 버린 항목 수 (다시 읽은 1페이지 포함, 응답마다 센다) */
+  droppedNoRceptNo: number;
 }
 
 /** 페이징 도중 실패. 그때까지 모은 항목을 함께 전달한다 */
@@ -63,6 +66,7 @@ export async function fetchAllListPages(params: FetchListParams): Promise<FetchL
     totalPage: 0,
     reread: false,
     status: '000',
+    droppedNoRceptNo: 0,
   };
   const ctx = { purpose: params.purpose, corpCode: params.corpCode ?? null, signal: params.signal };
 
@@ -84,6 +88,7 @@ export async function fetchAllListPages(params: FetchListParams): Promise<FetchL
     result.status = res.status;
     for (const item of res.list) {
       if (typeof item.rcept_no === 'string') byRceptNo.set(item.rcept_no, item);
+      else result.droppedNoRceptNo++;
     }
     return res;
   };

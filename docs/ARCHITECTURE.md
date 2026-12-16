@@ -1,6 +1,6 @@
 # 아키텍처
 
-최종 수정: 2026-12-16
+최종 수정: 2026-12-17
 
 상태: Phase 1 완료(M0–M6, 2026-12-10). Phase 1 승인된 설계(2026-12-01). 아래 "M6 구조 변경"과 "읽기 모델" 끝부분이 M6 변경이며 본문 중 "아직 계획" 같은 표현은 이력이다. 2026-12-03 "우리 회사/경쟁사" 모델을 단일 "관심 회사" 목록으로 전환([ADR-033](DECISIONS.md)). M0–M3 구현 완료(2026-12-02; M3은 LLM 설정/연결 테스트와 워커 side 레인 LLM 작업): 작업 큐, OpenDART 클라이언트 코어, 회사 마스터, 워크스페이스, 인증, 보안 헤더, 설정 UI. 폴링/분류/알림/문서/요약(M2 이후)은 아직 "계획"이다.
 
@@ -23,7 +23,7 @@ flowchart LR
 | ---------------------------- | -------------------------------------------------------------------------------------- |
 | 웹 (`src/app`, `src/server`) | 한국어 UI, 읽기 모델 쿼리, 인증/세션, 변경용 Route Handler, 보안 헤더(`src/proxy.ts`)  |
 | 워커 (`src/worker`)          | 스케줄러 tick, job 실행, 모든 외부 호출                                                |
-| 워커 레인 `dart` (동시성 1)  | `master.sync`, `poll.run`, `backfill.company`, `document.fetch`, `report.discover`(P2-M1) — OpenDART 호출 직렬화 |
+| 워커 레인 `dart` (동시성 1)  | `master.sync`, `poll.run`, `backfill.company`, `document.fetch`, `report.discover`(P2-M1), `fin.bulk_load`·`fin.fetch_full`(P3), `ownership.refresh`(P4-M1) — OpenDART 호출 직렬화 |
 | 워커 레인 `side` (동시성 2)  | `llm.models_refresh`, `llm.connection_test`(M3 활성), `notify.slack`(M4 활성, 항상 등록), `summary.generate` — 요약이 알림을 막지 못하게 분리(AC19) |
 | 워커 레인 `llm` (동시성 1)   | `qa.answer`(P2-M3, 우선순위 20), `summary.generate`(10), `report.index`(P2-M2, 0) |
 | PostgreSQL                   | 도메인 데이터, `jobs` 큐, 호출 원장, 시스템 상태, 세션                                 |
@@ -282,6 +282,32 @@ flowchart LR
 - 전체 재무제표 클라이언트: `fnlttSinglAcntAll`의 `000` + `list` 키 없음은 `DartInvalidResponseError`이며 `fetch-full`이 항목 실패(`invalid_response`)로 처리해 기존 스냅숏을 지킨다([ADR-111](DECISIONS.md)). `/compare/statements`는 원화가 아닌 열의 `rejectedCount > 0`이면 `fraction_rejected` 안내를 일반 안내 반복문으로 보인다([ADR-112](DECISIONS.md)).
 - 골든 평가(`pnpm eval:fin`, 로컬 전용, CI 아님): `scripts/eval/fin-golden.ts`(단계 fetch·extract·compare·crosscheck·drop)와 순수 함수 `scripts/eval/fin-golden-lib.ts`. 개발 DB `dart_api`는 `finGoldenReadUrl`(localhost:54339, DB 이름 정확히 `dart_api`, 쿼리 매개변수 `sslmode`·`application_name`만) + 읽기 전용 세션·트랜잭션 + `assertSelectOnly`로만 읽고, OpenDART 호출과 원장은 `dart_api_eval`로 한정한다(호출 상한 10회). `fetch` 이외의 단계는 `globalThis.fetch`를 항상 거부하는 함수로 바꾼다. 결과는 [연구 문서](research/2026-12-16-p3-m4-fin-golden.md)와 [ADR-110](DECISIONS.md).
 
+### 지분·주주 데이터 적재 (P4-M1, 2026-12-17, [ADR-120](DECISIONS.md) ~ [ADR-123](DECISIONS.md))
+
+```mermaid
+flowchart LR
+  SCH[스케줄러 tick] -->|halt·소프트 상한 게이트 안, ownership.refresh scheduled| Q[(jobs, dedupe ownership.refresh:corp)]
+  ADM[관리자 POST /api/admin/ownership/refresh] -->|manual + requestedAt, 202| Q
+  Q --> W[워커 dart 레인 handler]
+  W --> PLAN[planOwnershipItems: 순수 계획]
+  PLAN --> LOOP[runOwnershipRefresh: 항목 순서대로]
+  LOOP -->|목적 ownership: majorstock, list D001, hyslr, hyslrChg, stockTot| DART[OpenDART]
+  LOOP --> PERSIST[persist: IS DISTINCT FROM 업서트, 최신본만 표시]
+  PERSIST --> DB[(own_* 7개 테이블)]
+  LOOP --> RUN[(system_state ownership_run)]
+  DB --> STATUS[/status 지분 섹션]
+  RUN --> STATUS
+```
+
+- 모듈은 워커 전용 `src/core/ownership/`(`parse`, `rows`, `plan`, `persist`, `run-state`, `refresh`, `sweep`)이다. ESLint 경계가 웹 코드의 임포트(정적·동적·`./` 프록시, 메시지 포함 5곳)를 막고 웹은 `@/db/schema/ownership`, `@/lib/ownership`(동형 상수·라벨·`ownership_run` 스키마), `@/core/jobs/queues`만 쓴다. 클라이언트 메서드 `getMajorStock`, `getMajorHolders`, `getMajorHolderChanges`, `getStockTotals`는 기존 `request` → `attemptOnce`(가드 + 시도마다 원장 1행)를 거치며 호출 전에 `reprt_code`를 허용 목록(`11011`~`11014`)으로 검증한다(어기면 `TypeError`, 가드·원장·`fetch` 전).
+- 회사 1곳의 항목: `majorstock`(1회), `d001_list`(`list.json` `pblntf_detail_ty=D001`, `last_reprt_at=Y`, `bgn_de=20150101`~오늘 KST, 최대 10페이지), 연도별 `hyslr`·`hyslr_chg`·`stock_tot`. 실행 순서는 `majorstock` → `d001_list` → 연도 최신순 DS002. 계획기는 순수 함수이며 항목 상태는 DB에 있으므로 중단 뒤 재개는 다시 계획하는 것이다(끝난 항목은 기한이 아니라 요청하지 않는다).
+- 계획 이유: `initial`(없음), `retry`(`consecutive_failures > 0`, 15분 → 1시간 → 6시간 → 24시간 사다리, 다른 규칙보다 우선), `refresh`(`majorstock`은 `OWNERSHIP_REFRESH_DAYS`일마다, 저장 상태가 `no_data`인 연도 L DS002도 같은 주기), `event`(D7-B: 새 `large_holding` 공시는 `majorstock`, 새 `사업보고서%`는 연도 L DS002; 조건 `origin='list'`, `first_seen_at > fetched_at`, `rcept_dt >= KST(fetched_at) − 1일`), `manual`(`requestedAt` 이후 시도한 항목 제외). 성공한 다른 연도 DS002와 `d001_list`는 자동으로 다시 받지 않는다(수동·재시도만).
+- 중단·소프트 상한·중지: HTTP 0회, `ownership_run`을 `deferred` + `stopReason`으로 쓰고 `deferredSince`는 유지한다. 스케줄러 스윕은 중단 확인과 `!softCapReached` 게이트 안에서만 돈다. 수동 요청이 `aborted` 외 사유로 보류되면 `pendingManual`에 같은 `requestedAt`을 남기고 스윕이 해제 뒤 `reason: 'manual'`로 다시 등록해 남은 항목만 받는다([ADR-123](DECISIONS.md)). `OWNERSHIP_ENABLED=false`여도 보류된 수동 요청은 다시 등록한다(같은 게이트 안). 폴링 작업이 대기 중이면 항목 사이에서 `YIELD_JOB`으로 양보한다.
+- 저장·정정 규칙([ADR-120](DECISIONS.md)): DS002는 머리(접수번호·해시)가 바뀔 때만 키 단위로 행을 통째로 바꾼다. `majorstock`·D001은 응답이 덮는 기간 안에서 응답에 없는 행에 `superseded_at`을 찍고(되돌릴 수 있음, 지우지 않음) 응답에 다시 나타나면 되돌린다. 응답을 완전히 읽지 못했다고 볼 이유가 있으면(읽지 못한 자기 회사 행, 잘린·부분 목록, 접수번호 없는 항목, 상태 `000`이 아님) 표시를 건너뛴다.
+- 실패 처리: `DartError`는 항목 실패로 기록하고 다음 항목으로 간다(기존 데이터 보존). DART 아닌 오류는 다시 던져 큐의 `describeError`가 정리한다(스윕은 실패 작업 15분 쿨다운). 작업은 `maxAttempts` 1이다.
+- 방문자 요청은 OpenDART 호출과 작업 생성을 하지 않는다. `/status`는 저장된 상태만 읽고(`readOwnershipStatus`), 관리자에게만 항목 실패 상세를 보이며 방문자에게는 그 쿼리를 실행하지 않는다(ADR-047). 지분 작업은 `filing`·`alert`·`notification_delivery`를 건드리지 않는다(P4-20).
+- 공용 워커 루프 스모크 테스트(D11-c)가 `fin.fetch_full`과 `ownership.refresh`를 실제 워커 루프로 덮는다([테스트](TESTING.md)).
+
 ### Slack 전송 (최대 1회, M4 구현, [ADR-040](DECISIONS.md))
 
 ```mermaid
@@ -399,7 +425,7 @@ flowchart LR
 - 오류 본문 공통 형식: `{ "error": { "code": string, "message": string }}`(메시지는 한국어). 입력/응답/LLM 출력은 zod로 검증.
 - 로깅: 자체 JSON 로거(`src/core/shared/logger.ts`)에 비밀값 마스킹을 한 곳에 집중(AC30). `react/no-danger: error`로 XSS 방지.
 - 마이그레이션: SQL을 `drizzle/`에 커밋, 전진 전용, 이후 변경은 expand → migrate → contract.
-- Phase 확장: Phase 2는 `document_chunk`/`qa_*` 테이블과 pgvector 활성화, 제네릭 `citation` 재사용. Phase 3은 `fin_raw_statement` + `fin.normalize` 큐와 선택적 Python 워커. Phase 4는 `ownership_report`와 DS004/DS002 클라이언트 메서드.
+- Phase 확장: Phase 2는 `document_chunk`/`qa_*` 테이블과 pgvector 활성화, 제네릭 `citation` 재사용. Phase 3은 `fin_raw_statement` + `fin.normalize` 큐와 선택적 Python 워커. Phase 4는 `ownership_report`와 DS004/DS002 클라이언트 메서드. 대체됨 (2026-12-17, [지분·주주 데이터 적재](#지분주주-데이터-적재-p4-m1-2026-12-17-adr-120--adr-123)): ~~`ownership_report`~~ 실제 테이블은 `own_*` 7개이고 클라이언트 메서드는 `getMajorStock`·`getMajorHolders`·`getMajorHolderChanges`·`getStockTotals`다.
 
 ### 작업 큐(jobs) 프로토콜 (M0 구현)
 
@@ -443,6 +469,8 @@ flowchart LR
 | Q&A 생성(P2-M3) | 워커의 `src/core/qa/answer.ts`만 호출: 질문 임베딩은 위 임베딩 클라이언트(`OLLAMA_EMBED_MODEL`), 답변 생성은 요약과 같은 제공자 중립 `StructuredGenerateFn`(스키마 이름 `report_qa`, 도구·함수 없음). 호출 전에 `llm_call`을 `pending`으로 기록하고 질문당 최대 1회, 자동 재시도 없음. 제공자 오류 문구는 저장·로그하지 않고 고정 코드만 쓴다 |
 | Slack     | `SLACK_WEBHOOK_URL`이 있을 때만. 워커의 `src/core/notifications`만 호출(주입된 `fetch`, `redirect:'manual'`, 10초 타임아웃, 응답 본문 1 KiB 상한). 없으면 delivery는 `skipped`/`webhook_unset` |
 | DART 뷰어 | 링크만 제공(`DART_VIEWER_URL_TEMPLATE`)                                                                                                                              |
+
+P4-M1 OpenDART 지분 호출: 목적 `ownership`(소프트 상한 대상), 응답 상한 10 MiB, 파라미터 `corp_code`(DS002는 `bsns_year`·`reprt_code` 추가). DS002 세 엔드포인트에서만 5xx이면서 JSON 본문에 `resultCode`가 있는 비표준 503을 `DartHttpError(retryable:false, errorClass:'dart_db_error')`로 바꿔 재시도하지 않는다([ADR-118](DECISIONS.md), `reprt_code` 허용 목록으로 호출 전에 막는다).
 
 OpenDART 상태 코드 처리:
 

@@ -16,6 +16,7 @@ import type {
 } from '@/lib/llm-settings';
 import type { MarketSyncErrorCode } from '@/lib/market-sync-errors';
 import type { FinLoadStatus, FinStopReason } from '@/lib/fin-bulk';
+import type { OwnershipRunOutcome, OwnershipSource, OwnershipStopReason } from '@/lib/ownership';
 
 // ---------------------------------------------------------------------------
 // 공통
@@ -595,6 +596,23 @@ export function pollErrorLabel(code: string | null): string | null {
   return `기타 오류 (${code})`;
 }
 
+/** 지분 적재 전용 오류 코드의 화면 문구 (P4-M1). 나머지 코드는 pollErrorLabel 을 따른다 */
+export const OWNERSHIP_ERROR_LABELS = {
+  dart_db_error: 'OpenDART 비표준 서버 오류 (요청 거부)',
+  too_many_rows: '응답 행 수가 너무 많음',
+  all_rows_rejected: '응답 행을 모두 해석하지 못함 (형식 변경 가능성)',
+  unstorable_response: '응답을 저장할 수 없음 (허용되지 않는 문자)',
+} as const;
+
+/** 지분 적재 오류 코드 → 화면 문구 (관리자 전용 진단). null/빈 값이면 null */
+export function ownershipErrorLabel(code: string | null): string | null {
+  if (!code) return null;
+  if (Object.hasOwn(OWNERSHIP_ERROR_LABELS, code)) {
+    return OWNERSHIP_ERROR_LABELS[code as keyof typeof OWNERSHIP_ERROR_LABELS];
+  }
+  return pollErrorLabel(code);
+}
+
 export type BannerLevel = 'info' | 'warning' | 'error';
 
 export type BannerId =
@@ -913,6 +931,74 @@ export interface FinBulkStatusDTO {
 }
 
 // ---------------------------------------------------------------------------
+// 지분·주주 데이터 적재 (P4-M1, /status)
+// ---------------------------------------------------------------------------
+// 출처별 집계·작업 상태·마지막 실행은 모두에게 공개한다 (halt·상한 사유는 이미 배너로 공개).
+// 항목별 실패 진단(회사·출처·연도·오류 코드·OpenDART status)은 관리자에게만 채우고, 방문자 요청은 그 쿼리를 실행하지 않는다 (ADR-047).
+// 시각은 ISO 문자열이며 화면에서 KST 로 표시한다.
+
+export type { OwnershipRunOutcome, OwnershipSource, OwnershipStopReason } from '@/lib/ownership';
+export {
+  OWNERSHIP_RUN_OUTCOME_LABELS,
+  OWNERSHIP_SOURCE_LABELS,
+  OWNERSHIP_STOP_REASON_LABELS,
+} from '@/lib/ownership';
+
+/** 출처별 공개 집계 */
+export interface OwnershipSourceStatusDTO {
+  source: OwnershipSource;
+  /** 한국어 출처 이름 (OWNERSHIP_SOURCE_LABELS) */
+  label: string;
+  /** 데이터 있는 회사 수 (majorstock = own_major_holding, d001_list = own_filing_meta, 기간 단위 = own_period_report ok) */
+  corpsWithData: number;
+  /** 마지막 성공(ok/no_data) 시각 (ISO). 없으면 null */
+  lastSuccessAt: string | null;
+  /** 연속 실패 중인 항목 수 (공개 집계, 수만) */
+  failedItems: number;
+}
+
+/** 마지막 지분 갱신 실행 (system_state['ownership_run']) */
+export interface OwnershipRunDTO {
+  outcome: OwnershipRunOutcome;
+  /** 보류 사유 (공개 코드, 화면은 OWNERSHIP_STOP_REASON_LABELS). 없으면 null */
+  stopReason: OwnershipStopReason | null;
+  /** 실행 기록 시각 (ISO) */
+  at: string;
+  /** 연속 보류가 시작된 시각 (ISO). 보류가 아니거나 완료 후에는 null */
+  deferredSince: string | null;
+}
+
+/** 항목별 실패 진단 (관리자 전용) */
+export interface OwnershipFailureDTO {
+  corpCode: string;
+  /** 회사명 (마스터에 없으면 corpCode) */
+  corpName: string;
+  source: OwnershipSource;
+  /** 기간 단위 출처의 사업연도. 회사 단위는 null */
+  bsnsYear: number | null;
+  /** 기간 단위 출처의 보고서 코드. 회사 단위는 null */
+  reprtCode: string | null;
+  errorClass: string;
+  dartStatus: string | null;
+  /** ownershipErrorLabel(errorClass) (모르는 코드는 원문 폴백) */
+  errorLabel: string;
+  consecutiveFailures: number;
+  /** 마지막 시도 시각 (ISO) */
+  attemptedAt: string;
+}
+
+export interface OwnershipStatusDTO {
+  /** 활성 ownership.refresh 작업 수 (공개) */
+  job: { queued: number; running: number };
+  /** 마지막 실행. 실행한 적이 없으면 null (공개) */
+  run: OwnershipRunDTO | null;
+  /** 출처별 집계 (OWNERSHIP_SOURCES 순서) */
+  sources: OwnershipSourceStatusDTO[];
+  /** 관리자 전용 항목별 실패 (최근 시도 순 최대 50건). 방문자에게는 null (쿼리를 실행하지 않는다, ADR-047) */
+  failures: OwnershipFailureDTO[] | null;
+}
+
+// ---------------------------------------------------------------------------
 // 재무 비교 (P3-M2, /compare)
 // ---------------------------------------------------------------------------
 // 읽기 모델 DTO 와 표 뷰 모델은 isomorphic 엔진 src/lib/compare-metrics.ts 에 정의하고 여기서 다시 내보낸다
@@ -1027,6 +1113,8 @@ export interface StatusDTO {
   reportIndexFailures: ReportIndexFailureDTO[] | null;
   /** 재무 주요계정 일괄 적재 현황 (P3-M1). 배치별 실패 목록(periods[].failures)은 관리자에게만 채운다 */
   finBulk: FinBulkStatusDTO;
+  /** 지분·주주 데이터 적재 현황 (P4-M1). 항목별 실패(failures)는 관리자에게만 채운다 */
+  ownership: OwnershipStatusDTO;
   isConfigured: boolean;
   /** 공개 범위(BANNER_AUDIENCE)를 적용한 배너 */
   banners: Banner[];
@@ -1067,6 +1155,13 @@ export interface StatusDTO {
 //        모두 다시 조회한다(최대 10회 호출). 관심 회사가 아니어도 된다. requestedAt 이후에 시도한 항목은 다시 하지 않는다.
 //        halt 중에도 등록한다(423 없음). 감사 기록 없음 (재무 데이터 갱신과 같은 방식)
 
+//   POST /api/admin/ownership/refresh { corpCode } (P4-M1) → 202 JobAcceptedResponse
+//        400 invalid_input (본문 형식) → 404 not_watched (활성 관심 회사가 아님, 이전 관심 회사 포함)
+//        → 409 already_running (이 회사의 ownership.refresh 대기/실행 중, dedupe 키 'ownership.refresh:{corpCode}')
+//        작업 페이로드 { corpCode, reason: 'manual', requestedAt }: 그 회사의 지분 항목 전체(대량보유 상황보고, 이전 5% 보고 목록,
+//        최근 5개 사업연도의 최대주주 현황·변동현황·주식의 총수)를 다시 조회한다. requestedAt 이후에 시도한 항목은 다시 하지 않는다.
+//        halt 중에도 등록한다(423 없음, 작업이 보류로 기록된다). 감사 기록 없음 (전체 재무제표 불러오기와 같은 방식)
+
 /** 즉시 폴링 성공 안내 (202) */
 export const RUN_NOW_SUCCESS_MESSAGE = '폴링 작업을 등록했습니다. 워커가 곧 실행합니다.';
 /** 재색인 등록 성공 안내 (202) */
@@ -1089,6 +1184,15 @@ export const FIN_FULL_FETCH_NOT_FOUND_MESSAGE =
 /** 전체 재무제표 불러오기 409 already_running 문구 (P3-M3) */
 export const FIN_FULL_FETCH_ALREADY_RUNNING_MESSAGE =
   '이 회사의 전체 재무제표 조회가 이미 대기 중이거나 실행 중입니다.';
+/** 지분 갱신 등록 성공 안내 (202, P4-M1) */
+export const OWNERSHIP_REFRESH_SUCCESS_MESSAGE =
+  '지분 데이터 갱신 작업을 등록했습니다. 워커가 곧 실행합니다.';
+/** 지분 갱신 404 not_watched 문구 (P4-M1) */
+export const OWNERSHIP_REFRESH_NOT_WATCHED_MESSAGE =
+  '관심 회사가 아닙니다. 관심 회사로 등록된 회사만 지분 데이터를 갱신할 수 있습니다.';
+/** 지분 갱신 409 already_running 문구 (P4-M1) */
+export const OWNERSHIP_REFRESH_ALREADY_RUNNING_MESSAGE =
+  '이 회사의 지분 데이터 갱신이 이미 대기 중이거나 실행 중입니다.';
 /** 중단 해제 성공 안내 (204) */
 export const CLEAR_HALT_SUCCESS_MESSAGE =
   '중단을 해제했습니다. 워커가 다음 호출 때 인증키를 다시 확인합니다.';

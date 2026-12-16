@@ -12,11 +12,13 @@
 //   - fin.bulk_load (dart 레인, P3-M1): 재무 주요계정 일괄 적재. ADR-090: Python 워커 없음.
 //     TS 워커는 핸들러가 등록된 큐만 클레임한다 (접두사로 거르지 않는다, runner.ts queuesForLane).
 //   - fin.fetch_full (dart 레인, P3-M3): 회사 1곳의 전체 재무제표 조회. dedupe 키로 회사당 활성 작업 최대 1건.
+//   - ownership.refresh (dart 레인, P4-M1): 관심 회사 1곳의 지분·주주 데이터 조회. dedupe 키로 회사당 활성 작업 최대 1건.
 
 import { z } from 'zod';
 import type { DbOrTx } from '../../db/client';
 import { finFetchFullDedupeKey } from '../../lib/fin-full';
 import { LLM_PROVIDER_IDS, type LlmProviderId } from '../../lib/llm-settings';
+import { ownershipRefreshDedupeKey } from '../../lib/ownership';
 import { enqueue, type EnqueueOptions, type EnqueueResult } from './queue';
 
 const corpCode = z.string().regex(/^\d{8}$/, 'corp_code 는 8자리 숫자');
@@ -69,6 +71,16 @@ export const queuePayloadSchemas = {
    * 회사 1곳의 전체 재무제표 조회 (P3-M3). 스케줄러 스윕(관심 회사, 'scheduled')과 관리자 버튼('manual' → 대상 창 전체 다시 조회)이 등록한다
    */
   'fin.fetch_full': z.object({
+    corpCode,
+    reason: z.enum(['scheduled', 'manual']).default('scheduled'),
+    // 수동 요청 시각 (관리자 라우트가 넣는다). 이 시각 이후에 시도한 항목은 양보 후 재실행에서 다시 하지 않는다
+    requestedAt: z.iso.datetime().optional(),
+  }),
+  /**
+   * 관심 회사 1곳의 지분·주주 데이터 조회 (P4-M1). 스케줄러 스윕('scheduled': 첫 조회·재시도·주간 갱신·새 관련 공시)과
+   * 관리자 갱신('manual' → 대상 항목 전체 다시 조회)이 등록한다
+   */
+  'ownership.refresh': z.object({
     corpCode,
     reason: z.enum(['scheduled', 'manual']).default('scheduled'),
     // 수동 요청 시각 (관리자 라우트가 넣는다). 이 시각 이후에 시도한 항목은 양보 후 재실행에서 다시 하지 않는다
@@ -146,6 +158,9 @@ export const FIN_BULK_LOAD_DEDUPE_KEY = 'fin.bulk_load';
 
 /** fin.fetch_full 의 dedupe 키 (회사당 활성 작업 최대 1건). 정의는 웹과 공유하는 src/lib/fin-full.ts */
 export { finFetchFullDedupeKey };
+
+/** ownership.refresh 의 dedupe 키 (회사당 활성 작업 최대 1건). 정의는 웹과 공유하는 src/lib/ownership.ts */
+export { ownershipRefreshDedupeKey };
 
 /** llm 레인 우선순위 (D10): 질의 응답 > 요약 > 색인 */
 export const SUMMARY_GENERATE_PRIORITY = 10;
@@ -240,6 +255,18 @@ export const queueDefinitions: { [Q in QueueName]: QueueDefinition<Q> } = {
     backoffMaxMs: 60 * MIN,
     dedupeKey: (p) => finFetchFullDedupeKey(p.corpCode),
     // 주요계정 일괄 적재·시장 구분 갱신과 같이 가장 낮다: 폴링(10)·원문(5)·백필(0)·보고서(-5)가 먼저 클레임된다
+    priority: -10,
+  },
+  'ownership.refresh': {
+    lane: 'dart',
+    // 실패한 항목은 스케줄러 스윕이 재시도 간격 후 다시 등록하므로 큐 재시도는 하지 않는다
+    maxAttempts: 1,
+    // 항목 최대 15개 + 목록 페이지 최대 10개. 실행이 길어지면 heartbeat 가 리스를 연장한다
+    leaseMs: 10 * MIN,
+    backoffBaseMs: 5 * MIN,
+    backoffMaxMs: 60 * MIN,
+    dedupeKey: (p) => ownershipRefreshDedupeKey(p.corpCode),
+    // 전체 재무제표 조회와 같이 가장 낮다: 폴링(10)·원문(5)·백필(0)·보고서(-5)가 먼저 클레임된다
     priority: -10,
   },
   'notify.slack': {

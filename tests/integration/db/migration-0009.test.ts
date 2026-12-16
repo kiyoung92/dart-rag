@@ -170,9 +170,9 @@ describe('M3-1: 0008 상태 + 기존 데이터 → 0009 적용', () => {
   });
 
   it('0009 적용: 기존 report·llm_call·citation·jobs·감사 기록·공시 행이 한 글자도 바뀌지 않는다', async () => {
-    // P2-M5 이월: 전체 폴더에는 0010(trgm 인덱스 삭제)도, P3-M1: 0011(재무 테이블 추가)도, P3-M3: 0012(전체 재무제표 테이블 추가)도 들어 있어 이력이 13건이 된다
+    // P2-M5 이월: 전체 폴더에는 0010(trgm 인덱스 삭제)도, P3-M1: 0011(재무 테이블 추가)도, P3-M3: 0012(전체 재무제표 테이블 추가)도, P4-M1: 0013(지분 테이블 추가)도 들어 있어 이력이 14건이 된다
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    expect(await migrationCount()).toBe(13);
+    expect(await migrationCount()).toBe(14);
     expect(await snapshotRows()).toEqual(before);
   });
 
@@ -310,12 +310,12 @@ describe('M3-1: 0008 상태 + 기존 데이터 → 0009 적용', () => {
 
   it('마이그레이션을 다시 실행해도 변화가 없다 (멱등)', async () => {
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    expect(await migrationCount()).toBe(13);
+    expect(await migrationCount()).toBe(14);
     expect(await snapshotRows()).toEqual(before);
     expect(await constraintsOf('qa_question')).toHaveLength(8); // PK + CHECK 5 + FK 2
   });
 
-  it('이력에서 0009 행의 created_at 이 저널 0009 when 이고 0008 when 보다 크며, 마지막 행은 0012, 그 앞은 0011, 0010 이다', async () => {
+  it('이력에서 0009 행의 created_at 이 저널 0009 when 이고 0008 when 보다 크며, 마지막 행은 0013, 그 앞은 0012, 0011, 0010 이다', async () => {
     const journal = JSON.parse(
       await readFile(path.join(MIGRATIONS_FOLDER, 'meta', '_journal.json'), 'utf8'),
     ) as { entries: Array<{ tag: string; when: number }> };
@@ -325,19 +325,21 @@ describe('M3-1: 0008 상태 + 기존 데이터 → 0009 적용', () => {
     const when11 = journal.entries.find((e) => e.tag === '0011_p3_fin_key_account')!.when;
     const when12 = journal.entries.find((e) => e.tag === '0012_p3_fin_full_statement')!.when;
     expect(when12).toBeGreaterThan(when11);
+    const when13 = journal.entries.find((e) => e.tag === '0013_p4_ownership')!.when;
+    expect(when13).toBeGreaterThan(when12);
     expect(when11).toBeGreaterThan(when10);
     expect(when10).toBeGreaterThan(when9);
     expect(when9).toBeGreaterThan(when8);
-    // P3-M3: 전체 폴더 적용 후 마지막 행은 0012, 그 앞이 0011, 0010, 0009 다
+    // P4-M1: 전체 폴더 적용 후 마지막 행은 0013, 그 앞이 0012, 0011, 0010, 0009 다
     const last = await q<{ created_at: string }>(
-      `SELECT created_at FROM drizzle.__drizzle_migrations ORDER BY id DESC LIMIT 4`,
+      `SELECT created_at FROM drizzle.__drizzle_migrations ORDER BY id DESC LIMIT 5`,
     );
-    expect(last.map((r) => Number(r.created_at))).toEqual([when12, when11, when10, when9]);
+    expect(last.map((r) => Number(r.created_at))).toEqual([when13, when12, when11, when10, when9]);
   });
 });
 
 describe('M3-1: 새(빈) DB 에 전체 마이그레이션', () => {
-  it('0000~0012 가 적용되고 Q&A 테이블이 있으며 기존 테이블 구조가 0008 경유와 같다', async () => {
+  it('0000~0013 이 적용되고 Q&A 테이블이 있으며 기존 테이블 구조가 0008 경유와 같다', async () => {
     // 0008 경유 결과(위 describe 의 일회용 DB)와 비교하기 위해 먼저 구조를 읽는다
     const viaUpgrade = {
       qaQuestion: await columnsOf('qa_question'),
@@ -346,7 +348,7 @@ describe('M3-1: 새(빈) DB 에 전체 마이그레이션', () => {
     };
     await recreateDb();
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    expect(await migrationCount()).toBe(13);
+    expect(await migrationCount()).toBe(14);
     expect(await hasTable('qa_question')).toBe(true);
     expect(await hasTable('qa_answer')).toBe(true);
     expect(await columnsOf('qa_question')).toEqual(viaUpgrade.qaQuestion);

@@ -69,6 +69,9 @@ async function gotoCell(page: Page, p: MatrixPage, audience: Audience): Promise<
 test.describe('전 화면 × 방문자/관리자', () => {
   // 화면 목록은 시드 후에야 알 수 있으므로 테스트 안에서 반복한다
   test('axe: 심각·치명 위반 0건, 가로 스크롤 없음 (배너 표시 상태)', async ({ page }) => {
+    // 한 테스트에서 전 화면 × 방문자/관리자를 돈다. 화면이 늘어(P4-M1 /status 지분 섹션) 평소 소요가
+    // 기본 30초에 닿으므로 제한만 늘린다 (검사 항목·기준은 그대로)
+    test.setTimeout(90_000);
     for (const audience of ['visitor', 'admin'] as const) {
       await becomeVisitor(page);
       if (audience === 'admin') await loginAsAdminApi(page);

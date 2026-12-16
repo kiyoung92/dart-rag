@@ -11,6 +11,8 @@
 // 사업보고서 Q&A 호출은 qaCallsToday / qaDailyCap(QA_DAILY_CAP) 로 따로 보여 준다 (공개 집계).
 // 재무 주요계정 적재(P3-M1): 기간별 상태·데이터 있는 회사 수·마지막 완료·실패 배치 수·활성 작업 상태는 공개하고,
 // 배치별 실패 목록(fin_load_period.failures)은 관리자에게만 채운다. 방문자 요청은 그 jsonb 열을 선택하지 않는다.
+// 지분·주주 데이터 적재(P4-M1): 출처별 데이터 있는 회사 수·마지막 성공·실패 항목 수·작업 상태·마지막 실행(보류 사유 포함)은
+// 공개하고, 항목별 실패 진단(회사·출처·연도·오류 코드·OpenDART status)은 관리자에게만 채운다 (방문자는 쿼리를 실행하지 않고 null).
 
 import 'server-only';
 import { and, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
@@ -20,6 +22,13 @@ import { companyPollState } from '@/db/schema/filings';
 import { corp, corpMasterSync } from '@/db/schema/master';
 import { finLoadPeriod, parseFinFailures } from '@/db/schema/financials';
 import { isFinLoadStatus, isFinStopReason } from '@/lib/fin-bulk';
+import {
+  OWNERSHIP_SOURCES,
+  OWNERSHIP_SOURCE_LABELS,
+  isOwnershipSource,
+  parseOwnershipRunValue,
+  type OwnershipSource,
+} from '@/lib/ownership';
 import { normalizeReportName } from '@/core/classify/normalize';
 import {
   SYSTEM_STATE_KEYS,
@@ -47,6 +56,7 @@ import {
   POLL_STALE_NO_SUCCESS_DETAIL,
   REPORT_INDEX_STATUS_KEYS,
   SUMMARY_STATUS_KEYS,
+  ownershipErrorLabel,
   pollErrorLabel,
   reportIndexErrorLabel,
   slackErrorLabel,
@@ -58,6 +68,10 @@ import {
   type FinBulkPeriodDTO,
   type FinBulkStatusDTO,
   type MarketSyncDTO,
+  type OwnershipFailureDTO,
+  type OwnershipRunDTO,
+  type OwnershipSourceStatusDTO,
+  type OwnershipStatusDTO,
   type PipelineStatusDTO,
   type ReportIndexFailureDTO,
   type ReportIndexStatus,
@@ -610,6 +624,163 @@ export async function readFinBulkStatus(db: DbOrTx, admin: boolean): Promise<Fin
   };
 }
 
+/** 지분 항목별 실패 목록 최대 건수 */
+export const OWNERSHIP_FAILURES_LIMIT = 50;
+
+const toIso = (v: unknown): string | null => {
+  if (v === null || v === undefined) return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+
+/**
+ * 지분 항목별 실패 (관리자 전용, ADR-047). 연속 실패 중인 회사 단위·기간 단위 항목을 최근 시도 순 최대
+ * OWNERSHIP_FAILURES_LIMIT 건. readOwnershipStatus 가 admin 일 때만 호출한다 (방문자 요청에서는 실행하지 않는다)
+ */
+export async function readOwnershipFailures(db: DbOrTx): Promise<OwnershipFailureDTO[]> {
+  const res = await db.execute(sql`
+    SELECT f.corp_code, coalesce(c.corp_name, f.corp_code) AS corp_name, f.source, f.bsns_year,
+           f.reprt_code, f.last_error_class, f.last_dart_status, f.consecutive_failures, f.attempted_at
+    FROM (
+      SELECT s.corp_code, s.source, NULL::smallint AS bsns_year, NULL::text AS reprt_code,
+             s.last_error_class, s.last_dart_status, s.consecutive_failures, s.attempted_at
+      FROM own_source_state s
+      WHERE s.consecutive_failures > 0
+      UNION ALL
+      SELECT p.corp_code, p.source, p.bsns_year, p.reprt_code::text,
+             p.last_error_class, p.last_dart_status, p.consecutive_failures, p.attempted_at
+      FROM own_period_report p
+      WHERE p.consecutive_failures > 0
+    ) f
+    LEFT JOIN corp c ON c.corp_code = f.corp_code
+    ORDER BY f.attempted_at DESC, f.corp_code, f.source, f.bsns_year DESC NULLS FIRST
+    LIMIT ${OWNERSHIP_FAILURES_LIMIT}
+  `);
+  const out: OwnershipFailureDTO[] = [];
+  for (const r of res.rows as Array<{
+    corp_code: string;
+    corp_name: string;
+    source: string;
+    bsns_year: number | string | null;
+    reprt_code: string | null;
+    last_error_class: string | null;
+    last_dart_status: string | null;
+    consecutive_failures: number | string;
+    attempted_at: Date | string;
+  }>) {
+    if (!isOwnershipSource(r.source)) continue;
+    const errorClass = r.last_error_class ?? 'unknown';
+    out.push({
+      corpCode: String(r.corp_code).trim(),
+      corpName: String(r.corp_name).trim(),
+      source: r.source,
+      bsnsYear: r.bsns_year === null ? null : Number(r.bsns_year),
+      reprtCode: r.reprt_code === null ? null : r.reprt_code.trim(),
+      errorClass,
+      dartStatus: r.last_dart_status,
+      errorLabel: ownershipErrorLabel(errorClass) ?? errorClass,
+      consecutiveFailures: Number(r.consecutive_failures),
+      attemptedAt: toIso(r.attempted_at) ?? new Date(0).toISOString(),
+    });
+  }
+  return out;
+}
+
+/**
+ * 지분·주주 데이터 적재 현황 (P4-M1). 출처별 집계·작업 상태·마지막 실행은 공개,
+ * 항목별 실패는 admin 일 때만 조회한다 (방문자는 null, ADR-047)
+ */
+export async function readOwnershipStatus(db: DbOrTx, admin: boolean): Promise<OwnershipStatusDTO> {
+  const [
+    jobRes,
+    runRows,
+    holdingRes,
+    metaRes,
+    periodDataRes,
+    corpStateRes,
+    periodStateRes,
+    failures,
+  ] = await Promise.all([
+    db.execute(sql`
+        SELECT status, count(*)::int AS n FROM jobs
+        WHERE queue = 'ownership.refresh' AND status IN ('queued', 'running')
+        GROUP BY status
+      `),
+    db
+      .select({ value: systemState.value })
+      .from(systemState)
+      .where(eq(systemState.key, SYSTEM_STATE_KEYS.ownershipRun)),
+    db.execute(sql`SELECT count(DISTINCT corp_code)::int AS n FROM own_major_holding`),
+    db.execute(sql`SELECT count(DISTINCT corp_code)::int AS n FROM own_filing_meta`),
+    db.execute(sql`
+        SELECT source, count(DISTINCT corp_code)::int AS n FROM own_period_report
+        WHERE status = 'ok' GROUP BY source
+      `),
+    db.execute(sql`
+        SELECT source, max(fetched_at) AS last_success_at,
+               count(*) FILTER (WHERE consecutive_failures > 0)::int AS failed
+        FROM own_source_state GROUP BY source
+      `),
+    db.execute(sql`
+        SELECT source, max(fetched_at) AS last_success_at,
+               count(*) FILTER (WHERE consecutive_failures > 0)::int AS failed
+        FROM own_period_report GROUP BY source
+      `),
+    // 관리자 전용 (방문자는 조회하지 않고 null)
+    admin ? readOwnershipFailures(db) : Promise.resolve(null),
+  ]);
+
+  const job = { queued: 0, running: 0 };
+  for (const r of jobRes.rows as Array<{ status: string; n: number | string }>) {
+    if (r.status === 'queued') job.queued = Number(r.n);
+    else if (r.status === 'running') job.running = Number(r.n);
+  }
+
+  const parsedRun = runRows[0] ? parseOwnershipRunValue(runRows[0].value) : null;
+  const run: OwnershipRunDTO | null = parsedRun
+    ? {
+        outcome: parsedRun.outcome,
+        stopReason: parsedRun.stopReason,
+        at: parsedRun.at,
+        deferredSince: parsedRun.deferredSince,
+      }
+    : null;
+
+  const firstCount = (rows: unknown[]): number =>
+    Number((rows[0] as { n?: number | string } | undefined)?.n ?? 0);
+  const withData = new Map<OwnershipSource, number>([
+    ['majorstock', firstCount(holdingRes.rows)],
+    ['d001_list', firstCount(metaRes.rows)],
+  ]);
+  for (const r of periodDataRes.rows as Array<{ source: string; n: number | string }>) {
+    if (isOwnershipSource(r.source)) withData.set(r.source, Number(r.n));
+  }
+  const stateBySource = new Map<
+    OwnershipSource,
+    { lastSuccessAt: string | null; failed: number }
+  >();
+  for (const r of [...corpStateRes.rows, ...periodStateRes.rows] as Array<{
+    source: string;
+    last_success_at: Date | string | null;
+    failed: number | string;
+  }>) {
+    if (!isOwnershipSource(r.source)) continue;
+    stateBySource.set(r.source, {
+      lastSuccessAt: toIso(r.last_success_at),
+      failed: Number(r.failed),
+    });
+  }
+  const sources: OwnershipSourceStatusDTO[] = OWNERSHIP_SOURCES.map((source) => ({
+    source,
+    label: OWNERSHIP_SOURCE_LABELS[source],
+    corpsWithData: withData.get(source) ?? 0,
+    lastSuccessAt: stateBySource.get(source)?.lastSuccessAt ?? null,
+    failedItems: stateBySource.get(source)?.failed ?? 0,
+  }));
+
+  return { job, run, sources, failures };
+}
+
 /** 색인 실패 목록 최대 건수 */
 export const REPORT_INDEX_FAILURES_LIMIT = 50;
 
@@ -751,6 +922,7 @@ export async function getStatus(
     pipeline,
     reportIndexFailures,
     finBulk,
+    ownership,
   ] = await Promise.all([
     readHalt(d, now),
     readMasterMarket(d),
@@ -773,6 +945,8 @@ export async function getStatus(
     admin ? readReportIndexFailures(d) : Promise.resolve(null),
     // 실패 목록 열은 관리자일 때만 선택한다
     readFinBulkStatus(d, admin),
+    // 항목별 실패는 관리자일 때만 조회한다
+    readOwnershipStatus(d, admin),
   ]);
 
   const { masterRowCount } = masterMarket;
@@ -801,6 +975,7 @@ export async function getStatus(
     pipeline,
     reportIndexFailures,
     finBulk,
+    ownership,
     isConfigured,
     banners: computeBanners(
       {

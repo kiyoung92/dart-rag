@@ -92,6 +92,8 @@ export type JobRow = typeof jobs.$inferSelect;
 // report_discovery: 사업보고서(A001) 탐색 목록 조회 (P2-M1, report.discover 작업). 보고서 원문 다운로드는 document 로 기록한다
 // fin_bulk: 다중회사 주요계정(fnlttMultiAcnt.json) 일괄 적재 (P3-M1, fin.bulk_load 작업). 소프트 상한 대상이다
 // fin_full: 단일회사 전체 재무제표(fnlttSinglAcntAll.json) 조회 (P3-M3, fin.fetch_full 작업). 소프트 상한 대상이다
+// ownership: 지분·주주 데이터 조회 (P4-M1, ownership.refresh 작업: majorstock·hyslrSttus·hyslrChgSttus·stockTotqySttus·
+//   list.json D001). 소프트 상한 대상이다
 export const DART_CALL_PURPOSES = [
   'poll',
   'backfill',
@@ -102,6 +104,7 @@ export const DART_CALL_PURPOSES = [
   'report_discovery',
   'fin_bulk',
   'fin_full',
+  'ownership',
 ] as const;
 export type DartCallPurpose = (typeof DART_CALL_PURPOSES)[number];
 
@@ -161,6 +164,8 @@ export const SYSTEM_STATE_KEYS = {
   llmOllamaModels: 'llm_ollama_models',
   /** 워커가 기동 시 보고하는 Slack 전송 설정 (SlackNotifyStateValue). 웹훅 URL 은 담지 않는다 */
   slackNotify: 'slack_notify',
+  /** 마지막 지분 갱신 실행 (OwnershipRunValue, src/lib/ownership.ts). P4-M1 */
+  ownershipRun: 'ownership_run',
 } as const;
 
 export const DART_HALT_REASONS = ['rate_limited', 'config_error', 'maintenance'] as const;
