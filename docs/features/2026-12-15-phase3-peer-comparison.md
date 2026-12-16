@@ -591,7 +591,7 @@ push 직전 security-reviewer 최종 검사 결과는 PR 본문의 `### 보안 �
 
 ### /compare/statements 회사 선택기·폼 통합 (#108)
 
-이슈 #108(브랜치 `feature/108-statements-selector`, 2026-12-16). P3-M3에서 이월한 "회사 선택기 없음·단위·기준 폼 중복"을 해결했다. 스키마·마이그레이션·새 의존성·OpenDART 호출·API 변경 없음. 결정은 [ADR-119](../DECISIONS.md). 커밋·PR은 병합 후 기록.
+이슈 #108(브랜치 `feature/108-statements-selector`, 2026-12-16). P3-M3에서 이월한 "회사 선택기 없음·단위·기준 폼 중복"을 해결했다. 스키마·마이그레이션·새 의존성·OpenDART 호출·API 변경 없음. 결정은 [ADR-119](../DECISIONS.md). 커밋: feature `a60003d` → develop 스쿼시 `380577f`(PR #109, `Refs #108`) → main `773cbf8`(PR #110, `Closes #108`). 대체됨 (2026-12-17): ~~커밋·PR은 병합 후 기록~~ 기록 완료.
 
 - 선택기: `CompareSelector`가 `unit`/`basis`/`metric` 대신 `target: CompareSelectionTarget`(`{path, preserved}` 문자열)을 받는다. 이동 주소는 `compareSelectionHref`(`src/lib/compare-query.ts`)가 만든다. 클라이언트 번들에 zod가 들어가지 않도록 선택기는 `compare-query`만 임포트한다(`fullStatementsSelectionTarget`은 서버에서 만든다).
 - 옵션 폼: `CompareOptions`(서버 컴포넌트)가 `target: {kind:'compare', metric} | {kind:'statements', year, sj}`로 두 화면을 처리한다. 로컬 `FullStatementOptions`와 `full-select-companies-link`는 삭제했다.

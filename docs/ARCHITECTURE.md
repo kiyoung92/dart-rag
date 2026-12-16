@@ -308,6 +308,36 @@ flowchart LR
 - 방문자 요청은 OpenDART 호출과 작업 생성을 하지 않는다. `/status`는 저장된 상태만 읽고(`readOwnershipStatus`), 관리자에게만 항목 실패 상세를 보이며 방문자에게는 그 쿼리를 실행하지 않는다(ADR-047). 지분 작업은 `filing`·`alert`·`notification_delivery`를 건드리지 않는다(P4-20).
 - 공용 워커 루프 스모크 테스트(D11-c)가 `fin.fetch_full`과 `ownership.refresh`를 실제 워커 루프로 덮는다([테스트](TESTING.md)).
 
+### 지분 화면 읽기 모델 (P4-M2, 2026-12-17, [ADR-124](DECISIONS.md))
+
+```mermaid
+flowchart LR
+  V[방문자·관리자] --> P1[/ownership 서버 컴포넌트]
+  V --> P2[/ownership/corpCode 서버 컴포넌트]
+  P1 --> Q1[getOwnershipOverview]
+  P2 --> Q2[getOwnershipDetail]
+  Q1 --> TX[(REPEATABLE READ READ ONLY 스냅샷 1개)]
+  Q2 --> TX
+  TX --> DB[(own_* · workspace_member · corp · filing · jobs)]
+  Q1 --> VM[ownership-view: build*View]
+  Q2 --> VM
+  VM --> P1
+  VM --> P2
+  P2 -->|관리자·활성 회사만| BTN[OwnershipRefreshButton]
+  BTN -->|기존 POST /api/admin/ownership/refresh| ADM[관리자 라우트]
+  P1 --> POLL[OwnershipPoller 5초 router.refresh, 대기 중일 때만]
+  P2 --> POLL
+```
+
+- 파일: `src/server/queries/ownership.ts`(읽기 모델, `server-only`), `src/lib/ownership-view.ts`(DTO·뷰 모델·문구 상수, 동형·문자열만), `src/lib/ownership-format.ts`(정확 서식), `src/app/ownership/page.tsx`, `src/app/ownership/[corpCode]/page.tsx`, `src/components/ownership/*`. 새 API·스키마·마이그레이션은 없다.
+- 읽기 규칙: 페이지마다 `REPEATABLE READ READ ONLY` 트랜잭션 한 개(`getFullStatements` 패턴, ADR-099)에서 DB만 읽는다. 쿼리는 `corp_code` PK 접두, `filing` PK, `jobs` 디듀프 부분 인덱스만 쓴다. `src/core/ownership`은 임포트하지 않는다(ESLint·정적 가드). 관리자 진단 열(`last_error_class`, `last_dart_status`, `consecutive_failures`), `raw`, `content_sha256`은 조회하지 않아 방문자와 관리자가 같은 데이터를 보고, `isAdmin`은 안내 문구와 버튼 표시 여부만 바꾼다(ADR-047).
+- 목록: 활성 회원(관심 목록 순서 `effective_from, id`) + 데이터가 있는 이전 관심 회사(최대 50, 종료일 최신순). 회사마다 최신 `ok` `hyslr` 머리(`DISTINCT ON`)와 그 합계 행으로 그룹 지분율·기준일, 5% 집계로 최근 365일(KST) 건수와 최근 보고일, 대기 작업으로 "갱신 중" 배지.
+- 상세: `getOwnershipDetail`이 `{kind:'invalid'|'unknown'|'found'}`를 돌려준다. 잘못된 형식은 쿼리 없이 `invalid`다. 화면은 `invalid`·`unknown`·관심 회사가 아니고 데이터도 없는 경우 모두 HTTP 200과 인라인 안내를 보인다. 구획은 최대주주 현황(기간별 요약, 보고별 보유자 표와 합계 행, 최대주주 변동 내역), 5% 대량보유 보고(보유자별 최신 보고 + 타임라인), 주식 수 이력이다.
+- 규칙: 그룹 지분율은 보고된 합계 행만 쓰고 합산하지 않는다(`pickGroupTotal`). 보유자 묶기는 D4-B(`groupHolders`, 저장된 `repror_key`)이며 타임라인에는 보고된 원래 이름을 보인다. 타임라인은 수치 행(대체되지 않은 `majorstock`)과 메타데이터 행(D001, 수치 없음)을 `rcept_dt`·`rcept_no` 내림차순으로 합쳐 300건으로 자른다. D001 행은 `own_major_holding`에 있는 접수번호(대체 여부 무관)를 제외한다. 없는 값은 "—"와 sr-only 사유다(그룹 지분율을 고를 수 없을 때는 사유가 눈에도 보인다).
+- 출처 링크: 저장된 공시는 `/filings/{rceptNo}`, 아니면 `DART_VIEWER_URL_TEMPLATE`의 외부 링크(`target=_blank rel="noopener noreferrer"`)이며 페이지마다 "출처: 금융감독원 DART"를 표시한다.
+- 클라이언트: `OwnershipRefreshButton`(관리자·활성 회사만 렌더링, `corpCode`·`corpName`·`pending`·`fallbackFocusId` 스칼라만, 202 → `ResultDialog`, 409 → 새로고침)과 `OwnershipPoller`(대기 중일 때만, 숨겨진 탭 제외, ADR-072 패턴). 모든 외부 문자열은 React 텍스트 노드다.
+- 방문자 요청은 OpenDART 호출·작업 생성·쓰기가 없다. 내비게이션에 공개 항목 "지분 현황"(`/ownership`, 상세에서도 활성)이 있다.
+
 ### Slack 전송 (최대 1회, M4 구현, [ADR-040](DECISIONS.md))
 
 ```mermaid

@@ -10,7 +10,7 @@ import { becomeVisitor, loginAsAdminApi } from './support/audit';
 import { E2E_SENTINEL_FRAGMENTS, E2E_SENTINELS } from './support/env';
 import { C } from './support/compare-data';
 import { F } from './support/full-statement-data';
-import { seedMatrix, type MatrixData } from './support/matrix';
+import { pagesOfSuite, seedMatrix, type MatrixData } from './support/matrix';
 import { FIN_ADMIN_ONLY_STRINGS, resetStatusData } from './support/status-data';
 
 const { db, close } = createTestDb({ max: 2 });
@@ -96,6 +96,8 @@ for (const audience of ['visitor', 'admin'] as const) {
       `/compare?a=${C.LNF.code}&b=${C.POSCO.code}&metric=debt_ratio`,
       `/compare?a=${C.ECO_BM.code}&b=${C.USD.code}`,
       `/compare/statements?a=${F.A.code}&b=${F.B.code}`,
+      // P4-M2: 지분 화면 (목록, 전 구획 상세, 자료 없음 상세, 잘못된 코드)
+      ...pagesOfSuite(data.pages, 'ownership').map((p) => p.path),
     ];
     for (const p of paths) {
       await page.goto(p);

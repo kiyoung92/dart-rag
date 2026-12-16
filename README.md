@@ -209,6 +209,15 @@ The scheduler tick (`WORKER_TICK_SEC`) enqueues, unless a DART halt is active:
   only the unfinished items after they clear. Removing a company from the watchlist stops its refresh but keeps the
   stored data. The job runs at priority -10 in the DART lane, yields to polling, and never creates alerts or Slack
   deliveries. `/status` shows the progress per source under "지분 데이터 적재".
+- Ownership pages (Phase 4 P4-M2, public, read-only, DB only): `/ownership` lists the watched companies in watchlist
+  order (latest reported largest-shareholder group rate, base date, 5% reports in the last 365 days, latest 5% report
+  date; former watched companies with data are listed separately under "이전 관심 회사"), and `/ownership/{corpCode}`
+  shows the largest-shareholder tables, the 5% report timeline and the share-count history of one company, each value
+  as reported with a link to its source filing. The group rate is only the reported total row (it is never summed from
+  holder rows; "—" with a visible reason when there is none), and the rates of different sources are labelled
+  separately and never combined. An invalid or unknown company code, or an unwatched company with no data, shows an inline message with HTTP 200.
+  Admins see a "지금 갱신" button on the detail page of an actively watched company. Visitors never trigger OpenDART
+  calls or jobs.
 
 Annual-report indexing (Phase 2 P2-M2, when `REPORT_INDEX_ENABLED=true`, the default) runs regardless of DART halts and
 of `LLM_PROVIDER` (embeddings always use local Ollama `OLLAMA_EMBED_MODEL` at `OLLAMA_BASE_URL`):
@@ -393,7 +402,7 @@ The admin-only **관리 작업** section of `/status` offers the two actions bel
   that re-fetches that company's whole window (at most 10 OpenDART calls). Works for any listed company, watched or
   not. 404 if the company is not a listed company in the master, 409 if a fetch for that company is already queued or
   running. Not recorded in `admin_audit_log` and does not check halts.
-- **Refresh ownership data** (`POST /api/admin/ownership/refresh` `{corpCode}`, no UI button yet): enqueues one
+- **Refresh ownership data** (`POST /api/admin/ownership/refresh` `{corpCode}`): the "지금 갱신" button on `/ownership/{corpCode}` (admins, actively watched companies only) enqueues one
   `ownership.refresh` job that re-fetches all ownership items of that watched company (14 OpenDART calls plus the
   `D001` list pages). 404 `not_watched` if the company is not actively watched (including companies removed from the
   watchlist), 409 if a refresh for that company is already queued or running. Not recorded in `admin_audit_log` and

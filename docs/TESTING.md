@@ -569,6 +569,27 @@ OpenDART·LLM 실호출 없음(가짜 `fetch`와 모의 서버만 사용). 통�
 
 최종 결과(2026-12-17, 수정 1회차 뒤): 단위 3126(101개 파일), 통합 3285(129개 파일, 약 371초), E2E `status`·`a11y`·`responsive` 172(데스크톱·모바일). 최초 전체 실행: E2E 데스크톱 558·모바일 558·무키 6. 수정 2회차 뒤 최종 전체: 단위 3126, 통합 3300(첫 실행의 `schema-constraints.test.ts` 훅 시간 초과 1건은 부하로 인한 환경 문제, 재실행 통과), E2E 데스크톱 559·모바일과 무키 565. 새 회귀 테스트가 수정 전 코드에서 실패하는지는 확인하지 않았다(변이 검사 없음). `unstorable_response`는 NUL 정리 때문에 종단 간으로 유발할 수 없어 라벨·분류 매핑만 테스트한다.
 
+## 현재 테스트 파일 (P4-M2, 2026-12-17, 이슈 #114)
+
+OpenDART·LLM 실호출 없음. 통합·E2E는 테스트 DB `dart_api_test`만 쓰며 개발 DB는 건드리지 않는다.
+
+| 파일 | 내용 |
+| ---- | ---- |
+| `tests/unit/lib/ownership-format.test.ts` | 정확한 주식 수(2^53 초과)·지분율(보고된 소수 자릿수)·증감·날짜, `-0` 없음, 잘못된 값은 빈 칸(`NaN` 없음) |
+| `tests/unit/lib/ownership-view.test.ts` | `pickGroupTotal`(보통주 우선, 합산 없음, 합계 없음·여러 개), `groupHolders`(D4-B, `가나`/`가나다` 분리, 빈 키 보정), 타임라인 합치기·300건 상한·메타데이터 행 라벨, 구획 상태, 라벨 상수 |
+| `tests/unit/server/ownership-static.test.ts` | 새 웹 파일 정적 가드(`core/ownership`·`fetch` 임포트 없음, 쓰기 SQL 없음, 읽기 모델은 `REPEATABLE READ READ ONLY`, 진단 열 미조회, `Number()` 제한) |
+| `tests/unit/components/ownership-render.test.ts` | `renderToStaticMarkup`: `th scope`, 스크롤 영역(`role=region`, `tabindex`, `aria-label`), sr-only 사유, 그룹 지분율을 고를 수 없을 때 보이는 사유(`aria-hidden`)와 값이 있을 때 없음, `break-keep`·최소 폭 클래스, `NaN`·`Infinity`·`-0` 없음, 관리자가 아니면 버튼 없음 |
+| `tests/integration/queries/ownership-read.test.ts` | 관심 순서, 이전 관심 회사 규칙, 최신 `ok` `hyslr` 선택(더 새로운 `no_data` 무시), 365일 KST 경계(UTC/KST 자정 이동 포함), 대체된 행 제외와 건수, D001 `NOT EXISTS`, 출처 링크, 읽기 전용 트랜잭션 |
+| `tests/integration/queries/ownership-no-side-effects.test.ts` | 전 테이블 행 수 불변(`jobs`·`api_call_ledger`·`llm_call` 포함), `fetch` 0, 쓰기 감지 양성 대조군, 방문자·관리자 모든 시나리오 |
+| `tests/integration/queries/ownership-perf.test.ts` | 200개 회사(관심 11곳, 무거운 회사 400건) 픽스처, 기록한 제품 SQL의 `EXPLAIN`(순차 스캔 비활성 시 `own_*` PK 인덱스 사용, 쓰기·`raw`·진단 열 없음), p95 < 200 ms |
+| `tests/support/ownership-seed.ts` | 통합 테스트용 SQL 시드 도우미 |
+| `tests/e2e/ownership.spec.ts`(32개), `tests/e2e/support/ownership-data.ts` | 결정적 시드(활성 4 + 이전 2, 정확한 문자열, 2^53+1 값, XSS 이름, 센티널 오류 클래스, 대기 작업). 목록 행·정확 문구, 이전 관심 회사 표, 상세 세 구획 정확 값, 출처 링크 `href`, 두 지분율 라벨, 잘못된 코드 200, P4-9 방문자 HTML·`RSC: 1` 필요 문자열 없음 + 관리자 양성 대조군, 갱신 버튼 202·409, 아무것도 바뀌지 않음(P4-10), 내비게이션 `aria-current`, 키보드, 375 px 이름 칸 줄바꿈과 가로 스크롤 |
+| `tests/e2e/support/matrix.ts`(수정), `a11y.spec.ts`(수정), `key-leak.spec.ts`(수정), `xss.spec.ts`(수정), `responsive.spec.ts`(행렬 경유) | 행렬에 지분 화면 4개(목록, 상세 전체, 상세 빈 회사, 잘못된 코드)와 이전 관심 회사 시드, 기존 axe·키보드 행렬은 지분 화면을 제외하고 90초 한계를 올리지 않음, 지분 화면은 별도 `지분 화면 × 방문자/관리자` describe(기본 시간 제한), key-leak·XSS 경로 추가 |
+
+최종 결과(2026-12-17): 단위 3252 → 수정 1회차 뒤 3257(105개 파일), 통합 3354(132개 파일, 약 365초), E2E 전체 1192(전 스펙 × 데스크톱·모바일·무키, 다섯 묶음). 수정 1회차 뒤 `ownership`·`a11y`·`responsive`·`xss` E2E 데스크톱 54·모바일 54. 코드 리뷰 수정(라벨 캡션) 뒤 단위 3257, 빌드, 지분 E2E 64개 통과. 성능: 상세 p95 약 20 ms, 무거운 회사 약 24 ms, 목록 약 11 ms(DB 리뷰 재측정 28/26/13 ms).
+
+알려진 한계: (1) 목록의 그룹 지분율 사유 표시는 단위 테스트로만 덮인다(E2E 시드에 합계 행 없는 회사가 없고 추가하면 행 수 고정 단언이 바뀐다). (2) 성능 테스트의 목록 EXPLAIN 단언은 `enable_seqscan=off`에서의 PK 사용이며 자연 계획은 작은 표에서 순차 스캔을 고를 수 있다(DB 리뷰 수용). (3) 새 L2·L3 테스트가 수정 전 코드에서 실패하는지는 확인하지 않았다. (4) 실제 OpenDART 응답과 실제 워커 실행은 범위 밖이다(갱신 흐름은 대기 작업 등록까지, 완료는 DB로 흉내).
+
 ## QA 시나리오
 
 브라우저 QA(Claude in Chrome)는 UI 변경 시 필수. 재사용 시나리오(요구사항 S1–S20 기반):
@@ -579,6 +600,17 @@ OpenDART·LLM 실호출 없음(가짜 `fetch`와 모의 서버만 사용). 통�
 4. 알림 상세: 필드, 정정 배지/원본 링크, AI 라벨, 요약 상태 라벨, 인용 클릭 → 원문 하이라이트와 포커스.
 5. 배너: halt, 키 설정 오류, 점검, 소프트 상한, 폴링 지연, 마스터 없음, 워크스페이스 미구성, Slack 비활성.
 6. 375px 및 1280px에서 가로 스크롤 없음, 키보드만으로 주요 흐름 수행.
+
+### P4-M2 QA 시나리오 추가 (2026-12-17, 이슈 #114)
+
+- `/ownership`(방문자): 관심 목록 순서와 열(회사·최대주주 그룹 지분율·기준일·최근 1년 5% 보고·최근 5% 보고일·상태), 데이터 없는 회사의 안내 행, `—`와 "데이터 없음", "이전 관심 회사" 표와 배지(데이터 없는 이전 회사는 없음), 회사 링크 → 상세, "출처: 금융감독원 DART"와 지분율 기준 안내.
+- `/ownership/{corpCode}`: 최대주주 현황(기간별 요약, 보고별 표와 합계 행, 변동 내역, 그룹 지분율을 고를 수 없을 때 보이는 사유), 5% 대량보유 보고(보유자별 최신 보고, 최신순 타임라인, 부호 있는 증감, 대체된 보고 안내, 수치 없는 메타데이터 행 라벨), 주식 수 이력, 큰 값(2^53 초과) 정확 표시, 출처 링크(저장된 공시 내부 링크, 나머지 "(새 창) ↗"), 두 지분율 라벨 분리.
+- 잘못된 코드: `/ownership/abc`, 7자리, 9자리, 없는 회사, 관심 회사가 아닌 회사 모두 HTTP 200과 인라인 안내와 돌아가기 링크. 깨진 퍼센트 인코딩(`%E0%A4%A`)은 HTTP 500(Next.js 기존 동작, `/filings`·`/qa`와 동일, 이월).
+- 공개 범위(ADR-047): 방문자 HTML과 `RSC: 1` 요청에 `ownership-refresh`·`지금 갱신`·`OwnershipRefreshButton`·`/api/admin/ownership/refresh`·시드한 센티널 오류 클래스·`dart_` 오류 코드가 없음. 관리자: 활성 회사에만 버튼, 목록 빈 행에 안내, 이전 관심 회사와 비관심 회사에는 버튼 없음.
+- 갱신 흐름(관리자, 워커 없이): "지금 갱신" 클릭 → 대화상자 → Enter로 닫으면 제목으로 포커스 → 버튼 "갱신 중"(비활성) + 대기 안내, `ownership.refresh` 대기 작업 정확히 1건, `api_call_ledger`·`llm_call` 0건. 두 번째 요청 409 `already_running`, 비관심 회사 404 `not_watched`, CSRF 헤더 없음 403.
+- 실패·부분 상태(관리자): 경고 안내만 보이고 오류 코드·분류가 없다. 마지막 갱신 시각은 KST.
+- 키보드·반응형·XSS: 모든 스크롤 영역(`role=region`, `tabindex=0`)이 Tab으로 도달하고 방향키로 스크롤, 1280·375 px에서 페이지 가로 스크롤 없음(375 px에서 이름·라벨 칸이 한 글자씩 줄바꿈되지 않음), 스크립트 형태 이름이 문자 그대로 보임(`window.__xss` 미설정), 콘솔·네트워크 오류 0.
+- 한계: Chrome 확장 창이 500px로 고정되어 1280·375 px는 Playwright(헤드리스 Chromium)로 관찰했다. 워커가 끝낸 뒤의 폴러 전환은 E2E로만 확인했다. 시드는 합성 데이터다.
 
 ### M3 QA 시나리오 추가
 
