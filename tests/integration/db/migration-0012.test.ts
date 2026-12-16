@@ -1,7 +1,7 @@
 // P3-M3 (P3-25 analog): 마이그레이션 0012(p3_fin_full_statement) — 0011 상태의 일회용 DB 에 기존 데이터(주요계정 포함)를 넣고 0012 를 적용해
 // (1) fin_full_statement·fin_raw_statement 두 테이블만 새로 생기고 (2) 기존 테이블 행·구조는 한 글자도 바뀌지 않으며
 // (3) 열 타입·기본 키·CHECK 가 계획과 같고 FK·보조 인덱스가 없고 (4) 재실행이 멱등이며 (5) 빈 DB 에 전체 마이그레이션도 같은 구조인지 확인한다.
-// 공용 테스트 DB 는 건드리지 않는다. 일회용 DB(dart_api_m0012_test)를 만들고 마지막에 지운다.
+// 0012 까지만 담은 폴더로 적용해 0013(P4-M1) 이후 마이그레이션과 독립이다 (0013 은 migration-0013.test.ts). 공용 테스트 DB 는 건드리지 않는다. 일회용 DB(dart_api_m0012_test)를 만들고 마지막에 지운다.
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +13,16 @@ import { assertTestDatabase, getTestDatabaseUrl } from '../../support/db';
 
 const THROWAWAY_DB = 'dart_api_m0012_test';
 const NEW_TABLES = ['fin_full_statement', 'fin_raw_statement'] as const;
+/** 이후 마이그레이션(P4-M1 0013)이 만드는 테이블: 0012 의 "기존 테이블 구조" 비교에서 뺀다 */
+const LATER_TABLES = [
+  'own_filing_meta',
+  'own_holder',
+  'own_holder_change',
+  'own_major_holding',
+  'own_period_report',
+  'own_share_total',
+  'own_source_state',
+] as const;
 
 const baseUrl = new URL(getTestDatabaseUrl());
 const adminUrl = new URL(baseUrl);
@@ -23,6 +33,7 @@ throwawayUrl.pathname = `/${THROWAWAY_DB}`;
 let admin: pg.Pool;
 let pool: pg.Pool | undefined;
 let folder0011: string;
+let folder0012: string;
 
 interface JournalEntry {
   idx: number;
@@ -34,14 +45,17 @@ const readJournal = async () =>
     entries: JournalEntry[];
   };
 
-/** 0000~0011 만 담은 임시 마이그레이션 폴더 (실제 파일을 복사하고 저널만 잘라 낸다) */
-async function buildFolderUpTo0011(): Promise<string> {
+/** 0000~maxIdx 만 담은 임시 마이그레이션 폴더 (실제 파일을 복사하고 저널만 잘라 낸다) */
+async function buildFolderUpTo(maxIdx: 11 | 12): Promise<string> {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'dart-api-m0012-'));
   await mkdir(path.join(dir, 'meta'));
   const journal = await readJournal();
-  const kept = journal.entries.filter((e) => e.idx <= 11);
-  expect(kept.at(-1)?.tag).toBe('0011_p3_fin_key_account');
+  const kept = journal.entries.filter((e) => e.idx <= maxIdx);
+  expect(kept.at(-1)?.tag).toBe(
+    maxIdx === 11 ? '0011_p3_fin_key_account' : '0012_p3_fin_full_statement',
+  );
   expect(journal.entries.find((e) => e.idx === 12)?.tag).toBe('0012_p3_fin_full_statement');
+  expect(journal.entries.find((e) => e.idx === 13)?.tag).toBe('0013_p4_ownership');
   await writeFile(
     path.join(dir, 'meta', '_journal.json'),
     JSON.stringify({ ...journal, entries: kept }, null, 2),
@@ -99,7 +113,9 @@ const indexesOf = async (table: string) =>
 /** 새 테이블을 제외한 기존 테이블의 구조 스냅샷 (열·제약·인덱스) */
 async function legacyStructure() {
   const tables = (await publicTables()).filter(
-    (t) => !(NEW_TABLES as readonly string[]).includes(t),
+    (t) =>
+      !(NEW_TABLES as readonly string[]).includes(t) &&
+      !(LATER_TABLES as readonly string[]).includes(t),
   );
   const out: Record<string, unknown> = {};
   for (const t of tables) {
@@ -115,7 +131,8 @@ async function legacyStructure() {
 beforeAll(async () => {
   assertTestDatabase(throwawayUrl.toString());
   admin = createPool(adminUrl.toString(), { max: 1, applicationName: 'dart-api-m0012-admin' });
-  folder0011 = await buildFolderUpTo0011();
+  folder0011 = await buildFolderUpTo(11);
+  folder0012 = await buildFolderUpTo(12);
   await admin.query(`DROP DATABASE IF EXISTS ${THROWAWAY_DB} WITH (FORCE)`);
 });
 
@@ -124,6 +141,7 @@ afterAll(async () => {
   await admin?.query(`DROP DATABASE IF EXISTS ${THROWAWAY_DB} WITH (FORCE)`).catch(() => undefined);
   await admin?.end();
   if (folder0011) await rm(folder0011, { recursive: true, force: true });
+  if (folder0012) await rm(folder0012, { recursive: true, force: true });
 });
 
 /** 0011 스키마에 기존 데이터를 넣는다: 회사, 마스터 동기화, 작업(여러 큐), 호출 원장, 주요계정, 적재 기간 */
@@ -187,7 +205,7 @@ describe('P3-25 analog: 0011 상태 + 기존 데이터 → 0012 적용', () => {
 
   it('0012 적용: 새 테이블 2개만 생기고 이력은 13건이며 마지막 행이 저널 0012 when 이다', async () => {
     const before = await publicTables();
-    await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
+    await runMigrations(throwawayUrl.toString(), folder0012);
     const after = await publicTables();
     expect(after.filter((t) => !before.includes(t))).toEqual([
       'fin_full_statement',
@@ -331,7 +349,7 @@ describe('P3-25 analog: 0011 상태 + 기존 데이터 → 0012 적용', () => {
   });
 
   it('마이그레이션을 다시 실행해도 변화가 없다 (멱등)', async () => {
-    await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
+    await runMigrations(throwawayUrl.toString(), folder0012);
     expect(await migrationCount()).toBe(13);
     expect(await legacyRows()).toEqual(rowsBefore);
     expect((await publicTables()).filter((t) => t.startsWith('fin_'))).toEqual([
@@ -344,7 +362,7 @@ describe('P3-25 analog: 0011 상태 + 기존 데이터 → 0012 적용', () => {
 });
 
 describe('P3-25 analog: 새(빈) DB 에 전체 마이그레이션', () => {
-  it('0000~0012 가 적용되고 전체 재무제표 테이블의 열·제약·인덱스가 0011 경유 결과와 같다', async () => {
+  it('0000~0013 이 적용되고(14건, 0013 지분 테이블 포함) 전체 재무제표 테이블의 열·제약·인덱스가 0011 경유 결과와 같다', async () => {
     const viaUpgrade = {
       fullColumns: await columnsOf('fin_full_statement'),
       fullConstraints: await constraintsOf('fin_full_statement'),
@@ -356,7 +374,7 @@ describe('P3-25 analog: 새(빈) DB 에 전체 마이그레이션', () => {
     };
     await recreateDb();
     await runMigrations(throwawayUrl.toString(), MIGRATIONS_FOLDER);
-    expect(await migrationCount()).toBe(13);
+    expect(await migrationCount()).toBe(14);
     expect(await columnsOf('fin_full_statement')).toEqual(viaUpgrade.fullColumns);
     expect(await constraintsOf('fin_full_statement')).toEqual(viaUpgrade.fullConstraints);
     expect(await indexesOf('fin_full_statement')).toEqual(viaUpgrade.fullIndexes);

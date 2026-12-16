@@ -19,7 +19,13 @@ export async function resetStatusData(db: Db): Promise<void> {
   await db.execute(sql`TRUNCATE TABLE fin_load_period, fin_key_account`);
   // P3-M3: 전체 재무제표 스냅숏·응답 원본도 비운다 (다른 스펙이 남긴 행이 /compare/statements 를 흔들지 않게 한다)
   await db.execute(sql`TRUNCATE TABLE fin_full_statement, fin_raw_statement`);
-  await db.execute(sql`DELETE FROM system_state WHERE key IN ('dart_halt', 'slack_notify')`);
+  // P4-M1: 지분 데이터 테이블 7개와 실행 기록 (다른 스펙이 남긴 행이 /status 지분 섹션을 흔들지 않게 한다)
+  await db.execute(
+    sql`TRUNCATE TABLE own_source_state, own_major_holding, own_filing_meta, own_period_report, own_holder, own_holder_change, own_share_total`,
+  );
+  await db.execute(
+    sql`DELETE FROM system_state WHERE key IN ('dart_halt', 'slack_notify', 'ownership_run')`,
+  );
 }
 
 /** 활성 관심 회사 없이 깨끗한 상태 (resetStatusData 후 회사까지 비운다: 설정 안내 배너 검증용) */
@@ -431,4 +437,66 @@ export async function seedFinPeriods(db: Db): Promise<void> {
 /** fin.bulk_load 작업 수 (상태 무관) */
 export async function finJobCount(db: Db): Promise<number> {
   return jobCount(db, 'fin.bulk_load');
+}
+
+/** 지분 항목 실패(관리자 전용)의 식별 가능한 값 — 방문자 화면·페이로드(HTML·RSC)에 나오면 안 된다 (P4-19) */
+export const OWN_ADMIN_ONLY = {
+  /** 실패 오류 분류 코드 (형식 ^[a-z0-9_]{1,40}$ 를 만족하는 유일한 값) */
+  errorClassA: 'own_e2e_sentinel_a',
+  errorClassB: 'own_e2e_sentinel_b',
+  /** OpenDART 상태 코드 */
+  dartStatusB: '021',
+} as const;
+
+/** 방문자에게 나오면 안 되는 지분 관리자 전용 문자열 */
+export const OWN_ADMIN_ONLY_STRINGS: string[] = [
+  OWN_ADMIN_ONLY.errorClassA,
+  OWN_ADMIN_ONLY.errorClassB,
+  '실패 항목 (관리자 전용)',
+  'ownership-failures',
+  'ownership-failure"',
+  '지분 데이터 실패 항목 표',
+];
+
+/**
+ * 지분 적재 상태를 시드한다 (P4-M1, /status 지분 섹션 검증용). 회사 corpCode 는 마스터에 있는 회사여야 한다.
+ * - 대량보유(majorstock): 데이터 1건 + 성공 (own_source_state ok)
+ * - 최대주주(hyslr) 2025: ok, 2024: 실패(오류 A, 연속 2회, 더 오래된 시도)
+ * - 주식 총수(stock_tot) 2025: 실패(오류 B + 상태 021, 연속 1회, 더 최근 시도)
+ * - 마지막 실행: 보류(soft_cap), 보류 시작 시각 포함
+ */
+export async function seedOwnership(db: Db, corpCode: string): Promise<void> {
+  const now = Date.now();
+  const iso = (msAgo: number) => new Date(now - msAgo).toISOString();
+  const R = '20260301000123';
+  await db.execute(sql`
+    INSERT INTO own_source_state (corp_code, source, status, row_count, fetched_at, attempted_at, updated_at)
+    VALUES (${corpCode}, 'majorstock', 'ok', 1, ${iso(3_600_000)}, ${iso(3_600_000)}, now())`);
+  await db.execute(sql`
+    INSERT INTO own_major_holding (corp_code, rcept_no, rcept_dt, repror, repror_key, stkqy, stkrt, raw, first_seen_at, updated_at)
+    VALUES (${corpCode}, ${R}, '2026-03-01', '홍길동', '홍길동', 1000, 5.12, '{}'::jsonb, now(), now())`);
+  await db.execute(sql`
+    INSERT INTO own_period_report (corp_code, source, bsns_year, reprt_code, status, rcept_no, row_count, content_sha256, fetched_at, attempted_at, updated_at)
+    VALUES (${corpCode}, 'hyslr', 2025, '11011', 'ok', ${R}, 1, repeat('a', 64), ${iso(3_600_000)}, ${iso(3_600_000)}, now())`);
+  await db.execute(sql`
+    INSERT INTO own_period_report (corp_code, source, bsns_year, reprt_code, status, attempted_at, consecutive_failures, last_error_class, updated_at)
+    VALUES (${corpCode}, 'hyslr', 2024, '11011', 'failed', ${iso(2 * 3_600_000)}, 2, ${OWN_ADMIN_ONLY.errorClassA}, now())`);
+  await db.execute(sql`
+    INSERT INTO own_period_report (corp_code, source, bsns_year, reprt_code, status, attempted_at, consecutive_failures, last_error_class, last_dart_status, updated_at)
+    VALUES (${corpCode}, 'stock_tot', 2025, '11011', 'failed', ${iso(1_800_000)}, 1, ${OWN_ADMIN_ONLY.errorClassB}, ${OWN_ADMIN_ONLY.dartStatusB}, now())`);
+  await db.execute(sql`
+    INSERT INTO system_state (key, value, updated_at)
+    VALUES ('ownership_run', ${JSON.stringify({
+      corpCode,
+      outcome: 'deferred',
+      stopReason: 'soft_cap',
+      at: iso(900_000),
+      deferredSince: iso(7_200_000),
+    })}::jsonb, now())
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`);
+}
+
+/** ownership.refresh 작업 수 (상태 무관) */
+export async function ownershipJobCount(db: Db): Promise<number> {
+  return jobCount(db, 'ownership.refresh');
 }

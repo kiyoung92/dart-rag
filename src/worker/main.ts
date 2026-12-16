@@ -176,6 +176,13 @@ async function main(): Promise<void> {
   // 관심 회사 전체 재무제표 자동 조회 (P3-M3). FIN_FULL_ENABLED 는 자동 등록만 끈다 (핸들러는 항상 등록, 관리자 버튼용)
   logger.info('worker.fin_full', { enabled: env.FIN_FULL_ENABLED });
 
+  // 지분·주주 데이터 갱신 (P4-M1). OWNERSHIP_ENABLED 는 자동 등록만 끈다 (핸들러는 항상 등록, 관리자 갱신용)
+  const ownership = { refreshDays: env.OWNERSHIP_REFRESH_DAYS };
+  logger.info('worker.ownership', {
+    enabled: env.OWNERSHIP_ENABLED,
+    refreshDays: env.OWNERSHIP_REFRESH_DAYS,
+  });
+
   const handlers = createHandlers({
     db,
     client: dartClient,
@@ -188,6 +195,7 @@ async function main(): Promise<void> {
     },
     ...(reportIndex ? { reportIndex } : {}),
     finBulk,
+    ownership,
     qa: {
       envProvider: env.LLM_PROVIDER,
       dailyCap: env.QA_DAILY_CAP,
@@ -244,6 +252,7 @@ async function main(): Promise<void> {
     ...(env.FIN_BULK_ENABLED ? { finBulk } : {}),
     // 전체 재무제표는 주요계정 일괄 적재와 같은 연도 창·갱신 주기를 쓴다
     ...(env.FIN_FULL_ENABLED ? { finFull: finBulk } : {}),
+    ...(env.OWNERSHIP_ENABLED ? { ownership } : {}),
   };
 
   const runner = createRunner({

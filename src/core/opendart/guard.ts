@@ -1,7 +1,7 @@
 // OpenDART 호출 가드: 모든 HTTP 시도 직전에 실행된다.
 // - halt(rate_limited / config_error / maintenance)가 유효하면 어떤 용도든 호출을 거부한다 (AC14–16).
 // - 일일 소프트 상한(오늘 KST 원장 전체 합계)에 도달하면 backfill/document/market_sync/report_discovery/fin_bulk/
-//   fin_full 용도만 거부한다 (AC18, P2-1, P3-1).
+//   fin_full/ownership 용도만 거부한다 (AC18, P2-1, P3-1, P4-1).
 //   정기 폴링(poll)과 마스터 동기화(master)는 020 을 받을 때까지 계속한다.
 
 import { eq, sql } from 'drizzle-orm';
@@ -30,6 +30,8 @@ export const SOFT_CAP_PURPOSES: readonly DartCallPurpose[] = [
   'fin_bulk',
   // 단일회사 전체 재무제표 조회 (P3-M3). 상한에 걸리면 작업이 멈추고 스케줄러 스윕이 해제 후 다시 등록한다
   'fin_full',
+  // 지분·주주 데이터 조회 (P4-M1). 상한에 걸리면 작업이 보류(deferred)로 멈추고 스케줄러 스윕이 해제 후 남은 항목을 다시 등록한다
+  'ownership',
 ];
 
 /** rate_limited 해제 시각에 더하는 여유 (계획: +5분) */

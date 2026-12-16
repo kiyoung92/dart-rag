@@ -1,6 +1,6 @@
 # 테스트 전략
 
-최종 수정: 2026-12-16
+최종 수정: 2026-12-17
 
 상태: Phase 1(M0–M6) 테스트 구현 완료(2026-12-10, 단위 1233 / 통합 1656 / E2E 632). 최초 기록: M0 테스트 인프라 + M1 단위/통합/E2E 테스트 구현됨. 아래 검증 매트릭스의 M2 이후 테스트는 계획이며, 매트릭스의 파일명은 계획값으로 M1 실제 파일과 다를 수 있다(아래 M1 표 참고).
 
@@ -546,6 +546,29 @@ OpenDART·LLM 실호출 없음(골든 평가 `eval:fin`은 테스트가 아니�
 
 - 스크립트는 `tsx --env-file-if-exists=.env`로 실행한다(`server-only`를 쓰지 않아 `--conditions=react-server`가 없다). 가드의 순수 부분은 위 단위 테스트가, 실제 동작은 평가 출력이 근거다. CLI 자체(단계 연결, 캐시 읽기·쓰기, 추출 휴리스틱)는 자동 테스트가 없다.
 
+## 현재 테스트 파일 (P4-M1, 2026-12-17, 이슈 #111)
+
+OpenDART·LLM 실호출 없음(가짜 `fetch`와 모의 서버만 사용). 통합·E2E는 테스트 DB `dart_api_test`와 일회용 DB(`dart_api_m0013_test`, `dart_api_mrb_test`)만 쓰며 개발 DB는 건드리지 않는다.
+
+| 파일 | 내용 |
+| ---- | ---- |
+| `tests/unit/ownership/{parse,rows,plan}.test.ts` | 파서(쉼표·`-`·빈 값·음수·`NN.NN%`·각주·세 날짜 형식이 0이 되지 않음, 84), 행 정규화(`raw`·`hadUnreadableOwnRow`·중복·다른 회사 행), 계획기(초기·재시도·갱신·이벤트·수동, 연도 L `no_data` 느린 재확인과 주간 상한 `1 + N_nd`) |
+| `tests/unit/lib/ownership-run-value.test.ts` | `ownershipRunValueSchema`의 이전 형태·`pendingManual`·잘못된 형태 5종·strict |
+| `tests/unit/components/ownership-status-render.test.ts` | `renderToStaticMarkup`으로 보류 안내 문구(halt·`soft_cap`·중립이 각각 정확히 한 문구)와 실패 칸(모르는 코드는 한 번만, 아는 코드 변화 없음) |
+| `tests/unit/server/ownership-boundary-lint.test.ts`, `no-outbound-static.test.ts`(수정), `tests/unit/config/env.test.ts`(수정) | `core/ownership` 웹 금지 5곳, 라우트 파일 수 26 → 27, `OWNERSHIP_*` env |
+| `tests/integration/opendart/ownership-client.test.ts`(48), `ledger-softcap.test.ts`(수정) | 엔드포인트별 정확한 쿼리 키, `bgn_de=20150101`, `reprt_code` 허용 목록(`TypeError`가 원장·`fetch` 전), 시도마다 원장 1행, DS002 비표준 503 → `dart_db_error`(재시도 없음), `SOFT_CAP_PURPOSES` 목록 |
+| `tests/integration/ownership/refresh.test.ts` | 첫 적재 순서·쿼리 키·원장, `013`·HTML-200·`list` 없음·`021`·5xx의 데이터 보존, 재실행 변경 0(`xmin` 불변), 대체 표시 규칙과 완전성 보호 장치(읽지 못한 행·잘린 목록·D001 뒤 페이지 `013`), 알림·전송 행 0, 센티널 키가 로그·`jobs.last_error`·DB에 없음 |
+| `tests/integration/ownership/resume.test.ts` | 중단 3종·소프트 상한(날짜별 이어하기, URL 중복 없음)·중단 중 `020`·`aborted`, 보류된 수동 요청의 `pendingManual` 기록·재등록·정리, `ownership_run` 쓰기(항목 보존, 이전 형태 호환) |
+| `tests/integration/ownership/sweep.test.ts` | P4-7 호출 수(회사 3곳 46행, 11곳 165 ≤ 154 + 11), 디듀프·실행 중·15분 실패 쿨다운, 이전·비관심 회사 제외, 보류된 수동 요청 스윕, 연도 L `no_data` 재확인 종단 간 |
+| `tests/integration/ownership/route.test.ts`(36) | 401 → 403 → 429 → 400 → 404 → 409 → 202 순서, 병렬 8개 → 202 1 + 409 7, 페이로드 `{corpCode, reason:'manual', requestedAt}`, 감사 행·423 없음, 외부 `fetch`·원장 0 |
+| `tests/integration/queries/status-ownership.test.ts` | 집계, 출처 5개 고정 순서, 방문자 `failures === null`이고 실패 쿼리 미실행, 방문자 JSON에 오류 코드·상태·회사 코드·이름 없음, 관리자 최대 50건 최신순, `pendingManual` 비노출 |
+| `tests/integration/worker/{scheduler-ownership,worker-loop-smoke}.test.ts`, `handlers-report-registration`·`llm-handlers`·`workspace/backfill-handler`(수정) | 스윕의 중단·소프트 상한 게이트와 `OWNERSHIP_ENABLED=false`에서도 보류된 수동 요청 재등록, 공용 워커 루프 스모크(D11-c: 실제 루프로 `fin.fetch_full`과 `ownership.refresh`, 알림·전송 0), 레지스트리 키 목록에 `ownership.refresh` |
+| `tests/integration/db/migration-0013.test.ts`(12), `migration-rollback.test.ts`·`migration-0008`~`0012`(수정) | 0012 상태에서 업그레이드 시 테이블 7개만 추가, 이력 14개, 기존 구조 불변, 열 형식·PK·CHECK·FK 없음·PK 외 인덱스 없음, `rollback-0013` 블록 정적 검사와 실행(0013 먼저, 원장·다른 작업·다른 `system_state` 키 보존, 이력 행 제거, 재마이그레이션), 롤백 순서 `0013 → 0012 → … → 0004` |
+| `tests/e2e/status.spec.ts`(수정), `support/status-data.ts`(수정), `a11y.spec.ts`(수정) | P4-M1 11개 × 데스크톱·모바일(방문자 HTML·RSC에 관리자 전용 값 없음, 클라이언트 이동 RSC, 관리자 실패 목록, axe, 가로 스크롤 없음, 라우트 401과 202 → 409 → 404, 중단 사유별 재개 문구), 전체 화면 행렬 테스트에 `test.setTimeout(90_000)`(단언 불변) |
+| `tests/support/ownership.ts`(신규) | 지분 픽스처·가짜 서버·시드 도우미 |
+
+최종 결과(2026-12-17, 수정 1회차 뒤): 단위 3126(101개 파일), 통합 3285(129개 파일, 약 371초), E2E `status`·`a11y`·`responsive` 172(데스크톱·모바일). 최초 전체 실행: E2E 데스크톱 558·모바일 558·무키 6. 수정 2회차 뒤 최종 전체: 단위 3126, 통합 3300(첫 실행의 `schema-constraints.test.ts` 훅 시간 초과 1건은 부하로 인한 환경 문제, 재실행 통과), E2E 데스크톱 559·모바일과 무키 565. 새 회귀 테스트가 수정 전 코드에서 실패하는지는 확인하지 않았다(변이 검사 없음). `unstorable_response`는 NUL 정리 때문에 종단 간으로 유발할 수 없어 라벨·분류 매핑만 테스트한다.
+
 ## QA 시나리오
 
 브라우저 QA(Claude in Chrome)는 UI 변경 시 필수. 재사용 시나리오(요구사항 S1–S20 기반):
@@ -609,6 +632,14 @@ OpenDART·LLM 실호출 없음(골든 평가 `eval:fin`은 테스트가 아니�
 
 - `/compare/statements`: 회사 없는 화면에 선택기와 옵션 폼 보임, 키보드로 A·B 선택(URL은 `/compare/statements`에 머묾), 같은 회사 입력 방지 안내, 슬롯 안내가 선택기 아래 인라인(안내 라벨), 바꾸기·지우기, 옵션 변경 시 회사·연도·탭 유지, 돌아가기 링크가 새 회사 쌍과 단위를 따름, `/compare`와의 왕복, 입력 오류·없는 회사 화면은 200 + 인라인.
 - 한계: Chrome 창이 500px로 고정되어 375px는 에뮬레이션했고 1280px·axe는 관찰하지 못했다(E2E 데스크톱·모바일이 대체). 수정 1회차 뒤 QA 재확인 PASS(Q1~Q10, 보이지 않는 연도 미고정·대기 문구 확인. 375px는 이번 재확인에서 창 크기 변경이 안 되어 모바일 E2E로 대체), 2차 델타 재검토 code `No blocking findings`(LOW 1: 문서의 대기 표기 → 반영), security `No security blockers`.
+
+### P4-M1 QA 시나리오 추가 (2026-12-17, 이슈 #111)
+
+- `/status` "지분 데이터 적재"(방문자): 빈 상태(작업 없음·실행 없음·출처 5개 0건), 채운 상태(출처별 회사 수·KST 마지막 성공·실패 항목 수), 실행 결과 배지(`completed`·`noop`·`yielded`·`deferred`), 보류 안내(halt 3종은 "OpenDART 호출 중단이 해제되면 자동으로 재개합니다.", `soft_cap`은 "일일 상한이 초기화되는 다음 날(KST)에 자동으로 재개합니다.", `aborted`·없음은 "다음 실행 때 다시 시도합니다.", 보류 시작 KST 시각), 깨진 `ownership_run` 값.
+- 공개 범위(ADR-047): 방문자 HTML과 `RSC: 1` 요청에 오류 코드·오류 라벨·DART 상태·회사 이름·실패 표가 없음. 관리자: 실패 표(회사·출처·연도·오류 라벨 + 코드 + 상태 코드·연속 실패·KST 시각, 최근 시도 순, 모르는 코드는 한 번만), 실패 0건이면 "기록된 실패 항목이 없습니다.".
+- 키보드·반응형: 표 스크롤 영역(`role="region"`)에 Tab으로 도달·초점 링·방향키 스크롤. 1280·375 px에서 가로 페이지 스크롤 없음(표는 영역 안에서만 스크롤), 기존 `/status` 섹션 순서·내용 불변, 콘솔·CSP·네트워크 오류 0.
+- 관리자 라우트(워커 없이): 익명 401, 잘못된 `corpCode` 400, 관심 회사가 아니면 404, 202와 대기 작업 1건, 두 번째는 409, OpenDART 호출 없음.
+- 한계: Chrome 확장 창이 500px로 고정되어 1280·375 px는 Playwright(헤드리스 Chromium)로 관찰했다(1차 QA는 이 때문에 `BLOCKED`였고 2차에서 `PASS`). 지분 화면과 관리자 "지금 갱신" 버튼은 P4-M2다.
 
 ### 관심 회사 전환 QA 시나리오 추가 (2026-12-03)
 
@@ -688,6 +719,7 @@ OpenDART·LLM 실호출 없음(골든 평가 `eval:fin`은 테스트가 아니�
 
 ## 불안정 테스트
 
+- P4-M1(2026-12-17, 이슈 #111): `tests/e2e/a11y.spec.ts:71`(전체 화면 × 방문자·관리자 행렬 "배너 표시 상태")이 기본 30초 한계 부근에서 불안정했다. 전체 실행 두 번 연속 실패(데스크톱·모바일 각 1회, 33.5초), 단독 실행은 29.6초로 통과, 세 번째 전체 실행은 통과. 이 변경과 무관한 타이밍 문제이며 메인 세션이 그 테스트에 `test.setTimeout(90_000)`만 추가했다(단언 불변, 코드 리뷰 2회차가 정당하다고 확인). 상태: 관찰 중(재발하면 화면 수에 따른 분할 검토). 알림 E2E 교착은 이번 전체 통합 실행 2회에서 나타나지 않았다. 보안 리뷰어가 진행 중인 다른 테스트와 같은 테스트 DB를 공유해 `TRUNCATE` 교착(`40P01`)이 난 적이 있어(리뷰어 실행이 무효) 테스트 DB 공유 실행은 피한다.
 - 이슈 #99(2026-12-16): 불안정 테스트 없음. 1회차 테스트 실패는 제품 결함(중첩 값 손상)이었고 수정했다.
 - P3-M4(2026-12-16, 이슈 #96): 불안정 테스트 없음(전체 E2E 1134개 불안정·건너뜀 0). 알림 E2E 교착은 이번 전체 실행에서 나타나지 않았다. 작성 중 실패는 모두 테스트 결함이었다(`getByRole('option')`이 새 메트릭 `<select>`의 옵션까지 셈, 한글 자동 완성·ArrowDown 의존, `TextDecoder`의 BOM 제거 등).
 - P3-M3(2026-12-16, 이슈 #90): 불안정 테스트 없음. 작성 중 실패는 모두 테스트 결함이었다. 알림 E2E 교착(아래)은 두 전체 실행에서 나타나지 않았다. `compare-statements.spec.ts`는 실제 시계로 `L`(KST 연도 − 1)을 계산하므로 연초 경계는 서버와 데이터가 같은 값을 쓴다.
