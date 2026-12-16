@@ -17,6 +17,9 @@
 //     4. 행 이름은 A 의 계정명 (A 에 없으면 B). 정렬된 행에서 B 의 계정명이 다르면 둘째 줄 "({B 회사명}: {B 계정명})".
 //   차이 열·비율 없음 (U11). 회사마다 자기 통화로 표시하고 두 회사의 통화가 다르면 안내한다.
 //   기본 연도: 창(최근 연도부터) 중 선택한 회사 하나라도 그 기준의 ok 스냅숏이 있는 가장 최근 연도, 없으면 창의 최신 연도.
+//   회사 선택·바꾸기·지우기 (#108, D1-a): 단위·기준·탭은 항상 유지한다. 연도는 URL 이 명시한 연도가 창 안에 있을 때만
+//     유지하고, 아니면 넣지 않아 새 회사 조합의 기본 연도를 다시 고른다. 탭·연도 링크는 표시 연도를 URL 에 쓰므로
+//     한 번 누른 뒤에는 연도가 유지된다.
 //
 // 서버 모듈을 import 하지 않는다.
 
@@ -34,6 +37,7 @@ import {
   compareHref,
   type CompareBasis,
   type CompareQueryProblem,
+  type CompareSelectionTarget,
   type CompareSlot,
   type CompareUnit,
 } from './compare-query';
@@ -47,7 +51,11 @@ import {
   type FinFullStoredRow,
   type FullSjGroup,
 } from './fin-full';
-import { fullStatementsHref, type FullStatementQueryShape } from './full-statement-query';
+import {
+  fullStatementsHref,
+  fullStatementsSelectionTarget,
+  type FullStatementQueryShape,
+} from './full-statement-query';
 import { formatKstDateTime } from './kst-format';
 
 // ---------------------------------------------------------------------------
@@ -244,6 +252,10 @@ export interface FullStatementView {
   notices: FullStatementNotice[];
   /** 현재 선택 (corp 에 있는 회사만) */
   slots: { a: CompareSlotView | null; b: CompareSlotView | null };
+  /** 회사 선택기 대상 (#108). 회사를 바꿔도 sj·unit·basis 와 URL 이 명시한 창 안 연도를 유지한다 */
+  selection: CompareSelectionTarget;
+  /** 'A·B 바꾸기'(두 회사 모두 있을 때만)·슬롯별 '지우기' 링크 (선택기와 같은 상태 유지 규칙) */
+  links: { swap: string | null; clearA: string | null; clearB: string | null };
   years: FullStatementYearLink[];
   tabs: FullStatementTabLink[];
   /** 선택한 회사 열 (A, B 순서) */
@@ -530,6 +542,9 @@ export function buildFullStatementView(
           basis,
         );
   const resolvedQuery: FullStatementQueryShape = { ...query, year };
+  // 회사를 바꿀 때 유지할 연도: URL 이 명시했고 창 안에 있는 연도만 (D1-a). 창 밖·형식 오류 연도는 이미 무시된다
+  const requestedYear = query.year !== null && years.includes(query.year) ? query.year : null;
+  const selectionQuery: FullStatementQueryShape = { ...query, year: requestedYear };
 
   // 열
   const columns: FullStatementColumnView[] = [];
@@ -749,6 +764,15 @@ export function buildFullStatementView(
     problems,
     notices,
     slots,
+    selection: fullStatementsSelectionTarget(selectionQuery),
+    links: {
+      swap:
+        query.a !== null && query.b !== null
+          ? fullStatementsHref({ ...selectionQuery, a: query.b, b: query.a })
+          : null,
+      clearA: query.a !== null ? fullStatementsHref({ ...selectionQuery, a: null }) : null,
+      clearB: query.b !== null ? fullStatementsHref({ ...selectionQuery, b: null }) : null,
+    },
     years: years.map((y) => ({
       year: y,
       label: `${y}년`,

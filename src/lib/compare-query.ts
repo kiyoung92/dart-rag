@@ -9,7 +9,8 @@
 // 파싱은 오류를 던지지 않는다. 피드와 달리 a/b 의 형식 오류·같은 회사는 problems 로 돌려주어
 // 화면이 연 URL 그대로 인라인 안내를 표시하게 한다 (정규 URL 로 리디렉트하지 않음).
 // unit/basis/metric 의 알 수 없는 값은 조용히 기본값을 쓴다 (ADR-096).
-// 서버 모듈을 import 하지 않는다.
+// 회사 선택기용 대상(CompareSelectionTarget)은 /compare 와 /compare/statements 가 함께 쓴다 (#108).
+// 서버 모듈·zod 를 import 하지 않는다 (클라이언트 선택기가 이 모듈만 import 한다).
 
 import type { SearchParamsInput } from './feed-query';
 
@@ -186,4 +187,43 @@ export function compareHref(q: Partial<CompareQueryShape>, basePath = '/compare'
  */
 export function compareExportHref(q: Partial<CompareQueryShape>): string {
   return compareHref({ a: q.a, b: q.b, basis: q.basis }, COMPARE_EXPORT_PATH);
+}
+
+/** 회사 선택기가 이동할 수 있는 화면 (리터럴 합집합이라 다른 경로로 보낼 수 없다) */
+export type CompareSelectionPath = '/compare' | '/compare/statements';
+
+/**
+ * 회사 선택기(클라이언트)가 이동할 화면과 보존할 쿼리 (#108).
+ * preserved 는 a/b 를 뺀 나머지 쿼리로, 서버가 정규형으로 직렬화한 문자열이다 ('?' 제외, 없으면 '').
+ * 문자열만 담으므로 RSC 경계를 넘길 수 있고, 클라이언트가 화면별 직렬화 모듈(zod 를 쓰는 fin-full 등)을 import 하지 않아도 된다.
+ */
+export interface CompareSelectionTarget {
+  path: CompareSelectionPath;
+  preserved: string;
+}
+
+/** /compare 화면의 선택기 대상 (단위·기준·차트 지표 유지) */
+export function compareSelectionTarget(
+  q: Pick<CompareQueryShape, 'unit' | 'basis' | 'metric'>,
+): CompareSelectionTarget {
+  return {
+    path: '/compare',
+    preserved: serializeCompareQuery({ unit: q.unit, basis: q.basis, metric: q.metric }),
+  };
+}
+
+/**
+ * 선택기 대상 + 새 a/b → 정규 URL.
+ * /compare 와 /compare/statements 의 직렬화는 모두 a, b 를 먼저 쓰므로 compareHref·fullStatementsHref 와 같은 URL 이 된다.
+ * 예: compareSelectionHref({ path: '/compare', preserved: 'unit=mil' }, { a: '00126380', b: null })
+ *     → '/compare?a=00126380&unit=mil'
+ */
+export function compareSelectionHref(
+  t: CompareSelectionTarget,
+  sel: { a: string | null; b: string | null },
+): string {
+  const qs = [serializeCompareQuery({ a: sel.a, b: sel.b }), t.preserved]
+    .filter((s) => s !== '')
+    .join('&');
+  return qs ? `${t.path}?${qs}` : t.path;
 }

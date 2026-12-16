@@ -517,6 +517,21 @@ OpenDART·LLM 실호출 없음(골든 평가 `eval:fin`은 테스트가 아니�
 
 2026-12-16 최종 결과: 단위 2873(94개 파일), 통합 3025(120개 파일, 약 294초), E2E 전체 1054(1회차 실행)와 `compare-statements compare` 데스크톱·모바일 192(수정 뒤 재실행) 모두 통과, `pnpm typecheck`·`lint`·`format:check`·`build` 통과. 1회차 테스트는 중첩 값 손상 결함으로 `FAIL`이었고 수정 뒤 `Sufficient automated evidence`다. 알려진 한계: React `key` 중복 경고 자체는 SSR로 검증하지 못한다(jsdom 클라이언트 렌더 테스트는 의존성 없이 불가). 근접 0 차트는 시드 매출이 모두 양수라 브라우저 QA 대신 단위·SSR 마크업으로 검증했다. `stockCode`가 비어 있는 시드 회사가 없어 안내 숨김은 단위 테스트로만 고정한다.
 
+### /compare/statements 선택기·폼 통합 테스트 (이슈 #108, 2026-12-16)
+
+| 파일 | 내용 |
+| --- | --- |
+| `tests/unit/lib/compare-query.test.ts`(수정) | `compareSelectionTarget`/`compareSelectionHref`: 보존 쿼리, a·b 순서, `compareHref`와 동치(단위·기준·지표·a/b 조합 전부), 같은 회사·잘못된 코드, 왕복 |
+| `tests/unit/lib/full-statement-query.test.ts`(수정) | `fullStatementsSelectionTarget`: `a`/`b`/`metric` 제외, `fullStatementsHref`와 동치, 창 밖 연도 |
+| `tests/unit/lib/full-statement-view.test.ts`(수정) | `selection`·`links` 10건(D1-a: 명시한 창 안 연도 유지, 경계 연도, 창 밖·빈 창은 제외, 바꾸기는 두 슬롯 모두일 때만, 지우기는 슬롯별, 직렬화 가능, `compareHref` 불변) |
+| `tests/unit/lib/compare-metrics.test.ts`(수정) | `selectorSlotProblem` 4건 |
+| `tests/unit/components/compare-options-render.test.ts`(신규, 10) | `renderToStaticMarkup`으로 두 `kind`의 `action`·라벨·제목 id·`data-testid`·숨은 입력·선택된 라디오 |
+| `tests/unit/server/compare-static.test.ts`(수정) | 클라이언트 선택기는 `compare-query`만 임포트(zod·`full-statement`·`fin-full`·`fetch` 없음), `compare-query` zod 없음, `CompareOptions` 서버 컴포넌트, 표(columns)가 있을 때만 연도 전달, 경로별 대기 문구 |
+| `tests/e2e/compare-statements.spec.ts`(수정) | `#108` 블록 17건 + 슬롯 안내 핀 갱신(`full-notice-*` → `compare-slot-problem-a|b`), 수정 1회차에서 보이지 않는 연도가 URL에 고정되지 않음 단언 2건 보강 |
+| `tests/e2e/compare.spec.ts`(수정), `support/full-statement-data.ts`(수정) | `#108 회귀`(선택기가 단위·기준·지표를 유지하고 `/compare`에 머묾), `seedSelectorSearchable`(검색이 `fin_key_account` 행을 요구하므로 선택 가능한 회사를 시드, `seedFullStatements`에서는 호출하지 않음) |
+
+2026-12-16 결과: 1회차 단위 2912, 통합 3025, E2E 전체 1092 통과. 코드 리뷰 수정 뒤 단위 2914(95개 파일), 통합 3025(120개 파일), 영향 E2E(`compare-statements compare a11y responsive`) 데스크톱·모바일 각 122 통과, `typecheck`·`lint`·`format:check`·`build` 통과. 불안정 테스트 없음.
+
 ### P3-M4 골든 평가 실행 (로컬 전용, CI 아님)
 
 평가는 테스트가 아니며 `pnpm test*`에 포함되지 않는다. 실제 OpenDART 호출(`fetch` 단계, 상한 10회·실제 8회)과 로컬 Docker PostgreSQL(`localhost:54339`의 개발 DB `dart_api` 읽기 전용과 일회용 `dart_api_eval`)이 필요하다. 결과는 [골든 평가 결과](research/2026-12-16-p3-m4-fin-golden.md).
@@ -589,6 +604,11 @@ OpenDART·LLM 실호출 없음(골든 평가 `eval:fin`은 테스트가 아니�
 - CSV: 링크 "CSV 내려받기 (정확한 금액)"(표 구역 머리글, `download`, 표가 없으면 없음, 키보드로 도달·초점 링). 응답 헤더(`text/csv; charset=utf-8`, ASCII 파일 이름, `no-store`, `nosniff`)와 바이트(BOM, CRLF 232줄, 마지막 줄 CRLF, 12열), 금액이 `unit=won` 표와 같음(90/90), 비율 소수 첫째 자리, 전환·빈 셀의 비고, 이름이 `=`·`+`·`@`·`-`로 시작하거나 쉼표·따옴표가 있는 회사의 이스케이프(음수 숫자는 접두 없음), 외화 열의 통화·단위, 교차 출처 403·`Sec-Fetch-Site: none` 200·POST 405, 입력 오류 400, 부작용 0.
 - H7: `/compare/statements`에서 USD 보고 회사(`rejected_count > 0`)에 `full-notice-fraction_rejected` 안내(안내 라벨), 원화 쌍에는 없음.
 - 한계: Chrome 창이 500px로 고정되어 375px는 `documentElement.style.width`로 에뮬레이션했고 1280px 실관찰은 하지 못했다(자동 반응형 스펙이 커버). 다운로드 링크를 실제로 눌러 파일을 저장하지 않았고(바이트·헤더는 `fetch`·curl로 확인), 엑셀에서 열어 보지 않았다(바이트 수준 증거). 메트릭 `<select>`의 네이티브 ArrowDown은 수동으로 재확인하지 못했다.
+
+### 이슈 #108 QA 시나리오 추가 (2026-12-16)
+
+- `/compare/statements`: 회사 없는 화면에 선택기와 옵션 폼 보임, 키보드로 A·B 선택(URL은 `/compare/statements`에 머묾), 같은 회사 입력 방지 안내, 슬롯 안내가 선택기 아래 인라인(안내 라벨), 바꾸기·지우기, 옵션 변경 시 회사·연도·탭 유지, 돌아가기 링크가 새 회사 쌍과 단위를 따름, `/compare`와의 왕복, 입력 오류·없는 회사 화면은 200 + 인라인.
+- 한계: Chrome 창이 500px로 고정되어 375px는 에뮬레이션했고 1280px·axe는 관찰하지 못했다(E2E 데스크톱·모바일이 대체). 수정 1회차 뒤 QA 재확인 PASS(Q1~Q10, 보이지 않는 연도 미고정·대기 문구 확인. 375px는 이번 재확인에서 창 크기 변경이 안 되어 모바일 E2E로 대체), 2차 델타 재검토 code `No blocking findings`(LOW 1: 문서의 대기 표기 → 반영), security `No security blockers`.
 
 ### 관심 회사 전환 QA 시나리오 추가 (2026-12-03)
 

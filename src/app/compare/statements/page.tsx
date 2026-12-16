@@ -1,26 +1,23 @@
 // 전체 재무제표 비교 (P3-M3, P3-15/16/17/21). 공개 화면이며 DB 읽기만 한다 (P3-14).
 // - URL 쿼리(a, b, year, sj, unit, basis)가 상태의 기준이다. 잘못된 값은 리디렉트하지 않고 상태 200 그대로
 //   인라인 안내를 보여 준다 (ADR-096). 입력 오류로 예외를 던지지 않는다.
-// - 회사 선택은 /compare 화면에서 한다 (이 화면은 선택된 두 회사의 전체 재무제표만 보여 준다).
+// - 회사 A·B 선택기와 표시 옵션 폼은 /compare 와 같은 컴포넌트를 쓴다 (#108). 회사를 바꾸거나 지워도 탭·단위·기준과
+//   URL 이 명시한 연도는 유지된다 (뷰 모델 selection·links). 슬롯 문제는 /compare 처럼 선택기 아래에 인라인으로 보여 준다.
 // - 탭(재무상태표/손익계산서(포괄손익 포함)/현금흐름표)과 사업연도는 링크라서 JavaScript 없이 동작한다.
 // - 관리자 버튼은 서버 세션이 관리자일 때만 렌더링한다. 방문자 HTML/RSC 에는 관리자 컨트롤·경로·오류 분류가 없다 (ADR-047).
 // - 표는 서버 컴포넌트로 그린다. 클라이언트 컴포넌트(버튼·폴러)에는 스칼라 값만 넘긴다.
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { CompareOptions } from '@/components/compare/CompareOptions';
+import { CompareSelector } from '@/components/compare/CompareSelector';
 import { FullStatementFetchButton } from '@/components/compare/FullStatementFetchButton';
 import { FullStatementPoller } from '@/components/compare/FullStatementPoller';
 import { FullStatementTable } from '@/components/compare/FullStatementTable';
 import { PageHeader } from '@/components/PageHeader';
 import { Badge } from '@/components/ui/Badge';
-import { buttonClassName } from '@/components/ui/Button';
 import { Notice } from '@/components/ui/Notice';
-import { COMPARE_BASIS_LABELS, COMPARE_UNIT_LABELS } from '@/lib/compare-metrics';
-import { COMPARE_BASES, COMPARE_UNITS } from '@/lib/compare-query';
-import {
-  FULL_STATEMENTS_PATH,
-  parseFullStatementQuery,
-  type FullStatementQueryShape,
-} from '@/lib/full-statement-query';
+import { selectorSlotProblem } from '@/lib/compare-metrics';
+import { parseFullStatementQuery } from '@/lib/full-statement-query';
 import {
   buildFullStatementView,
   type FullStatementColumnView,
@@ -35,9 +32,6 @@ type SearchParams = Record<string, string | string[] | undefined>;
 
 const linkClass =
   'inline-flex min-h-9 items-center rounded-md px-2 text-sm font-medium text-brand-800 underline underline-offset-2 hover:bg-slate-100';
-const radioClass = 'size-4 shrink-0 border-slate-400 accent-brand-700';
-const optionLabel = 'flex min-h-9 items-center gap-2 text-sm text-slate-800';
-const legendClass = 'mb-1 text-xs font-semibold text-slate-700';
 
 const STATE_TONES = {
   ok: 'success',
@@ -54,73 +48,6 @@ const STATE_BADGES: Record<FullStatementColumnView['state'], string> = {
   failed: '실패',
   other_basis_only: '다른 기준만 있음',
 };
-
-/** 단위·재무제표 기준 옵션 (JavaScript 없이 동작하는 GET 폼, /compare 와 같은 값) */
-function FullStatementOptions({ query }: { query: FullStatementQueryShape }) {
-  return (
-    <section
-      aria-labelledby="full-options-heading"
-      className="mb-4 rounded-lg border border-slate-200 bg-white p-4 sm:p-5"
-      data-testid="full-options"
-    >
-      <h2 id="full-options-heading" className="mb-3 text-lg font-semibold">
-        표시 옵션
-      </h2>
-      {/* 뒤로 가기 시 브라우저가 제출하지 않은 선택을 복원하지 않도록 autoComplete 를 끈다 (URL 값이 기준) */}
-      <form
-        method="get"
-        action={FULL_STATEMENTS_PATH}
-        aria-label="전체 재무제표 표시 옵션"
-        autoComplete="off"
-        className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end"
-      >
-        {query.a ? <input type="hidden" name="a" value={query.a} /> : null}
-        {query.b ? <input type="hidden" name="b" value={query.b} /> : null}
-        {query.year !== null ? <input type="hidden" name="year" value={query.year} /> : null}
-        <input type="hidden" name="sj" value={query.sj} />
-        <fieldset className="min-w-0">
-          <legend className={legendClass}>단위</legend>
-          <div className="flex flex-wrap gap-x-4">
-            {COMPARE_UNITS.map((u) => (
-              <label key={u} className={optionLabel}>
-                <input
-                  type="radio"
-                  name="unit"
-                  value={u}
-                  defaultChecked={u === query.unit}
-                  className={radioClass}
-                />
-                {COMPARE_UNIT_LABELS[u]}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <fieldset className="min-w-0">
-          <legend className={legendClass}>재무제표 기준</legend>
-          <div className="flex flex-wrap gap-x-4">
-            {COMPARE_BASES.map((v) => (
-              <label key={v} className={optionLabel}>
-                <input
-                  type="radio"
-                  name="basis"
-                  value={v}
-                  defaultChecked={v === query.basis}
-                  className={radioClass}
-                />
-                {COMPARE_BASIS_LABELS[v]}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <div>
-          <button type="submit" className={buttonClassName('primary', 'md')}>
-            적용
-          </button>
-        </div>
-      </form>
-    </section>
-  );
-}
 
 /** 회사별 조회 상태 카드 (대기·없음·자료 없음·실패 안내, 관리자 버튼) */
 function CompanyStatus({ column, isAdmin }: { column: FullStatementColumnView; isAdmin: boolean }) {
@@ -250,7 +177,11 @@ export default async function FullStatementsPage({
   const data = await getFullStatements(query, { includeAdminDetails: isAdmin });
   const view = buildFullStatementView(data, query, problems);
 
-  const needsSelection = view.notices.some((n) => n.code === 'intro' || n.code === 'select_second');
+  // 슬롯에 묶인 안내(형식 오류·같은 회사·없는 회사·두 번째 회사 선택)는 선택기 아래에 인라인으로 보여 준다
+  const a = selectorSlotProblem(view.notices, 'a');
+  const b = selectorSlotProblem(view.notices, 'b');
+  // 슬롯에 묶이지 않은 안내만 페이지 안내 영역에 보여 준다
+  const pageNotices = view.notices.filter((n) => n.field === null);
 
   return (
     <>
@@ -265,26 +196,45 @@ export default async function FullStatementsPage({
         </Link>
       </p>
 
-      {view.notices.length > 0 ? (
+      <CompareSelector
+        aCode={view.slots.a?.corpCode ?? view.query.a}
+        aName={view.slots.a?.corpName ?? null}
+        bCode={view.slots.b?.corpCode ?? view.query.b}
+        bName={view.slots.b?.corpName ?? null}
+        target={view.selection}
+        swapHref={view.links.swap}
+        clearAHref={view.links.clearA}
+        clearBHref={view.links.clearB}
+        aProblem={a.message}
+        aProblemLevel={a.level}
+        bProblem={b.message}
+        bProblemLevel={b.level}
+      />
+
+      {/* 옵션 폼은 표시 연도·탭을 함께 제출한다 (단위·기준을 바꿔도 보고 있던 연도 유지).
+          표가 없어 연도가 화면에 보이지 않으면 연도를 보내지 않는다 — 보지 않은 연도를 고정하지 않고
+          회사를 고르면 새 회사 쌍 기준으로 다시 정해지게 한다 (D1-a, ADR-106) */}
+      <CompareOptions
+        a={view.query.a}
+        b={view.query.b}
+        unit={view.query.unit}
+        basis={view.query.basis}
+        target={{
+          kind: 'statements',
+          year: view.columns.length > 0 ? view.query.year : null,
+          sj: view.query.sj,
+        }}
+      />
+
+      {pageNotices.length > 0 ? (
         <div className="mb-4 space-y-2" data-testid="full-notices">
-          {view.notices.map((n) => (
-            <div key={`${n.code}-${n.field ?? 'page'}`} data-testid={`full-notice-${n.code}`}>
+          {pageNotices.map((n) => (
+            <div key={n.code} data-testid={`full-notice-${n.code}`}>
               <Notice level={n.level}>
                 <p>{n.message}</p>
               </Notice>
             </div>
           ))}
-          {needsSelection ? (
-            <p>
-              <Link
-                href={view.compareHref}
-                className={linkClass}
-                data-testid="full-select-companies-link"
-              >
-                재무 비교 화면에서 회사 선택
-              </Link>
-            </p>
-          ) : null}
         </div>
       ) : null}
 
@@ -301,7 +251,6 @@ export default async function FullStatementsPage({
             </ul>
           </section>
 
-          <FullStatementOptions query={view.query} />
           <Navigation view={view} />
 
           {view.showTable ? (

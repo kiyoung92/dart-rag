@@ -1073,3 +1073,23 @@ export function buildCompareTable(
     formulas: COMPARE_FORMULAS,
   };
 }
+
+/**
+ * 슬롯에 묶인 안내 → 회사 선택기 옆 인라인 문제 (/compare, /compare/statements 공용, #108).
+ * 안내(info)·경고(warning)는 그 수준 그대로 두고 오류로 올리지 않는다 (예: select_second 는 '두 번째 회사를 선택하세요' 안내).
+ * 해당 슬롯의 첫 안내만 쓴다. 없으면 message·level 이 모두 null
+ */
+export function selectorSlotProblem(
+  notices: ReadonlyArray<{
+    field: CompareSlot | null;
+    level: 'info' | 'warning' | 'error';
+    message: string;
+  }>,
+  slot: CompareSlot,
+): { message: string | null; level: 'info' | 'warning' | 'error' | null } {
+  const n = notices.find((x) => x.field === slot);
+  if (!n) return { message: null, level: null };
+  const level: 'info' | 'warning' | 'error' =
+    n.level === 'info' || n.level === 'warning' ? n.level : 'error';
+  return { message: n.message, level };
+}

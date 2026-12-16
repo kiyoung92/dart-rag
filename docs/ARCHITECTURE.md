@@ -216,7 +216,8 @@ flowchart LR
 
 - 계층: URL 파서·포맷·엔진(`src/lib/compare-*`)은 서버·워커 모듈을 임포트하지 않는 동형 순수 코드이고, DTO는 lib에 두고 `src/server/contracts.ts`가 재노출한다. 읽기 모델(`src/server/queries/compare.ts`)은 SELECT만 쓰고 `core/financials`를 임포트하지 않는다. 웹은 OpenDART·LLM을 호출하지 않고 작업·원장·`llm_call` 행을 만들지 않는다(정적·통합·E2E 테스트가 고정, 인수 기준 P3-14).
 - 요청 흐름: `await searchParams` → `parseCompareQuery`(문제 목록, 던지지 않음) → `getCompare`(연도 창 → 회사 → 사실값 → 빠른 선택, 한 스냅샷) → `buildCompareTable`(열·행·안내·각주·산식). 리다이렉트와 오류 응답이 없고 잘못된 입력은 슬롯별 인라인 안내로 200이다([ADR-096](DECISIONS.md)).
-- RSC 경계: `CompareSelector`(클라이언트)에는 문자열·`null`·`unit`/`basis` 리터럴만 전달한다. `bigint`나 뷰 모델 객체는 넘기지 않는다. 모든 값은 텍스트 노드로 렌더링하며 `dangerouslySetInnerHTML`은 없다(정적 테스트가 강제).
+- 공유 선택기·옵션(이슈 #108, [ADR-119](DECISIONS.md)): `/compare`와 `/compare/statements`가 같은 `CompareSelector`(클라이언트)와 `CompareOptions`(서버 컴포넌트)를 쓴다. 선택기는 `target: {path, preserved}`(문자열 둘)만 받고 `compareSelectionHref`(`src/lib/compare-query.ts`, zod 없음)로 이동 주소를 만들어 선택 뒤에도 같은 화면에 머문다. 서버가 `compareSelectionTarget`/`fullStatementsSelectionTarget`으로 `preserved`(a·b를 뺀 정규 쿼리)를 만든다. 옵션 폼은 `target.kind`(`compare` | `statements`)로 `action`, 라벨, 숨은 입력(`metric` 또는 `year`·`sj`)을 고른다. 연도 규칙(D1-a): 선택·바꾸기·지우기는 URL에 명시한 창 안 연도만 유지하고 옵션 폼은 표가 보일 때만 표시 연도를 보내며, 슬롯 안내는 선택기 아래 인라인(`selectorSlotProblem`)이다.
+- RSC 경계: `CompareSelector`(클라이언트)에는 문자열·`null`·`target` 문자열 객체만 전달한다(이전: `unit`/`basis` 리터럴). `bigint`나 뷰 모델 객체는 넘기지 않는다. 모든 값은 텍스트 노드로 렌더링하며 `dangerouslySetInnerHTML`은 없다(정적 테스트가 강제).
 - 열 구성: 연도 우선. 연도 묶음(`colgroup`) 아래에 회사·기준·통화·결산일 머리글 열, 가장 최근 연도의 두 회사 열 뒤에 "차이 (A − B)" 열, 마지막 행에 열별 출처 링크([ADR-098](DECISIONS.md)). 차이 열 차단 순서와 통화 규칙은 [ADR-101](DECISIONS.md), 지표·반올림 규칙은 [ADR-097](DECISIONS.md).
 - 공개 검색 라우트: 세션 없이 `GET /api/compare/companies/search`(동일 출처 검사만, 요청 제한 없음)가 `searchCompanies(..., { requireFinancials: true })`로 재무 데이터가 있는 회사만 돌려준다. 관리자 검색 라우트와 SQL은 그대로다([ADR-100](DECISIONS.md)). 이 라우트가 첫 공개 JSON 데이터 API이며 라우트 파일 수는 23 → 24개다.
 - 관리자 안내: `getSession()`은 `no_years` 안내가 있을 때만 호출하며 관리자에게만 `/status` 링크 안내를 보인다. 방문자 HTML·RSC에는 관리자 컨트롤이나 `fin_load_period.failures`가 없다([ADR-047](DECISIONS.md)).
@@ -239,7 +240,8 @@ flowchart LR
   PAGE --> GQ[server/queries/full-statements getFullStatements]
   GQ -->|REPEATABLE READ READ ONLY| SNAP
   GQ --> FIN[(fin_key_account period_end, jobs 대기, filing)]
-  PAGE --> VIEW[lib/full-statement-view buildFullStatementView 순수 BigInt]
+  PAGE --> VIEW[lib/full-statement-view buildFullStatementView 순수 BigInt, selection·links]
+  PAGE --> CSEL[CompareSelector·CompareOptions 공유, #108]
   VIEW --> TBL[FullStatementTable 서버 컴포넌트]
   PAGE --> POLL[FullStatementPoller 클라이언트 router.refresh 5초]
   PAGE -->|관리자 세션일 때만| BTN[FullStatementFetchButton 클라이언트]
