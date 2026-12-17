@@ -2,7 +2,7 @@
 
 최종 수정: 2026-12-17
 
-상태: 2026-12-17 P4-M3(이슈 #117)로 공개 `GET /api/ownership/export`(CSV 내려받기)를 추가했다(라우트 파일 27 → 28개, [ADR-126](DECISIONS.md)). 같은 변경으로 `AlertDTO`·`FilingDetailDTO`에 `ownershipHref`(비파괴, [ADR-127](DECISIONS.md))를 더했다. 이하 이력: 2026-12-17 P4-M1로 관리자 `POST /api/admin/ownership/refresh`를 추가했다(라우트 파일 26 → 27개, [ADR-123](DECISIONS.md)). 이하 이력: 2026-12-16 P3-M4로 공개 `GET /api/compare/export`(CSV 내려받기)를 추가했다(라우트 파일 25 → 26개, [ADR-108](DECISIONS.md)). 2026-12-16 P3-M3로 관리자 `POST /api/admin/financials/full-statements`(라우트 파일 24 → 25개)와 공개 페이지 `GET /compare/statements`를 추가했다. 2026-12-12 P2-M4로 Q&A 페이지 `GET /qa`와 `GET /qa/{questionId}`를 추가했다(새 JSON 라우트 없음, 라우트 파일 22개 그대로). 2026-12-11 P2-M3로 `POST /api/admin/qa/questions`와 `DELETE /api/admin/qa/questions/{questionId}`를 구현했다(라우트 파일 20 → 22개, Q&A 화면은 P2-M4). 2026-12-10 P2-M2로 `POST /api/admin/reports/{reportId}/reindex`를 구현했다(라우트 파일 19 → 20개). 2026-12-10 M6로 `POST /api/admin/poll/run-now`와 `POST /api/admin/system/clear-halt`를 구현했다(라우트 파일 17 → 19개, [ADR-049](DECISIONS.md)). 2026-12-05 M4로 관리자 알림 라우트 3개(`GET /api/admin/alerts/unread-count`, `POST /api/admin/alerts/{id}/read`, `POST /api/admin/alerts/read-all`)를 구현했다(라우트 파일 14 → 17개, 공개 `GET /api/alerts/unread-count` 계획은 폐기, [ADR-041](DECISIONS.md)). 2026-12-03 하드닝 배치로 관리자 변경 요청에 요청 제한(429 `rate_limited`)을 추가했다([ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 워크스페이스 라우트 교체(라우트 파일 삭제 3 + 추가 2, 라우트 파일 15 → 14개, 연산은 삭제 3 + 추가 3, [ADR-033](DECISIONS.md)). M3까지 15개 라우트 구현(M3에서 `/api/admin/llm/*` 5개 라우트 파일, 7개 연산 추가). M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
+상태: 2026-12-17 이슈 #120으로 공개 `GET /api/health`를 추가했다(라우트 파일 28 → 29개, [ADR-129](DECISIONS.md)). 같은 변경으로 프록시가 깨진 퍼센트 인코딩 경로에 400을 돌려주고, `AlertDTO.isFormer`·`FilingDetailDTO.isFormer`의 의미가 좁혀졌다([ADR-130](DECISIONS.md)). 이하 이력: 2026-12-17 P4-M3(이슈 #117)로 공개 `GET /api/ownership/export`(CSV 내려받기)를 추가했다(라우트 파일 27 → 28개, [ADR-126](DECISIONS.md)). 같은 변경으로 `AlertDTO`·`FilingDetailDTO`에 `ownershipHref`(비파괴, [ADR-127](DECISIONS.md))를 더했다. 이하 이력: 2026-12-17 P4-M1로 관리자 `POST /api/admin/ownership/refresh`를 추가했다(라우트 파일 26 → 27개, [ADR-123](DECISIONS.md)). 이하 이력: 2026-12-16 P3-M4로 공개 `GET /api/compare/export`(CSV 내려받기)를 추가했다(라우트 파일 25 → 26개, [ADR-108](DECISIONS.md)). 2026-12-16 P3-M3로 관리자 `POST /api/admin/financials/full-statements`(라우트 파일 24 → 25개)와 공개 페이지 `GET /compare/statements`를 추가했다. 2026-12-12 P2-M4로 Q&A 페이지 `GET /qa`와 `GET /qa/{questionId}`를 추가했다(새 JSON 라우트 없음, 라우트 파일 22개 그대로). 2026-12-11 P2-M3로 `POST /api/admin/qa/questions`와 `DELETE /api/admin/qa/questions/{questionId}`를 구현했다(라우트 파일 20 → 22개, Q&A 화면은 P2-M4). 2026-12-10 P2-M2로 `POST /api/admin/reports/{reportId}/reindex`를 구현했다(라우트 파일 19 → 20개). 2026-12-10 M6로 `POST /api/admin/poll/run-now`와 `POST /api/admin/system/clear-halt`를 구현했다(라우트 파일 17 → 19개, [ADR-049](DECISIONS.md)). 2026-12-05 M4로 관리자 알림 라우트 3개(`GET /api/admin/alerts/unread-count`, `POST /api/admin/alerts/{id}/read`, `POST /api/admin/alerts/read-all`)를 구현했다(라우트 파일 14 → 17개, 공개 `GET /api/alerts/unread-count` 계획은 폐기, [ADR-041](DECISIONS.md)). 2026-12-03 하드닝 배치로 관리자 변경 요청에 요청 제한(429 `rate_limited`)을 추가했다([ADR-035](DECISIONS.md)). 2026-12-03 관심 회사 전환으로 워크스페이스 라우트 교체(라우트 파일 삭제 3 + 추가 2, 라우트 파일 15 → 14개, 연산은 삭제 3 + 추가 3, [ADR-033](DECISIONS.md)). M3까지 15개 라우트 구현(M3에서 `/api/admin/llm/*` 5개 라우트 파일, 7개 연산 추가). M2까지 10개 라우트 구현(M2에서 `POST /api/admin/master/market-sync` 추가). M1에서 9개 라우트 구현(아래 `구현됨(M1)` 표시). 나머지는 승인된 Phase 1 계약(계획)이다. 모든 라우트는 외부 호출(OpenDART/LLM/Slack)을 수행하지 않으며 요청/응답은 JSON이고 zod로 검증한다.
 
 ## 공통 규칙
 
@@ -21,6 +21,7 @@
   - 비상 해제: `DELETE FROM rate_limit_bucket;`(README "Request limits").
 - 페이지네이션: 읽기 모델(RSC)에서 오프셋 방식, 페이지당 50건. 피드 URL 파라미터: `company`(반복), `category`(반복), `amend=1`, `from`, `to`(YYYY-MM-DD KST), `alertOnly=1`, `former=1`, `page`. 알 수 없는 `role` 파라미터(과거 `our|peer`)는 무시되고 정규 URL 리다이렉트로 제거된다(2026-12-03). `parseFeedQuery`/`serializeFeedQuery`는 `src/lib/feed-query.ts`.
 - 버전 관리: 없음(Phase 1).
+- 깨진 퍼센트 인코딩 경로(2026-12-17, 이슈 #120, [ADR-129](DECISIONS.md)): 페이지·API를 가리지 않고 `src/proxy.ts`가 경로 세그먼트를 디코딩해 보고 `URIError`이면 라우트에 닿기 전에 400을 돌려준다. 응답은 `Content-Type: text/plain; charset=utf-8`, 본문 `잘못된 주소입니다.`(JSON 오류 형식이 아님), `Cache-Control: no-store`, 그리고 CSP(nonce)·`X-Content-Type-Options: nosniff`·`X-Frame-Options: DENY`·`Referrer-Policy`·`Permissions-Policy` 같은 보안 헤더(HSTS는 `APP_BASE_URL`이 https일 때만)다. 쿼리 문자열은 검사하지 않는다(예: `/api/ownership/export?corpCode=%ZZ`는 라우트가 400 `invalid_input`). 정상 인코딩(`%ED%95%9C`, `%25`)은 영향이 없다.
 - 읽기 모델은 HTTP API가 아니라 `src/server/queries/*` 서버 함수이며 DTO는 `src/server/contracts.ts`에 정의한다: `getFeed`, `getAlerts`, `getFilingDetail`, `getSource`, `getWorkspace`, `getStatus`, `getBanners`, `getUnreadCount`, `getSession`.
 
 ## 엔드포인트
@@ -359,6 +360,14 @@ P2-M1(2026-12-10)도 새 JSON API 라우트와 페이지 라우트를 추가하�
 - 예시: `/ownership/00126380`
 - P4-M3 추가([ADR-125](DECISIONS.md), [ADR-126](DECISIONS.md)): 최대주주 구획의 기간별 요약 표 바로 뒤에 SVG 추세 차트 한 개(보고된 기말 합계 지분율 한 계열, 데이터 없는 연도는 틈)와 머리의 "CSV 내려받기" 링크(`GET /api/ownership/export`, 내보낼 행이 있을 때만)가 추가됐다. 차트·링크 모두 방문자와 관리자에게 같다.
 
+### GET /api/health (구현됨, 이슈 #120)
+
+- 인증: 없음(공개). DB·env·세션을 읽지 않는 활동성 확인이다. 프록시를 거치므로 보안 헤더가 붙는다. compose 웹 헬스체크가 쓴다([아키텍처](ARCHITECTURE.md)의 "로컬 Docker Compose 배포").
+- 요청: GET, 본문·쿼리 없음.
+- 응답: 200 `{"status":"ok"}`, `Cache-Control: no-store`. 버전·시각 같은 다른 필드는 없다.
+- 에러: 정의된 오류 코드 없음. 서버가 응답하지 못하면 헬스체크가 실패한다.
+- 예시: `curl http://127.0.0.1:3000/api/health` → `{"status":"ok"}`
+
 ### GET /api/ownership/export (구현됨, P4-M3)
 
 - 인증: 없음(방문자 허용, 세션 쿠키를 읽지 않는다). 동일 출처 검사만 한다(`assertSameOrigin`, GET은 `Sec-Fetch-Site: none` 허용). `X-Requested-With`는 필요 없다. 요청 제한은 없다(프록시/WAF, [ADR-100](DECISIONS.md), [ADR-108](DECISIONS.md)). GET만 내보낸다.
@@ -427,3 +436,4 @@ P2-M1(2026-12-10)도 새 JSON API 라우트와 페이지 라우트를 추가하�
 | 2026-12-17 | P4-M1: 관리자 `POST /api/admin/ownership/refresh`(202/400/404/409) 구현(라우트 파일 26 → 27개, [ADR-123](DECISIONS.md)). 읽기 모델: `StatusDTO.ownership`(`OwnershipStatusDTO`: `job`, `run`, `sources`(항상 5개, 고정 순서), `failures`(관리자 전용, 최대 50건, 방문자 `null`)) 추가(비파괴). 새 내부 큐 `ownership.refresh`(HTTP 아님). `ownership_run`의 `pendingManual`은 DTO에 노출하지 않는다 |
 | 2026-12-17 | P4-M2: 새 JSON 라우트 없음(라우트 파일 27개 그대로, 기존 `POST /api/admin/ownership/refresh` 계약 불변). 새 공개 페이지 `GET /ownership`, `GET /ownership/{corpCode}`(관리자에게만 상세의 "지금 갱신" 버튼, 잘못된 코드도 HTTP 200 인라인 안내, [ADR-124](DECISIONS.md)). 내비게이션에 "지분 현황" 추가 |
 | 2026-12-17 | P4-M3: 공개 `GET /api/ownership/export`(200 CSV/400/403/404) 구현(라우트 파일 27 → 28개, [ADR-126](DECISIONS.md)). `AlertDTO.ownershipHref`·`FilingDetailDTO.ownershipHref` 추가(비파괴, [ADR-127](DECISIONS.md)). `GET /ownership/{corpCode}`에 추세 차트와 CSV 링크 추가(비파괴, [ADR-125](DECISIONS.md)). 기존 라우트 계약 불변 |
+| 2026-12-17 | 이슈 #120: 공개 `GET /api/health`(200 `{"status":"ok"}`) 추가(라우트 파일 28 → 29개, [ADR-129](DECISIONS.md)). 프록시가 깨진 퍼센트 인코딩 경로에 평문 400을 반환(이전에는 500이 날 수 있었음, [ADR-129](DECISIONS.md)). `AlertDTO.isFormer`·`FilingDetailDTO.isFormer`는 구성원 이력이 있고 현재 관심 회사가 아닐 때만 `true`(모양 불변, [ADR-130](DECISIONS.md)) |

@@ -842,3 +842,36 @@ describe('요청 상한 env (H5/H6, ADR-034): 웹 스키마', () => {
     );
   });
 });
+
+describe('워커 스키마: WORKER_HEARTBEAT_FILE (#120)', () => {
+  it('설정하지 않으면 undefined (개발 환경 기본, 파일을 쓰지 않는다)', () => {
+    expect(parseWorkerEnv(baseWorker).WORKER_HEARTBEAT_FILE).toBeUndefined();
+  });
+
+  it('빈 문자열도 undefined 로 본다', () => {
+    expect(parseWorkerEnv({ ...baseWorker, WORKER_HEARTBEAT_FILE: '' }).WORKER_HEARTBEAT_FILE).toBe(
+      undefined,
+    );
+  });
+
+  it('절대 경로는 그대로 받는다', () => {
+    expect(
+      parseWorkerEnv({ ...baseWorker, WORKER_HEARTBEAT_FILE: '/tmp/dart-worker-heartbeat' })
+        .WORKER_HEARTBEAT_FILE,
+    ).toBe('/tmp/dart-worker-heartbeat');
+  });
+
+  it.each(['tmp/x', './hb', 'hb', '~/hb'])('상대 경로 %j 는 거부하고 키 이름을 알려준다', (bad) => {
+    const msg = configErrorMessage(() =>
+      parseWorkerEnv({ ...baseWorker, WORKER_HEARTBEAT_FILE: bad }),
+    );
+    expect(msg).toContain('WORKER_HEARTBEAT_FILE');
+    expect(msg).toContain('절대 경로');
+  });
+
+  it('워커 스키마에만 있고 웹·공통 스키마에는 없다', () => {
+    expect(Object.keys(workerEnvSchema.shape)).toContain('WORKER_HEARTBEAT_FILE');
+    expect(Object.keys(webEnvSchema.shape)).not.toContain('WORKER_HEARTBEAT_FILE');
+    expect(Object.keys(commonEnvSchema.shape)).not.toContain('WORKER_HEARTBEAT_FILE');
+  });
+});

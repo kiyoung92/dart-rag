@@ -546,7 +546,38 @@ M5 구현 요청 형태([ADR-045](DECISIONS.md)): Anthropic은 GA `client.messag
 
 ## 배포 구조
 
-미확정. 로컬 우선(Docker Compose는 Postgres `pgvector/pgvector:pg17`, 호스트 `127.0.0.1:54339`(환경 변수 `DART_DB_PORT`); Ollama는 compose 밖 macOS 네이티브 권장). 같은 이미지에서 `next start`(웹)와 `node dist/worker.js`(워커)를 실행하는 구조를 염두에 두었으나 검증되지 않았다.
+대체됨 (2026-12-17, [ADR-129](DECISIONS.md)): ~~미확정. 같은 이미지에서 `next start`와 `node dist/worker.js`를 실행하는 구조를 염두에 두었으나 검증되지 않았다.~~ 이슈 #120에서 로컬 Docker Compose 배포를 구현했다. 공개 호스팅·운영 배포는 여전히 정하지 않았다.
+
+### 로컬 Docker Compose 배포 (이슈 #120, 2026-12-17, [ADR-129](DECISIONS.md))
+
+`docker compose up -d` 하나로 DB, 마이그레이션, 웹, 워커가 시작된다. 기록: [기능 기록](features/2026-12-17-local-docker-deploy.md).
+
+```mermaid
+flowchart LR
+  user[브라우저 127.0.0.1:3000] --> web
+  subgraph compose[Docker Compose 프로젝트]
+    db[(db: pgvector/pgvector:pg17<br/>볼륨 dart_api_pgdata)]
+    migrate[migrate: node dist/migrate.js --guard<br/>일회성]
+    web[web: Next.js standalone]
+    worker[worker: node dist/worker.js]
+  end
+  migrate -->|db healthy 뒤| db
+  web -->|migrate 성공 뒤| db
+  worker -->|migrate 성공 뒤| db
+  worker -->|host.docker.internal:11434| ollama[호스트 Ollama]
+  worker -->|HTTPS| ext[OpenDART / LLM / Slack]
+```
+
+- 서비스와 시작 순서: `db`(healthy) → `migrate`(종료 코드 0, `restart: "no"`) → `web`·`worker`. 개발용 `docker compose up -d db`는 여전히 DB만 시작하고 포트 54339, `docker/initdb`, 테스트 DB는 그대로다.
+- 이미지: `Dockerfile` 하나(다단계)에서 `web`(Next.js standalone, `node server.js`, `HOSTNAME=0.0.0.0`)과 `worker`(prod `node_modules`, `dist/`, `drizzle/`; `migrate`와 `hash-password` 도구도 이 이미지에서 실행) 두 대상을 만든다. 기반 `node:24-bookworm-slim`은 다이제스트로 고정. 비루트 `node` 사용자, `ARG`·비밀 값 없음. 이미지 이름은 `dart-api-web:${DART_IMAGE_TAG:-local}`, `dart-api-worker:${DART_IMAGE_TAG:-local}`.
+- 빌드 토글: standalone 출력은 `DART_NEXT_STANDALONE=1`일 때만이다. `pnpm dev`·`pnpm build`·E2E(`next start`)는 그대로다.
+- 네트워크: 웹만 `127.0.0.1:${DART_WEB_PORT:-3000}`에 게시한다(워커·마이그레이션은 포트 없음). 컨테이너 안 DB 주소는 `db:5432`로 compose가 덮어쓴다. `APP_BASE_URL`은 `http://127.0.0.1:${DART_WEB_PORT:-3000}`로 고정해 같은 출처 검사와 Slack 링크가 맞는다(그래서 `localhost`로 열면 로그인이 403이다).
+- 비밀 값: 이미지에 들어가지 않는다. 실행 시 필수 `env_file`(`${DART_ENV_FILE:-.env}`)에서 읽는다. 호스트의 모든 `docker compose` 명령(`up -d db` 포함)에 이 파일이 필요하다.
+- 헬스체크: 웹은 `GET /api/health`([API](API.md)), 워커는 `WORKER_HEARTBEAT_FILE`(`/tmp/dart-worker-heartbeat`)의 mtime이 300초 이내인지 본다. 헬스체크는 참고용이고 복구는 `restart: unless-stopped`가 한다. 워커는 `stop_grace_period: 40s`(워커 종료 유예 25초 이상).
+- Ollama: compose 밖 호스트 네이티브를 쓰며 `DART_OLLAMA_BASE_URL`(기본 `http://host.docker.internal:11434`)로 연결한다. Linux에서는 Ollama가 도커 브리지에서 닿아야 한다(미검증).
+- 보호된 마이그레이션: [ADR-129](DECISIONS.md). 빈 DB는 자동 적용, 최신이면 무동작, 데이터가 있는 DB에 미적용 마이그레이션이 있거나 DB가 이미지 저널보다 앞서 있으면 종료 코드 3으로 거부한다. 웹·워커는 `migrate` 성공 뒤에만 시작한다.
+- 공존 규칙: 같은 DB 볼륨(`dart_api_pgdata`)을 쓰므로 `pnpm dev`·`pnpm dev:worker`와 배포 `web`·`worker`는 한 번에 하나만 실행한다. `docker compose down -v`는 금지한다.
+- 요청 경로 검증: `src/proxy.ts`는 깨진 퍼센트 인코딩 경로를 보안 헤더를 붙인 평문 400으로 거절한다(렌더링 전).
 
 ## 미해결 질문
 

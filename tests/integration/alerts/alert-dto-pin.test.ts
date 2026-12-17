@@ -25,7 +25,7 @@ beforeEach(async () => {
   await seedCorps(db, 3);
   await seedMember(db, { n: 1 }); // 현재 관심 회사
   await seedMember(db, { n: 2, from: '2026-01-01T00:00:00Z', to: '2026-02-01T00:00:00Z' }); // 이전 관심 회사
-  // 3번 회사는 구성원 이력이 없다 (이전 관심 회사와 같이 isFormer 로 나간다)
+  // 3번 회사는 구성원 이력이 없다 (#120 ADR-130: 관심 회사였던 적이 없으므로 isFormer=false, 이전 관심 회사 배지 없음)
 });
 afterEach(() => {
   uninstallWebDeps();
@@ -147,7 +147,7 @@ function expected(ids: { a: number; b: number; c: number }) {
       rceptNo: '20260302000003',
       corpCode: '00000003',
       corpName: '회사3',
-      isFormer: true,
+      isFormer: false,
       category: 'insider_ownership',
       categoryLabel: '임원·주요주주 지분',
       reportNm: '임원·주요주주특정증권등소유상황보고서',

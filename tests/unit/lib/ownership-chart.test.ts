@@ -262,12 +262,36 @@ describe('buildOwnershipChart: 정확성 (BigInt, 소수 자릿수 섞임, 긴 �
   });
 
   it('0 기준선 라벨은 눈금이 너무 가까우면 빠지지만 기준선(zero 눈금)은 항상 남는다', () => {
-    // 최솟값이 0 에 아주 가까워 라벨이 겹친다 (최솟값 -2.5 와 0 은 14 단위보다 가깝다)
+    // 최솟값이 0 에 아주 가까워 라벨이 겹친다 (최솟값 -2.5 와 0 은 17 단위보다 가깝다)
     const c = buildOwnershipChart([plotted(2023, '-2.50'), plotted(2025, '52.00')]);
     const zero = c.geometry!.yTicks.find((t) => t.zero);
     expect(zero).toBeDefined();
     expect(zero!.label).toBeNull();
     expect(c.geometry!.zeroY).toBe(zero!.y);
+  });
+
+  it('#120: 눈금 간격이 14~17 단위면 0 라벨을 뺀다 (최소 간격 17 단위, 기준선은 남는다)', () => {
+    // 최솟값 -5, 최댓값 50 → 0 과 최솟값 사이 ≈15.5 단위 (이전 최소 간격 14 에서는 라벨이 남던 경우)
+    const c = buildOwnershipChart([plotted(2023, '-5.00'), plotted(2025, '50.00')]);
+    const zero = c.geometry!.yTicks.find((t) => t.zero)!;
+    expect(zero.label).toBeNull();
+    expect(c.geometry!.yTicks.map((t) => t.label).filter((l) => l !== null)).toEqual([
+      '50.00%',
+      '-5.00%',
+    ]);
+    // 간격이 17 단위 이상이면 세 라벨이 모두 남는다 (최솟값 -10, 최댓값 50 → ≈28 단위)
+    const wide = buildOwnershipChart([plotted(2023, '-10.00'), plotted(2025, '50.00')]);
+    expect(wide.geometry!.yTicks.map((t) => t.label)).toEqual(['50.00%', '0%', '-10.00%']);
+  });
+
+  it('#120: 라벨이 붙은 눈금끼리는 항상 17 단위 이상 떨어져 있다 (최솟값을 바꿔 가며 확인)', () => {
+    for (let neg = 1; neg <= 40; neg++) {
+      const c = buildOwnershipChart([plotted(2023, `-${neg}.00`), plotted(2025, '50.00')]);
+      const ys = c.geometry!.yTicks.filter((t) => t.label !== null).map((t) => Number(t.y));
+      for (let i = 1; i < ys.length; i++) {
+        expect(ys[i]! - ys[i - 1]!, `최솟값 -${neg}`).toBeGreaterThanOrEqual(17);
+      }
+    }
   });
 
   it('형식이 틀린 rate 점은 그리지 않는다 (NaN 을 만들지 않는다)', () => {

@@ -44,12 +44,15 @@ The job-queue claim protocol (for any external worker, e.g. a future Python work
 pnpm install
 cp .env.example .env            # then edit .env (see below)
 
-docker compose up -d db         # Postgres on 127.0.0.1:${DART_DB_PORT:-54339}
+docker compose up -d db         # dev flow: Postgres only, on 127.0.0.1:${DART_DB_PORT:-54339}
 pnpm db:migrate                 # apply migrations to DATABASE_URL
 pnpm db:migrate:test            # apply migrations to TEST_DATABASE_URL (integration tests)
 
 pnpm hash-password              # interactive hidden prompt; paste the output into ADMIN_PASSWORD_HASH
 ```
+
+This is the development setup. `docker compose up -d db` starts only Postgres; plain `docker compose up` starts the
+whole app in containers instead (see [Local deployment (Docker Compose)](#local-deployment-docker-compose)).
 
 Use the interactive prompt for `pnpm hash-password`. Do not pass the password via `echo ... |` or a command-line
 argument — it would end up in your shell history.
@@ -320,6 +323,9 @@ cross-origin `Origin` / `Sec-Fetch-Site`). Every non-GET/HEAD request to the adm
 web UI does this automatically; with curl add `-H 'X-Requested-With: fetch'`. Errors are
 `{"error":{"code","message"}}` with Korean messages.
 
+Public route: `GET /api/health` is a liveness check for the container healthcheck. It needs no session, reads no
+database or configuration, and always returns 200 `{"status":"ok"}` with `Cache-Control: no-store`.
+
 Public route: `GET /api/compare/companies/search` (the `/compare` company picker) needs no session, only a
 same-origin request, and returns only companies with loaded key-account data.
 
@@ -351,6 +357,7 @@ as 423 / 409). GET routes are not limited.
 | `POST /api/auth/login`                                                  | 204 + cookie                            | 400 `invalid_input`, 401 `invalid_credentials`, 429 `too_many_attempts`, 503                           |
 | `POST /api/auth/logout`                                                 | 204                                     | –                                                                                                      |
 | `GET /api/auth/session`                                                 | 200 `{authenticated}`                   | –                                                                                                      |
+| `GET /api/health` (public, no session)                                  | 200 `{status: "ok"}`                    | –                                                                                                      |
 | `GET /api/admin/companies/search?q=&limit=`                             | 200 `{items}`                           | 400, 401, 403                                                                                          |
 | `GET /api/compare/companies/search?q=&limit=` (public, no session)      | 200 `{items}` (companies with data)     | 400 `invalid_input`, 403 (cross-site)                                                                  |
 | `GET /api/compare/export?a=&b=&basis=` (public, no session)             | 200 CSV file (`text/csv`, UTF-8 BOM)    | 400 `invalid_input` (code format, same company, no table), 403 (cross-site)                            |
@@ -646,21 +653,128 @@ lossy (the loaded ownership data is deleted and is loaded again after migrating 
 kept). Run it before every other rollback (order 0013 → 0012 → 0011 → 0010 → 0009 → 0008 → 0007 → 0006 → 0005 →
 0004).
 
+## Local deployment (Docker Compose)
+
+Runs the web, the worker and a migration step in containers next to the same Postgres container the dev flow uses
+(service `db`, volume `dart_api_pgdata`). The host needs only Docker; Node is not required.
+
+```bash
+cp .env.example .env                                         # skip if you already have a .env
+docker compose build
+docker compose run --rm --no-deps migrate node dist/hash-password.js   # hidden prompt; paste the output into ADMIN_PASSWORD_HASH
+openssl rand -base64 48                                      # → SESSION_SECRET
+openssl rand -base64 32                                      # → APP_ENCRYPTION_KEY
+# fill in OPENDART_API_KEY, then:
+docker compose up -d
+```
+
+Then open exactly `http://127.0.0.1:3000` (or `http://127.0.0.1:$DART_WEB_PORT`). Without `openssl`, generate a key
+with `docker compose run --rm --no-deps migrate node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`.
+
+What `docker compose up -d` does:
+
+- `db` starts (unchanged dev definition: `127.0.0.1:${DART_DB_PORT:-54339}`, volume `dart_api_pgdata`).
+- `migrate` runs once in guarded mode (`node dist/migrate.js --guard`):
+  - empty database → applies every migration;
+  - database already up to date → does nothing (`no pending`) and exits 0;
+  - database with data **and** pending migrations → applies nothing, prints the pending migrations and the
+    backup/apply commands, and exits with code 3. `web` and `worker` then do not start. A database counts as "with
+    data" when it has migration records **or** any table in the `public` schema;
+  - database **ahead of the image** (it has a migration applied that the image's journal does not know, for example
+    after `pnpm db:migrate` on a newer branch) → changes nothing, exits with code 3 and asks you to rebuild the image
+    from the commit that contains the last applied migration (or later). Old code never starts on a newer schema.
+  - The check and the apply run on one database session under an advisory lock, so a concurrent `pnpm db:migrate`
+    waits instead of racing; lock waits are capped (`lock_timeout` 30 s) and each connection attempt times out after
+    5 s.
+- `web` (Next.js standalone, image `dart-api-web:${DART_IMAGE_TAG:-local}`) listens on `127.0.0.1:${DART_WEB_PORT:-3000}` only. Its
+  healthcheck calls `GET /api/health`.
+- `worker` (image `dart-api-worker:${DART_IMAGE_TAG:-local}`, no ports) runs the scheduler and job lanes. Its healthcheck reads a
+  heartbeat file (`WORKER_HEARTBEAT_FILE`) written after every successful scheduler tick; it is informational, a
+  crashed worker is restarted by `restart: unless-stopped`.
+
+Configuration:
+
+- The containers read your `.env` (or the file named by `DART_ENV_FILE`) at run time; nothing from it is baked into the
+  images (`.env*` is excluded by `.dockerignore`).
+- Compose overrides three values: `DATABASE_URL` (the in-network `db:5432`) and `APP_BASE_URL`
+  (`http://127.0.0.1:${DART_WEB_PORT:-3000}`) for `web`, `worker` and `migrate`, and the worker's `OLLAMA_BASE_URL`
+  (`${DART_OLLAMA_BASE_URL:-http://host.docker.internal:11434}`). `APP_BASE_URL` must match the URL you open: admin
+  requests fail the same-origin check otherwise, and the worker uses it for the Slack "상세 보기" links.
+- Image tags default to `local` (`dart-api-web:local`, `dart-api-worker:local`). `DART_IMAGE_TAG` changes the tag;
+  the Docker smoke test (`pnpm test:docker`) uses its own tag so it never replaces the deployment images.
+- Compose interpolates `$` in `.env`. The generated hash and keys contain no `$`; if another value does, wrap it in
+  single quotes.
+- Ollama runs natively on the host. Docker Desktop (macOS) reaches it at `host.docker.internal`. On Linux, Ollama
+  bound to `127.0.0.1` is not reachable from the Docker bridge: bind it to the bridge address (`OLLAMA_HOST`) or set
+  `DART_OLLAMA_BASE_URL`.
+
+Coexistence with the dev flow:
+
+- Dev and deployment share the same database. Run one stack at a time: stop `web` and `worker`
+  (`docker compose stop web worker`) before `pnpm dev` / `pnpm dev:worker` — port 3000 is the same, and two workers
+  would double the scheduling. Or set `DART_WEB_PORT` for the containers.
+- `docker compose up -d db` still starts only Postgres; integration tests and E2E keep using the dev flow.
+- Every `docker compose` command, including `up -d db`, `exec db …` and `down`, now needs `.env` (or the file named
+  by `DART_ENV_FILE`) to exist, because the app services declare it as a required `env_file`. Create it with
+  `cp .env.example .env` first.
+
+Upgrades and migrations:
+
+```bash
+docker compose up -d --build
+```
+
+If `migrate` stops with pending migrations (exit code 3, see `docker compose logs migrate`), back up first, apply
+explicitly, then start again:
+
+```bash
+docker compose exec -T db pg_dump -U dart -d dart_api > "$HOME/dart-api-backup-$(date +%Y%m%d-%H%M%S).sql"
+docker compose run --rm migrate node dist/migrate.js
+docker compose up -d
+```
+
+If `migrate` stops because the database is ahead of the image (exit code 3, "마이그레이션 저널에 없는"), check out
+the commit that contains the last migration applied to the database (or a later one) and run
+`docker compose up -d --build`. The database is not changed.
+
+Migrations are forward-only (drizzle has no down migrations). A failed migration rolls back on its own, but a
+migration that succeeds and turns out to be wrong can only be undone from the backup. To restore the plain-SQL dump
+above (this replaces the whole `dart_api` database; stop `pnpm dev` / `pnpm dev:worker` too). Run the `DROP` only after
+the first line confirms the dump ends with `PostgreSQL database dump complete`:
+
+```bash
+# check the dump is complete first: a failed backup can leave an empty file
+tail -n 3 "$HOME/dart-api-backup-<timestamp>.sql" | grep -q 'PostgreSQL database dump complete' || echo 'backup incomplete: do not restore'
+docker compose stop web worker
+docker compose exec -T db psql -U dart -d postgres -c 'DROP DATABASE dart_api WITH (FORCE)' -c 'CREATE DATABASE dart_api'
+docker compose exec -T db psql -U dart -d dart_api -v ON_ERROR_STOP=1 --single-transaction < "$HOME/dart-api-backup-<timestamp>.sql"
+```
+
+Then build the image from the commit the backup was taken with (`docker compose up -d --build`); a newer image
+would find the restored database behind it and stop with pending migrations again.
+
+Stop and roll back: `docker compose stop web worker` (or `docker compose rm -sf web worker migrate`) and return to
+`pnpm dev`; the database is untouched. Images can be removed with
+`docker image rm dart-api-web:local dart-api-worker:local` (or the tag set in `DART_IMAGE_TAG`).
+
+**Never run `docker compose down -v`**: it deletes the `dart_api_pgdata` volume with all local data.
+
 ## Scripts
 
-| Script                                                        | Purpose                                                      |
-| ------------------------------------------------------------- | ------------------------------------------------------------ |
-| `pnpm dev` / `pnpm build` / `pnpm start`                      | Next.js web                                                  |
-| `pnpm dev:worker` / `pnpm build:worker` / `pnpm start:worker` | Worker (tsx in dev, tsup bundle `dist/worker.js` in prod)    |
-| `pnpm db:generate`                                            | Generate SQL migrations from `src/db/schema` into `drizzle/` |
-| `pnpm db:migrate` / `pnpm db:migrate:test`                    | Apply migrations to `DATABASE_URL` / `TEST_DATABASE_URL`     |
-| `pnpm lint` / `pnpm typecheck` / `pnpm format`                | Static checks                                                |
-| `pnpm test` / `pnpm test:integration` / `pnpm test:e2e`       | Unit / integration (real Postgres) / Playwright E2E          |
-| `pnpm hash-password`                                          | Create the scrypt hash for `ADMIN_PASSWORD_HASH`             |
-| `pnpm auth:clear-throttle [-- --all]`                         | Break-glass: delete failed login attempts (lifts throttling) |
-| `pnpm spike:*`                                                | OpenDART / LLM spikes (see below)                            |
-| `pnpm eval:qa --phase=…`                                      | Local annual-report Q&A evaluation (not CI, see below)       |
-| `pnpm eval:fin --phase=…`                                     | Local financial-data golden evaluation (not CI, see below)   |
+| Script                                                        | Purpose                                                                  |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `pnpm dev` / `pnpm build` / `pnpm start`                      | Next.js web                                                              |
+| `pnpm dev:worker` / `pnpm build:worker` / `pnpm start:worker` | Worker (tsx in dev, tsup bundle `dist/worker.js` in prod)                |
+| `pnpm db:generate`                                            | Generate SQL migrations from `src/db/schema` into `drizzle/`             |
+| `pnpm db:migrate` / `pnpm db:migrate:test`                    | Apply migrations to `DATABASE_URL` / `TEST_DATABASE_URL`                 |
+| `pnpm lint` / `pnpm typecheck` / `pnpm format`                | Static checks                                                            |
+| `pnpm test` / `pnpm test:integration` / `pnpm test:e2e`       | Unit / integration (real Postgres) / Playwright E2E                      |
+| `pnpm hash-password`                                          | Create the scrypt hash for `ADMIN_PASSWORD_HASH`                         |
+| `pnpm test:docker`                                            | Container smoke test (isolated compose project, not part of `pnpm test`) |
+| `pnpm auth:clear-throttle [-- --all]`                         | Break-glass: delete failed login attempts (lifts throttling)             |
+| `pnpm spike:*`                                                | OpenDART / LLM spikes (see below)                                        |
+| `pnpm eval:qa --phase=…`                                      | Local annual-report Q&A evaluation (not CI, see below)                   |
+| `pnpm eval:fin --phase=…`                                     | Local financial-data golden evaluation (not CI, see below)               |
 
 ## Spikes (M0)
 
