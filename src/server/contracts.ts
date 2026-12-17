@@ -231,7 +231,7 @@ export interface FeedItemDTO {
   rceptNo: string;
   corpCode: string;
   corpName: string;
-  /** 현재는 관심 회사가 아니면 true ("이전 관심 회사" 배지) */
+  /** 구성원 이력이 있고 현재 관심 회사가 아니면 true ("이전 관심 회사" 배지). 이력이 없는 회사는 false */
   isFormer: boolean;
   category: CategoryKey;
   categoryLabel: string;
@@ -280,7 +280,7 @@ export interface FeedQuery {
 export interface FeedCompanyDTO {
   corpCode: string;
   corpName: string;
-  /** 현재는 관심 회사가 아니면 true */
+  /** 구성원 이력이 있고 현재 관심 회사가 아니면 true (목록은 구성원 이력이 있는 회사만 담는다) */
   isFormer: boolean;
   corpCls: CorpCls | null;
   /** 마지막 성공 수집 시각 (ISO). 아직 없으면 null */

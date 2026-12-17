@@ -18,6 +18,8 @@
 // - WORKER_TICK_SEC 마다 스케줄러 tick 을 실행한다 (만료 리스 회수·완료 작업 정리·만료 halt 정리,
 //   정기 폴링·마스터 동기화·시장 구분 갱신 등록, 멈춘 백필 재개).
 // - 기동 직후 markWorkerProcess() 로 워커 프로세스임을 표시한다 (LLM API 키 복호화 런타임 경계).
+// - WORKER_HEARTBEAT_FILE 이 설정되면 스케줄러 tick 이 성공할 때마다 그 파일에 현재 시각을 쓴다
+//   (컨테이너 healthcheck 용 생존 신호, 최선 노력 — 실패해도 워커는 계속 동작).
 // - SIGTERM/SIGINT 수신 시 새 작업 클레임을 멈추고 실행 중 작업을 기다린 뒤 DB 풀을 닫고 종료한다.
 
 import os from 'node:os';
@@ -41,6 +43,7 @@ import { createLogger } from '../core/shared/logger';
 import { realSleep } from '../core/shared/sleep';
 import { closeDb, getDb } from '../db/client';
 import { createHandlers } from './handlers';
+import { createHeartbeat } from './heartbeat';
 import type { ReportIndexWorkerConfig } from '../core/reports/index-job';
 import { tick, type SchedulerConfig } from './scheduler';
 
@@ -270,6 +273,10 @@ async function main(): Promise<void> {
     ],
   });
 
+  const heartbeat = env.WORKER_HEARTBEAT_FILE
+    ? createHeartbeat(env.WORKER_HEARTBEAT_FILE, logger)
+    : undefined;
+
   const stopTicks = new AbortController();
   const tickLoop = (async () => {
     while (!stopTicks.signal.aborted) {
@@ -285,6 +292,7 @@ async function main(): Promise<void> {
           schedule,
           ...(reportIndex ? { reportIndex: { embedModel: reportIndex.embedModel } } : {}),
         });
+        if (heartbeat) await heartbeat(clock.now());
       } catch (err) {
         logger.error('scheduler.tick_failed', { err });
       }

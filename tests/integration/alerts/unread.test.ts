@@ -107,7 +107,7 @@ describe('getAlerts: 목록 (M4-10)', () => {
     expect(item!.createdAt).toBe(new Date(clock.now().getTime() - 5 * MIN).toISOString());
   });
 
-  it('이전 관심 회사(구성원 기간 종료)의 알림도 포함하고 isFormer=true, 활성 회사는 false, 이력 없는 회사도 포함', async () => {
+  it('이전 관심 회사(구성원 기간 종료)의 알림도 포함하고 isFormer=true, 활성 회사는 false, 이력 없는 회사도 포함하되 isFormer=false (#120 ADR-130)', async () => {
     await seedMember(db, { n: 1 });
     await seedMember(db, { n: 2, from: '2026-01-01T00:00:00Z', to: '2026-02-01T00:00:00Z' });
     const active = await seedAt(1, { corpCode: '00000001' });
@@ -117,7 +117,7 @@ describe('getAlerts: 목록 (M4-10)', () => {
     expect(items.map((i) => [i.id, i.isFormer])).toEqual([
       [active.alertId, false],
       [former.alertId, true],
-      [noHistory.alertId, true], // 구성원 이력이 없으면 현재 관심 회사가 아니다
+      [noHistory.alertId, false], // 관심 회사였던 적이 없으면 이전 관심 회사 배지가 없다 (#120 ADR-130)
     ]);
   });
 

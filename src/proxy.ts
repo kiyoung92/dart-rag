@@ -4,6 +4,8 @@
 // - frame-ancestors 'none' (클릭재킹), X-Content-Type-Options: nosniff, Referrer-Policy.
 // - APP_BASE_URL 이 https 이면 Strict-Transport-Security (1년). http 개발 환경에는 보내지 않는다.
 // - 레이아웃이 필요하면 요청 헤더 'x-nonce' 로 nonce 를 읽을 수 있다.
+// - 경로에 잘못된 퍼센트 인코딩(예: /ownership/%ZZ, /filings/%E0%A4%A)이 있으면 렌더링 전에
+//   400 text/plain 으로 끝낸다 (렌더링 중 URIError 로 500 이 나지 않도록). 쿼리 문자열은 검사하지 않는다.
 // - 이 파일은 외부 호출을 하지 않으며 서버 전용 모듈(DB, env 스키마)을 import 하지 않는다.
 
 import { NextResponse, type NextRequest } from 'next/server';
@@ -27,6 +29,29 @@ function buildCsp(nonce: string, isDev: boolean, upgradeInsecure: boolean): stri
   return directives.join('; ');
 }
 
+/** 경로의 각 세그먼트가 퍼센트 디코딩 가능한지 (잘못된 %XX·불완전한 UTF-8 이면 false) */
+function isDecodablePath(pathname: string): boolean {
+  for (const segment of pathname.split('/')) {
+    if (!segment.includes('%')) continue;
+    try {
+      decodeURIComponent(segment);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** 모든 응답에 붙이는 보안 헤더 */
+function applySecurityHeaders(response: NextResponse, csp: string, isHttps: boolean): void {
+  response.headers.set('Content-Security-Policy', csp);
+  response.headers.set('X-Content-Type-Options', 'nosniff');
+  response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  response.headers.set('X-Frame-Options', 'DENY');
+  response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (isHttps) response.headers.set('Strict-Transport-Security', 'max-age=31536000');
+}
+
 export function proxy(request: NextRequest) {
   const nonce = btoa(crypto.randomUUID());
   const isDev = process.env.NODE_ENV === 'development';
@@ -35,17 +60,22 @@ export function proxy(request: NextRequest) {
   const upgradeInsecure = isHttps;
   const csp = buildCsp(nonce, isDev, upgradeInsecure);
 
+  // 잘못된 퍼센트 인코딩 경로는 렌더링하지 않고 400 으로 끝낸다
+  if (!isDecodablePath(request.nextUrl.pathname)) {
+    const bad = new NextResponse('잘못된 주소입니다.', {
+      status: 400,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+    applySecurityHeaders(bad, csp, isHttps);
+    return bad;
+  }
+
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set('x-nonce', nonce);
   requestHeaders.set('Content-Security-Policy', csp);
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
-  response.headers.set('Content-Security-Policy', csp);
-  response.headers.set('X-Content-Type-Options', 'nosniff');
-  response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-  response.headers.set('X-Frame-Options', 'DENY');
-  response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  if (isHttps) response.headers.set('Strict-Transport-Security', 'max-age=31536000');
+  applySecurityHeaders(response, csp, isHttps);
   return response;
 }
 

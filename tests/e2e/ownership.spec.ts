@@ -779,6 +779,88 @@ test.describe('P4-17: 최대주주 그룹 지분율 추세 차트', () => {
   });
 });
 
+// ─── #120 차트 크기·라벨 (L3, L4) ───────────────────────────────────────────
+
+/** SVG 안 텍스트의 실제 화면 크기(px) = 계산된 글자 크기(viewBox 단위) × (SVG 렌더 너비 / viewBox 너비 400) */
+async function chartMetrics(page: Page) {
+  return tid(page, 'ownership-chart-svg').evaluate((svg) => {
+    const box = svg.getBoundingClientRect();
+    const scale = box.width / 400;
+    const texts = [...svg.querySelectorAll('text')].map((t) => {
+      const r = t.getBoundingClientRect();
+      return {
+        text: (t.textContent ?? '').trim(),
+        isYLabel: !t.hasAttribute('text-anchor'),
+        px: parseFloat(getComputedStyle(t).fontSize) * scale,
+        left: r.left,
+        right: r.right,
+        top: r.top,
+        bottom: r.bottom,
+      };
+    });
+    return { width: box.width, left: box.left, right: box.right, texts };
+  });
+}
+
+test.describe('#120: 지분 추세 차트 크기·라벨', () => {
+  test('현재 뷰포트: 라벨 ≥ 11px, 1280 에서 SVG ≥ 640px·라벨 ≤ 16px, 가로 스크롤 없음, 라벨이 서로 겹치지 않는다', async ({
+    page,
+  }, testInfo) => {
+    await page.goto(detail(O.CHART.code));
+    await expect(tid(page, 'ownership-chart')).toHaveAttribute('data-state', 'ok');
+    const vw = page.viewportSize()!.width;
+    const m = await chartMetrics(page);
+    expect(m.texts.length).toBeGreaterThanOrEqual(3); // y 라벨 + 연도 라벨
+    for (const t of m.texts) expect(t.px, `${t.text} @${vw}`).toBeGreaterThanOrEqual(11);
+    if (testInfo.project.name === 'desktop') {
+      expect(vw).toBe(1280);
+      expect(m.width).toBeGreaterThanOrEqual(640);
+      for (const t of m.texts) expect(t.px, `${t.text} @${vw}`).toBeLessThanOrEqual(16);
+    } else {
+      expect(vw).toBe(375);
+    }
+    // 뷰포트 안에 있고 가로 스크롤이 없다
+    expect(m.left).toBeGreaterThanOrEqual(0);
+    expect(m.right).toBeLessThanOrEqual(vw + 1);
+    await expectNoHorizontalScroll(page, '[지분 차트 크기]');
+    // 글자 상자끼리 겹치지 않는다 (y 라벨끼리, y 라벨과 연도 라벨)
+    for (let i = 0; i < m.texts.length; i++) {
+      for (let j = i + 1; j < m.texts.length; j++) {
+        const a = m.texts[i]!;
+        const b = m.texts[j]!;
+        const overlapX = a.left < b.right && b.left < a.right;
+        const overlapY = a.top < b.bottom && b.top < a.bottom;
+        expect(overlapX && overlapY, `${a.text} 와 ${b.text} 가 겹침 @${vw}`).toBe(false);
+      }
+    }
+  });
+
+  test('여러 뷰포트 너비(375~1280): 라벨 ≥ 11px, 차트가 뷰포트를 넘지 않고, 1024 이상에서는 SVG 가 672px 로 최대, 라벨이 겹치지 않는다', async ({
+    page,
+  }) => {
+    const heightPx = 800;
+    for (const width of [375, 414, 480, 540, 639, 640, 768, 1024, 1280]) {
+      await page.setViewportSize({ width, height: heightPx });
+      await page.goto(detail(O.CHART.code));
+      await expect(tid(page, 'ownership-chart')).toHaveAttribute('data-state', 'ok');
+      const m = await chartMetrics(page);
+      for (const t of m.texts) expect(t.px, `${t.text} @${width}`).toBeGreaterThanOrEqual(11);
+      expect(m.right, `@${width}`).toBeLessThanOrEqual(width + 1);
+      expect(m.width, `@${width}`).toBeLessThanOrEqual(672 + 1);
+      if (width >= 1024) expect(m.width, `@${width}`).toBeGreaterThanOrEqual(640);
+      await expectNoHorizontalScroll(page, `[지분 차트 ${width}]`);
+      for (let i = 0; i < m.texts.length; i++) {
+        for (let j = i + 1; j < m.texts.length; j++) {
+          const a = m.texts[i]!;
+          const b = m.texts[j]!;
+          const hit = a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+          expect(hit, `${a.text} 와 ${b.text} 가 겹침 @${width}`).toBe(false);
+        }
+      }
+    }
+  });
+});
+
 // ─── P4-M3 CSV 내려받기 (P4-27, S13) ────────────────────────────────────────
 
 /** 화면의 주식 수 문자열('1,100,000')을 CSV 의 정확 정수('1100000')로 */

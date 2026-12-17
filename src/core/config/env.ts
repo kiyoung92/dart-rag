@@ -333,6 +333,15 @@ export const workerEnvSchema = commonEnvSchema
     // 완료 작업(jobs) 보존 일수. 스케줄러 tick 이 기간이 지난 행을 배치 삭제한다
     JOB_RETENTION_SUCCEEDED_DAYS: int(14, 1, 3650),
     JOB_RETENTION_FAILED_DAYS: int(60, 1, 3650),
+    // 생존 신호 파일 (컨테이너 healthcheck 용). 설정하면 스케줄러 tick 이 성공할 때마다 현재 시각을 쓴다.
+    // 비어 있으면 쓰지 않는다 (개발 환경 기본). 절대 경로만 허용한다
+    WORKER_HEARTBEAT_FILE: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .refine((v) => v.startsWith('/'), { message: '절대 경로여야 합니다.' })
+        .optional(),
+    ),
   })
   .superRefine((env, ctx) => {
     // M3 (ADR-027): 제공자 키·모델은 설정 화면(DB)에서도 지정할 수 있으므로 env 에 없다고 기동을 막지 않는다.

@@ -341,7 +341,8 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
     // P3-M4: GET /api/compare/export 1개(공개, 방문자 허용, CSV 내려받기)가 추가되어 25 → 26
     // P4-M1: POST /api/admin/ownership/refresh 1개(관리자)가 추가되어 26 → 27
     // P4-M3: GET /api/ownership/export 1개(공개, 방문자 허용, CSV 내려받기)가 추가되어 27 → 28
-    expect(routes.length).toBe(28);
+    // #120: GET /api/health 1개(공개 생존 확인, DB·env·인증 없음)가 추가되어 28 → 29
+    expect(routes.length).toBe(29);
     // 공개 라우트는 허용 목록에만 둔다: 관리자 가드 대신 동일 출처 검사를 쓰고 읽기 전용(GET)이어야 한다
     const publicRoutes = routes.filter(
       (f) =>
@@ -352,7 +353,20 @@ describe('웹 코드는 외부 호출을 하지 않는다 (AC27)', () => {
       'src/app/api/compare/export/route.ts',
       'src/app/api/ownership/export/route.ts',
     ]);
-    for (const f of routes) {
+    // #120: 컨테이너 healthcheck 용 생존 확인 라우트는 허용 목록에만 둔다.
+    // GET 만 내보내고, 가드·DB·env·서버 모듈을 쓰지 않으며 고정 응답만 돌려준다
+    const livenessRoutes = routes.filter((f) => rel(f) === 'src/app/api/health/route.ts');
+    expect(livenessRoutes.map(rel)).toEqual(['src/app/api/health/route.ts']);
+    for (const f of livenessRoutes) {
+      const code = stripComments(read(f));
+      expect(/export\s+(async\s+)?function\s+(POST|PUT|PATCH|DELETE)\b/.test(code), rel(f)).toBe(
+        false,
+      );
+      expect(/export\s+(async\s+)?function\s+GET\b/.test(code), rel(f)).toBe(true);
+      expect(code, rel(f)).not.toMatch(/from\s+['"](@\/|\.\.?\/)/); // 앱 내부 모듈 import 없음 (DB·env 불가)
+      expect(code, rel(f)).not.toMatch(/process\.env|getDb|requireAdmin|assertSameOrigin/);
+    }
+    for (const f of routes.filter((r) => !livenessRoutes.includes(r))) {
       const code = stripComments(read(f));
       expect(code, rel(f)).toContain('runRoute');
       const isAuthRoute = f.includes(`${path.sep}auth${path.sep}`);

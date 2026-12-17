@@ -5,12 +5,23 @@
 // - 계열은 하나뿐이라 범례 목록이 없다 (계열 이름은 제목에 있다). 실선과 원형 표식으로 그린다.
 // - CSP(style-src nonce) 때문에 인라인 스타일 속성을 쓰지 않는다. SVG 표시 속성과 Tailwind stroke-*/fill-* 클래스만 쓴다.
 // - 375px: viewBox 로 비율만 유지하며 고정 너비가 없다 (페이지 가로 스크롤 없음).
+// - 크기(#120): SVG 는 카드 너비를 따라 최대 max-w-2xl(672px)까지 넓어지고 카드 가운데에 놓인다.
+//   글자 크기는 화면 너비별 CSS 클래스(LABEL_TEXT_CLASS)로 정한다. SVG 안의 CSS px 는 viewBox 단위라서
+//   실제 크기 = 단위 × (SVG 너비 / 400). 375px(SVG ≈317px)에서 15단위 ≈ 11.9px, 1280px(672px)에서 9단위 ≈ 15.1px.
+//   CSS 클래스는 fontSize 표시 속성보다 우선하며 인라인 style 이 아니라서 CSP 에 안전하다.
 import { buildOwnershipChart } from '@/lib/ownership-chart';
 import type { OwnershipTrendPoint } from '@/lib/ownership-view';
 import { Notice } from '../ui/Notice';
 
 const TITLE_ID = 'ownership-chart-title';
 const DESC_ID = 'ownership-chart-desc';
+/**
+ * 눈금·연도 라벨 글자 크기 (viewBox 단위). 가장 큰 값(15)은 ownership-chart.ts 의 Y_TICK_MIN_GAP 이 덮는다.
+ * - 기본(<480px): 15 → 375px 에서 ≈11.9px
+ * - 480~639px: 12 → ≈12.7~17.4px
+ * - 640px 이상(sm): 9 → ≈12.6~15.1px
+ */
+const LABEL_TEXT_CLASS = 'text-[15px] min-[480px]:text-[12px] sm:text-[9px]';
 
 export function OwnershipTrendChart({ trend }: { trend: readonly OwnershipTrendPoint[] }) {
   const chart = buildOwnershipChart(trend);
@@ -38,7 +49,7 @@ export function OwnershipTrendChart({ trend }: { trend: readonly OwnershipTrendP
           role="img"
           aria-labelledby={`${TITLE_ID} ${DESC_ID}`}
           viewBox={g.viewBox}
-          className="block h-auto w-full max-w-xl"
+          className="mx-auto block h-auto w-full max-w-2xl"
           data-testid="ownership-chart-svg"
         >
           <title id={TITLE_ID}>{chart.title}</title>
@@ -95,7 +106,7 @@ export function OwnershipTrendChart({ trend }: { trend: readonly OwnershipTrendP
                 x={g.plotLeft}
                 y={t.labelY}
                 fontSize="12"
-                className="fill-slate-700 stroke-white"
+                className={`${LABEL_TEXT_CLASS} fill-slate-700 stroke-white`}
                 strokeWidth="3"
                 paintOrder="stroke"
               >
@@ -112,7 +123,7 @@ export function OwnershipTrendChart({ trend }: { trend: readonly OwnershipTrendP
               y={g.xLabelY}
               fontSize="12"
               textAnchor="middle"
-              className="fill-slate-700"
+              className={`${LABEL_TEXT_CLASS} fill-slate-700`}
             >
               {t.label}
             </text>

@@ -24,6 +24,7 @@
     "test": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "test:e2e": "playwright test --pass-with-no-tests",
+    "test:docker": "bash tests/docker/smoke.sh",
     "spike:corpcode": "tsx --env-file-if-exists=.env scripts/spikes/s1-corpcode.ts",
     "spike:list": "tsx --env-file-if-exists=.env scripts/spikes/s2-list.ts",
     "spike:document": "tsx --env-file-if-exists=.env scripts/spikes/s3-document.ts",

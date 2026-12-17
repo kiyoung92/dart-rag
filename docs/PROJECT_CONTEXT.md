@@ -9,7 +9,7 @@
 1. 이 문서 (`docs/PROJECT_CONTEXT.md`)
 2. `docs/PROJECT_STATUS.md` — 현재 마일스톤과 미해결 항목
 3. `docs/DECISIONS.md` — 확정된 의사결정(ADR)
-4. 활성 기능 기록: [Phase 4 지분/주주 변동 추적](features/2026-12-16-phase4-ownership.md)(구현 완료, 이슈 #102, P4-M0~M2 병합, P4-M3 이슈 #117 구현·검증 완료·병합 전, [ADR-115](DECISIONS.md) ~ [ADR-128](DECISIONS.md), [골든 평가](research/2026-12-17-p4-m3-own-golden.md)), [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(진행 중, 이슈 #78, P3-M0 결과는 [스파이크 문서](research/2026-12-15-p3-m0-spike.md), P3-M1 주요계정 일괄 적재는 이슈 #84로 완료·병합, P3-M2 비교 읽기 모델과 UI는 이슈 #87로 완료·병합, P3-M3 전체 재무제표 조회는 이슈 #90으로 완료·병합(PR #91·#92, 개발 DB `0012` 적용, [재측정 문서](research/2026-12-16-p3-m3-full-statement-remeasure.md)), 결정은 [ADR-096](DECISIONS.md)~[ADR-107](DECISIONS.md)), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
+4. 활성 기능 기록: [로컬 Docker 배포와 Phase 4 이월 정리](features/2026-12-17-local-docker-deploy.md)(이슈 #120, 구현·검증·리뷰 완료, 커밋·병합 전, [ADR-129](DECISIONS.md)·[ADR-130](DECISIONS.md)), [Phase 4 지분/주주 변동 추적](features/2026-12-16-phase4-ownership.md)(구현 완료, 이슈 #102, P4-M0~M2 병합, P4-M3 이슈 #117 병합됨(feature `a5be9ce` → develop `cff6284` PR #118 → main `29b5b7e` PR #119), [ADR-115](DECISIONS.md) ~ [ADR-128](DECISIONS.md), [골든 평가](research/2026-12-17-p4-m3-own-golden.md)), [Phase 3 회사 간 재무 비교](features/2026-12-15-phase3-peer-comparison.md)(진행 중, 이슈 #78, P3-M0 결과는 [스파이크 문서](research/2026-12-15-p3-m0-spike.md), P3-M1 주요계정 일괄 적재는 이슈 #84로 완료·병합, P3-M2 비교 읽기 모델과 UI는 이슈 #87로 완료·병합, P3-M3 전체 재무제표 조회는 이슈 #90으로 완료·병합(PR #91·#92, 개발 DB `0012` 적용, [재측정 문서](research/2026-12-16-p3-m3-full-statement-remeasure.md)), 결정은 [ADR-096](DECISIONS.md)~[ADR-107](DECISIONS.md)), [Phase 1 공시 모니터링 및 알림](features/2026-12-01-phase1-disclosure-monitoring.md)
 5. 2026-12-03 모델 변경(우리 회사/경쟁사 → 관심 회사)은 [ADR-033](DECISIONS.md)와 기능 기록의 "관심 회사 전환" 절 참고
 6. 2026-12-03 하드닝 배치(감사 로그, DB 요청 제한, catch-up 백필 등)는 [ADR-034~039](DECISIONS.md)와 기능 기록의 "하드닝 배치" 절 참고
 7. 2026-12-05 M4(알림함, Slack 전송, 공시 상세, 읽음 처리)는 [ADR-040~041](DECISIONS.md)과 기능 기록의 "M4" 절 참고
@@ -40,6 +40,7 @@
 | ---------------- | ------------------------------------------------------------------------------------------------- |
 | 런타임           | Node 24 (`.nvmrc` = `24`, `engines.node >=24`). 로컬 확인: Node `v24.18.0`                        |
 | 패키지 매니저    | pnpm 11 (로컬 확인: `11.9.0`)                                                                     |
+| 컨테이너 (이슈 #120) | Docker Compose, 다단계 `Dockerfile`(기반 `node:24-bookworm-slim` 다이제스트 고정, 웹은 Next.js standalone), DB는 `pgvector/pgvector:pg17`(고정하지 않음). 새 npm 의존성 없음 |
 | 저장소 형태      | 단일 패키지(모노레포 아님), 진입점 2개: Next.js 웹, `src/worker/main.ts`                          |
 | 웹               | Next.js App Router (16.x), React 19, 읽기는 RSC, 변경은 Route Handler(Server Action 미사용)       |
 | 스타일           | Tailwind CSS v4 (컴포넌트 라이브러리 없음)                                                        |
@@ -68,7 +69,10 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | 용도                                 | 명령어                                                                            | 검증 여부                                                              |
 | ------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | 의존성 설치                          | `pnpm install`                                                                    | 검증됨                                                                 |
-| 로컬 DB 기동                         | `docker compose up -d` (Postgres `127.0.0.1:54339`, 환경 변수 `DART_DB_PORT`)     | 검증됨 (통합 테스트가 이 DB를 사용)                                    |
+| 로컬 DB 기동 (개발 흐름)             | `docker compose up -d db` (Postgres `127.0.0.1:54339`, 환경 변수 `DART_DB_PORT`. 2026-12-17부터 인자 없는 `docker compose up -d`는 웹·워커까지 띄우므로 개발에는 `db`를 지정한다. 모든 compose 명령에 `.env`(또는 `DART_ENV_FILE`)가 필요하다) | 검증됨 (통합 테스트가 이 DB를 사용)                                    |
+| 로컬 전체 배포 (이슈 #120)            | `docker compose build` → `docker compose up -d`(db → migrate → web `127.0.0.1:3000`(`DART_WEB_PORT`) + worker). 첫 실행 절차(`hash-password`, 키 생성)는 README "Local deployment (Docker Compose)". 업그레이드는 `docker compose up -d --build` | 스모크로 검증됨(`pnpm test:docker` 75/75, 2026-12-17). 개발 DB 볼륨에서의 실제 배포는 병합 후 진행 예정 |
+| 컨테이너 스모크 (로컬 전용)           | `pnpm test:docker` (= `bash tests/docker/smoke.sh`, 격리 프로젝트·포트·이미지 태그, [테스트 전략](TESTING.md)) | 검증됨 (2026-12-17, 75/75 연속 3회 + 메인 세션 재실행 1회, 깨끗한 복사본. 첫 실행 1회는 스크립트 결함으로 실패 후 수정) |
+| 수동 마이그레이션 (컨테이너)          | `docker compose run --rm migrate node dist/migrate.js` (`migrate` 서비스의 보호 모드가 거부했을 때, `pg_dump` 백업 뒤) | 스모크·통합 테스트로 검증됨 |
 | DB 마이그레이션                      | `pnpm db:migrate`                                                                 | 검증됨                                                                 |
 | 테스트 DB 마이그레이션               | `pnpm db:migrate:test`                                                            | 검증됨                                                                 |
 | 마이그레이션 생성                    | `pnpm db:generate` (0004 생성에 사용. 관심 회사 전환 후 실행 시 변경 없음 확인. 컬럼 추가+삭제를 한 번에 생성하면 대화형 rename 프롬프트가 뜨므로 2단계 생성 절차 사용) | 검증됨 (2026-12-03, 변경 없음) |
@@ -93,7 +97,7 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 
 참고: `docs/`는 `.prettierignore`에 등록되었다(과거 prettier가 문서를 재포맷한 적이 있음).
 
-로컬 도구 확인됨: Node `v24.18.0`, pnpm `11.9.0`, Docker `28.5.1`.
+로컬 도구 확인됨: Node `v24.18.0`, pnpm `11.9.0`, Docker `28.5.1`, Docker Compose `v2.40.3`(앱 서비스의 `required: true` env_file은 compose 2.24 이상 필요).
 
 ## 디렉터리 구조
 
@@ -114,6 +118,8 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 | `scripts/`                                   | `migrate.ts`, `hash-password.ts`, `spikes/*`, `eval/*`(P2-M5 로컬 Q&A 평가와 P3-M4 `fin-golden*.ts` 재무 골든 평가, 제품 코드가 가져오지 않음)                                                                                                                                            |
 | `tests/`                                     | `unit/`, `integration/`, `e2e/`, `support/`, `fixtures/`                                                                                                                                |
 | `.githooks/`                                 | 선택형 pre-commit 훅(`pre-commit`, 비밀 스캔, ADR-039)                                                                                                                                  |
+| `Dockerfile`, `.dockerignore`, `docker-compose.yml` | 이슈 #120: 다단계 이미지(`web`·`worker` 대상), 빌드 컨텍스트 제외 목록, 서비스 `db`·`migrate`·`web`·`worker`([아키텍처](ARCHITECTURE.md)의 "배포 구조") |
+| `tests/docker/`                              | 컨테이너 스모크 `smoke.sh`(로컬 전용, `pnpm test:docker`) |
 | `docker/initdb/`                             | 테스트 DB 생성 SQL                                                                                                                                                                      |
 | `spikes-output/`                             | 스파이크 결과물(git 제외, 키 마스킹)                                                                                                                                                    |
 
@@ -132,6 +138,8 @@ Phase 3에서만 Python 워커가 추가될 수 있다(정규화 전용, ADR-001
 
 이름과 용도만 기록한다(값 금지). 전체 목록은 `.env.example`(계획)에 둔다.
 
+- Docker Compose 배포(이슈 #120, compose 보간용): `DART_ENV_FILE`(앱 서비스가 읽는 env 파일 경로, 기본 `.env`), `DART_WEB_PORT`(웹 호스트 포트, 기본 3000), `DART_OLLAMA_BASE_URL`(워커의 Ollama 주소, 기본 `http://host.docker.internal:11434`), `DART_IMAGE_TAG`(이미지 태그, 기본 `local`). compose는 컨테이너 안의 `DATABASE_URL`·`APP_BASE_URL`·`OLLAMA_BASE_URL`을 덮어쓴다.
+- 워커 하트비트(이슈 #120, 워커 전용, 선택): `WORKER_HEARTBEAT_FILE`(절대 경로, 정상 tick 뒤 시각 기록, compose가 `/tmp/dart-worker-heartbeat`로 설정, 비면 기록 안 함).
 - 공통: `DART_DB_PORT`(compose 호스트 포트, 기본 54339), `DATABASE_URL`, `TEST_DATABASE_URL`, `APP_BASE_URL`, `DART_VIEWER_URL_TEMPLATE`(G11 템플릿), `LOG_LEVEL`
 - 웹 전용: `ADMIN_MUTATION_RATE_LIMIT_PER_MIN`(관리자 변경 요청 전역 분당 한도, 정수 1–100000, 기본 60), `LLM_CONNECTION_TEST_RATE_LIMIT_PER_HOUR`(제공자별 연결 테스트 시간당 한도, 정수 1–100000, 기본 10), `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`(`pnpm hash-password` 출력, 부팅 시 형식 검증), `SESSION_SECRET`(32바이트 이상, 세션 토큰/IP 해시용 HMAC 키), `SESSION_TTL_HOURS`, `TRUSTED_PROXY_HOPS`(정수 ≥0, 기본 0. 0이면 XFF 무시·전역 상한만, ≥1이면 XFF 오른쪽 N번째 항목 기준 IP별 제한. ADR-023)
 - 워커 / OpenDART: `OPENDART_API_KEY`(워커 전용, 웹 env 스키마에는 없음), `OPENDART_BASE_URL`(https 또는 loopback http만 허용, ADR-037), `DART_DAILY_SOFT_CAP`, `DART_QUOTA_RESET_HOUR_KST`, `DART_HTTP_TIMEOUT_MS`, `DART_MAX_RETRIES`, `DART_RETRY_BASE_MS`
