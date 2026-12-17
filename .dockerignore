@@ -1,0 +1,51 @@
+# Docker 빌드 컨텍스트 제외 목록 — 비밀값·로컬 산출물·테스트·문서를 이미지 빌드에 넣지 않는다.
+# 비밀값 (Docker 의 패턴은 루트 기준이므로 하위 디렉터리용 **/ 패턴도 함께 둔다 — .gitignore 와 달리 깊이를 가리지 않음)
+.env
+.env*
+**/.env*
+*.pem
+**/*.pem
+*.key
+**/*.key
+.claude
+**/.claude
+/*.sql
+/*.sql.gz
+**/*.sql.gz
+*.dump
+**/*.dump
+backup-*.sql
+**/backup-*.sql
+
+# VCS·CI·에이전트 설정
+.git
+.github
+.githooks
+
+# 의존성·빌드 산출물 (이미지 안에서 새로 설치·빌드한다)
+node_modules
+.next
+dist
+out
+coverage
+*.tsbuildinfo
+next-env.d.ts
+
+# 테스트·스파이크·평가 (타입 검사 일관성을 위해 tests 를 import 하는 설정 파일도 함께 제외)
+tests
+playwright.config.ts
+vitest.config.ts
+test-results
+playwright-report
+blob-report
+spikes-output
+scripts/spikes
+scripts/eval
+
+# 문서·로컬 DB 초기화 스크립트·기타
+docs
+docker
+Dockerfile
+.dockerignore
+*.log
+.DS_Store

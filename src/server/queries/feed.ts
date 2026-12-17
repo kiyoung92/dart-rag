@@ -45,7 +45,7 @@ const inList = (values: readonly string[]) =>
 
 /**
  * 공시(f)의 회사 정보(c)와 now 시점 구성원 여부(mem) 조인. FROM 절에서 filing f 뒤에 붙인다.
- * mem.member_id 가 NULL 이면 구성원 이력 없음, mem.is_active 가 true 가 아니면 이전 관심 회사.
+ * mem.member_id 가 NULL 이면 구성원 이력 없음(배지 없음), 이력이 있고 mem.is_active 가 true 가 아니면 이전 관심 회사.
  * 피드·알림함·공시 상세가 같은 규칙을 쓴다.
  */
 export function filingJoins(now: Date): SQL {
@@ -75,7 +75,8 @@ const FEED_ITEM_BASE_COLUMNS: SQL = sql`
   coalesce(c.corp_cls, f.corp_cls) AS corp_cls,
   f.report_nm, f.report_nm_detail, f.prefixes, f.is_amendment, f.original_rcept_no,
   f.category, to_char(f.rcept_dt, 'YYYY-MM-DD') AS rcept_dt, f.flr_nm, f.is_backfill,
-  mem.is_active
+  mem.is_active,
+  (mem.member_id IS NOT NULL) AS has_member
 `;
 
 /** toFeedItem 이 읽는 열 목록 (filingJoins 와 함께 사용, has_alert 포함) */
@@ -117,6 +118,8 @@ export interface FeedRow {
   flr_nm: string | null;
   is_backfill: boolean;
   is_active: boolean | null;
+  /** 구성원 이력이 있는지 (filingJoins 의 mem.member_id IS NOT NULL) */
+  has_member: boolean;
   has_alert: boolean;
 }
 
@@ -128,7 +131,8 @@ export function toFeedItem(r: FeedRow, viewerTemplate: string): FeedItemDTO {
     rceptNo: r.rcept_no,
     corpCode: r.corp_code,
     corpName: r.corp_name,
-    isFormer: r.is_active !== true,
+    // 구성원 이력이 있고 현재 활성이 아닐 때만 이전 관심 회사 (이력이 없는 회사는 배지 없음)
+    isFormer: r.has_member === true && r.is_active !== true,
     category,
     categoryLabel: categoryLabel(category),
     isAlertCategory: isAlertCategory(category),

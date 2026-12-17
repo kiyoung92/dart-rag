@@ -16,6 +16,8 @@ export type DbOrTx = Db | Tx;
 export interface CreatePoolOptions {
   max?: number;
   applicationName?: string;
+  /** 새 커넥션 연결 대기 상한(ms). 없으면 pg 기본값(무제한) — 마이그레이션 도구가 멈춘 접속에서 끝없이 기다리지 않도록 쓴다 */
+  connectionTimeoutMillis?: number;
   /**
    * 유휴 커넥션 오류 처리기. 오류 메시지에 접속 정보가 담길 수 있으므로
    * 반드시 마스킹하는 로거로 기록한다 (예: logger.warn('db.pool_error', { err })).
@@ -28,6 +30,9 @@ export function createPool(connectionString: string, options: CreatePoolOptions 
     connectionString,
     max: options.max ?? 10,
     application_name: options.applicationName ?? 'dart-api',
+    ...(options.connectionTimeoutMillis !== undefined
+      ? { connectionTimeoutMillis: options.connectionTimeoutMillis }
+      : {}),
     // 모든 timestamptz 는 UTC 로 저장·비교한다
     options: '-c TimeZone=UTC',
   });

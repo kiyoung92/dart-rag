@@ -42,8 +42,11 @@ const X_PAD = 240n; // 24
 const X_LABEL_Y = 2200n; // 220
 /** y 눈금 라벨을 눈금선 위로 띄우는 거리 */
 const Y_LABEL_GAP = 40n; // 4
-/** y 눈금 사이 최소 간격 (라벨 글자 크기 12 보다 조금 크게) */
-const Y_TICK_MIN_GAP = 140n; // 14
+/**
+ * y 눈금 사이 최소 간격. 라벨 글자 크기는 화면 너비별로 9~15 단위다(OwnershipTrendChart 의 LABEL_TEXT_CLASS).
+ * 가장 큰 15 단위 글자의 높이(어센트+디센트)보다 조금 크게 둔다
+ */
+const Y_TICK_MIN_GAP = 170n; // 17
 
 /**
  * 1/10 단위 정수 → SVG 좌표 문자열 (예: 1234n → '123.4').

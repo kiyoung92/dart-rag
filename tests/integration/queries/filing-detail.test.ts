@@ -135,8 +135,23 @@ describe('getFilingDetail', () => {
   });
 
   it('이전 관심 회사의 공시는 isFormer=true 로 상세가 열린다', async () => {
+    // 2번 회사: 구성원 이력이 있고(종료됨) 지금은 관심 회사가 아니다
+    await seedMember(db, { n: 2, from: '2026-01-01T00:00:00Z', to: '2026-02-01T00:00:00Z' });
     const a = await seedAlert(db, clock, { corpCode: '00000002' });
     expect((await getFilingDetail(a.rceptNo, visitor))!.filing.isFormer).toBe(true);
+    expect((await getFilingDetail(a.rceptNo, admin))!.filing.isFormer).toBe(true);
+  });
+
+  it('#120 ADR-130: 관심 회사였던 적이 없는 회사의 공시는 isFormer=false (이전 관심 회사 배지 없음)', async () => {
+    // 2번 회사는 구성원 이력이 한 번도 없다
+    const a = await seedAlert(db, clock, { corpCode: '00000002' });
+    expect((await getFilingDetail(a.rceptNo, visitor))!.filing.isFormer).toBe(false);
+    expect((await getFilingDetail(a.rceptNo, admin))!.filing.isFormer).toBe(false);
+  });
+
+  it('현재 관심 회사의 공시는 isFormer=false', async () => {
+    const a = await seedAlert(db, clock, { corpCode: '00000001' });
+    expect((await getFilingDetail(a.rceptNo, visitor))!.filing.isFormer).toBe(false);
   });
 
   it('없는 접수번호는 null', async () => {

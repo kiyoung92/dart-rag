@@ -11,6 +11,7 @@
 | 단위         | Vitest                                                     | `tests/unit/**`        | `pnpm test`             | `*.test.ts` |
 | 통합         | Vitest + 실제 Postgres 테스트 DB(`dart_api_test`, compose) | `tests/integration/**` | `pnpm test:integration` | `*.test.ts` |
 | E2E / 접근성 | Playwright + `@axe-core/playwright`                        | `tests/e2e/**`         | `pnpm test:e2e`         | `*.spec.ts` |
+| 컨테이너 스모크(로컬 전용) | bash + Docker Compose | `tests/docker/smoke.sh` | `pnpm test:docker` | `smoke.sh` |
 
 공통 원칙: 가짜 OpenDART/Slack HTTP 서버, 주입 `fetch`/시계, `LLM_PROVIDER=mock`(테스트 전용)으로 실제 외부 호출을 하지 않는다. 지원 코드는 `tests/support/*`, 픽스처는 `tests/fixtures/*`(키 없는 스파이크 산출물에서 선별). E2E 웹 서버는 `next build && next start` + 워커 + 가짜 서버.
 
@@ -631,6 +632,34 @@ OpenDART·LLM 실호출 없음(골든 평가 `eval:own`은 테스트가 아니�
 
 - 정답 파일은 블라인드 라벨러(DB·결과 파일 접근 없음)가 쓰며 수정하지 않는다. 같은 호출 상한 안에서는 결정 8 이후의 적재를 다시 돌릴 수 없다(사용 77 + 예상 69 > 100).
 
+## 현재 테스트 파일 (로컬 Docker 배포, 2026-12-17, 이슈 #120)
+
+OpenDART·LLM 실호출 없음(스모크는 OpenDART를 닿지 않는 `127.0.0.1:9`로 돌려 실호출 0회). 통합은 일회용 DB `dart_api_guard_test`(테스트 DB 서버)만 쓴다.
+
+| 파일 | 내용 |
+| ---- | ---- |
+| `tests/docker/smoke.sh`(75개 확인) | 컨테이너 스모크. 아래 "컨테이너 스모크 (`pnpm test:docker`)" 참고 |
+| `tests/unit/tooling/docker-config.test.ts` | 정적 설정 검사와 `docker compose config` 해석: 모든 호스트 포트가 `127.0.0.1:`로 시작, `db` 블록(포트 54339·initdb·볼륨·헬스체크) 불변, `ARG`·`COPY .env` 없음, `.dockerignore`의 비밀 패턴과 `**/` 짝, 런타임 단계 `USER node`, 워커 `stop_grace_period` ≥ 30초, 기반 이미지 다이제스트 고정(공통 다이제스트 하나, 외부 `FROM` 없음, `npm install -g` 없음), `APP_BASE_URL` 공유 앵커, 이미지 태그 `${DART_IMAGE_TAG:-local}`. compose CLI가 없으면 해석 테스트만 건너뛴다(이번 실행은 있었음) |
+| `tests/unit/server/health-route.test.ts` | `GET /api/health` 200, 본문 정확히 `{status:'ok'}`, `no-store` |
+| `tests/unit/worker/heartbeat.test.ts` | 하트비트 ISO 시각 기록, 쓰기 실패는 던지지 않고 한 번만 경고 |
+| `tests/unit/config/env.test.ts`(수정) | `WORKER_HEARTBEAT_FILE` 선택·절대 경로, 상대 경로 거부 |
+| `tests/unit/db/migrate-pending.test.ts` | 임시 저널 폴더에서 미적용 목록을 순수 계산 |
+| `tests/integration/db/migrate-guard.test.ts`(35) | 빈 DB 적용, 최신이면 무동작, 보호 모드 미적용 거부(임시 미래 항목), 보호 없음 적용, `db-ahead`(보호 모드 거부·보호 없음 무동작·행 수 불변), `public` 테이블이 있으면 fresh 아님(기록 TRUNCATE·고아 테이블), advisory lock 직렬화(동시 실행 두 개가 `fresh-applied`+`up-to-date`, 다른 세션이 락을 쥐면 대기 후 진행, 종료 뒤 잔여 락 없음), 연결 제한 시간(도달 불가 주소에서 15초 미만 실패), CLI 종료 코드 3(`db-ahead`, 고아 테이블 + `pg_dump` 안내) |
+| `tests/unit/server/proxy-headers.test.ts`(수정) | 깨진 경로 7종 → 400 + `text/plain` + `no-store` + 보안 헤더 + 본문, https에서 HSTS, 정상 경로·쿼리 문자열 통과 |
+| `tests/unit/server/no-outbound-static.test.ts`(수정) | 라우트 수 28 → 29, `src/app/api/health/route.ts` 명시 허용 목록(나머지 라우트의 가드 검사와 변경 메서드 검사는 그대로) |
+| `tests/integration/alerts/alert-dto-pin.test.ts`, `tests/integration/alerts/unread.test.ts`, `tests/integration/queries/filing-detail.test.ts`(수정) | 구성원 이력 없는 회사 `isFormer: false`, 이전 회사 `true` 유지([ADR-130](DECISIONS.md)) |
+| `tests/unit/lib/ownership-chart.test.ts`(수정) | `Y_TICK_MIN_GAP` 17단위: 14~17단위 간격이면 0 라벨 생략, 눈금 간격 스윕 |
+| `tests/e2e/malformed-path.spec.ts` | 프로덕션 빌드에서 깨진 경로 8종 → 400(500 아님), CSP·nosniff, `/api/ownership/export/%ZZ` 400, 정상 인코딩 통과, 이후 `/api/health` 정상 |
+| `tests/e2e/former-badge.spec.ts` | 알림·공시 상세의 배지: 이전 회사에만 표시, 한 번도 관심 회사가 아닌 회사에는 없음 |
+| `tests/e2e/ownership.spec.ts`(수정) | 차트 렌더 글자 크기(computed font-size × SVG 폭 / 400) 375px에서 ≥ 11px, 1280px에서 SVG ≥ 640px·글자 ≤ 16px, 폭 9종 스윕에서 가로 스크롤·라벨 겹침 없음 |
+
+### 컨테이너 스모크 (`pnpm test:docker`)
+
+- 로컬 전용이다. `pnpm test`·CI에 포함되지 않는다(Docker, 이미지 빌드, 네트워크 필요, 약 몇 분). 실행: `pnpm test:docker`(= `bash tests/docker/smoke.sh`). 깨끗한 클론과 같은 사본(`git ls-files -co --exclude-standard`)에서 돌리면 `.env`·빌드 산출물이 없는 상태를 확인할 수 있다.
+- 격리: compose 프로젝트 `dart-api-smoke-<pid>`, 호스트 포트 DB 54349·웹 3390, 이미지 태그 `smoke-<pid>`(`DART_IMAGE_TAG`), 저장소 밖 임시 env 파일(합성 비밀 값은 실행 시 생성, `^SECRET=` 같은 리터럴 줄 없음), 상속된 `DART_*` 환경 변수는 비운다, OpenDART는 `http://127.0.0.1:9`. 정리 때 `down -v`는 프로젝트 이름이 `dart-api-smoke-`로 시작할 때만 실행한다. 실행 전후로 개발 DB 컨테이너 ID와 `dart-api-{web,worker}:local` 이미지 ID가 같음을 단언한다.
+- 단언 요약(75개): 빌드 성공, `migrate` 종료 코드 0과 "fresh" 로그, 웹·워커 `healthy`, `GET /api/health` 200, `/login` 200과 CSP, 로그인 POST(`Origin: http://127.0.0.1:3390`, `X-Requested-With: fetch`) 204와 비 `__Host-`·비 Secure 쿠키, 쿠키로 `/status` 200, 웹·워커·마이그레이션의 `APP_BASE_URL` 일치, 워커가 90초 안에 `jobs`에 시도 ≥ 1인 행을 남김과 `worker.started` 로그, `docker compose stop worker`가 40초 안에 끝나고 `worker.stopped` 로그, 두 번째 `up -d`에서 migrate "no pending" 종료 0, 깨진 경로 4종 → 400, DB-ahead 시나리오(가짜 기록 행 → 종료 코드 3과 안내, 행 수 불변, 행 삭제), 이미지에 `.env*` 없음·`docker history`에 `ARG`·비밀 이름 없음·합성 비밀은 런타임 env에만 있음, 호스트 포트가 `127.0.0.1`만, 웹·워커 비루트(uid ≠ 0), `gitleaks`가 있으면 내보낸 파일 시스템 검사(미설치면 건너뜀).
+- 알려진 한계는 아래 "불안정 테스트"와 [기능 기록](features/2026-12-17-local-docker-deploy.md)의 "후속 작업"을 본다.
+
 ## QA 시나리오
 
 브라우저 QA(Claude in Chrome)는 UI 변경 시 필수. 재사용 시나리오(요구사항 S1–S20 기반):
@@ -799,6 +828,7 @@ OpenDART·LLM 실호출 없음(골든 평가 `eval:own`은 테스트가 아니�
 
 ## 불안정 테스트
 
+- 이슈 #120(2026-12-17): 통합 첫 전체 실행에서 마이그레이션 CLI 테스트 2개가 실패했고 단독 3회·전체 1회 재실행에서 통과했다(원인 미확정, 긴 스위트 중 부하로 추정). `tests/docker/smoke.sh` 1회 실패는 `set -o pipefail` 아래 `logs | grep -q`의 SIGPIPE였고 로그를 변수에 담아 here-string으로 `grep`하도록 고쳤다(수정 뒤 연속 통과).
 - P4-M3(2026-12-17, 이슈 #117): 통합 1차 실행에서 `getStatus: 시장 구분 일괄 갱신` 안의 테스트 1개가 한 번 실패했다(실행 약 438초, 무거운 DB 작업과 동시에 도는 부하 상태). 오류 문구를 잡지 못해 원인은 확정하지 못했고 환경 불안정으로 분류한다. 같은 스위트는 두 번 더 3422/3422로 통과했다. 이 변경의 코드·테스트와 무관해 보인다. 상태: **관찰 중**. 재발하면 `pnpm test:integration -- -t "getStatus"`로 단독 실행해 문구를 잡는다. 작성 중 실패는 모두 테스트 결함이었다(`strict-null` 타입 오류 등). E2E는 불안정·건너뜀 0.
 - P4-M1(2026-12-17, 이슈 #111): `tests/e2e/a11y.spec.ts:71`(전체 화면 × 방문자·관리자 행렬 "배너 표시 상태")이 기본 30초 한계 부근에서 불안정했다. 전체 실행 두 번 연속 실패(데스크톱·모바일 각 1회, 33.5초), 단독 실행은 29.6초로 통과, 세 번째 전체 실행은 통과. 이 변경과 무관한 타이밍 문제이며 메인 세션이 그 테스트에 `test.setTimeout(90_000)`만 추가했다(단언 불변, 코드 리뷰 2회차가 정당하다고 확인). 상태: 관찰 중(재발하면 화면 수에 따른 분할 검토). 알림 E2E 교착은 이번 전체 통합 실행 2회에서 나타나지 않았다. 보안 리뷰어가 진행 중인 다른 테스트와 같은 테스트 DB를 공유해 `TRUNCATE` 교착(`40P01`)이 난 적이 있어(리뷰어 실행이 무효) 테스트 DB 공유 실행은 피한다.
 - 이슈 #99(2026-12-16): 불안정 테스트 없음. 1회차 테스트 실패는 제품 결함(중첩 값 손상)이었고 수정했다.
